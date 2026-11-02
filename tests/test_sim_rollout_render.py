@@ -1,0 +1,90 @@
+import numpy as np
+
+from world2.capture.synthetic import simroom_program
+from world2.render.compositor import SceneAssets, compose, render_rollout
+from world2.sim.actions import FollowPath, Freeze, Push, Timeline
+from world2.sim.cameras import first_person_camera, follow_camera, orbit_path
+from world2.sim.occupancy import occupancy_from_program
+from world2.sim.planner import plan_path
+from world2.sim.rollout import Rollout, RolloutConfig, camera_fn_for, random_navigation_timeline, run_rollout
+from world2.sim.world import World
+
+
+def test_occupancy_and_astar() -> None:
+    prog = simroom_program()
+    grid = occupancy_from_program(prog, 0.1, inflate=0.35)
+    assert grid.occupied.mean() < 0.9 and not grid.is_free(np.array([-1.8, 1.4]))  # bed is occupied
+    path = plan_path(grid, np.array([0.0, 1.0]), np.array([2.2, -1.0]))
+    assert path is not None and len(path) >= 2
+    for p in path:
+        assert grid.is_free(p) or np.allclose(p, [2.2, -1.0])
+
+
+def test_timeline_executor_moves_robot_and_pushes() -> None:
+    prog = simroom_program()
+    w = World.from_program(prog)
+    w.set_robot_pose(np.array([0.0, 1.0, 0.0]), 0.0)
+    tl = (
+        Timeline()
+        .add(0.0, FollowPath([np.array([1.0, 1.0])]))
+        .add(0.5, Push(7, np.array([3.0, 0.0, 0.0])))
+        .add(1.0, Freeze(0.5))
+    )
+    cfg = RolloutConfig(fps=8, duration_s=2.0, image_w=32, image_h=24, camera="follow")
+    ro = run_rollout(w, tl, cfg, camera_fn_for(cfg, prog, np.random.default_rng(0)))
+    assert ro.n_frames == 16 and ro.action.shape == (16, 2) and ro.action[0, 0] > 0.5
+    assert ro.robot_base[-1, 0] > ro.robot_base[0, 0] + 0.3
+    assert len(ro.events) == 3
+
+
+def test_rollout_determinism_and_io(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    prog = simroom_program()
+    outs = []
+    for _ in range(2):
+        w = World.from_program(prog)
+        w.settle(0.5)
+        rng = np.random.default_rng(3)
+        cfg = RolloutConfig(fps=8, duration_s=1.5, image_w=32, image_h=24, camera="first", seed=3)
+        tl, info = random_navigation_timeline(prog, w, cfg, rng)
+        outs.append(run_rollout(w, tl, cfg, camera_fn_for(cfg, prog, rng), meta=info))
+    assert np.array_equal(outs[0].obj_pose, outs[1].obj_pose) and np.array_equal(outs[0].action, outs[1].action)
+    outs[0].save(tmp_path / "r")
+    back = Rollout.load(tmp_path / "r")
+    assert back.n_frames == outs[0].n_frames and back.meta["camera"] == "first" and len(back.cameras) == back.n_frames
+
+
+def test_camera_helpers() -> None:
+    cams = orbit_path(np.zeros(3), 2.0, 1.5, 5, 32, 24)
+    assert len(cams) == 5 and all(np.isclose(np.linalg.norm(c.position[:2]), 2.0) for c in cams)
+    f = follow_camera(np.array([1, 1, 0.0]), 0.0, 32, 24)
+    assert f.position[0] < 1.0 and f.forward[0] > 0.5
+    fp = first_person_camera(np.array([1, 1, 0.0]), np.pi / 2, 32, 24)
+    assert fp.forward[1] > 0.9
+
+
+def test_compositor_moves_dynamic_objects(simroom, renderer) -> None:  # type: ignore[no-untyped-def]
+    prog = simroom.program
+    assets = SceneAssets.from_program(prog, simroom.gaussians, spacing=0.2)
+    assert set(assets.dynamic) == {2, 6, 7} and assets.robot is not None
+    box = prog.object_by_id(7)
+    cam = simroom.cameras[0]
+    base = {o.id: (np.asarray(o.pose.pos), np.asarray(o.pose.quat)) for o in prog.objects}
+    moved = dict(base)
+    moved[7] = (np.asarray(box.pose.pos) + np.array([0.0, 0.0, 1.0]), np.asarray(box.pose.quat))
+    f0 = compose(assets, base, None, cam, renderer, modes=("rgb", "seg"))
+    f1 = compose(assets, moved, None, cam, renderer, modes=("rgb", "seg", "proxy"))
+    assert f0.seg is not None and f1.seg is not None and f1.proxy is not None
+    assert (f0.seg == 7).sum() > 0 and not np.array_equal(f0.seg == 7, f1.seg == 7)
+
+
+def test_render_rollout_writes_outputs(tmp_path, simroom, renderer) -> None:  # type: ignore[no-untyped-def]
+    prog = simroom.program
+    w = World.from_program(prog)
+    cfg = RolloutConfig(fps=4, duration_s=1.0, image_w=32, image_h=24, camera="follow")
+    ro = run_rollout(w, Timeline(), cfg, camera_fn_for(cfg, prog, np.random.default_rng(0)))
+    assets = SceneAssets.from_program(prog, simroom.gaussians, spacing=0.2)
+    paths = render_rollout(ro, assets, renderer, tmp_path / "r", modes=("rgb", "depth", "proxy", "seg"))
+    assert {"rgb", "proxy", "depth", "seg"} <= set(paths)
+    from world2.common.io import load_npz, read_mp4
+
+    assert read_mp4(paths["rgb"]).shape[0] == 4 and load_npz(paths["seg"])["seg"].shape == (4, 24, 32)

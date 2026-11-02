@@ -1,0 +1,121 @@
+import json
+from pathlib import Path
+
+import numpy as np
+
+from world2 import stages
+from world2.common.budget import TimeBudget
+from world2.common.io import load_json
+from world2.common.paths import Workspace
+from world2.kaggle.artifacts import find_input, write_manifest
+from world2.kaggle.cli import kernel_slug, render_kernel, stage_kaggle_config
+from world2.recon.dataset import ColmapDataset
+from world2.recon.gaussians import GaussianSet
+from world2.recon.train import ReconConfig, train_cpu
+
+
+def test_recon_cpu_fit_improves_psnr(capture_dir: Path, tmp_path: Path) -> None:
+    from world2.recon.eval import evaluate_nvs
+    from world2.render.backend import CpuSplatRenderer
+
+    ds = ColmapDataset(capture_dir / "cameras.json", capture_dir / "frames" / "images", "train", val_every=4)
+    init = GaussianSet.load_pt(capture_dir / "gt" / "splats.pt")
+    noisy = init.clone()
+    noisy.sh0 = noisy.sh0 + 0.3 * torch_randn_like(noisy.sh0)
+    r = CpuSplatRenderer()
+    before = evaluate_nvs(noisy, ds, r, max_views=2)["psnr"]
+    out = train_cpu(
+        ReconConfig(max_steps=25, checkpoint_every=10, log_every=10, ssim_weight=0.0, lr_sh0=0.05),
+        ds,
+        noisy,
+        tmp_path / "run",
+        steps=25,
+    )
+    after = evaluate_nvs(out, ds, r, max_views=2)["psnr"]
+    assert after > before
+    assert (tmp_path / "run" / "ckpt_latest.pt").exists() and load_json(tmp_path / "run" / "state.json")["step"] == 25
+
+
+def torch_randn_like(t):  # type: ignore[no-untyped-def]
+    import torch
+
+    return torch.randn_like(t)
+
+
+def test_stage_config_merging(tmp_path: Path) -> None:
+    cfg = stages.load_stage_config("rollouts", "simroom", ["n_rollouts=2", "fps=3"])
+    assert cfg["n_rollouts"] == 2 and cfg["fps"] == 3 and cfg["image_w"] == 64  # scene override + defaults
+    base = stages.load_stage_config("recon", "mipnerf360_room")
+    assert base["max_steps"] == 7000 and base["backend"] == "auto"
+
+
+def test_manifest_and_find_input(tmp_path: Path) -> None:
+    ws = Workspace(tmp_path)
+    d = ws.stage_dir("recon", "x")
+    write_manifest(d, "recon", "x", "partial", {}, [])
+    assert find_input("recon", "x", ws) == d and find_input("recon", "x", ws, require_done=True) is None
+    write_manifest(d, "recon", "x", "done", {}, [], {"psnr": 1.0})
+    assert find_input("recon", "x", ws, require_done=True) == d and find_input("proxy", "x", ws) is None
+
+
+def test_capture_and_proxy_stages_end_to_end(tmp_path: Path) -> None:
+    ws = Workspace(tmp_path)
+    cap = stages.run(
+        "capture",
+        "simroom",
+        {
+            "source": {"kind": "simroom", "spacing": 0.25, "image_w": 64, "image_h": 48, "n_ring": 8, "n_corner": 0},
+            "renderer": "cpu",
+        },
+        ws,
+        TimeBudget.unlimited(),
+    )
+    assert cap["n_frames"] == 8
+    rec = stages.run(
+        "recon",
+        "simroom",
+        {"backend": "cpu", "max_steps": 5, "checkpoint_every": 5, "init": "gt", "sh_degree": 0, "max_val_views": 1},
+        ws,
+        TimeBudget.unlimited(),
+    )
+    assert rec["n_gaussians"] > 0 and (ws.artifacts / "recon" / "simroom" / "splats.ply").exists()
+    prox = stages.run(
+        "proxy",
+        "simroom",
+        {"segmenter": "synthetic", "refine": False, "n_render_views": 1, "renderer": "cpu"},
+        ws,
+        TimeBudget.unlimited(),
+    )
+    assert prox["n_objects"] >= 3 and (ws.artifacts / "proxy" / "simroom" / "scene.xml").exists()
+    geo = load_json(ws.artifacts / "proxy" / "simroom" / "geometry.json")
+    assert any(g["layer"] == "objects" for g in geo)
+    man = load_json(ws.artifacts / "proxy" / "simroom" / "manifest.json")
+    assert man["status"] == "done" and [i["stage"] for i in man["inputs"]] == ["capture", "recon"]
+
+
+def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("WORLD2_KAGGLE_USER", "tester")
+    folder = render_kernel("recon", "mipnerf360_room", timeout_s=1234, overrides=["max_steps=10"], out_root=tmp_path)
+    meta = json.loads((folder / "kernel-metadata.json").read_text())
+    assert (
+        meta["id"] == "tester/world2-recon-mipnerf360-room"
+        and meta["machine_shape"] == "NvidiaTeslaT4"
+        and meta["kernel_type"] == "script"
+    )
+    assert (
+        meta["kernel_sources"] == ["tester/world2-capture-mipnerf360-room"]
+        and "tester/world2-src" in meta["dataset_sources"]
+    )
+    script = (folder / "run.py").read_text()
+    assert 'STAGE = "recon"' in script and "TIMEOUT_S = 1234" in script and "max_steps=10" in script
+    compile(script, "run.py", "exec")
+    assert (
+        stage_kaggle_config("fetch_data")["accelerator"] is None
+        and kernel_slug("jepa_train", "simroom") == "world2-jepa-train-simroom"
+    )
+
+
+def test_time_budget() -> None:
+    b = TimeBudget.from_timeout(100.0, margin_s=20 * 60)
+    assert 0 < b.remaining() <= 10.5  # margin capped at 90% of the timeout
+    assert not TimeBudget.unlimited().should_stop() and np.isinf(TimeBudget.unlimited().remaining())

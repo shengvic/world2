@@ -1,0 +1,24 @@
+{
+  "code_file": "run.py",
+  "competition_sources": [],
+  "dataset_sources": [
+    "shengvic/world2-src"
+  ],
+  "enable_gpu": "false",
+  "enable_internet": "true",
+  "id": "shengvic/world2-eval-playroom",
+  "is_private": "true",
+  "kernel_sources": [
+    "shengvic/world2-recon-playroom",
+    "shengvic/world2-proxy-playroom",
+    "shengvic/world2-rollouts-playroom",
+    "shengvic/world2-jepa-features-playroom",
+    "shengvic/world2-jepa-train-playroom",
+    "shengvic/world2-jepa-plan-eval-playroom"
+  ],
+  "kernel_type": "script",
+  "language": "python",
+  "machine_shape": "",
+  "model_sources": [],
+  "title": "world2-eval-playroom"
+}

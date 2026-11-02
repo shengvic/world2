@@ -1,0 +1,19 @@
+{
+  "code_file": "run.py",
+  "competition_sources": [],
+  "dataset_sources": [
+    "shengvic/world2-src",
+    "shengvic/world2-wheels",
+    "shengvic/world2-models"
+  ],
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "id": "shengvic/world2-refiner-probe-mipnerf360-garden",
+  "is_private": "true",
+  "kernel_sources": [],
+  "kernel_type": "script",
+  "language": "python",
+  "machine_shape": "NvidiaTeslaT4",
+  "model_sources": [],
+  "title": "world2-refiner-probe-mipnerf360-garden"
+}

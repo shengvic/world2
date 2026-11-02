@@ -1,0 +1,17 @@
+{
+  "code_file": "run.py",
+  "competition_sources": [],
+  "dataset_sources": [
+    "shengvic/world2-src"
+  ],
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "id": "shengvic/world2-smoke-mipnerf360-room",
+  "is_private": "true",
+  "kernel_sources": [],
+  "kernel_type": "script",
+  "language": "python",
+  "machine_shape": "NvidiaTeslaT4",
+  "model_sources": [],
+  "title": "world2-smoke-mipnerf360-room"
+}
