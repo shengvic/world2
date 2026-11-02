@@ -126,7 +126,9 @@ def run_smoke(out_dir: Path, cfg: dict[str, Any], budget: TimeBudget | None = No
         from world2.common.io import write_image
         from world2.render.backend import get_renderer
 
-        room = make_simroom(SimRoomSpec(spacing=0.03, image_w=480, image_h=360, n_ring=16, n_corner=4))
+        # 640x480 so SIFT finds enough features on the synthetic texture (12 images at 320x240 gave
+        # ~250 features each and no initial pair on CPU)
+        room = make_simroom(SimRoomSpec(spacing=0.03, image_w=640, image_h=480, n_ring=16, n_corner=4))
         r = get_renderer("auto")
         tmp = Path(tempfile.mkdtemp())
         imgs = tmp / "images"

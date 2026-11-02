@@ -194,9 +194,13 @@ class GsplatRenderer:
             col = colors.to(dev).float()
             sh_degree = None
             D = col.shape[1]
-        bg = _bg(background, D, dev)[None]
+        bg = _bg(background, D, dev)
         viewmat = torch.as_tensor(cam.viewmat, dtype=torch.float32, device=dev)[None]
         K = torch.as_tensor(cam.K, dtype=torch.float32, device=dev)[None]
+        # No `backgrounds=`: gsplat 1.5.3 checks their shape against the packed means2d (which has no
+        # camera dim) and rejects any value in packed mode (smoke v4). Without a background the
+        # colours come back premultiplied and "ED" is alpha-normalised, so compositing here gives
+        # exactly what CpuSplatRenderer does.
         out, alphas, _info = rasterization(
             gs.means,
             gs.quats,
@@ -210,11 +214,11 @@ class GsplatRenderer:
             sh_degree=sh_degree,
             render_mode="RGB+ED",
             packed=self.packed,
-            backgrounds=bg,
         )
-        rgb = out[0, ..., :D]
+        alpha = alphas[0, ..., 0]
+        rgb = out[0, ..., :D] + (1.0 - alpha)[..., None] * bg
         depth = out[0, ..., D]
-        return rgb, depth, alphas[0, ..., 0]
+        return rgb, depth, alpha
 
     def render(
         self,
