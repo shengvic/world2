@@ -1,0 +1,4 @@
+# capture stage defaults: frames + cameras.json
+source:
+  kind: simroom          # simroom | photos | video | dataset | fetched
+renderer: auto

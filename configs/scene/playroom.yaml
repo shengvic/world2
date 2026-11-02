@@ -1,0 +1,8 @@
+# Deep Blending "playroom" (indoor backup scene, COLMAP sparse shipped in tandt_db.zip).
+capture:
+  source: {kind: fetched}
+recon:
+  max_steps: 7000
+proxy:
+  segmenter: sam2
+  align: floor

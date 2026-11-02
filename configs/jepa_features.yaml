@@ -1,0 +1,2 @@
+encoder: auto            # auto | vjepa2 | tiny
+clip_len: 16

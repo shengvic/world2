@@ -1,0 +1,9 @@
+segmenter: auto          # auto | synthetic | sam2
+sam2_model: facebook/sam2.1-hiera-small
+depth_tol: 0.2
+min_views: 2
+refine: true
+refine_iters: 40
+n_render_views: 4
+align: auto              # auto | none | floor
+renderer: auto

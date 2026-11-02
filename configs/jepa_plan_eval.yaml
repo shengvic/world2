@@ -1,0 +1,10 @@
+encoder: auto
+n_goals: 20
+max_steps: 40
+image: [128, 96]
+cem:
+  horizon: 4
+  n_samples: 64
+  n_elite: 8
+  n_iter: 4
+renderer: auto

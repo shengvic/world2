@@ -1,0 +1,7 @@
+model: Wan-AI/Wan2.1-T2V-1.3B-Diffusers
+frames: 16
+size: 256
+rank: 16
+steps: 3
+max_gb: 14.0
+max_s_per_step: 8.0

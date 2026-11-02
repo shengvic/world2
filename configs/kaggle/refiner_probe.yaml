@@ -1,0 +1,4 @@
+accelerator: NvidiaTeslaT4
+timeout_s: 3600
+dataset_sources: [world2-src, world2-wheels, world2-models]
+upstream: []

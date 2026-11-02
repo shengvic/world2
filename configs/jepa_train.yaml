@@ -1,0 +1,12 @@
+train:
+  steps: 20000
+  batch_size: 32
+  lr: 0.0003
+  context: 4
+  horizon: 4
+  rollout_weight: 0.5
+  checkpoint_every: 1000
+predictor:
+  d_model: 256
+  n_layers: 4
+  n_heads: 4

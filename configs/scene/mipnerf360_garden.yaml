@@ -1,0 +1,12 @@
+# Mip-NeRF 360 "garden" (outdoor table scene, images_4).
+capture:
+  source: {kind: fetched}
+recon:
+  max_steps: 7000
+  cap_max: 800000
+proxy:
+  segmenter: sam2
+  align: floor
+  room_height: 3.0
+rollouts:
+  n_rollouts: 200

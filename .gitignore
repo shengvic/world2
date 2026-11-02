@@ -1,0 +1,25 @@
+# python / uv
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+# data and run outputs never go in git
+data/
+artifacts/
+out/
+*.mp4
+*.ply
+*.pt
+*.npz
+!tests/fixtures/*.npz
+# generated kaggle kernels keep their metadata but not downloaded outputs
+kaggle/kernels/*/output/
+kaggle/build/
+# secrets
+.env
+kaggle.json

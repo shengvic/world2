@@ -1,0 +1,11 @@
+# gsplat training defaults sized for a Kaggle T4 (ReconConfig fields)
+max_steps: 7000
+sh_degree: 3
+cap_max: 600000
+downscale: 1.0
+max_image_side: 1024
+backend: auto
+checkpoint_every: 1000
+lpips: false
+max_val_views: 8
+init: auto               # auto | gt (synthetic scenes)

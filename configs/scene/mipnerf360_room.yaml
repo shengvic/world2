@@ -1,0 +1,11 @@
+# Mip-NeRF 360 "room" (indoor, 311 images at images_4). Fetched by the fetch_data stage.
+capture:
+  source: {kind: fetched}
+recon:
+  max_steps: 7000
+  cap_max: 600000
+proxy:
+  segmenter: sam2
+  align: floor
+rollouts:
+  n_rollouts: 300

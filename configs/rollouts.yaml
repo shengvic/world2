@@ -1,0 +1,13 @@
+n_rollouts: 300
+fps: 12
+duration_s: 5.0
+image_w: 256
+image_h: 192
+fov_x_deg: 70.0
+settle_s: 1.0
+cameras: [follow, first, orbit]
+modes: [rgb, depth, proxy, seg]
+seed: 0
+shard: 0
+n_shards: 1
+renderer: auto

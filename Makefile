@@ -1,0 +1,65 @@
+.PHONY: install lint fmt typecheck test check synth e2e-cpu report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-models kaggle-promote-data kaggle-render-all
+
+UV ?= uv
+STAGE ?= smoke
+SCENE ?= simroom
+TIMEOUT ?= 7200
+
+install:            ## create the venv and install core + dev deps
+	$(UV) sync
+
+lint:
+	$(UV) run ruff check .
+	$(UV) run ruff format --check .
+
+fmt:
+	$(UV) run ruff format .
+	$(UV) run ruff check --fix .
+
+typecheck:
+	$(UV) run mypy
+
+test:
+	$(UV) run pytest
+
+check: lint typecheck test   ## what CI runs (CPU only)
+
+synth:              ## generate the synthetic SimRoom scene (GT program + cameras + CPU renders)
+	$(UV) run world2 synth-room --out out/simroom
+
+e2e-cpu:            ## full pipeline on SimRoom with CPU stand-ins (no downloads, no GPU)
+	$(UV) run world2 e2e-cpu --out out/e2e
+
+# --- Kaggle (needs KAGGLE_API_TOKEN or KAGGLE_USERNAME/KAGGLE_KEY and www.kaggle.com reachable) ---
+kaggle-src:         ## upload the repo snapshot as the private world2-src dataset
+	$(UV) run world2 kaggle src
+
+kaggle-smoke:       ## 10-minute T4 probe: versions, gsplat/SAM2/V-JEPA/MuJoCo-EGL/pycolmap, wheel cache
+	$(UV) run world2 kaggle push --stage smoke --scene simroom --timeout $(TIMEOUT)
+
+kaggle-push:        ## make kaggle-push STAGE=recon SCENE=mipnerf360_room [TIMEOUT=7200]
+	$(UV) run world2 kaggle push --stage $(STAGE) --scene $(SCENE) --timeout $(TIMEOUT)
+
+kaggle-status:
+	$(UV) run world2 kaggle status --stage $(STAGE) --scene $(SCENE)
+
+kaggle-output:
+	$(UV) run world2 kaggle output --stage $(STAGE) --scene $(SCENE)
+
+kaggle-promote:     ## copy a kernel output into the versioned world2-artifacts-<stage> dataset
+	$(UV) run world2 kaggle promote --stage $(STAGE) --scene $(SCENE)
+
+kaggle-promote-wheels:   ## wheels built by the smoke kernel → <user>/world2-wheels
+	$(UV) run world2 kaggle promote --stage smoke --scene simroom --subdir wheels --dataset world2-wheels
+
+kaggle-promote-models:   ## model snapshots from the fetch_models kernel → <user>/world2-models
+	$(UV) run world2 kaggle promote --stage fetch_models --scene simroom --subdir artifacts/fetch_models/simroom/models --dataset world2-models --flat
+
+kaggle-promote-data:     ## fetched scene (fetch_data kernel) → <user>/world2-data (make kaggle-promote-data SCENE=mipnerf360_room)
+	$(UV) run world2 kaggle promote --stage fetch_data --scene $(SCENE) --dataset world2-data
+
+kaggle-render-all:       ## regenerate kaggle/kernels/* (committed for reference)
+	$(UV) run world2 kaggle render-all
+
+report:                  ## collect pulled Kaggle metrics into docs/results/<scene>.md
+	$(UV) run world2 report --artifacts out/kaggle --scene $(SCENE) --out docs/results/$(SCENE).md

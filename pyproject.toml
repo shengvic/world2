@@ -1,0 +1,78 @@
+[project]
+name = "world2"
+version = "0.1.0"
+description = "Customized world model from photos of one place: COLMAP + Gaussian splats + MuJoCo scene programs + a JEPA latent predictor, trainable on a Kaggle T4."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "world2 contributors" }]
+dependencies = [
+  "numpy>=1.26",
+  "torch>=2.5",
+  "pydantic>=2.7",
+  "pyyaml>=6",
+  "trimesh>=4.4",
+  "opencv-python-headless>=4.10",
+  "imageio>=2.34",
+  "imageio-ffmpeg>=0.5",
+  "scikit-image>=0.24",
+  "scipy>=1.13",
+  "mujoco>=3.2",
+  "mujoco-menagerie",
+  "pycolmap>=3.11",
+  "typer>=0.12",
+  "jinja2>=3.1",
+  "rich>=13",
+]
+
+[project.optional-dependencies]
+# GPU-only stacks are installed inside Kaggle kernels (see kaggle/templates/run.py.j2).
+# SAM 2 is installed from git there (its sdist needs torch at build time, so it is not listed here).
+gpu = ["gsplat>=1.5", "lpips>=0.1.4", "transformers>=4.53", "einops>=0.8"]
+mesh = ["open3d>=0.19", "coacd>=1.0.5"]
+refiner = ["diffusers>=0.32", "peft>=0.14", "accelerate>=1.2"]
+kaggle = ["kaggle>=1.7"]
+
+[project.scripts]
+world2 = "world2.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6", "mypy>=1.11", "types-PyYAML>=6"]
+
+[build-system]
+requires = ["uv_build>=0.5,<1"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "world2"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["out", "data", "artifacts", "kaggle/kernels"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W", "N", "SIM", "RUF"]
+ignore = ["N806", "N803", "N802", "N812", "N815", "RUF012", "B008", "SIM108", "RUF002", "RUF003", "RUF001", "RUF046", "RUF059", "RUF005"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src/world2"]
+warn_unused_ignores = false
+disallow_untyped_defs = true
+no_implicit_optional = true
+check_untyped_defs = true
+warn_return_any = false
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -m 'not gpu' --timeout=600"
+markers = [
+  "gpu: needs a CUDA GPU (run inside the Kaggle smoke kernel)",
+  "slow: slow CPU test",
+]
+filterwarnings = ["ignore::DeprecationWarning"]

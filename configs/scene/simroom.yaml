@@ -1,0 +1,38 @@
+# Synthetic box room: the CPU end-to-end scene (make e2e-cpu) and the test fixture.
+capture:
+  source: {kind: simroom, spacing: 0.2, image_w: 96, image_h: 72, n_ring: 12, n_corner: 4}
+  renderer: cpu
+recon:
+  backend: cpu
+  max_steps: 120
+  checkpoint_every: 60
+  log_every: 40
+  init: gt
+  sh_degree: 0
+  max_val_views: 2
+proxy:
+  segmenter: synthetic
+  refine_iters: 15
+  n_render_views: 2
+  renderer: cpu
+rollouts:
+  n_rollouts: 4
+  fps: 8
+  duration_s: 2.0
+  image_w: 64
+  image_h: 48
+  cameras: [follow, first]
+  renderer: cpu
+jepa_features:
+  encoder: tiny
+  clip_len: 8
+jepa_train:
+  train: {steps: 150, batch_size: 8, context: 2, horizon: 2, checkpoint_every: 100, log_every: 50}
+  predictor: {d_model: 64, n_layers: 2, n_heads: 4}
+jepa_plan_eval:
+  encoder: tiny
+  n_goals: 2
+  max_steps: 10
+  image: [48, 36]
+  cem: {horizon: 2, n_samples: 16, n_elite: 4, n_iter: 2}
+  renderer: cpu

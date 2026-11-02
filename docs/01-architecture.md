@@ -1,0 +1,174 @@
+# 01 — Architecture and data contracts
+
+- **Status:** accepted (v1 contracts; change them only with a schema version bump)
+- **Last updated:** 2026-11-02
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..007), `CLAUDE.md`
+
+## 1. One-paragraph summary
+
+`world2` turns photos of one place into a persistent, editable, simulatable world. The world state
+is explicit: a Gaussian splat (appearance + fine geometry) and a **scene program** (objects, poses,
+sizes, physical properties, mobility). MuJoCo is the rule engine. Rendering is one Gaussian-splat
+rasterization per frame. A frozen V-JEPA 2 encoder plus a small action-conditioned latent
+predictor, trained on rollouts the simulator produces for free, gives planning and a plausibility
+critic. A diffusion refiner is optional and gated by a T4 feasibility probe.
+
+## 2. Pipeline
+
+```
+photos/video ─► capture: frames, pycolmap (CPU SIFT) ─► cameras.json + sparse ─► recon: gsplat MCMC ─► splats.pt/.ply
+                                 │                                                        │
+                                 ▼                                                        ▼
+                proxy: SAM2 masks per view ─► lift to Gaussians (multi-view voting) ─► floor/wall planes, per-object OBB
+                       ─► scene_program.json (Mundo-compatible geometry export) ─► GeometricRefiner (mask-IoU)
+                                 │
+                                 ▼
+                sim: SceneProgram → MJCF → MuJoCo World; robots (menagerie Go2/G1 or built-in diff-drive);
+                     occupancy grid + A*; action DSL (MoveTo/FollowPath/Push/Wait/CameraMove) ─► rollout.npz
+                                 │
+                                 ▼
+                render: one gsplat call per frame = background + transformed object Gaussians + robot Gaussians
+                        ─► rgb.mp4, proxy.mp4 (flat colours), depth.npz, seg.npz   (CPU torch backend for tests)
+                                 │
+                                 ▼
+                jepa: frozen V-JEPA 2 ViT-L (HF transformers) ─► latents ─► action-conditioned predictor
+                      ─► CEM planner (goal latent) + prediction-energy critic
+                refiner (optional, gated): Wan2.1-T2V-1.3B LoRA conditioned on proxy video, fp16, chunked
+```
+
+## 3. Components and packages
+
+| Package | Responsibility | Key entry points |
+|---|---|---|
+| `world2.common` | paths, configs (pydantic), cameras, SE(3) with wxyz quaternions, atomic IO, `TimeBudget`, logging | `camera.Camera`, `se3.*`, `io.atomic_save`, `budget.TimeBudget` |
+| `world2.capture` | frames from photos/video, COLMAP wrapper, COLMAP model ⇄ `cameras.json`, synthetic SimRoom | `colmap.run_colmap`, `sparse_model.*`, `synthetic.make_simroom` |
+| `world2.recon` | `GaussianSet` IO/subset/transform/concat, dataset, SfM init, L1+SSIM losses, resumable trainer, NVS eval | `gaussians.GaussianSet`, `train.train_gsplat`, `eval.*` |
+| `world2.proxy` | segmentation, mask lifting, planes, OBBs, class priors, `SceneProgram` schema, MJCF compiler, refiners, optional meshes | `program.SceneProgram`, `lift.assign_object_ids`, `compile_mjcf.compile`, `refine.GeometricRefiner` |
+| `world2.sim` | MuJoCo world, robots, occupancy grid, A*, action DSL, camera paths, rollout recorder | `world.World.from_program`, `planner.astar`, `rollout.run_rollout` |
+| `world2.render` | renderer backends, mesh→Gaussians, palette, one-call compositor, rollout rendering | `backend.SplatRenderer`, `compositor.compose`, `rollout_render.*` |
+| `world2.jepa` | encoders, feature extraction, windows dataset, predictor, trainer, CEM planner, critic | `encoder.VideoEncoder`, `predictor.ActionConditionedPredictor`, `planner.cem_plan`, `critic.*` |
+| `world2.eval` | metrics per stage and the report | `report.*` |
+| `world2.kaggle` | kernel bootstrap, stage runner, artifact discovery, push/status/output/promote CLI | `stages.run` (entry point `python -m world2.kaggle.stage`), `artifacts.find_input`, `cli.push` |
+| `world2.cli` | typer app `world2 …` | `ingest, colmap, recon, proxy, compile-mjcf, rollouts, render, jepa-features, jepa-train, plan, eval, synth-room, e2e-cpu, kaggle` |
+
+## 4. Backend protocols (CPU-testable by design, ADR-004)
+
+Every GPU-only dependency sits behind a small protocol with a synthetic stand-in, so the whole
+pipeline runs in `pytest` on a laptop CPU in under two minutes with no downloads.
+
+| Protocol | Real backend (Kaggle) | Stand-in (tests, `e2e-cpu`) |
+|---|---|---|
+| `SplatRenderer.render(gaussians, camera, mode)` | `GsplatRenderer` — `gsplat.rasterization(..., render_mode="RGB+ED", packed=True)` | `CpuSplatRenderer` — naive torch splatting, ≤ 2 k Gaussians, ≤ 96 px |
+| `Segmenter.masks(image) -> ViewMasks` | `Sam2Segmenter` — SAM 2.1 hiera-small automatic masks | `SyntheticSegmenter` — colour-id masks from SimRoom renders |
+| `VideoEncoder.encode(clip[B,T,3,H,W]) -> z[B,T',N_tok,D]` | `HfVjepa2Encoder` — `facebook/vjepa2-vitl-fpc64-256`, fp16 autocast | `TinyEncoder` — random-weight tiny ViT, D = 64 |
+| `PoseSource.cameras(scene) -> list[Camera]` | `ColmapPoseSource` (pycolmap) | `GroundTruthPoseSource` (SimRoom `cameras.json`) |
+
+## 5. Coordinate conventions
+
+- Units: metres, seconds, kilograms. World frame is **z-up**; after `proxy.planes` the floor is at
+  `z = 0` and gravity is `−z`. `world_T_recon` maps the COLMAP/splat frame into this world frame.
+- Cameras: OpenCV axes (x right, y down, z forward). `cameras.json` stores world→camera `R`, `t`;
+  `c2w = inv([R|t])`. Pixel coordinates are 0-based with the principal point in pixels.
+- Rotations: unit quaternions in **wxyz** order everywhere (gsplat, MuJoCo and our `se3` agree).
+- Boxes: `size = [sx, sy, sz]` full extents; `pose.pos` is the box centre; proxy boxes are yaw-only
+  rotations in v1 (full rotations are allowed by the schema).
+- Images: uint8 RGB `H×W×3` on disk; float `[0,1]` tensors `3×H×W` in code.
+
+## 6. Data contracts
+
+All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out/`, on Kaggle under
+`/kaggle/working/artifacts`). Every stage writes `manifest.json`:
+
+```json
+{"stage": "recon", "scene": "mipnerf360_room", "commit": "<sha>", "config_sha": "<sha256>",
+ "inputs": [{"stage": "frames", "scene": "mipnerf360_room", "manifest_sha": "<sha256>"}],
+ "status": "done", "metrics": {"psnr": 0.0}, "started": "<iso8601>", "finished": "<iso8601>"}
+```
+`status` is `partial` when a `TimeBudget` stopped the stage early; the next run resumes.
+
+### 6.1 frames / colmap
+- `frames/images/000123.jpg`, `frames/meta.json` (`source`, `fps`, `downscale`, `count`).
+- `colmap/database.db`, `colmap/sparse/0/{cameras,images,points3D}.bin`, `colmap/points.ply`.
+- **`cameras.json`** — the only pose format downstream code reads:
+```json
+[{"name": "000123.jpg", "w": 960, "h": 540, "fx": 700.0, "fy": 700.0, "cx": 480.0, "cy": 270.0,
+  "R": [[1,0,0],[0,1,0],[0,0,1]], "t": [0.0, 0.0, 0.0]}]
+```
+
+### 6.2 recon
+- `recon/splats.pt` — a dict of `GaussianSet` tensors: `means[N,3]`, `quats[N,4]` (wxyz),
+  `scales_log[N,3]`, `opacities_logit[N]`, `sh0[N,1,3]`, `shN[N,K,3]`, `object_ids[N]` (int32,
+  −1 = background) and `meta {sh_degree, scene_scale, world_T_colmap}`.
+- `recon/splats.ply` — standard 3DGS PLY (via `gsplat.exporter.export_splats`), opens in SuperSplat.
+- `recon/metrics.json` (`psnr`, `ssim`, `lpips`, `n_gaussians`, `steps`), `recon/val_renders/*.png`.
+
+### 6.3 proxy
+- `proxy/masks/<view>.npz` (`labels` uint16 `H×W`, `scores[L]`), `proxy/object_ids.npy` (per-Gaussian
+  object id), `proxy/renders/<view>_{photo,proxy,overlay}.png`, `proxy/metrics.json`.
+- **`proxy/scene_program.json`** (schema v1):
+```json
+{"version": 1, "units": "m", "up": "z", "world_T_recon": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],
+ "room": {"floor_polygon": [[0,0],[5,0],[5,4],[0,4]],
+          "walls": [{"p0": [0,0], "p1": [5,0], "height": 2.7, "thickness": 0.12}]},
+ "objects": [{"id": 1, "name": "desk", "cls": "desk",
+              "shape": {"type": "box", "size": [1.4, 0.7, 0.75]},
+              "pose": {"pos": [2.0, 0.6, 0.375], "quat": [1, 0, 0, 0]},
+              "mass": 25.0, "friction": [0.8, 0.005, 0.0001],
+              "mobility": "static", "color": [0.94, 0.58, 0.43], "confidence": 0.8, "source": "lift+refine"}],
+ "robots": [{"name": "go2", "model": "menagerie:unitree_go2", "pose": {"pos": [1, 1, 0.3], "quat": [1, 0, 0, 0]}}]}
+```
+  `shape.type ∈ {box, mesh}` (`mesh` carries `visual` and `collision[]` paths);
+  `mobility ∈ {static, dynamic, articulated}` (`articulated` adds `joint {type: slide|hinge, axis, range}`);
+  `robots[].model ∈ {menagerie:unitree_go2, menagerie:unitree_g1, builtin:diffdrive}`.
+- `proxy/geometry.json` — the same world in Mundo's format (one record per box/surface with
+  `name`, `object_id`, `part_id`, `label`, `category`, `semantic_id`, `semantic_label`, `layer`,
+  `vertices`, `faces`, `color`, `opacity`; floor extruded 0.12 m; Mundo palette) for comparison.
+
+### 6.4 sim / rollouts
+- `sim/scene.xml` — deterministic MJCF compiled from the program (sha recorded in the manifest);
+  `sim/occupancy.npz` (`grid` uint8, `origin[2]`, `resolution`, `inflation`).
+- `rollouts/<id>/rollout.npz`: `t[T]`, `obj_pose[T,n_obj,7]` (pos + wxyz), `robot_base[T,7]`,
+  `robot_qpos[T,nq]`, `action[T,A]` (normalised `v, ω, …`), `cam_K[T,3,3]`, `cam_T[T,4,4]`
+  (world→cam), `events` (json string); `actions.json`; `meta.json {dt, fps, seed, program_sha}`.
+- Rendered: `rgb.mp4`, `proxy.mp4` (flat palette colours), `depth.npz` (fp16 `[T,H,W]`),
+  `seg.npz` (uint8 `[T,H,W]` object ids), `cameras.json` (per frame).
+
+### 6.5 jepa / eval
+- `latents/<rollout_id>.npz {z[T',N_tok,D] fp16, action[T',A]}`, `latents/norm.json`.
+- `jepa/predictor.pt {state_dict, cfg, step, norm}`, `jepa/metrics.json`, `jepa/plan_eval.json`.
+- `eval/report.json`, `eval/report.md`.
+
+## 7. One-call compositor (ADR-002)
+
+Per frame the compositor concatenates three Gaussian sets and rasterizes once:
+1. **background** — the splat with `object_ids == -1`, static;
+2. **objects** — each object's Gaussians rigidly transformed by the simulator pose for that frame
+   (`GaussianSet.transformed`: rotate means/quats about the object centre, translate);
+3. **robot** — each robot link's mesh sampled into Gaussians once (`trimesh.sample.sample_surface_even`,
+   isotropic scale ≈ sample spacing, flat link colour), then transformed by the link pose.
+
+Outputs from the same call and camera: `rgb` (SH colours), `depth` (`render_mode="RGB+ED"`),
+`proxy` (same geometry but every Gaussian coloured by its object's palette colour; box proxies
+are sampled box surfaces, so proxy frames look like Mundo's flat-colour frames), `seg` (one-hot
+colours per object id → `argmax`). The CPU backend implements the same signature for tests.
+
+## 8. JEPA predictor and planner (ADR-003)
+
+- **Encoder** frozen; clips of 16 frames at 256 px → tokens; spatially pooled to a 4×4 grid
+  (`N_tok = 16`, `D` = encoder width) and stored as fp16 latents.
+- **Predictor** `ActionConditionedPredictor(d_model=512, n_layers=6, n_tok=16, action_dim=A)`:
+  block-causal transformer over (latent tokens, action embedding) per step; predicts the next
+  latent tokens. Loss: teacher-forced one-step L1 plus multi-step rollout L1 (horizon 4–8) with the
+  predictor fed its own outputs. Trained fp32 on T4; inputs normalised by `norm.json`.
+- **Planner** `cem_plan(predictor, z0, z_goal, horizon, n_samples, n_iters)`: cross-entropy method
+  over action sequences minimising `‖ẑ_H − z_goal‖` with the goal latent encoded from a render at the
+  goal pose; receding horizon in the loop.
+- **Critic** `energy(video)`: mean one-step prediction error of a clip under the predictor; used to
+  rank candidate renders and to flag refiner hallucinations (AUROC gate in `docs/03-eval-plan.md`).
+
+## 9. Refiner gate (optional tier)
+
+The refiner (Wan2.1-T2V-1.3B or LTX-Video 2B with a LoRA and proxy-video conditioning) is only
+trained if the probe kernel reports **< 14 GB peak memory and < 8 s/step at 16×256×256 fp16**, and
+only kept if LPIPS(refined, splat target) < LPIPS(proxy, target) on held-out paths. Otherwise it
+stays a roadmap item and the splat compositor is the renderer.

@@ -1,0 +1,2 @@
+hf_models: [facebook/vjepa2-vitl-fpc64-256, facebook/sam2.1-hiera-small]
+menagerie: [unitree_go2]

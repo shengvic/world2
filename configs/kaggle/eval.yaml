@@ -1,0 +1,4 @@
+accelerator: null
+timeout_s: 1800
+dataset_sources: [world2-src]
+upstream: [recon, proxy, rollouts, jepa_features, jepa_train, jepa_plan_eval]
