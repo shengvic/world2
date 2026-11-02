@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import platform
 import subprocess
 import time
@@ -31,6 +32,8 @@ def _check(report: dict[str, Any], name: str, fn: Callable[[], dict[str, Any]]) 
         out["peak_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 3)
     report["checks"][name] = out
     print(f"[smoke] {name}: {out['status']} ({out['seconds']}s)", flush=True)
+    if out["status"] == "failed":  # the kernel log is the one output that is always retrievable
+        print(f"[smoke] {name} error: {out['error']}\n{out['trace']}", flush=True)
 
 
 def run_smoke(out_dir: Path, cfg: dict[str, Any], budget: TimeBudget | None = None) -> dict[str, Any]:
@@ -158,6 +161,7 @@ def run_smoke(out_dir: Path, cfg: dict[str, Any], budget: TimeBudget | None = No
         _check(report, name, fn)
     report["ok"] = all(c.get("status") == "ok" for c in report["checks"].values())
     save_json(out_dir / "smoke_report.json", report)
+    print("[smoke] report: " + json.dumps(report, sort_keys=True), flush=True)
     return {
         "ok": report["ok"],
         **{f"{k}_status": v.get("status") for k, v in report["checks"].items()},
