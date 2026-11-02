@@ -45,3 +45,18 @@ Newest first. Each entry: date, what changed, what's next, open threads.
 - **Next:** user adds the Kaggle token as an environment secret and allows `www.kaggle.com` (+
   `storage.googleapis.com`); then `make kaggle-src && make kaggle-smoke`.
 - **Open threads:** unchanged (GPU paths `[verify]`).
+
+## 2026-11-02 (later still) — first Kaggle round trip: src dataset up, smoke kernel pushed
+- **Done:** `uv sync --extra kaggle` in the dev environment (torch 2.15 + CUDA 13 runtime wheels,
+  kaggle CLI 2.2.5; ~5 GB cache). `uv run kaggle kernels list --mine` works with the
+  `KAGGLE_API_TOKEN` secret, so `www.kaggle.com` is now reachable. `make kaggle-src` created the
+  private dataset `shengruan/world2-src` (336 KB tgz of commit 47efe37 + `COMMIT`; status `ready`).
+  `make kaggle-smoke` pushed `shengruan/world2-smoke-simroom` version 1 (T4, internet on); it was
+  `QUEUED` at 15:59 UTC. The regenerated `kaggle/kernels/world2-smoke-simroom/run.py` now embeds
+  commit 47efe37 and `TIMEOUT_S = 7200`: `make kaggle-smoke` passes the Makefile's `TIMEOUT`
+  default (7200 s), which overrides `configs/kaggle/smoke.yaml` (`timeout_s: 1800`).
+- **Next:** `make kaggle-status STAGE=smoke SCENE=simroom`, then
+  `make kaggle-output STAGE=smoke SCENE=simroom` and read `out/kaggle/smoke/simroom/smoke_report.json`;
+  fix any red check (gsplat/torch combo, SAM 2 id, V-JEPA 2 shapes, pycolmap options, MuJoCo EGL),
+  then `make kaggle-promote-wheels`, `fetch_models`, `fetch_data`.
+- **Open threads:** unchanged (GPU paths `[verify]` until the smoke report is in).
