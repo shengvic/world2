@@ -66,6 +66,7 @@ def run_smoke(out_dir: Path, cfg: dict[str, Any], budget: TimeBudget | None = No
 
         room = make_simroom(SimRoomSpec(spacing=0.05, image_w=640, image_h=480))
         r = GsplatRenderer()
+        out = r.render(room.gaussians, room.cameras[0])  # warm-up: may JIT-build gsplat's CUDA ops (~5 min)
         t0 = time.time()
         for cam in room.cameras[:8]:
             out = r.render(room.gaussians, cam)

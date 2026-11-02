@@ -31,7 +31,7 @@
 
 | Risk | Mitigation |
 |---|---|
-| Python 3.13 on Kaggle and in the dev environment vs 3.11 in CI | CI matrix 3.11 + 3.13; pin nothing without cp313 wheels (`pycolmap`, `open3d`, `coacd` `[verify]` at smoke time); `uv pip install --system` on Kaggle, never `uv sync` |
+| Python 3.13 on Kaggle and in the dev environment vs 3.11 in CI | CI matrix 3.11 + 3.13; pin nothing without cp313 wheels (`pycolmap` 4.2.1 installed on Kaggle's 3.13.15 in the smoke run; `open3d`, `coacd` `[verify]`); `uv pip install --system` on Kaggle, never `uv sync` |
 | gsplat / torch combination unknown on Kaggle | wheel cache dataset; JIT build fallback (≈ 5–10 min `[estimate]`); gsplat kernels are fp32 (T4 ≈ 8 TFLOPS fp32); expect 6–10 GB with `cap_max` ≤ 1M and ≤ 1k px |
 | No bf16 / flash-attention 2 on sm_75 | V-JEPA and SAM 2 under `torch.autocast(float16)` with SDPA; NaN checks in the smoke kernel; predictor trained fp32 |
 | COLMAP fails on few or sparse views | exhaustive matching ≤ 150 images, sequential + loop detection for video, `single_camera=True`; accept the largest map and report the registered fraction; Mip-NeRF 360 ships COLMAP sparse models; VGGT stays a stub |

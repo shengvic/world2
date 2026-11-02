@@ -60,3 +60,29 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   fix any red check (gsplat/torch combo, SAM 2 id, V-JEPA 2 shapes, pycolmap options, MuJoCo EGL),
   then `make kaggle-promote-wheels`, `fetch_models`, `fetch_data`.
 - **Open threads:** unchanged (GPU paths `[verify]` until the smoke report is in).
+
+## 2026-11-02 (evening) — smoke kernel green on Kaggle (v5)
+- **Done:** five versions of `shengruan/world2-smoke-simroom`, each fixing what the previous log
+  showed: v1 the source lookup (Kaggle mounts inputs at `/kaggle/input/datasets/<owner>/<slug>`, not
+  `/kaggle/input/<slug>`; inputs are now resolved by slug under either layout —
+  `world2.common.paths.kaggle_input_roots()`, the same inline in `run.py`, which also logs the mount
+  roots); v2 `install_gpu_stack` getting a `str` path; v3/v4 gsplat 1.5.3 rejecting `backgrounds` in
+  packed mode (`GsplatRenderer` composites the background itself, like the CPU renderer; test with a
+  fake gsplat module); v5 **all six probes ok** (torch 2.11.0+cu128, Python 3.13.15, gsplat 1.5.3,
+  pycolmap 4.2.1 20/20 views registered, SAM 2.1 small, V-JEPA 2 ViT-L `[1, 8, 16, 1024]`, MuJoCo
+  EGL, mp4; results in `docs/03` §4.1). The smoke stage now prints each failure's traceback and the
+  whole report into the kernel log, because output files are served from
+  `www.kaggleusercontent.com`, which the dev network policy blocks (log-only download:
+  `kaggle kernels output … --file-pattern '^$'`). Runbook and docs/02 updated accordingly.
+- **Next:**
+  1. User: allow `www.kaggleusercontent.com` → `make kaggle-output STAGE=smoke SCENE=simroom` and
+     `make kaggle-promote-wheels` (the v5 output holds the gsplat/sam2 wheels).
+  2. `make kaggle-push STAGE=fetch_models SCENE=simroom TIMEOUT=7200` → `make kaggle-promote-models`;
+     `fetch_data` for `mipnerf360_room`; then recon → proxy → rollouts → jepa_* → eval per the runbook.
+  3. Re-run smoke once to get a real gsplat forward timing (v5's included the JIT build).
+- **Open threads:** every GPU run pays ~3.5 min SAM 2 source install + ~5 min gsplat CUDA JIT build
+  until wheels are promoted; caching `~/.cache/torch_extensions` next to the wheels would remove the
+  JIT build too. `make kaggle-smoke` passes the Makefile `TIMEOUT` (7200 s) over `smoke.yaml`'s
+  1800 s. The 43 tracked kernels embed the HEAD commit, so `kaggle push` leaves a one-line diff after
+  every commit. Stages still read `world2-models` / `world2-data` as datasets; mounting the
+  `fetch_*` kernel outputs via `kernel_sources` instead would avoid the download/promote round trip.

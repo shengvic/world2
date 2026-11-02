@@ -1,7 +1,8 @@
 # Runbook — running world2 stages on Kaggle T4
 
-- **Status:** draft; §0–1 exercised on 2026-11-02 with Kaggle CLI 2.2.5 (token, `make kaggle-src`,
-  `make kaggle-smoke` push, log download). The smoke kernel is not green yet; §2+ unexercised.
+- **Status:** §0–1 exercised on 2026-11-02 with Kaggle CLI 2.2.5: the smoke kernel is green (v5,
+  results in `docs/03-eval-plan.md` §4.1). `make kaggle-output` / `kaggle-promote-*` are blocked by
+  the dev network policy (see §0.3); §2+ unexercised.
 - **Last updated:** 2026-11-02
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
@@ -34,6 +35,13 @@ make kaggle-smoke        # 10-minute T4 probe; builds gsplat/sam2 wheels the fir
 make kaggle-output STAGE=smoke SCENE=simroom
 cat out/kaggle/smoke/simroom/smoke_report.json
 make kaggle-promote-wheels                      # saves the built wheels as <user>/world2-wheels
+```
+
+While `www.kaggleusercontent.com` is not allowed, fetch only the log (it ends with the full report
+as one `[smoke] report: {...}` line and the `[world2] smoke/simroom: ok=…` summary):
+
+```bash
+uv run kaggle kernels output shengruan/world2-smoke-simroom -p out/kaggle/smoke/simroom -o --file-pattern '^$'
 ```
 
 `smoke_report.json` must list torch/CUDA/Python, and green timings for gsplat, SAM 2, V-JEPA 2,
@@ -110,7 +118,7 @@ Commit the updated `docs/03-eval-plan.md` and add a `memory/SESSION_LOG.md` entr
 | `429 too many concurrent transfers` on push or output | the CLI's per-repo concurrency cap; wait 5 s and retry once, do not loop |
 | kernel log: `fatal: could not read Username for 'https://github.com'` right after the torch line | the kernel did not find `world2-src.tgz` under any input root and fell back to `git clone` of the private repo; read the `[run] inputs:` line (Kaggle mounts inputs as `/kaggle/input/<slug>` **or** `/kaggle/input/datasets/<owner>/<slug>`; kernels resolve by slug since 2026-11-02) and check that `kaggle datasets status <user>/world2-src` is `ready` |
 | `make kaggle-output`: `ProxyError … www.kaggleusercontent.com … 403 Forbidden` | output files are served from `www.kaggleusercontent.com`, not allowed in the dev network policy; the log still downloads and ends with the stage's `[world2] <stage>/<scene>: …` summary line |
-| first smoke run takes > 15 min | gsplat/sam2 JIT build; promote the wheels (`make kaggle-promote-wheels`) so later kernels install from the cache |
+| smoke run takes ~10 min (+ 0–8 min queue) | 3.5 min stack install (SAM 2 from git) + 5 min gsplat CUDA JIT build + 6.5 min probes; promote the wheels (`make kaggle-promote-wheels`) so later kernels install from the cache |
 | kernel ends with `status: partial` immediately | `TIMEOUT` too small for the stage; raise it (max 43200 s) or lower the stage's work in its config |
 | `kernels status` stays `running` long after the timeout | Kaggle queueing; GPU kernels can wait for a free T4; check the Kaggle UI |
 | weekly GPU quota exhausted | wait for the rolling reset `[verify]`; run CPU stages (`fetch-*`, `eval` on cached metrics) meanwhile |

@@ -1,6 +1,7 @@
 # 03 — Evaluation plan and results
 
-- **Status:** accepted (gates); results tables empty until the first Kaggle runs
+- **Status:** accepted (gates); §4.1 filled from the first green smoke kernel (2026-11-02, v5); other
+  results tables empty until the first Kaggle runs
 - **Last updated:** 2026-11-02
 - **Related:** `docs/04-roadmap-and-risks.md`, `docs/02-kaggle-orchestration.md`, `src/world2/eval/`
 
@@ -56,14 +57,23 @@
 
 ### 4.1 Smoke (M0)
 
+Kernel `shengruan/world2-smoke-simroom` v5, 2026-11-02, `ok: true`, 600 s wall (210 s stack install
+incl. SAM 2 from git, 305 s gsplat JIT build, 387 s probes), 2× Tesla T4 15 360 MiB, driver 580.178.04.
+
 | Field | Value |
 |---|---|
-| Kaggle torch / CUDA / Python | — |
-| gsplat fwd+bwd 5k Gaussians @256 px (ms) | — |
-| SAM 2.1-small one image (s, peak GB) | — |
-| V-JEPA 2 ViT-L 16×256×256 fp16 (s, peak GB) | — |
-| MuJoCo EGL render | — |
-| pycolmap on 12 SimRoom views (s) | — |
+| Kaggle torch / CUDA / Python | torch 2.11.0+cu128 / CUDA 12.8 / Python 3.13.15 (gsplat 1.5.3, pycolmap 4.2.1, mujoco 3.17.0, transformers 5.16.1, diffusers 0.40.0) |
+| gsplat fwd+bwd, SimRoom 91.6k Gaussians @640×480 | bwd ok, peak 0.06 GB; fwd timing invalid in v5 (the timed loop included the 305 s JIT build — warm-up added, value pending the next run) |
+| SAM 2.1-small one image (s, peak GB) | 5.4 s incl. model load, 2.03 GB, 2 segments on the probe image |
+| V-JEPA 2 ViT-L 16×256×256 (s, peak GB) | 0.96 s per 16-frame clip (15.6 s incl. load), 1.98 GB, latent `[1, 8, 16, 1024]`, finite |
+| MuJoCo EGL render | ok (240×320, mean 144.6); settle: max penetration 1.3e-5 m, max speed 7e-11 m/s |
+| pycolmap on 20 SimRoom views @640×480 (s) | 28.8 s, 20/20 registered, 1 452 points, 1 map (exhaustive) |
+| mp4 write + read (8 frames) | 0.3 s |
+
+Earlier versions: v1 looked for the source under `/kaggle/input/world2-src` (Kaggle mounted it at
+`/kaggle/input/datasets/shengruan/world2-src`); v2 passed a `str` where `install_gpu_stack` wanted a
+`Path`; v3/v4 failed gsplat and pycolmap on gsplat 1.5.3's `backgrounds` shape assertion in packed
+mode (the wrapper now composites the background itself).
 
 ### 4.2 Reconstruction (M1)
 
