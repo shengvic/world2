@@ -2,18 +2,18 @@
   "code_file": "run.py",
   "competition_sources": [],
   "dataset_sources": [
-    "shengvic/world2-src",
-    "shengvic/world2-wheels",
-    "shengvic/world2-models"
+    "shengruan/world2-src",
+    "shengruan/world2-wheels",
+    "shengruan/world2-models"
   ],
   "enable_gpu": "true",
   "enable_internet": "true",
-  "id": "shengvic/world2-jepa-plan-eval-mipnerf360-room",
+  "id": "shengruan/world2-jepa-plan-eval-mipnerf360-room",
   "is_private": "true",
   "kernel_sources": [
-    "shengvic/world2-proxy-mipnerf360-room",
-    "shengvic/world2-jepa-features-mipnerf360-room",
-    "shengvic/world2-jepa-train-mipnerf360-room"
+    "shengruan/world2-proxy-mipnerf360-room",
+    "shengruan/world2-jepa-features-mipnerf360-room",
+    "shengruan/world2-jepa-train-mipnerf360-room"
   ],
   "kernel_type": "script",
   "language": "python",

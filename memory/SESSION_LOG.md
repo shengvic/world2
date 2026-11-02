@@ -37,3 +37,11 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   the tiny CPU run is 0 (150 training steps) — only the GPU run is meaningful. CI on GitHub not yet
   observed. The `fetch_data` stage needs ~13 GB scratch for the Mip-NeRF 360 archive `[verify
   /kaggle/tmp]`.
+
+## 2026-11-02 (later) — Kaggle username set to shengruan
+- **Done:** `configs/kaggle/kaggle.yaml` now says `user: shengruan`; all 43 kernels re-rendered so
+  kernel ids, `kernel_sources` and `dataset_sources` use `shengruan/...` (the GitHub owner stays
+  `shengvic`). CI run 4 was green on 3.11 and 3.13.
+- **Next:** user adds the Kaggle token as an environment secret and allows `www.kaggle.com` (+
+  `storage.googleapis.com`); then `make kaggle-src && make kaggle-smoke`.
+- **Open threads:** unchanged (GPU paths `[verify]`).

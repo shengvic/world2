@@ -2,11 +2,11 @@
   "code_file": "run.py",
   "competition_sources": [],
   "dataset_sources": [
-    "shengvic/world2-src"
+    "shengruan/world2-src"
   ],
   "enable_gpu": "false",
   "enable_internet": "true",
-  "id": "shengvic/world2-fetch-data-mipnerf360-garden",
+  "id": "shengruan/world2-fetch-data-mipnerf360-garden",
   "is_private": "true",
   "kernel_sources": [],
   "kernel_type": "script",
