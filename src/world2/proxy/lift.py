@@ -170,8 +170,8 @@ def lift_masks(
         grow_radius = 2.5 * float(gs.meta.get("spacing", 0.1)) if gs.meta.get("spacing") else 0.2
     growable = (assign < 0) & (bg_votes == 0) & ~excl
     if growable.any():
-        for r in np.unique(assign[assign >= 0]):
-            seeds = np.nonzero(assign == r)[0]
+        for root in np.unique(assign[assign >= 0]):
+            seeds = np.nonzero(assign == root)[0]
             lo = means[seeds].min(0) - (grow_radius + 0.05)
             hi = means[seeds].max(0) + (grow_radius + 0.05)
             inside = growable & (assign < 0) & np.all((means >= lo) & (means <= hi), axis=1)
@@ -179,12 +179,12 @@ def lift_masks(
                 cand = np.nonzero(inside & (assign < 0))[0]
                 if cand.size == 0:
                     break
-                labelled = np.nonzero(assign == r)[0]
+                labelled = np.nonzero(assign == root)[0]
                 d, _j = cKDTree(means[labelled]).query(means[cand], k=1)
                 hit = d <= grow_radius
                 if not hit.any():
                     break
-                assign[cand[hit]] = r
+                assign[cand[hit]] = root
     roots, counts = np.unique(assign[assign >= 0], return_counts=True)
     order = np.argsort(-counts)
     groups: list[LiftedGroup] = []
