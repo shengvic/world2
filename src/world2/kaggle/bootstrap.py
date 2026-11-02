@@ -33,9 +33,11 @@ def pip(*args: str, check: bool = True) -> int:
     return subprocess.run(cmd, check=check).returncode
 
 
-def install_gpu_stack(wheel_dir: Path | None = None, build_wheels_to: Path | None = None) -> dict[str, str]:
+def install_gpu_stack(wheel_dir: str | Path | None = None, build_wheels_to: str | Path | None = None) -> dict[str, str]:
     """gsplat + sam2 (+ lpips, transformers): from cached wheels when present, else from PyPI/git,
-    saving the freshly built wheels for the next kernel."""
+    saving the freshly built wheels for the next kernel. Paths may be strings (run.py passes them)."""
+    wheel_dir = Path(wheel_dir) if wheel_dir is not None else None
+    build_wheels_to = Path(build_wheels_to) if build_wheels_to is not None else None
     status: dict[str, str] = {}
     pkgs = {"gsplat": "gsplat>=1.5", "lpips": "lpips", "transformers": "transformers>=4.53", "einops": "einops"}
     if wheel_dir is not None and wheel_dir.exists() and any(wheel_dir.glob("*.whl")):

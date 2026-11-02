@@ -61,7 +61,7 @@ src_root = find_input("world2-src")
 tgz = glob.glob(os.path.join(src_root, "**", "world2-src.tgz"), recursive=True) if src_root else []
 if SOURCE == "dataset" and tgz:
     with tarfile.open(tgz[0]) as t:
-        t.extractall(src_dir)
+        t.extractall(src_dir, filter="data")
     repo = os.path.join(src_dir, "world2")
     print("[run] source from dataset", tgz[0], flush=True)
 else:

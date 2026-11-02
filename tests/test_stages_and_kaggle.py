@@ -76,6 +76,18 @@ def test_kaggle_input_roots_under_both_layouts(tmp_path: Path, monkeypatch) -> N
     assert find_input("recon", "x", Workspace(tmp_path / "ws")) == up
 
 
+def test_install_gpu_stack_accepts_str_paths(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # run.py passes plain strings; smoke v2 died on `'str' object has no attribute 'mkdir'`
+    from world2.kaggle import bootstrap
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(bootstrap, "pip", lambda *a, check=True: calls.append(list(a)) or 0)
+    monkeypatch.setattr(bootstrap.subprocess, "run", lambda cmd, check=True: calls.append(list(cmd)))
+    status = bootstrap.install_gpu_stack(wheel_dir=str(tmp_path / "absent"), build_wheels_to=str(tmp_path / "wheels"))
+    assert status["gsplat"] == "ok" and status["sam2"] == "ok" and status["wheels_built"] == str(tmp_path / "wheels")
+    assert (tmp_path / "wheels").is_dir() and any("wheel" in c for c in calls) and "wheel_cache" not in status
+
+
 def test_capture_and_proxy_stages_end_to_end(tmp_path: Path) -> None:
     ws = Workspace(tmp_path)
     cap = stages.run(
