@@ -66,7 +66,7 @@ def oriented_box(
         lo_v, hi_v = np.percentile(rot, 1.0, axis=0), np.percentile(rot, 99.0, axis=0)
         sxy = hi_v - lo_v
         cxy = ((lo_v + hi_v) / 2) @ np.array([[c, -s], [s, c]]).T
-    z0, z1 = np.percentile(pts[:, 2], 1.0), np.percentile(pts[:, 2], 99.0)
+    z0, z1 = float(np.percentile(pts[:, 2], 1.0)), float(np.percentile(pts[:, 2], 99.0))
     snap = max(0.15, 2.0 * cluster_radius / 2.2) if cluster_radius else 0.15
     if floor_z is not None and abs(z0 - floor_z) < snap:
         z0 = floor_z

@@ -79,8 +79,8 @@ def visible_mask(
     zbuf = np.full((cam.h, cam.w), np.inf)
     np.minimum.at(zbuf, (v[ok], u[ok]), z[ok])
     z_med = float(np.median(z[ok])) if ok.any() else 1.0
-    k = int(np.ceil(1.5 * cam.fx * spacing / max(z_med, 0.3)))
-    k = max(3, k | 1)
+    k: int = int(np.ceil(1.5 * cam.fx * spacing / max(z_med, 0.3)))
+    k = int(max(3, k | 1))
     zbuf = minimum_filter(zbuf, size=k, mode="nearest")
     return ok & (z <= zbuf[v, u] + tol)
 

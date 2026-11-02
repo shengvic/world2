@@ -150,8 +150,8 @@ def architecture_mask(points: np.ndarray, room: Room, spacing: float = 0.1, floo
     for w in room.walls:
         p0, p1 = np.asarray(w.p0, dtype=np.float64), np.asarray(w.p1, dtype=np.float64)
         d = p1 - p0
-        length = max(np.linalg.norm(d), 1e-9)
-        d /= length
+        length = max(float(np.linalg.norm(d)), 1e-9)
+        d = d / length
         rel = pts[:, :2] - p0
         along = rel @ d
         perp = np.abs(rel[:, 0] * d[1] - rel[:, 1] * d[0])
