@@ -129,8 +129,8 @@ def lift_masks(
             seg_members.append(idx)
             seg_names.append(vm.names.get(int(seg_id)))
             seg_view.append(vm.name)
-            for i in idx:
-                per_gaussian[i].append(k)
+            for gi in idx.tolist():
+                per_gaussian[gi].append(k)
     s = len(seg_members)
     if s == 0:
         return LiftResult(np.full(n, -1, dtype=np.int64), [])
@@ -152,8 +152,8 @@ def lift_masks(
     votes: list[dict[int, set[str]]] = [defaultdict(set) for _ in range(n)]
     for k, members in enumerate(seg_members):
         r = root_of[k]
-        for i in members:
-            votes[i][r].add(seg_view[k])
+        for gi in members.tolist():
+            votes[gi][r].add(seg_view[k])
     assign = np.full(n, -1, dtype=np.int64)
     obj_votes = np.zeros(n, dtype=np.int32)
     excl = np.zeros(n, dtype=bool) if exclude is None else np.asarray(exclude, dtype=bool)
