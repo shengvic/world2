@@ -25,7 +25,7 @@ uv run kaggle kernels list --mine --page-size 5
 ## 1. First-time setup (once)
 
 ```bash
-make kaggle-src          # upload the repo snapshot as the private dataset <user>/world2-src
+make kaggle-src          # (needs api.kaggle.com + www.kaggle.com allowed) upload the repo snapshot as the private dataset <user>/world2-src
 make kaggle-smoke        # 10-minute T4 probe; builds gsplat/sam2 wheels the first time
 make kaggle-output STAGE=smoke SCENE=simroom
 cat out/kaggle/smoke/simroom/smoke_report.json

@@ -31,7 +31,7 @@ dependencies = [
 gpu = ["gsplat>=1.5", "lpips>=0.1.4", "transformers>=4.53", "einops>=0.8"]
 mesh = ["open3d>=0.19", "coacd>=1.0.5"]
 refiner = ["diffusers>=0.32", "peft>=0.14", "accelerate>=1.2"]
-kaggle = ["kaggle>=1.7"]
+kaggle = ["kaggle>=1.7", "six>=1.16"]
 
 [project.scripts]
 world2 = "world2.cli:app"
