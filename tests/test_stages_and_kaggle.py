@@ -58,6 +58,24 @@ def test_manifest_and_find_input(tmp_path: Path) -> None:
     assert find_input("recon", "x", ws, require_done=True) == d and find_input("proxy", "x", ws) is None
 
 
+def test_kaggle_input_roots_under_both_layouts(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from world2.common.paths import find_kaggle_input, kaggle_input_roots
+
+    inp = tmp_path / "input"
+    (inp / "world2-src").mkdir(parents=True)  # classic: /kaggle/input/<slug>
+    (inp / "datasets" / "someone" / "world2-models").mkdir(parents=True)  # newer: /kaggle/input/<kind>/<owner>/<slug>
+    up = inp / "notebooks" / "someone" / "world2-recon-x" / "artifacts" / "recon" / "x"
+    up.mkdir(parents=True)
+    (inp / "stray.txt").write_text("not a mount")
+    assert [r.name for r in kaggle_input_roots(inp)] == ["world2-models", "world2-recon-x", "world2-src"]
+    assert find_kaggle_input("world2-models", inp) == inp / "datasets" / "someone" / "world2-models"
+    assert find_kaggle_input("missing", inp) is None and kaggle_input_roots(tmp_path / "nope") == []
+    # find_input sees an upstream kernel output mounted under the newer layout
+    write_manifest(up, "recon", "x", "done", {}, [])
+    monkeypatch.setattr("world2.common.paths.KAGGLE_INPUT", inp)
+    assert find_input("recon", "x", Workspace(tmp_path / "ws")) == up
+
+
 def test_capture_and_proxy_stages_end_to_end(tmp_path: Path) -> None:
     ws = Workspace(tmp_path)
     cap = stages.run(
@@ -108,6 +126,7 @@ def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: i
     )
     script = (folder / "run.py").read_text()
     assert 'STAGE = "recon"' in script and "TIMEOUT_S = 1234" in script and "max_steps=10" in script
+    assert 'find_input("world2-src")' in script and "/kaggle/input/world2-src" not in script  # resolved by slug
     compile(script, "run.py", "exec")
     assert (
         stage_kaggle_config("fetch_data")["accelerator"] is None

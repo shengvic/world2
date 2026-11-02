@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from world2.common.paths import KAGGLE_INPUT, KAGGLE_WORKING
+from world2.common.paths import KAGGLE_WORKING, find_kaggle_input
 
 
 def kaggle_env() -> dict[str, str]:
@@ -17,8 +17,8 @@ def kaggle_env() -> dict[str, str]:
         "TOKENIZERS_PARALLELISM": "false",
         "WORLD2_WORKSPACE": str(KAGGLE_WORKING),
     }
-    models = KAGGLE_INPUT / "world2-models"
-    if models.exists():
+    models = find_kaggle_input("world2-models")
+    if models is not None:
         env["HF_HOME"] = str(models / "hf")
         env["TORCH_HOME"] = str(models / "torch")
         env["MENAGERIE_CACHE_DIR"] = str(models / "menagerie")

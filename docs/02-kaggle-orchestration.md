@@ -38,14 +38,23 @@ hand.
 
 `run.py` (templated, ≈ 40 lines, imports nothing from `world2` before installing it):
 1. print Python / torch / CUDA versions and `nvidia-smi`;
-2. install cached wheels: `uv pip install --system --no-index --find-links /kaggle/input/world2-wheels gsplat sam2`
-   — on a miss, build them (`uv pip install --system gsplat git+https://github.com/facebookresearch/sam2`
-   with `SAM2_BUILD_CUDA=0`) and save the fresh wheels to `/kaggle/working/wheels/`;
-3. install the project: `uv pip install --system --no-deps /kaggle/input/world2-src/world2-src.tgz`
-   (or `git clone` + `git checkout <sha>` when `WORLD2_SOURCE=git`);
-4. set `MUJOCO_GL=egl`, `HF_HOME=/kaggle/input/world2-models/hf`, `HF_HUB_OFFLINE=1` (falls back
-   to online), `MENAGERIE_CACHE_DIR=/kaggle/input/world2-models/menagerie`;
-5. `python -m world2.kaggle.stage --stage <stage> --scene <scene> --config <cfg> --timeout-s <T>`.
+2. print the mount roots of all attached inputs and resolve every input **by slug**: Kaggle mounts
+   inputs as `/kaggle/input/<slug>` or as `/kaggle/input/<kind>/<owner>/<slug>` (`datasets/`,
+   `notebooks/`, …), and both layouts have been seen in one kernel; the first smoke run
+   (2026-11-02) found no `/kaggle/input/world2-src` and fell back to a git clone that cannot reach
+   the private repo. `run.py` carries its own small resolver (the package is not installed yet);
+   `world2.common.paths.kaggle_input_roots()` / `find_kaggle_input(slug)` do the same afterwards;
+3. install the project: extract `world2-src.tgz` from the `world2-src` input to
+   `/kaggle/working/src/world2` and `pip install` it (or `git clone` + `git checkout <sha>` when
+   `WORLD2_SOURCE=git`, with an optional `GH_TOKEN` Kaggle Secret);
+4. install cached wheels from the `world2-wheels` input (`pip install --no-index --find-links …
+   gsplat sam2`) — on a miss, build them (`gsplat`, `git+https://github.com/facebookresearch/sam2`
+   with `SAM2_BUILD_CUDA=0`) and, in the smoke kernel, save the fresh wheels to `/kaggle/working/wheels/`;
+5. set `MUJOCO_GL=egl`, and when the `world2-models` input is mounted `HF_HOME=<world2-models>/hf`,
+   `TORCH_HOME=<world2-models>/torch`, `MENAGERIE_CACHE_DIR=<world2-models>/menagerie`;
+6. `python -m world2.kaggle.stage --stage <stage> --scene <scene> --timeout-s <T> [-o key=value …]`,
+   which ends by printing one `[world2] <stage>/<scene>: k=v, …` summary line (the kernel log is
+   downloadable from `www.kaggle.com`, output files only from `www.kaggleusercontent.com`).
 
 The commit SHA and the config are templated into `run.py`, so every kernel version is reproducible.
 
@@ -75,9 +84,10 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
 ## 4. Chaining, budgets and resume
 
 - **Inputs**: `world2.kaggle.artifacts.find_input(stage, scene)` scans
-  `/kaggle/input/*/artifacts/<stage>/<scene>/manifest.json`, so a stage reads the same layout
-  whether its input is a kernel output (`kernel_sources`, mounted at `/kaggle/input/<kernel-slug>/`
-  `[verify]`) or a promoted dataset.
+  `<root>/artifacts/<stage>/<scene>/manifest.json` for every mount root returned by
+  `world2.common.paths.kaggle_input_roots()` (`/kaggle/input/<slug>` and
+  `/kaggle/input/<kind>/<owner>/<slug>`), so a stage reads the same layout whether its input is a
+  kernel output (`kernel_sources`) or a promoted dataset, under either Kaggle mount layout.
 - **Budget**: `Stage` creates `TimeBudget(deadline = start + timeout − 20 min)`. Long loops call
   `budget.should_stop()`; checkpoints are atomic (`.tmp` + `os.replace`) with `state.json {step}`;
   on budget exit the stage writes `status: partial` and exits 0.

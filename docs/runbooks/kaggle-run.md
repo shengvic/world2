@@ -1,6 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
-- **Status:** draft (not yet exercised end-to-end; commands follow Kaggle CLI 2.2.x docs)
+- **Status:** draft; §0–1 exercised on 2026-11-02 with Kaggle CLI 2.2.5 (token, `make kaggle-src`,
+  `make kaggle-smoke` push, log download). The smoke kernel is not green yet; §2+ unexercised.
 - **Last updated:** 2026-11-02
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
@@ -12,8 +13,11 @@
 2. **Secrets in the dev environment.** Set `KAGGLE_API_TOKEN=<token>` or the legacy pair
    `KAGGLE_USERNAME=<user>` and `KAGGLE_KEY=<key>` as environment secrets. Never commit them;
    `kaggle.json` is git-ignored.
-3. **Network.** Allow `www.kaggle.com` in the environment's network policy (it is blocked by
-   default here; `storage.googleapis.com`, used by Kaggle uploads/downloads, is already reachable).
+3. **Network.** Allow `www.kaggle.com` (API, kernel logs) and `www.kaggleusercontent.com` (kernel
+   **output files**: `make kaggle-output` / `make kaggle-promote*` fail with a proxy `403` without
+   it, only the log downloads) in the environment's network policy; `storage.googleapis.com`,
+   used by dataset uploads, is already reachable. As of 2026-11-02 `www.kaggle.com` is allowed and
+   `www.kaggleusercontent.com` is not.
 4. **Local install.** `make install` (creates `.venv` with the `kaggle` CLI via `uv`).
 
 Check the setup:
@@ -104,6 +108,8 @@ Commit the updated `docs/03-eval-plan.md` and add a `memory/SESSION_LOG.md` entr
 | Symptom | Cause / fix |
 |---|---|
 | `429 too many concurrent transfers` on push or output | the CLI's per-repo concurrency cap; wait 5 s and retry once, do not loop |
+| kernel log: `fatal: could not read Username for 'https://github.com'` right after the torch line | the kernel did not find `world2-src.tgz` under any input root and fell back to `git clone` of the private repo; read the `[run] inputs:` line (Kaggle mounts inputs as `/kaggle/input/<slug>` **or** `/kaggle/input/datasets/<owner>/<slug>`; kernels resolve by slug since 2026-11-02) and check that `kaggle datasets status <user>/world2-src` is `ready` |
+| `make kaggle-output`: `ProxyError … www.kaggleusercontent.com … 403 Forbidden` | output files are served from `www.kaggleusercontent.com`, not allowed in the dev network policy; the log still downloads and ends with the stage's `[world2] <stage>/<scene>: …` summary line |
 | first smoke run takes > 15 min | gsplat/sam2 JIT build; promote the wheels (`make kaggle-promote-wheels`) so later kernels install from the cache |
 | kernel ends with `status: partial` immediately | `TIMEOUT` too small for the stage; raise it (max 43200 s) or lower the stage's work in its config |
 | `kernels status` stays `running` long after the timeout | Kaggle queueing; GPU kernels can wait for a free T4; check the Kaggle UI |

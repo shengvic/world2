@@ -10,8 +10,40 @@ KAGGLE_INPUT = Path("/kaggle/input")
 KAGGLE_WORKING = Path("/kaggle/working")
 
 
+# Kaggle mounts inputs either directly as /kaggle/input/<slug> (classic) or grouped by kind as
+# /kaggle/input/<kind>/<owner>/<slug> (newer kernels; both layouts have been seen in one kernel).
+# Inputs are therefore always resolved by slug through the helpers below, never by a fixed path.
+KAGGLE_INPUT_KINDS = ("datasets", "notebooks", "competitions", "models")
+
+
 def is_kaggle() -> bool:
     return KAGGLE_WORKING.exists() and (KAGGLE_INPUT.exists() or "KAGGLE_KERNEL_RUN_TYPE" in os.environ)
+
+
+def kaggle_input_roots(root: Path | None = None) -> list[Path]:
+    """Mount root of every attached input (dataset, kernel output, ...) under either layout."""
+    root = root if root is not None else KAGGLE_INPUT
+    if not root.is_dir():
+        return []
+    roots: list[Path] = []
+    for child in sorted(root.iterdir()):
+        if not child.is_dir():
+            continue
+        if child.name in KAGGLE_INPUT_KINDS:
+            for owner in sorted(child.iterdir()):
+                if owner.is_dir():
+                    roots.extend(p for p in sorted(owner.iterdir()) if p.is_dir())
+        else:
+            roots.append(child)
+    return roots
+
+
+def find_kaggle_input(slug: str, root: Path | None = None) -> Path | None:
+    """Mount root of the input whose slug is ``slug`` (any owner, either layout), or None."""
+    for p in kaggle_input_roots(root):
+        if p.name == slug:
+            return p
+    return None
 
 
 @dataclass(frozen=True)

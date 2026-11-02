@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from world2.common.io import load_json, save_json
-from world2.common.paths import KAGGLE_INPUT, Workspace
+from world2.common.paths import Workspace, kaggle_input_roots
 
 
 def git_commit(default: str = "unknown") -> str:
@@ -24,10 +24,9 @@ def git_commit(default: str = "unknown") -> str:
 
 def input_roots(ws: Workspace) -> list[Path]:
     roots = [ws.artifacts]
-    if KAGGLE_INPUT.exists():
-        for d in sorted(KAGGLE_INPUT.iterdir()):
-            roots.append(d / "artifacts")
-            roots.append(d)
+    for d in kaggle_input_roots():
+        roots.append(d / "artifacts")
+        roots.append(d)
     extra = os.environ.get("WORLD2_INPUT_ROOTS")
     if extra:
         roots.extend(Path(p) for p in extra.split(os.pathsep))
