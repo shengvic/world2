@@ -1,0 +1,303 @@
+"""world2 command line: run stages locally, build the synthetic room, drive Kaggle."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from world2.common.budget import TimeBudget
+from world2.common.paths import Workspace
+
+app = typer.Typer(
+    help="world2: customized world model from photos of one place", no_args_is_help=True, add_completion=False
+)
+kaggle_app = typer.Typer(help="Drive Kaggle T4 kernels", no_args_is_help=True)
+app.add_typer(kaggle_app, name="kaggle")
+
+Scene = Annotated[str, typer.Option("--scene", "-s", help="scene name (configs/scene/<scene>.yaml)")]
+Overrides = Annotated[list[str] | None, typer.Option("--override", "-o", help="config override key.sub=value")]
+Workspace_ = Annotated[
+    Path | None, typer.Option("--workspace", "-w", help="artifacts root (default: cwd or /kaggle/working)")
+]
+Timeout = Annotated[float | None, typer.Option("--timeout", help="wall-clock budget in seconds")]
+
+
+def _run(stage: str, scene: str, overrides: list[str] | None, workspace: Path | None, timeout: float | None) -> None:
+    from world2 import stages
+
+    ws = Workspace(workspace) if workspace else Workspace.default()
+    cfg = stages.load_stage_config(stage, scene, overrides)
+    stages.run(stage, scene, cfg, ws, TimeBudget.from_timeout(timeout))
+
+
+@app.command()
+def stage(
+    name: Annotated[
+        str,
+        typer.Argument(
+            help="capture|recon|proxy|rollouts|jepa_features|jepa_train|jepa_plan_eval|eval|smoke|refiner_probe|fetch_data"
+        ),
+    ],
+    scene: Scene = "simroom",
+    override: Overrides = None,
+    workspace: Workspace_ = None,
+    timeout: Timeout = None,
+) -> None:
+    """Run one pipeline stage for a scene."""
+    _run(name, scene, override, workspace, timeout)
+
+
+def _make_shortcut(stage_name: str, help_text: str) -> None:
+    def cmd(
+        scene: Scene = "simroom", override: Overrides = None, workspace: Workspace_ = None, timeout: Timeout = None
+    ) -> None:
+        _run(stage_name, scene, override, workspace, timeout)
+
+    cmd.__doc__ = help_text
+    app.command(name=stage_name.replace("_", "-"))(cmd)
+
+
+for _name, _help in [
+    ("capture", "Frames + cameras.json (synthetic room, photos/video via COLMAP, or fetched dataset)."),
+    ("recon", "Train Gaussian splats (gsplat on CUDA, tiny CPU fit otherwise)."),
+    ("proxy", "Masks → object Gaussians → boxes → scene_program.json + MJCF."),
+    ("rollouts", "Simulate random navigation/pushes and render rgb/proxy/depth/seg videos."),
+    ("jepa_features", "Encode rollouts with V-JEPA 2 (or the tiny CPU encoder)."),
+    ("jepa_train", "Train the action-conditioned latent predictor."),
+    ("jepa_plan_eval", "Predictor horizon curve, critic AUROC and CEM planning success."),
+    ("eval", "Collect metrics into report.json / report.md."),
+    ("smoke", "GPU dependency probe (run inside Kaggle)."),
+    ("refiner_probe", "T4 feasibility probe for the optional video refiner."),
+    ("fetch_data", "Download a public scene into the capture layout (Kaggle CPU kernel)."),
+]:
+    _make_shortcut(_name, _help)
+
+
+@app.command("synth-room")
+def synth_room(
+    out: Annotated[Path, typer.Option("--out", help="output directory")] = Path("out/simroom"),
+    views: int = 16,
+    width: int = 96,
+    height: int = 72,
+    spacing: float = 0.15,
+) -> None:
+    """Generate the synthetic SimRoom: photos, cameras.json, GT scene program, masks, splats."""
+    from world2.capture.synthetic import SimRoomSpec, make_simroom, write_simroom
+    from world2.render.backend import get_renderer
+
+    n_corner = min(4, views // 4)
+    spec = SimRoomSpec(
+        image_w=width, image_h=height, n_ring=max(1, views - n_corner), n_corner=n_corner, spacing=spacing
+    )
+    room = make_simroom(spec)
+    paths = write_simroom(room, out, get_renderer("auto"))
+    typer.echo(f"wrote {len(room.cameras)} views and GT to {out} ({len(room.gaussians)} Gaussians): {paths}")
+
+
+@app.command("e2e-cpu")
+def e2e_cpu(
+    out: Annotated[Path, typer.Option("--out")] = Path("out/e2e"),
+    scene: str = "simroom",
+    stop_after: str | None = None,
+    start_from: str | None = None,
+) -> None:
+    """Full pipeline on the synthetic room with CPU stand-ins (no downloads, no GPU)."""
+    from world2 import stages
+
+    ws = Workspace(out)
+    order = ["capture", "recon", "proxy", "rollouts", "jepa_features", "jepa_train", "jepa_plan_eval", "eval"]
+    if start_from:
+        order = order[order.index(start_from) :]
+    for st in order:
+        cfg = stages.load_stage_config(st, scene, None)
+        m = stages.run(st, scene, cfg, ws, TimeBudget.unlimited())
+        keys = [
+            k
+            for k in (
+                "n_frames",
+                "psnr",
+                "n_objects",
+                "recovered_frac",
+                "n_rollouts",
+                "latent_dim",
+                "improvement_at_h4",
+                "success_rate",
+                "auroc_mean",
+                "seconds",
+            )
+            if k in m
+        ]
+        typer.echo(
+            f"[e2e] {st}: " + ", ".join(f"{k}={m[k]:.3g}" if isinstance(m[k], float) else f"{k}={m[k]}" for k in keys)
+        )
+        if stop_after == st:
+            break
+    typer.echo(f"report: {ws.artifacts / 'eval' / scene / 'report.md'}")
+
+
+@app.command()
+def report(
+    artifacts: Annotated[
+        Path, typer.Option("--artifacts", help="root holding <stage>/<scene>/metrics.json (e.g. out/kaggle)")
+    ] = Path("out/kaggle"),
+    scene: str = "simroom",
+    out: Annotated[Path, typer.Option("--out")] = Path("docs/results/report.md"),
+) -> None:
+    """Collect stage metrics into one markdown/json report."""
+    from world2.common.io import save_json
+    from world2.eval.report import collect, to_markdown
+
+    rep = collect(artifacts, scene)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(to_markdown(rep), encoding="utf-8")
+    save_json(out.with_suffix(".json"), rep)
+    typer.echo(f"{len(rep['stages'])} stages → {out}")
+
+
+@app.command()
+def ingest(
+    source: Path,
+    out: Annotated[Path, typer.Option("--out")] = Path("out/frames"),
+    max_side: int = 1024,
+    target_frames: int = 120,
+) -> None:
+    """Photos folder or video → frames/images (+meta.json)."""
+    from world2.capture.ingest import ingest as _ingest
+
+    meta = _ingest(source, out, max_side, target_frames)
+    typer.echo(f"{meta['n_frames']} frames → {out}")
+
+
+@app.command()
+def colmap(
+    images: Path, out: Annotated[Path, typer.Option("--out")] = Path("out/colmap"), matcher: str = "exhaustive"
+) -> None:
+    """Run pycolmap on a frames folder → sparse/0 + cameras.json + points.npz."""
+    from world2.capture.colmap import run_colmap
+
+    sm = run_colmap(images, out, matcher=matcher)  # type: ignore[arg-type]
+    typer.echo(f"registered {sm.n_registered}/{sm.n_images} images, {sm.points_xyz.shape[0]} points → {out}")
+
+
+# ---- kaggle -----------------------------------------------------------------------------------
+User = Annotated[
+    str | None,
+    typer.Option("--user", help="Kaggle username (default: WORLD2_KAGGLE_USER / configs/kaggle/kaggle.yaml)"),
+]
+
+
+@kaggle_app.command("render")
+def kaggle_render(
+    stage: Annotated[str, typer.Option("--stage")],
+    scene: Scene = "simroom",
+    timeout: Annotated[int | None, typer.Option("--timeout")] = None,
+    override: Overrides = None,
+    user: User = None,
+    source: str = "dataset",
+    suffix: str = "",
+) -> None:
+    """Write kaggle/kernels/<slug>/{kernel-metadata.json,run.py} without pushing."""
+    from world2.kaggle.cli import render_kernel
+
+    typer.echo(str(render_kernel(stage, scene, timeout, override, user, source, suffix)))
+
+
+@kaggle_app.command("push")
+def kaggle_push(
+    stage: Annotated[str, typer.Option("--stage")],
+    scene: Scene = "simroom",
+    timeout: Annotated[int | None, typer.Option("--timeout")] = None,
+    override: Overrides = None,
+    user: User = None,
+    source: str = "dataset",
+    suffix: str = "",
+    upstream_suffix: str = "",
+    dry_run: bool = False,
+) -> None:
+    """Render and push a stage kernel (``--dry-run`` only renders)."""
+    from world2.kaggle.cli import push
+
+    typer.echo(push(stage, scene, timeout, override, user, source, suffix, upstream_suffix, dry_run))
+
+
+@kaggle_app.command("status")
+def kaggle_status(
+    stage: Annotated[str, typer.Option("--stage")],
+    scene: Scene = "simroom",
+    user: User = None,
+    suffix: str = "",
+    poll: int = 0,
+) -> None:
+    """Kernel status (``--poll 60`` waits until it finishes)."""
+    from world2.kaggle.cli import status
+
+    status(stage, scene, user, suffix, poll)
+
+
+@kaggle_app.command("output")
+def kaggle_output(
+    stage: Annotated[str, typer.Option("--stage")],
+    scene: Scene = "simroom",
+    user: User = None,
+    suffix: str = "",
+    dest: Path | None = None,
+) -> None:
+    """Download a kernel's output to out/kaggle/<stage>/<scene>."""
+    from world2.kaggle.cli import output
+
+    typer.echo(str(output(stage, scene, user, suffix, dest)))
+
+
+@kaggle_app.command("promote")
+def kaggle_promote(
+    stage: Annotated[str, typer.Option("--stage")],
+    scene: Scene = "simroom",
+    user: User = None,
+    suffix: str = "",
+    dataset: Annotated[
+        str | None, typer.Option("--dataset", help="dataset slug (default world2-artifacts-<stage>)")
+    ] = None,
+    subdir: Annotated[str | None, typer.Option("--subdir", help="sub-folder of the kernel output to publish")] = None,
+    flat: bool = False,
+) -> None:
+    """Copy a kernel output into a versioned private dataset (artifacts layout unless --flat/--subdir)."""
+    from world2.kaggle.cli import promote
+
+    promote(stage, scene, user, suffix, dataset, subdir, flat)
+
+
+@kaggle_app.command("src")
+def kaggle_src(user: User = None) -> None:
+    """Upload the repository snapshot (git archive HEAD) as the private world2-src dataset."""
+    from world2.kaggle.cli import src_dataset
+
+    typer.echo(str(src_dataset(user)))
+
+
+@kaggle_app.command("render-all")
+def kaggle_render_all(user: User = None, source: str = "dataset") -> None:
+    """Render every stage kernel for the configured scenes (committed for reference)."""
+    from world2.kaggle.cli import render_all
+
+    scenes = ["simroom", "mipnerf360_room", "mipnerf360_garden", "playroom"]
+    stages_ = [
+        "smoke",
+        "fetch_data",
+        "capture",
+        "recon",
+        "proxy",
+        "rollouts",
+        "jepa_features",
+        "jepa_train",
+        "jepa_plan_eval",
+        "refiner_probe",
+        "eval",
+    ]
+    for p in render_all(scenes, stages_, user, source):
+        typer.echo(str(p))
+
+
+if __name__ == "__main__":
+    app()

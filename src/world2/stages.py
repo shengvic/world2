@@ -1,0 +1,595 @@
+"""Pipeline stages: one function per stage, used by the CLI and by Kaggle kernels alike.
+
+Every stage reads upstream artifacts through ``find_input`` and writes
+``artifacts/<stage>/<scene>/`` plus ``manifest.json`` and ``metrics.json``. Stages are idempotent
+and resumable: re-running with existing outputs continues or returns quickly.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+
+from world2.common.budget import TimeBudget
+from world2.common.camera import load_cameras
+from world2.common.io import load_json, load_npz, read_image, save_json, write_image
+from world2.common.log import get_logger
+from world2.common.paths import Workspace
+from world2.kaggle.artifacts import find_input, read_manifest
+
+log = get_logger("world2.stages")
+
+StageFn = Callable[["StageContext"], dict[str, Any]]
+REGISTRY: dict[str, StageFn] = {}
+
+
+class StageContext:
+    def __init__(self, stage: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget: TimeBudget) -> None:
+        self.stage = stage
+        self.scene = scene
+        self.cfg = cfg
+        self.ws = ws
+        self.budget = budget
+        self.out = ws.stage_dir(stage, scene)
+        self.inputs: list[dict[str, Any]] = []
+
+    def input(self, stage: str, required: bool = True) -> Path | None:
+        d = find_input(stage, self.scene, self.ws)
+        if d is None and required:
+            raise FileNotFoundError(f"stage {self.stage} needs artifacts of {stage}/{self.scene}; run that stage first")
+        if d is not None:
+            m = read_manifest(d) or {}
+            self.inputs.append(
+                {
+                    "stage": stage,
+                    "scene": self.scene,
+                    "path": str(d),
+                    "commit": m.get("commit"),
+                    "status": m.get("status"),
+                }
+            )
+        return d
+
+    def renderer(self) -> Any:
+        from world2.render.backend import get_renderer
+
+        return get_renderer(str(self.cfg.get("renderer", "auto")))
+
+    def device(self) -> str:
+        return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def stage(name: str) -> Callable[[StageFn], StageFn]:
+    def deco(fn: StageFn) -> StageFn:
+        REGISTRY[name] = fn
+        return fn
+
+    return deco
+
+
+# --------------------------------------------------------------------------------------------
+@stage("capture")
+def stage_capture(ctx: StageContext) -> dict[str, Any]:
+    """Frames + cameras.json. Sources: simroom (synthetic), photos/video dir (ingest + COLMAP),
+    dataset (images + existing cameras.json or COLMAP sparse)."""
+    src = ctx.cfg.get("source", {"kind": "simroom"})
+    kind = src.get("kind", "simroom")
+    out = ctx.out
+    if kind == "simroom":
+        from world2.capture.synthetic import SimRoomSpec, make_simroom, write_simroom
+
+        spec = SimRoomSpec(**{k: v for k, v in src.items() if k != "kind"})
+        room = make_simroom(spec)
+        write_simroom(room, out, ctx.renderer())
+        return {"n_frames": len(room.cameras), "n_gaussians_gt": len(room.gaussians), "kind": kind}
+    if kind == "fetched":
+        import shutil
+
+        fetched = ctx.input("fetch_data")
+        assert fetched is not None
+        for item in ("frames", "cameras.json", "points.npz", "colmap"):
+            src_p = fetched / item
+            if not src_p.exists():
+                continue
+            dst = out / item
+            if src_p.is_dir():
+                shutil.copytree(src_p, dst, dirs_exist_ok=True)
+            else:
+                shutil.copy2(src_p, dst)
+        meta = load_json(out / "frames" / "meta.json")
+        return {
+            "n_frames": meta.get("n_frames"),
+            "kind": kind,
+            "registered": len(load_cameras(out / "cameras.json")) if (out / "cameras.json").exists() else 0,
+        }
+    from world2.capture.ingest import ingest
+
+    frames = out / "frames"
+    if kind in ("photos", "video"):
+        meta = ingest(
+            src["path"],
+            frames,
+            max_side=int(src.get("max_side", 1024)),
+            target_frames=int(src.get("target_frames", 120)),
+        )
+    elif kind == "dataset":
+        meta = ingest(src["images"], frames, max_side=int(src.get("max_side", 1024)))
+    else:
+        raise ValueError(f"unknown capture source kind {kind!r}")
+    pose_source = src.get("pose_source", "colmap")
+    if pose_source == "cameras_json":
+        from world2.capture.colmap import sparse_from_cameras_json
+
+        sm = sparse_from_cameras_json(Path(src["cameras_json"]), out)
+    elif pose_source == "colmap_dir":
+        from world2.capture.sparse_model import read_colmap_dir
+
+        sm = read_colmap_dir(Path(src["colmap_dir"]))
+        sm.save(out)
+    else:
+        from world2.capture.colmap import run_colmap
+
+        sm = run_colmap(frames / "images", out / "colmap", matcher=src.get("matcher", "exhaustive"))
+        (out / "cameras.json").write_bytes((out / "colmap" / "cameras.json").read_bytes())
+        (out / "points.npz").write_bytes((out / "colmap" / "points.npz").read_bytes())
+    return {"n_frames": meta["n_frames"], "registered": sm.n_registered, "kind": kind, "pose_source": pose_source}
+
+
+@stage("recon")
+def stage_recon(ctx: StageContext) -> dict[str, Any]:
+    from world2.recon.dataset import ColmapDataset
+    from world2.recon.eval import evaluate_nvs
+    from world2.recon.gaussians import GaussianSet
+    from world2.recon.init import init_from_points, init_random
+    from world2.recon.train import ReconConfig, train
+
+    cap = ctx.input("capture")
+    assert cap is not None
+    cfg = ReconConfig(**{k: v for k, v in ctx.cfg.items() if k in ReconConfig.model_fields})
+    images = cap / "frames" / "images"
+    ds = ColmapDataset(cap / "cameras.json", images, "train", downscale=cfg.downscale)
+    ds_val = ColmapDataset(cap / "cameras.json", images, "val", downscale=cfg.downscale)
+    pts = cap / "points.npz"
+    gt_splats = cap / "gt" / "splats.pt"
+    if ctx.cfg.get("init", "auto") == "gt" and gt_splats.exists():
+        init = GaussianSet.load_pt(gt_splats)
+        init.meta["init"] = "gt"
+    elif pts.exists() and load_npz(pts)["xyz"].shape[0] > 100:
+        d = load_npz(pts)
+        init = init_from_points(
+            d["xyz"], d["rgb"], cfg.sh_degree, cfg.init_opacity, max_points=int(ctx.cfg.get("max_init_points", 300_000))
+        )
+    else:
+        init = init_random(
+            ds.centre(), ds.scene_scale(), n=int(ctx.cfg.get("random_init_points", 5000)), sh_degree=cfg.sh_degree
+        )
+    gs = train(cfg, ds, init, ctx.out / "run", ctx.budget)
+    gs.save_pt(ctx.out / "splats.pt")
+    gs.save_ply(ctx.out / "splats.ply")
+    metrics = evaluate_nvs(
+        gs,
+        ds_val,
+        ctx.renderer(),
+        ctx.out / "val_renders",
+        use_lpips=bool(ctx.cfg.get("lpips", False)),
+        max_views=int(ctx.cfg.get("max_val_views", 8)),
+    )
+    metrics.update(
+        {
+            "n_gaussians": len(gs),
+            "steps": int(gs.meta.get("steps", 0)),
+            "backend": gs.meta.get("backend"),
+            "complete": int(gs.meta.get("steps", 0)) >= cfg.max_steps,
+        }
+    )
+    return metrics
+
+
+@stage("proxy")
+def stage_proxy(ctx: StageContext) -> dict[str, Any]:
+    from world2.proxy.compile_mjcf import compile_mjcf
+    from world2.proxy.lift import lift_masks
+    from world2.proxy.objects import objects_from_lift
+    from world2.proxy.planes import architecture_mask, estimate_room, fit_floor, floor_alignment, yaw_matrix
+    from world2.proxy.program import RobotSpec, SceneProgram
+    from world2.proxy.refine import GeometricRefiner, proxy_mask_agreement
+    from world2.proxy.segment import Sam2Segmenter, SyntheticSegmenter, save_masks
+    from world2.recon.gaussians import GaussianSet
+    from world2.render.backend import seg_from_channels
+    from world2.sim.occupancy import occupancy_from_program
+
+    cap = ctx.input("capture")
+    rec = ctx.input("recon")
+    assert cap is not None and rec is not None
+    gs = GaussianSet.load_pt(rec / "splats.pt")
+    cams = load_cameras(cap / "cameras.json")
+    images = {c.name: read_image(next((cap / "frames" / "images").glob(f"{c.name}.*"))) for c in cams}
+    # 1. gravity / room alignment -----------------------------------------------------------
+    means = gs.means.numpy().astype(np.float64)
+    gt_program = (
+        SceneProgram.load(cap / "gt" / "scene_program.json") if (cap / "gt" / "scene_program.json").exists() else None
+    )
+    align_cfg = ctx.cfg.get("align", "auto")
+    T = np.eye(4)
+    if align_cfg == "none" or (align_cfg == "auto" and gt_program is not None):
+        room = gt_program.room if gt_program is not None else None
+        yaw = 0.0
+    else:
+        up_hint = np.mean([c.up for c in cams], axis=0)
+        plane = fit_floor(means, up_hint)
+        T = floor_alignment(plane)
+        means = means @ T[:3, :3].T + T[:3, 3]
+        room, yaw = estimate_room(means[means[:, 2] < 2.5], height=ctx.cfg.get("room_height"))
+        Ty = yaw_matrix(-yaw)
+        T = Ty @ T
+        means = means @ Ty[:3, :3].T + Ty[:3, 3]
+    gs_w = gs.transformed(T) if not np.allclose(T, np.eye(4)) else gs
+    cams_w = (
+        [c.with_pose(c.R @ np.linalg.inv(T[:3, :3]), c.t - c.R @ np.linalg.inv(T[:3, :3]) @ T[:3, 3]) for c in cams]
+        if not np.allclose(T, np.eye(4))
+        else cams
+    )
+    if room is None:
+        room, _ = estimate_room(means[means[:, 2] < 2.5])
+    spacing = float(gs.meta.get("spacing", ctx.cfg.get("spacing", 0.05)))
+    gs_w.meta["spacing"] = spacing
+    # 2. 2D masks ---------------------------------------------------------------------------
+    seg_kind = ctx.cfg.get("segmenter", "auto")
+    gt_masks = cap / "gt" / "masks.npz"
+    if seg_kind == "synthetic" or (seg_kind == "auto" and gt_masks.exists()):
+        names = {o.id: o.cls for o in gt_program.objects} if gt_program else {}
+        segmenter: Any = SyntheticSegmenter(load_npz(gt_masks), names=names, shuffle=True)
+    else:
+        segmenter = Sam2Segmenter(
+            model_id=ctx.cfg.get("sam2_model", "facebook/sam2.1-hiera-small"), device=ctx.device()
+        )
+    views = [segmenter.segment(images[c.name], c.name) for c in cams_w]
+    save_masks(ctx.out / "masks.npz", views)
+    # 3. lift + boxes -------------------------------------------------------------------------
+    excl = architecture_mask(gs_w.means.numpy(), room, spacing)
+    res = lift_masks(
+        gs_w,
+        views,
+        cams_w,
+        None,
+        depth_tol=float(ctx.cfg.get("depth_tol", 0.2)),
+        exclude=excl,
+        min_views=int(ctx.cfg.get("min_views", 2)),
+    )
+    objects, remap = objects_from_lift(
+        gs_w, res.object_ids, res.groups, room.bounds(), room.ceiling_height or 2.8, spacing=spacing
+    )
+    robot = (
+        RobotSpec(**ctx.cfg["robot"])
+        if "robot" in ctx.cfg
+        else (gt_program.robots[0] if gt_program and gt_program.robots else RobotSpec())
+    )
+    program = SceneProgram(
+        name=ctx.scene,
+        world_T_recon=T.tolist(),
+        room=room,
+        objects=objects,
+        robots=[robot],
+        meta={"n_groups": len(res.groups)},
+    )
+    membership = {
+        new: res.groups[old].members
+        for old in range(len(res.groups))
+        for new in [
+            int(np.unique(remap[res.object_ids == old])[0]) if (remap[res.object_ids == old] >= 0).any() else -1
+        ]
+        if new >= 0
+    }
+    agreement_before = proxy_mask_agreement(program, views, cams_w, membership)
+    reports: list[Any] = []
+    if ctx.cfg.get("refine", True):
+        program, reports = GeometricRefiner(max_iter=int(ctx.cfg.get("refine_iters", 40))).refine(
+            program, views, cams_w, membership
+        )
+    agreement = proxy_mask_agreement(program, views, cams_w, membership)
+    # place the robot on free floor if its configured pose collides
+    grid = occupancy_from_program(program, 0.1, inflate=robot.radius + 0.05)
+    if not grid.is_free(np.asarray(robot.pose.pos[:2])):
+        free = grid.free_cells()
+        if len(free):
+            rc = free[len(free) // 2]
+            xy = grid.cell_to_world((int(rc[0]), int(rc[1])))
+            robot = robot.model_copy(
+                update={"pose": robot.pose.model_copy(update={"pos": [float(xy[0]), float(xy[1]), 0.0]})}
+            )
+            program = program.copy_with(robots=[robot])
+    # 4. outputs ------------------------------------------------------------------------------
+    program.save(ctx.out / "scene_program.json")
+    save_json(ctx.out / "geometry.json", program.to_mundo_geometry())
+    gs_w.object_ids = torch.as_tensor(remap, dtype=torch.int64)
+    gs_w.save_pt(ctx.out / "splats.pt")
+    np.save(ctx.out / "object_ids.npy", remap)
+    (ctx.out / "scene.xml").write_text(compile_mjcf(program, robot), encoding="utf-8")
+    occupancy_from_program(program, 0.1).save(str(ctx.out / "occupancy.npz"))
+    # proxy renders for inspection
+    from world2.render.mesh2splat import program_to_gaussians
+
+    renderer = ctx.renderer()
+    proxy_gs = program_to_gaussians(program, spacing=max(spacing, 0.05), mode="proxy")
+    rdir = ctx.out / "renders"
+    for c in cams_w[: int(ctx.cfg.get("n_render_views", 4))]:
+        write_image(
+            rdir / f"{c.name}_proxy.png", renderer.render(proxy_gs, c, background=np.array([0.19, 0.2, 0.23])).rgb
+        )
+        write_image(rdir / f"{c.name}_photo.png", images[c.name])
+    metrics: dict[str, Any] = {
+        "n_objects": len(program.objects),
+        "n_groups": len(res.groups),
+        "classes": [o.cls for o in program.objects],
+        "mask_agreement_before": float(np.mean(list(agreement_before.values()))) if agreement_before else None,
+        "mask_agreement": float(np.mean(list(agreement.values()))) if agreement else None,
+        "refined": len(reports),
+        "aligned": not np.allclose(T, np.eye(4)),
+    }
+    if gt_program is not None:
+        from world2.eval.proxy_metrics import match_objects
+
+        metrics["gt_match"] = match_objects(program, gt_program)
+        metrics["recovered_frac"] = metrics["gt_match"]["recovered_frac"]
+    from world2.eval.sim_sanity import sim_sanity
+
+    metrics["sim_sanity"] = sim_sanity(program, settle_s=1.0)
+    _ = seg_from_channels  # (kept for symmetry with synthetic masks)
+    return metrics
+
+
+@stage("rollouts")
+def stage_rollouts(ctx: StageContext) -> dict[str, Any]:
+    from world2.proxy.program import SceneProgram
+    from world2.recon.gaussians import GaussianSet
+    from world2.render.compositor import SceneAssets, render_rollout
+    from world2.sim.rollout import RolloutConfig, camera_fn_for, random_navigation_timeline, run_rollout
+    from world2.sim.world import World
+
+    prox = ctx.input("proxy")
+    assert prox is not None
+    program = SceneProgram.load(prox / "scene_program.json")
+    splats = GaussianSet.load_pt(prox / "splats.pt")
+    n = int(ctx.cfg.get("n_rollouts", 8))
+    rc = {k: v for k, v in ctx.cfg.items() if k in RolloutConfig.__dataclass_fields__ and k not in ("camera", "seed")}
+    cameras = list(ctx.cfg.get("cameras", ["follow", "first", "orbit"]))
+    renderer = ctx.renderer()
+    assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
+    done_dir = ctx.out / "rollouts"
+    done_dir.mkdir(exist_ok=True)
+    seed0 = int(ctx.cfg.get("seed", 0))
+    shard, n_shards = int(ctx.cfg.get("shard", 0)), int(ctx.cfg.get("n_shards", 1))
+    n_done = 0
+    t0 = time.time()
+    for i in range(n):
+        if i % n_shards != shard:
+            continue
+        rdir = done_dir / f"r{i:05d}"
+        if (rdir / "rgb.mp4").exists() or (rdir / "rgb").exists():
+            n_done += 1
+            continue
+        if ctx.budget.should_stop():
+            log.warning("budget exhausted after %d rollouts", n_done)
+            break
+        rng = np.random.default_rng(seed0 + i)
+        cfg = RolloutConfig(camera=str(cameras[i % len(cameras)]), seed=seed0 + i, **rc)
+        world = World.from_program(program)
+        world.settle(cfg.settle_s)
+        tl, info = random_navigation_timeline(program, world, cfg, rng)
+        ro = run_rollout(world, tl, cfg, camera_fn_for(cfg, program, rng), meta={"index": i, **info})
+        ro.save(rdir)
+        render_rollout(ro, assets, renderer, rdir, modes=tuple(ctx.cfg.get("modes", ["rgb", "depth", "proxy", "seg"])))
+        n_done += 1
+        if n_done % 10 == 0:
+            log.info("rollouts %d/%d (%.1fs)", n_done, n, time.time() - t0)
+    from world2.eval.sim_sanity import sim_sanity
+
+    return {
+        "n_rollouts": n_done,
+        "requested": n,
+        "seconds": time.time() - t0,
+        "sim_sanity": sim_sanity(program, 1.0),
+        "complete": n_done >= len(range(shard, n, n_shards)),
+    }
+
+
+def _encoder(ctx: StageContext) -> Any:
+    from world2.jepa.encoder import get_encoder
+
+    kind = str(ctx.cfg.get("encoder", "auto"))
+    kw = dict(ctx.cfg.get("encoder_kwargs", {}))
+    return get_encoder(kind, **kw)
+
+
+@stage("jepa_features")
+def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
+    from world2.jepa.features import encode_rollouts
+
+    ro = ctx.input("rollouts")
+    assert ro is not None
+    dirs = sorted(
+        d for d in (ro / "rollouts").iterdir() if d.is_dir() and ((d / "rgb.mp4").exists() or (d / "rgb").exists())
+    )
+    enc = _encoder(ctx)
+    info = encode_rollouts(
+        enc,
+        dirs,
+        ctx.out / "latents",
+        clip_len=int(ctx.cfg.get("clip_len", 16)),
+        device=ctx.device() if not isinstance(enc, torch.nn.Module) else "cpu",
+    )
+    info["encoder"] = type(enc).__name__
+    return info
+
+
+@stage("jepa_train")
+def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
+    from world2.jepa.predictor import PredictorConfig
+    from world2.jepa.train import TrainConfig, train_predictor
+
+    feats = ctx.input("jepa_features")
+    assert feats is not None
+    tcfg = TrainConfig(
+        **{k: v for k, v in ctx.cfg.get("train", {}).items() if k in TrainConfig.model_fields}, device=ctx.device()
+    )
+    pcfg = PredictorConfig(
+        **{k: v for k, v in ctx.cfg.get("predictor", {}).items() if k in PredictorConfig.model_fields}
+    )
+    metrics = train_predictor(tcfg, pcfg, feats / "latents", ctx.out, ctx.budget)
+    curve = metrics["horizon"]
+    h = min(4, len(curve["improvement_at_h"]))
+    metrics["improvement_at_h4"] = curve["improvement_at_h"][h - 1] if h else None
+    metrics.pop("history", None)
+    return metrics
+
+
+@stage("jepa_plan_eval")
+def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
+    from world2.eval.jepa_metrics import critic_metrics, predictor_metrics
+    from world2.eval.planning_eval import planning_success
+    from world2.jepa.planner import CemConfig
+    from world2.jepa.train import load_predictor
+    from world2.proxy.program import SceneProgram
+    from world2.recon.gaussians import GaussianSet
+    from world2.render.compositor import SceneAssets
+
+    prox = ctx.input("proxy")
+    feats = ctx.input("jepa_features")
+    trained = ctx.input("jepa_train")
+    assert prox is not None and feats is not None and trained is not None
+    model, ck = load_predictor(trained / "predictor.pt", ctx.device())
+    tcfg = ck.get("train_cfg", {})
+    context, horizon = int(tcfg.get("context", 4)), int(tcfg.get("horizon", 4))
+    out: dict[str, Any] = {"predictor": predictor_metrics(model, feats / "latents", context, horizon, ctx.device())}
+    out["critic"] = critic_metrics(model, feats / "latents", context=max(1, context // 2))
+    program = SceneProgram.load(prox / "scene_program.json")
+    splats = GaussianSet.load_pt(prox / "splats.pt")
+    assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
+    cem = CemConfig(**{k: v for k, v in ctx.cfg.get("cem", {}).items() if k in CemConfig.__dataclass_fields__})
+    out["planning"] = planning_success(
+        program,
+        assets,
+        ctx.renderer(),
+        _encoder(ctx),
+        model,
+        ck.get("norm"),
+        n_goals=int(ctx.cfg.get("n_goals", 5)),
+        max_steps=int(ctx.cfg.get("max_steps", 40)),
+        image=tuple(ctx.cfg.get("image", [64, 48])),
+        cem=cem,
+        seed=int(ctx.cfg.get("seed", 0)),
+    )
+    out["success_rate"] = out["planning"]["success_rate"]
+    out["auroc_mean"] = out["critic"]["auroc_mean"]
+    return out
+
+
+@stage("eval")
+def stage_eval(ctx: StageContext) -> dict[str, Any]:
+    from world2.eval.report import write_report
+
+    rep = write_report(ctx.ws.artifacts, ctx.scene, ctx.out)
+    return {"stages": list(rep["stages"].keys())}
+
+
+@stage("smoke")
+def stage_smoke(ctx: StageContext) -> dict[str, Any]:
+    from world2.kaggle.smoke import run_smoke
+
+    return run_smoke(ctx.out, ctx.cfg, ctx.budget)
+
+
+@stage("refiner_probe")
+def stage_refiner_probe(ctx: StageContext) -> dict[str, Any]:
+    from world2.refiner.probe import run_probe
+
+    return run_probe(ctx.out, ctx.cfg, ctx.budget)
+
+
+@stage("fetch_models")
+def stage_fetch_models(ctx: StageContext) -> dict[str, Any]:
+    """Snapshot model weights (HF + menagerie) into artifacts/fetch_models/<scene>/models for the
+    world2-models dataset (CPU kernel; no GPU quota)."""
+    from world2.kaggle.bootstrap import snapshot_models
+
+    models = ctx.out / "models"
+    status = snapshot_models(
+        models, tuple(ctx.cfg.get("hf_models", ["facebook/vjepa2-vitl-fpc64-256", "facebook/sam2.1-hiera-small"]))
+    )
+    try:
+        import mujoco_menagerie as mm  # type: ignore[import-not-found]
+
+        os.environ["MENAGERIE_CACHE_DIR"] = str(models / "menagerie")
+        for name in ctx.cfg.get("menagerie", ["unitree_go2"]):
+            try:
+                mm.load(name)
+                status[f"menagerie:{name}"] = "ok"
+            except Exception as e:  # pragma: no cover
+                status[f"menagerie:{name}"] = f"failed: {e!r}"[:200]
+    except Exception as e:  # pragma: no cover
+        status["menagerie"] = f"failed: {e!r}"[:200]
+    return {"models": status, "complete": True}
+
+
+@stage("fetch_data")
+def stage_fetch_data(ctx: StageContext) -> dict[str, Any]:
+    from world2.kaggle.data import fetch_scene
+
+    return fetch_scene(ctx.scene, ctx.out, ctx.cfg, ctx.budget)
+
+
+def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget: TimeBudget) -> dict[str, Any]:
+    from world2.kaggle.artifacts import write_manifest
+
+    fn = REGISTRY[stage_name]
+    ctx = StageContext(stage_name, scene, cfg, ws, budget)
+    started = time.time()
+    write_manifest(ctx.out, stage_name, scene, "running", cfg, [])
+    try:
+        metrics = fn(ctx)
+    except Exception as e:
+        write_manifest(ctx.out, stage_name, scene, "failed", cfg, ctx.inputs, {"error": repr(e)})
+        raise
+    status = "done" if metrics.get("complete", True) else "partial"
+    metrics["seconds"] = time.time() - started
+    save_json(ctx.out / "metrics.json", metrics)
+    write_manifest(
+        ctx.out,
+        stage_name,
+        scene,
+        status,
+        cfg,
+        ctx.inputs,
+        {k: v for k, v in metrics.items() if isinstance(v, (int, float, str, bool))},
+    )
+    log.info("stage %s/%s %s in %.1fs", stage_name, scene, status, metrics["seconds"])
+    return metrics
+
+
+def load_stage_config(
+    stage_name: str, scene: str, overrides: list[str] | None = None, configs_root: Path | None = None
+) -> dict[str, Any]:
+    """configs/<stage>.yaml ← configs/scene/<scene>.yaml[stage] ← CLI overrides."""
+    from world2.common.config import apply_overrides, load_yaml
+    from world2.common.paths import configs_dir
+
+    root = configs_root or configs_dir()
+    cfg: dict[str, Any] = {}
+    p = root / f"{stage_name}.yaml"
+    if p.exists():
+        cfg.update(load_yaml(p))
+    s = root / "scene" / f"{scene}.yaml"
+    if s.exists():
+        scene_cfg = load_yaml(s)
+        cfg.update(scene_cfg.get(stage_name, {}))
+        cfg.setdefault("scene_meta", {k: v for k, v in scene_cfg.items() if k not in REGISTRY})
+    return apply_overrides(cfg, overrides)
+
+
+__all__ = ["REGISTRY", "StageContext", "load_json", "load_stage_config", "run"]

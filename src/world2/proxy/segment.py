@@ -1,0 +1,136 @@
+"""2D segmentation behind a protocol: SAM 2 on Kaggle, ground-truth/synthetic masks in tests."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+import numpy as np
+
+from world2.common.io import load_json, load_npz, save_json, save_npz
+
+
+@dataclass
+class ViewMasks:
+    """Per-view label map: ``labels[v, u]`` is a per-view segment id (-1 = none)."""
+
+    name: str
+    labels: np.ndarray  # (H, W) int16
+    scores: dict[int, float] = field(default_factory=dict)
+    names: dict[int, str] = field(default_factory=dict)  # optional semantic names per segment
+
+    def segment_ids(self) -> list[int]:
+        ids = np.unique(self.labels)
+        return [int(i) for i in ids if i >= 0]
+
+
+class Segmenter(Protocol):
+    def segment(self, image: np.ndarray, name: str) -> ViewMasks: ...
+
+
+class SyntheticSegmenter:
+    """Returns stored label maps; ``shuffle=True`` renumbers ids per view like a real segmenter."""
+
+    def __init__(
+        self,
+        label_maps: dict[str, np.ndarray],
+        names: dict[int, str] | None = None,
+        shuffle: bool = False,
+        seed: int = 0,
+    ) -> None:
+        self.label_maps = label_maps
+        self.names = names or {}
+        self.shuffle = shuffle
+        self.rng = np.random.default_rng(seed)
+
+    def segment(self, image: np.ndarray, name: str) -> ViewMasks:
+        labels = self.label_maps[name].astype(np.int16)
+        names: dict[int, str] = {}
+        if self.shuffle:
+            ids = [int(i) for i in np.unique(labels) if i >= 0]
+            perm = self.rng.permutation(len(ids))
+            remap = {old: int(new) for old, new in zip(ids, perm, strict=True)}
+            out = np.full_like(labels, -1)
+            for old, new in remap.items():
+                out[labels == old] = new
+                if old in self.names:
+                    names[new] = self.names[old]
+            labels = out
+        else:
+            names = {i: self.names[i] for i in np.unique(labels) if i in self.names}
+        return ViewMasks(name, labels, {int(i): 1.0 for i in np.unique(labels) if i >= 0}, names)
+
+
+class Sam2Segmenter:
+    """SAM 2 automatic masks (GPU). Smaller masks are painted on top of larger ones."""
+
+    def __init__(
+        self,
+        model_id: str = "facebook/sam2.1-hiera-small",
+        min_area_frac: float = 0.002,
+        points_per_side: int = 24,
+        device: str = "cuda",
+    ) -> None:
+        self.model_id = model_id
+        self.min_area_frac = min_area_frac
+        self.points_per_side = points_per_side
+        self.device = device
+        self._gen: object | None = None
+
+    def _generator(self) -> object:
+        if self._gen is None:
+            from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator  # type: ignore[import-not-found]
+
+            self._gen = SAM2AutomaticMaskGenerator.from_pretrained(
+                self.model_id,
+                points_per_side=self.points_per_side,
+                pred_iou_thresh=0.8,
+                stability_score_thresh=0.9,
+                device=self.device,
+            )
+        return self._gen
+
+    def segment(self, image: np.ndarray, name: str) -> ViewMasks:
+        import torch
+
+        img_u8 = np.clip(image * 255 + 0.5, 0, 255).astype(np.uint8) if image.dtype != np.uint8 else image
+        gen = self._generator()
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16):
+            anns = gen.generate(img_u8)  # type: ignore[attr-defined]
+        h, w = img_u8.shape[:2]
+        labels = np.full((h, w), -1, dtype=np.int16)
+        scores: dict[int, float] = {}
+        anns = sorted(anns, key=lambda a: -a["area"])
+        k = 0
+        for a in anns:
+            if a["area"] < self.min_area_frac * h * w:
+                continue
+            labels[a["segmentation"]] = k
+            scores[k] = float(a.get("predicted_iou", 1.0))
+            k += 1
+        return ViewMasks(name, labels, scores)
+
+
+def save_masks(path: Path | str, masks: list[ViewMasks]) -> None:
+    path = Path(path)
+    save_npz(path, **{m.name: m.labels for m in masks})
+    save_json(path.with_suffix(".json"), {m.name: {"scores": m.scores, "names": m.names} for m in masks})
+
+
+def load_masks(path: Path | str) -> list[ViewMasks]:
+    path = Path(path)
+    arrays = load_npz(path)
+    meta = load_json(path.with_suffix(".json")) if path.with_suffix(".json").exists() else {}
+    out = []
+    for name, labels in arrays.items():
+        m = meta.get(name, {})
+        out.append(
+            ViewMasks(
+                name,
+                labels,
+                {int(k): v for k, v in m.get("scores", {}).items()},
+                {int(k): v for k, v in m.get("names", {}).items()},
+            )
+        )
+    return out

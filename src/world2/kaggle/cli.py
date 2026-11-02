@@ -1,0 +1,236 @@
+"""Drive Kaggle from the dev machine: render kernels, push, poll, pull outputs, promote datasets."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tarfile
+import time
+from pathlib import Path
+from typing import Any
+
+from jinja2 import Environment, FileSystemLoader
+
+from world2.common.config import load_yaml
+from world2.common.io import save_json
+from world2.common.paths import repo_root
+from world2.kaggle.artifacts import git_commit
+
+GPU_STAGES = {
+    "smoke",
+    "recon",
+    "proxy",
+    "rollouts",
+    "jepa_features",
+    "jepa_train",
+    "jepa_plan_eval",
+    "refiner_probe",
+    "refiner_train",
+}
+
+
+def kaggle_user(explicit: str | None = None) -> str:
+    user = explicit or os.environ.get("WORLD2_KAGGLE_USER") or os.environ.get("KAGGLE_USERNAME")
+    if not user:
+        cfg = repo_root() / "configs" / "kaggle" / "kaggle.yaml"
+        if cfg.exists():
+            user = load_yaml(cfg).get("user")
+    if not user:
+        raise SystemExit("set WORLD2_KAGGLE_USER (or KAGGLE_USERNAME), or `user:` in configs/kaggle/kaggle.yaml")
+    return str(user)
+
+
+def stage_kaggle_config(stage: str) -> dict[str, Any]:
+    base = repo_root() / "configs" / "kaggle"
+    cfg: dict[str, Any] = {
+        "accelerator": "NvidiaTeslaT4" if stage in GPU_STAGES else None,
+        "timeout_s": 7200,
+        "dataset_sources": ["world2-src", "world2-wheels", "world2-models", "world2-data"],
+        "upstream": [],
+    }
+    p = base / f"{stage}.yaml"
+    if p.exists():
+        cfg.update(load_yaml(p))
+    return cfg
+
+
+def kernel_slug(stage: str, scene: str, suffix: str = "") -> str:
+    return f"world2-{stage.replace('_', '-')}-{scene.replace('_', '-')}{suffix}"
+
+
+def render_kernel(
+    stage: str,
+    scene: str,
+    timeout_s: int | None = None,
+    overrides: list[str] | None = None,
+    user: str | None = None,
+    source: str = "dataset",
+    suffix: str = "",
+    upstream_suffix: str = "",
+    out_root: Path | None = None,
+) -> Path:
+    """Write kaggle/kernels/<slug>/{kernel-metadata.json, run.py} and return the folder."""
+    root = repo_root()
+    user = kaggle_user(user)
+    kcfg = stage_kaggle_config(stage)
+    timeout = int(timeout_s or kcfg["timeout_s"])
+    slug = kernel_slug(stage, scene, suffix)
+    folder = (out_root or (root / "kaggle" / "kernels")) / slug
+    folder.mkdir(parents=True, exist_ok=True)
+    env = Environment(loader=FileSystemLoader(str(root / "kaggle" / "templates")), autoescape=False)
+    tpl = env.get_template("run.py.j2")
+    script = tpl.render(
+        stage=stage,
+        scene=scene,
+        timeout_s=timeout,
+        overrides=overrides or [],
+        commit=git_commit(),
+        source=source,
+        git_url=kcfg.get("git_url", "https://github.com/shengvic/world2"),
+        needs_gpu_stack=stage in GPU_STAGES,
+        upstream=[kernel_slug(u, scene, upstream_suffix) for u in kcfg.get("upstream", [])],
+        configs_subdir="configs",
+    )
+    (folder / "run.py").write_text(script, encoding="utf-8")
+    meta = {
+        "id": f"{user}/{slug}",
+        "title": slug,
+        "code_file": "run.py",
+        "language": "python",
+        "kernel_type": "script",
+        "is_private": "true",
+        "enable_gpu": "true" if kcfg.get("accelerator") else "false",
+        "enable_internet": "true",
+        "machine_shape": kcfg.get("accelerator") or "",
+        "dataset_sources": [f"{user}/{d}" for d in kcfg.get("dataset_sources", [])],
+        "competition_sources": [],
+        "kernel_sources": [f"{user}/{kernel_slug(u, scene, upstream_suffix)}" for u in kcfg.get("upstream", [])],
+        "model_sources": [],
+    }
+    save_json(folder / "kernel-metadata.json", meta)
+    return folder
+
+
+def _kaggle(*args: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
+    cmd = ["kaggle", *args]
+    print("[kaggle]", " ".join(cmd), flush=True)
+    return subprocess.run(cmd, check=check, text=True, capture_output=capture)
+
+
+def push(
+    stage: str,
+    scene: str,
+    timeout_s: int | None = None,
+    overrides: list[str] | None = None,
+    user: str | None = None,
+    source: str = "dataset",
+    suffix: str = "",
+    upstream_suffix: str = "",
+    dry_run: bool = False,
+) -> str:
+    folder = render_kernel(stage, scene, timeout_s, overrides, user, source, suffix, upstream_suffix)
+    kcfg = stage_kaggle_config(stage)
+    timeout = int(timeout_s or kcfg["timeout_s"])
+    slug = f"{kaggle_user(user)}/{kernel_slug(stage, scene, suffix)}"
+    if dry_run:
+        print(f"[kaggle] rendered {folder} (dry run; would push {slug})")
+        return slug
+    args = ["kernels", "push", "-p", str(folder), "-t", str(timeout)]
+    if kcfg.get("accelerator"):
+        args += ["--accelerator", str(kcfg["accelerator"])]
+    _kaggle(*args)
+    return slug
+
+
+def status(stage: str, scene: str, user: str | None = None, suffix: str = "", poll_s: int = 0) -> str:
+    slug = f"{kaggle_user(user)}/{kernel_slug(stage, scene, suffix)}"
+    while True:
+        out = _kaggle("kernels", "status", slug, capture=True).stdout.strip()
+        print(out, flush=True)
+        if poll_s <= 0 or any(k in out.lower() for k in ("complete", "error", "cancel")):
+            return out
+        time.sleep(poll_s)
+
+
+def output(stage: str, scene: str, user: str | None = None, suffix: str = "", dest: Path | None = None) -> Path:
+    slug = f"{kaggle_user(user)}/{kernel_slug(stage, scene, suffix)}"
+    dest = dest or (Path("out") / "kaggle" / stage / scene)
+    dest.mkdir(parents=True, exist_ok=True)
+    _kaggle("kernels", "output", slug, "-p", str(dest), "-o")
+    return dest
+
+
+def dataset_version(folder: Path, slug: str, title: str, message: str, user: str | None = None) -> None:
+    """Create or version a private dataset from ``folder``."""
+    u = kaggle_user(user)
+    meta = {"title": title, "id": f"{u}/{slug}", "licenses": [{"name": "CC0-1.0"}]}
+    save_json(folder / "dataset-metadata.json", meta)
+    exists = _kaggle("datasets", "status", f"{u}/{slug}", check=False, capture=True).returncode == 0
+    if exists:
+        _kaggle("datasets", "version", "-p", str(folder), "-m", message, "--dir-mode", "zip")
+    else:
+        _kaggle("datasets", "create", "-p", str(folder), "--dir-mode", "zip")
+
+
+def src_dataset(user: str | None = None, build: Path | None = None) -> Path:
+    """git archive HEAD → build/src/world2-src.tgz → dataset <user>/world2-src."""
+    root = repo_root()
+    build = build or (root / "kaggle" / "build" / "src")
+    if build.exists():
+        shutil.rmtree(build)
+    build.mkdir(parents=True)
+    commit = git_commit()
+    tgz = build / "world2-src.tgz"
+    subprocess.run(
+        ["git", "archive", "--format=tar", "--prefix=world2/", "HEAD", "-o", str(build / "world2-src.tar")],
+        check=True,
+        cwd=root,
+    )
+    with tarfile.open(build / "world2-src.tar") as tin, tarfile.open(tgz, "w:gz") as tout:
+        for m in tin.getmembers():
+            tout.addfile(m, tin.extractfile(m) if m.isfile() else None)
+    (build / "world2-src.tar").unlink()
+    (build / "COMMIT").write_text(commit + "\n")
+    dataset_version(build, "world2-src", "world2 source snapshot", f"commit {commit[:12]}", user)
+    return tgz
+
+
+def promote(
+    stage: str,
+    scene: str,
+    user: str | None = None,
+    suffix: str = "",
+    dataset: str | None = None,
+    subdir: str | None = None,
+    flat: bool = False,
+) -> None:
+    """Pull a kernel's output and version it as a dataset.
+
+    Default: ``artifacts/<stage>/<scene>`` → ``<user>/world2-artifacts-<stage>`` keeping the artifacts
+    layout (so later kernels find it through ``find_input``). With ``--dataset`` and ``--subdir`` an
+    arbitrary output folder (e.g. ``wheels``) becomes its own dataset; ``--flat`` drops the layout.
+    """
+    dest = output(stage, scene, user, suffix)
+    name = dataset or f"world2-artifacts-{stage.replace('_', '-')}"
+    folder = Path("out") / "kaggle" / "promote" / name
+    if folder.exists():
+        shutil.rmtree(folder)
+    if subdir:
+        src = dest / subdir
+    elif (dest / "artifacts" / stage / scene).exists():
+        src = dest / "artifacts" / stage / scene
+    else:
+        src = dest
+    target = folder if (flat or subdir) else folder / "artifacts" / stage / scene
+    shutil.copytree(src, target)
+    dataset_version(folder, name, f"world2 {name}", f"{stage}/{scene} {git_commit()[:12]}", user)
+
+
+def render_all(scenes: list[str], stages: list[str], user: str | None = None, source: str = "dataset") -> list[Path]:
+    return [
+        render_kernel(st, sc, user=user, source=source)
+        for st in stages
+        for sc in scenes
+        if not (st in ("fetch_data",) and sc == "simroom")
+    ]

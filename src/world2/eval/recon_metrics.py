@@ -1,0 +1,7 @@
+"""Re-export of the NVS evaluation for the eval stage."""
+
+from __future__ import annotations
+
+from world2.recon.eval import evaluate_nvs
+
+__all__ = ["evaluate_nvs"]

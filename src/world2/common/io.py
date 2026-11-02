@@ -1,0 +1,167 @@
+"""Atomic file IO for stage artifacts (json, npz, torch), images and mp4."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+
+def _atomic_write(path: Path, write: Any) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    os.close(fd)
+    try:
+        write(Path(tmp))
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def save_json(path: Path | str, obj: Any, indent: int = 2) -> None:
+    text = json.dumps(obj, indent=indent, sort_keys=True, default=_json_default)
+    _atomic_write(Path(path), lambda p: p.write_text(text, encoding="utf-8"))
+
+
+def load_json(path: Path | str) -> Any:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _json_default(o: Any) -> Any:
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    if isinstance(o, np.generic):
+        return o.item()
+    if isinstance(o, Path):
+        return str(o)
+    raise TypeError(f"not JSON serialisable: {type(o)!r}")
+
+
+def save_npz(path: Path | str, **arrays: np.ndarray) -> None:
+    def _w(p: Path) -> None:
+        with open(p, "wb") as f:
+            np.savez_compressed(f, **arrays)  # type: ignore[arg-type]
+
+    _atomic_write(Path(path), _w)
+
+
+def load_npz(path: Path | str) -> dict[str, np.ndarray]:
+    with np.load(Path(path), allow_pickle=False) as z:
+        return {k: z[k] for k in z.files}
+
+
+def save_torch(path: Path | str, obj: Any) -> None:
+    import torch
+
+    _atomic_write(Path(path), lambda p: torch.save(obj, p))
+
+
+def load_torch(path: Path | str, map_location: str = "cpu") -> Any:
+    import torch
+
+    return torch.load(Path(path), map_location=map_location, weights_only=False)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path | str, chunk: int = 1 << 20) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(chunk)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+def sha256_json(obj: Mapping[str, Any] | list[Any]) -> str:
+    return sha256_bytes(json.dumps(obj, sort_keys=True, separators=(",", ":"), default=_json_default).encode())
+
+
+# ---- images / video -------------------------------------------------------------------------
+
+
+def to_uint8(img: np.ndarray) -> np.ndarray:
+    if img.dtype == np.uint8:
+        return img
+    return np.clip(np.nan_to_num(img) * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+
+def write_image(path: Path | str, img: np.ndarray) -> None:
+    import imageio.v3 as iio
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    iio.imwrite(path, to_uint8(img))
+
+
+def read_image(path: Path | str) -> np.ndarray:
+    """Returns float32 HxWx3 in [0, 1]."""
+    import imageio.v3 as iio
+
+    img = np.asarray(iio.imread(path))
+    if img.ndim == 2:
+        img = np.repeat(img[..., None], 3, axis=2)
+    if img.shape[2] == 4:
+        img = img[..., :3]
+    return img.astype(np.float32) / 255.0
+
+
+def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> Path:
+    """Write frames (HxWx3, float [0,1] or uint8) as H.264 mp4; falls back to a PNG folder."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    frames_u8 = [to_uint8(f) for f in frames]
+    if not frames_u8:
+        raise ValueError("write_mp4: no frames")
+    h, w = frames_u8[0].shape[:2]
+    # ffmpeg needs even dimensions for yuv420p
+    if h % 2 or w % 2:
+        frames_u8 = [f[: h - h % 2, : w - w % 2] for f in frames_u8]
+    try:
+        import imageio.v2 as iio2
+
+        writer = iio2.get_writer(
+            str(path), fps=fps, codec="libx264", quality=8, pixelformat="yuv420p", macro_block_size=1
+        )
+        try:
+            for f in frames_u8:
+                writer.append_data(f)
+        finally:
+            writer.close()
+        return path
+    except Exception:  # ffmpeg missing or codec failure: keep the frames anyway
+        folder = path.with_suffix("")
+        folder.mkdir(parents=True, exist_ok=True)
+        for i, f in enumerate(frames_u8):
+            write_image(folder / f"{i:05d}.png", f)
+        return folder
+
+
+def read_mp4(path: Path | str) -> np.ndarray:
+    """Read a video (or the PNG folder fallback) into uint8 (T, H, W, 3)."""
+    import imageio.v3 as iio
+
+    path = Path(path)
+    if path.is_dir():
+        files = sorted(path.glob("*.png"))
+        return np.stack([np.asarray(iio.imread(f))[..., :3] for f in files])
+    import imageio.v2 as iio2
+
+    reader = iio2.get_reader(str(path), format="FFMPEG")
+    try:
+        frames = [np.asarray(f)[..., :3] for f in reader]  # type: ignore[attr-defined]
+    finally:
+        reader.close()
+    return np.stack(frames)
