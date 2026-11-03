@@ -44,10 +44,53 @@ def stack_manifest() -> dict[str, str]:
     return {"torch": torch.__version__, "cuda": str(torch.version.cuda), "python": platform.python_version()}
 
 
-def restore_jit_cache(wheel_dir: Path, dest: Path = Path("/kaggle/tmp") / JIT_CACHE_SUBDIR) -> str:
-    """Copy a promoted ``torch_extensions/`` cache to a writable place and point TORCH_EXTENSIONS_DIR
-    at it, so gsplat skips its ~5 min CUDA JIT build — only when the cache's manifest matches the
-    running torch / CUDA / Python (a build from another torch may not load)."""
+OLD_SOURCE_TIME = 946_684_800  # 2000-01-01: what restored build inputs are dated so no input is newer
+
+
+def gsplat_sources_root() -> Path | None:
+    """``gsplat/cuda`` of the installed package (csrc + include), found without importing gsplat —
+    importing it would start the JIT build we are trying to skip."""
+    import importlib.util
+
+    spec = importlib.util.find_spec("gsplat")
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    return Path(next(iter(spec.submodule_search_locations))) / "cuda"
+
+
+def realign_ninja_cache(build_dir: Path, sources_root: Path | None) -> int:
+    """Make ninja treat a restored JIT build as up to date. torch's loader always runs ninja; ninja
+    rebuilds an output when its mtime differs from the one recorded in ``.ninja_log`` (then the deps
+    log counts as stale) or when an input is newer. Downloads and zips lose mtimes and pip gives the
+    sources today's date, so: outputs get their logged mtimes back and the sources are back-dated.
+    Returns the number of outputs realigned."""
+    n = 0
+    log = build_dir / ".ninja_log"
+    if log.exists():
+        for line in log.read_text(errors="replace").splitlines():
+            parts = line.split("\t")
+            if line.startswith("#") or len(parts) < 5:
+                continue
+            out = build_dir / parts[3]
+            if out.exists():
+                m = int(parts[2])
+                ns = m if m > 10**12 else m * 10**9  # ninja >= 1.10 logs nanoseconds
+                os.utime(out, ns=(ns, ns))
+                n += 1
+    if sources_root is not None and sources_root.is_dir():
+        for p in sources_root.rglob("*"):
+            if p.is_file():
+                os.utime(p, (OLD_SOURCE_TIME, OLD_SOURCE_TIME))
+    return n
+
+
+def restore_jit_cache(
+    wheel_dir: Path, dest: Path = Path("/kaggle/tmp") / JIT_CACHE_SUBDIR, sources_root: Path | None = None
+) -> str:
+    """Copy a promoted ``torch_extensions/`` cache to a writable place, realign it for ninja and
+    point TORCH_EXTENSIONS_DIR at it, so gsplat skips its ~5 min CUDA JIT build — only when the
+    cache's manifest matches the running torch / CUDA / Python (a build from another torch may not
+    load). Call it after gsplat is installed: its sources are back-dated here."""
     src = wheel_dir / JIT_CACHE_SUBDIR
     manifest = wheel_dir / "manifest.json"
     if not src.is_dir() or not manifest.exists():
@@ -60,8 +103,10 @@ def restore_jit_cache(wheel_dir: Path, dest: Path = Path("/kaggle/tmp") / JIT_CA
     if dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(src, dest)
+    roots = sources_root if sources_root is not None else gsplat_sources_root()
+    realigned = sum(realign_ninja_cache(d, roots) for d in dest.iterdir() if d.is_dir())
     os.environ["TORCH_EXTENSIONS_DIR"] = str(dest)
-    return "ok"
+    return f"ok({realigned} outputs)"
 
 
 def install_gpu_stack(wheel_dir: str | Path | None = None, build_wheels_to: str | Path | None = None) -> dict[str, str]:
@@ -72,12 +117,17 @@ def install_gpu_stack(wheel_dir: str | Path | None = None, build_wheels_to: str 
     wheel_dir = Path(wheel_dir) if wheel_dir is not None else None
     build_wheels_to = Path(build_wheels_to) if build_wheels_to is not None else None
     status: dict[str, str] = {}
-    if wheel_dir is not None:
-        status["jit_cache"] = restore_jit_cache(wheel_dir)
     if build_wheels_to is not None:
         build_wheels_to.mkdir(parents=True, exist_ok=True)
         os.environ["TORCH_EXTENSIONS_DIR"] = str(build_wheels_to / JIT_CACHE_SUBDIR)
         save_json(build_wheels_to / "manifest.json", stack_manifest())
+    _install_packages(status, wheel_dir, build_wheels_to)
+    if wheel_dir is not None:  # after the installs: the restore back-dates the installed gsplat sources
+        status["jit_cache"] = restore_jit_cache(wheel_dir)
+    return status
+
+
+def _install_packages(status: dict[str, str], wheel_dir: Path | None, build_wheels_to: Path | None) -> None:
     pkgs = {"gsplat": "gsplat>=1.5", "lpips": "lpips", "transformers": "transformers>=4.53", "einops": "einops"}
     wheels = sorted(wheel_dir.glob("*.whl")) if wheel_dir is not None and wheel_dir.exists() else []
     if wheels:
@@ -89,7 +139,7 @@ def install_gpu_stack(wheel_dir: str | Path | None = None, build_wheels_to: str 
         status["wheel_cache"] = "ok" if rc == 0 else f"failed({rc})"
         if rc == 0:
             pip("transformers>=4.53", check=False)
-            return status
+            return
     for name, spec in pkgs.items():
         rc = pip(spec, check=False)
         status[name] = "ok" if rc == 0 else f"failed({rc})"
@@ -116,7 +166,6 @@ def install_gpu_stack(wheel_dir: str | Path | None = None, build_wheels_to: str 
             check=False,
         )
         status["wheels_built"] = str(build_wheels_to)
-    return status
 
 
 def snapshot_models(

@@ -99,7 +99,7 @@ def test_install_gpu_stack_accepts_str_paths(tmp_path: Path, monkeypatch) -> Non
         (cache / w).write_bytes(b"")
     calls.clear()
     status = bootstrap.install_gpu_stack(wheel_dir=cache)
-    assert status == {"jit_cache": "absent", "wheel_cache": "ok"} and len(calls) == 2  # pinned install + transformers
+    assert status == {"wheel_cache": "ok", "jit_cache": "absent"} and len(calls) == 2  # pinned install + transformers
     assert calls[0] == ["--find-links", str(cache), "--prefer-binary", "gsplat==1.5.3", "lpips==0.1.4", "sam_2==1.0"]
 
 
@@ -115,9 +115,32 @@ def test_restore_jit_cache_checks_the_manifest(tmp_path: Path, monkeypatch) -> N
     save_json(wheels / "manifest.json", {**bootstrap.stack_manifest(), "torch": "0.0.0+other"})
     assert bootstrap.restore_jit_cache(wheels, dest) == "stale" and not dest.exists()
     save_json(wheels / "manifest.json", bootstrap.stack_manifest())
-    assert bootstrap.restore_jit_cache(wheels, dest) == "ok"
+    assert bootstrap.restore_jit_cache(wheels, dest, sources_root=tmp_path / "no-sources") == "ok(0 outputs)"
     assert os.environ["TORCH_EXTENSIONS_DIR"] == str(dest)
     assert (dest / "py313_cu128" / "gsplat_cuda" / "gsplat_cuda.so").exists()
+
+
+def test_realign_ninja_cache_restores_logged_mtimes_and_backdates_sources(tmp_path: Path) -> None:
+    from world2.kaggle import bootstrap
+
+    build = tmp_path / "gsplat_cuda"
+    build.mkdir()
+    for name in ("Adam.o", "gsplat_cuda.so"):
+        (build / name).write_bytes(b"x")
+    (build / ".ninja_log").write_text(
+        "# ninja log v7\n"
+        "6\t44187\t1793665304379156982\tAdam.o\t556cfbe72dd706b5\n"
+        "0\t53009\t1793665304374045399\tmissing.o\teb06304aaef466fc\n"
+        "100\t200\t1793665310\tgsplat_cuda.so\tdeadbeef\n"  # seconds, as older ninja logs
+    )
+    src = tmp_path / "gsplat" / "cuda"
+    (src / "csrc").mkdir(parents=True)
+    (src / "csrc" / "Adam.cu").write_text("//")
+    assert bootstrap.realign_ninja_cache(build, src) == 2
+    assert os.stat(build / "Adam.o").st_mtime_ns == 1793665304379156982
+    assert os.stat(build / "gsplat_cuda.so").st_mtime_ns == 1793665310 * 10**9
+    assert os.stat(src / "csrc" / "Adam.cu").st_mtime == bootstrap.OLD_SOURCE_TIME
+    assert os.stat(build / "Adam.o").st_mtime > os.stat(src / "csrc" / "Adam.cu").st_mtime
 
 
 def test_capture_and_proxy_stages_end_to_end(tmp_path: Path) -> None:

@@ -57,13 +57,14 @@
 
 ### 4.1 Smoke (M0)
 
-Kernel `shengruan/world2-smoke-simroom` v5, 2026-11-02, `ok: true`, 600 s wall (210 s stack install
-incl. SAM 2 from git, 305 s gsplat JIT build, 387 s probes), 2× Tesla T4 15 360 MiB, driver 580.178.04.
+Kernel `shengruan/world2-smoke-simroom` v5, 2026-11-02 (v6 on 2026-11-03 reproduced it: 790 s wall,
+376 s probes, same numbers within noise), `ok: true`, 600 s wall (210 s stack install incl. SAM 2 from
+git, 305 s gsplat JIT build, 387 s probes), 2× Tesla T4 15 360 MiB, driver 580.178.04.
 
 | Field | Value |
 |---|---|
 | Kaggle torch / CUDA / Python | torch 2.11.0+cu128 / CUDA 12.8 / Python 3.13.15 (gsplat 1.5.3, pycolmap 4.2.1, mujoco 3.17.0, transformers 5.16.1, diffusers 0.40.0) |
-| gsplat fwd+bwd, SimRoom 91.6k Gaussians @640×480 | bwd ok, peak 0.06 GB; fwd timing invalid in v5 (the timed loop included the 305 s JIT build — warm-up added, value pending the next run) |
+| gsplat fwd+bwd, SimRoom 91.6k Gaussians @640×480 | fwd 7.5 ms per render (v6, after a warm-up render; v5's 38 s figure included the 305 s JIT build), bwd ok, peak 0.06 GB |
 | SAM 2.1-small one image (s, peak GB) | 5.4 s incl. model load, 2.03 GB, 2 segments on the probe image |
 | V-JEPA 2 ViT-L 16×256×256 (s, peak GB) | 0.96 s per 16-frame clip (15.6 s incl. load), 1.98 GB, latent `[1, 8, 16, 1024]`, finite |
 | MuJoCo EGL render | ok (240×320, mean 144.6); settle: max penetration 1.3e-5 m, max speed 7e-11 m/s |
