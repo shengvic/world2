@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from world2.common.io import load_json, save_json
-from world2.common.paths import KAGGLE_INPUT, Workspace
+from world2.common.paths import KAGGLE_INPUT, Workspace, kaggle_mounts
 
 
 def git_commit(default: str = "unknown") -> str:
@@ -22,23 +22,31 @@ def git_commit(default: str = "unknown") -> str:
         return default
 
 
-def input_roots(ws: Workspace) -> list[Path]:
+def input_roots(ws: Workspace, kaggle_input: Path = KAGGLE_INPUT) -> list[Path]:
+    """Where ``<stage>/<scene>/manifest.json`` may live: the workspace, then every Kaggle mount
+    (``/kaggle/input/datasets/<user>/<slug>``, ``/kaggle/input/<slug>``, …) with or without the
+    ``artifacts/`` prefix."""
     roots = [ws.artifacts]
-    if KAGGLE_INPUT.exists():
-        for d in sorted(KAGGLE_INPUT.iterdir()):
-            roots.append(d / "artifacts")
-            roots.append(d)
+    for d in kaggle_mounts(kaggle_input):
+        roots.append(d / "artifacts")
+        roots.append(d)
     extra = os.environ.get("WORLD2_INPUT_ROOTS")
     if extra:
         roots.extend(Path(p) for p in extra.split(os.pathsep))
     return roots
 
 
-def find_input(stage: str, scene: str, ws: Workspace | None = None, require_done: bool = False) -> Path | None:
+def find_input(
+    stage: str,
+    scene: str,
+    ws: Workspace | None = None,
+    require_done: bool = False,
+    kaggle_input: Path = KAGGLE_INPUT,
+) -> Path | None:
     """First directory ``<root>/<stage>/<scene>`` holding a manifest.json (done preferred)."""
     ws = ws or Workspace.default()
     candidates: list[tuple[int, Path]] = []
-    for root in input_roots(ws):
+    for root in input_roots(ws, kaggle_input):
         d = root / stage / scene
         m = d / "manifest.json"
         if m.exists():

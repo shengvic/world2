@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design); unverified Kaggle limits are marked `[verify]`
-- **Last updated:** 2026-11-02
+- **Last updated:** 2026-11-03
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -14,9 +14,12 @@ through the Kaggle CLI once the host is allowed, and chained through kernel outp
 
 Kaggle facts we rely on (check against the account page; limits move): ≈ 30 GPU-hours per week
 counted as session wall time `[verify]`; a GPU session may run up to 12 h `[verify]`; ≈ 29 GB RAM
-and 4 CPU cores `[verify]`; `/kaggle/working` output ≈ 20 GB `[verify]`; the image is the Colab
-runtime base with Python 3.13, `uv` preinstalled and `transformers ≥ 5` `[verify torch/CUDA at
-smoke time]`; internet-enabled kernels require a phone-verified account.
+and 4 CPU cores `[verify]`; `/kaggle/working` output ≈ 20 GB `[verify]`; internet-enabled kernels
+require a phone-verified account. Seen on the first smoke runs (2026-11-03): Python 3.13.15,
+torch 2.11.0+cu128, driver 580 / CUDA 13.0, two T4s (15 360 MiB each); datasets are mounted at
+`/kaggle/input/datasets/<user>/<slug>/` (not `/kaggle/input/<slug>/`), so all code locates inputs
+through `world2.common.paths.kaggle_mounts` / `kaggle_mount`, which walk `/kaggle/input` three
+levels deep (kernel outputs likely under `/kaggle/input/notebooks/<user>/<slug>/` `[verify]`).
 
 ## 2. Stage kernels
 
@@ -36,16 +39,23 @@ hand.
  "competition_sources": [], "model_sources": []}
 ```
 
-`run.py` (templated, ≈ 40 lines, imports nothing from `world2` before installing it):
-1. print Python / torch / CUDA versions and `nvidia-smi`;
-2. install cached wheels: `uv pip install --system --no-index --find-links /kaggle/input/world2-wheels gsplat sam2`
-   — on a miss, build them (`uv pip install --system gsplat git+https://github.com/facebookresearch/sam2`
-   with `SAM2_BUILD_CUDA=0`) and save the fresh wheels to `/kaggle/working/wheels/`;
-3. install the project: `uv pip install --system --no-deps /kaggle/input/world2-src/world2-src.tgz`
-   (or `git clone` + `git checkout <sha>` when `WORLD2_SOURCE=git`);
-4. set `MUJOCO_GL=egl`, `HF_HOME=/kaggle/input/world2-models/hf`, `HF_HUB_OFFLINE=1` (falls back
-   to online), `MENAGERIE_CACHE_DIR=/kaggle/input/world2-models/menagerie`;
-5. `python -m world2.kaggle.stage --stage <stage> --scene <scene> --config <cfg> --timeout-s <T>`.
+`run.py` (templated, ≈ 90 lines, imports nothing from `world2` before installing it):
+1. print Python / torch / CUDA versions and `nvidia-smi`, and list every `/kaggle/input` mount;
+2. find the source: `**/world2-src.tgz` anywhere under `/kaggle/input` (or an extracted `world2/`
+   folder), extract it to `/kaggle/tmp/src` (kept out of the kernel output) and `pip install` it;
+   fall back to `git clone` + `git checkout <sha>` only when a `GH_TOKEN` Kaggle secret exists,
+   otherwise exit 2 with a message (a kernel pushed before the dataset version is "ready" sees
+   nothing — `world2 kaggle src` now waits for readiness);
+3. GPU stack via `world2.kaggle.bootstrap.install_gpu_stack`: from the `world2-wheels` mount when
+   present (`pip install --no-index --find-links … sam2 lpips einops`), else `gsplat` from PyPI
+   (JIT-compiled at first import; git + `BUILD_NO_CUDA=1` as fallback), `sam2` from git with
+   `SAM2_BUILD_CUDA=0`, `lpips`, `einops`, `transformers`; the smoke kernel saves the sam2/lpips/
+   einops wheels to `/kaggle/working/wheels/` (gsplat is not cached: its wheel would need a 10-min
+   CUDA build);
+4. set `MUJOCO_GL=egl`, and when `world2-models` is mounted `HF_HOME=<mount>/hf`,
+   `TORCH_HOME`, `MENAGERIE_CACHE_DIR`;
+5. `python -m world2.kaggle.stage --stage <stage> --scene <scene> --timeout-s <remaining>
+   --margin-s <margin_s>` (`margin_s` from `configs/kaggle/<stage>.yaml`, default 1200 s; smoke 120 s).
 
 The commit SHA and the config are templated into `run.py`, so every kernel version is reproducible.
 
@@ -74,10 +84,10 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
 
 ## 4. Chaining, budgets and resume
 
-- **Inputs**: `world2.kaggle.artifacts.find_input(stage, scene)` scans
-  `/kaggle/input/*/artifacts/<stage>/<scene>/manifest.json`, so a stage reads the same layout
-  whether its input is a kernel output (`kernel_sources`, mounted at `/kaggle/input/<kernel-slug>/`
-  `[verify]`) or a promoted dataset.
+- **Inputs**: `world2.kaggle.artifacts.find_input(stage, scene)` scans every mount up to three
+  levels below `/kaggle/input` for `[artifacts/]<stage>/<scene>/manifest.json`, so a stage reads the
+  same layout whether its input is a kernel output (`kernel_sources`; mount path `[verify]`) or a
+  promoted dataset (`/kaggle/input/datasets/<user>/<slug>/`).
 - **Budget**: `Stage` creates `TimeBudget(deadline = start + timeout − 20 min)`. Long loops call
   `budget.should_stop()`; checkpoints are atomic (`.tmp` + `os.replace`) with `state.json {step}`;
   on budget exit the stage writes `status: partial` and exits 0.

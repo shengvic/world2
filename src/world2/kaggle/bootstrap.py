@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from world2.common.paths import KAGGLE_INPUT, KAGGLE_WORKING
+from world2.common.paths import KAGGLE_WORKING, kaggle_mount
 
 
 def kaggle_env() -> dict[str, str]:
@@ -17,8 +17,8 @@ def kaggle_env() -> dict[str, str]:
         "TOKENIZERS_PARALLELISM": "false",
         "WORLD2_WORKSPACE": str(KAGGLE_WORKING),
     }
-    models = KAGGLE_INPUT / "world2-models"
-    if models.exists():
+    models = kaggle_mount("world2-models")
+    if models is not None:
         env["HF_HOME"] = str(models / "hf")
         env["TORCH_HOME"] = str(models / "torch")
         env["MENAGERIE_CACHE_DIR"] = str(models / "menagerie")
@@ -30,47 +30,79 @@ def kaggle_env() -> dict[str, str]:
 def pip(*args: str, check: bool = True) -> int:
     cmd = [sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *args]
     print("[bootstrap]", " ".join(cmd), flush=True)
-    return subprocess.run(cmd, check=check).returncode
+    rc = subprocess.run(cmd, check=check).returncode
+    print(f"[bootstrap] -> exit {rc}", flush=True)
+    return rc
 
 
-def install_gpu_stack(wheel_dir: Path | None = None, build_wheels_to: Path | None = None) -> dict[str, str]:
+def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path | str | None = None) -> dict[str, str]:
     """gsplat + sam2 (+ lpips, transformers): from cached wheels when present, else from PyPI/git,
     saving the freshly built wheels for the next kernel."""
     status: dict[str, str] = {}
+    wheel_dir = Path(wheel_dir) if wheel_dir is not None else kaggle_mount("world2-wheels")
+    build_wheels_to = Path(build_wheels_to) if build_wheels_to is not None else None
     pkgs = {"gsplat": "gsplat>=1.5", "lpips": "lpips", "transformers": "transformers>=4.53", "einops": "einops"}
+    os.environ.setdefault("SAM2_BUILD_CUDA", "0")
     if wheel_dir is not None and wheel_dir.exists() and any(wheel_dir.glob("*.whl")):
-        rc = pip("--no-index", "--find-links", str(wheel_dir), "gsplat", "sam2", "lpips", "einops", check=False)
+        # the cache holds sam2 (built from git), lpips, einops and, when the build produced one, gsplat
+        rc = pip("--no-index", "--find-links", str(wheel_dir), "sam2", "lpips", "einops", check=False)
         status["wheel_cache"] = "ok" if rc == 0 else f"failed({rc})"
         if rc == 0:
+            if pip("--no-index", "--find-links", str(wheel_dir), "gsplat", check=False) != 0:
+                status["gsplat"] = _install_gsplat()
             pip("transformers>=4.53", check=False)
             return status
     for name, spec in pkgs.items():
+        if name == "gsplat":
+            status[name] = _install_gsplat()
+            continue
         rc = pip(spec, check=False)
         status[name] = "ok" if rc == 0 else f"failed({rc})"
-    os.environ.setdefault("SAM2_BUILD_CUDA", "0")
-    rc = pip("git+https://github.com/facebookresearch/sam2.git", check=False)
+    rc = pip(SAM2_GIT, check=False)
     status["sam2"] = "ok" if rc == 0 else f"failed({rc})"
     if build_wheels_to is not None:
         build_wheels_to.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
+        # gsplat is left out on purpose: `pip wheel gsplat` would recompile its CUDA extension from
+        # the sdist (10+ min); its PyPI install JIT-compiles at first import instead.
+        rc = subprocess.run(
             [
                 sys.executable,
                 "-m",
                 "pip",
                 "wheel",
                 "--quiet",
+                "--disable-pip-version-check",
                 "--no-deps",
                 "-w",
                 str(build_wheels_to),
-                "gsplat",
-                "git+https://github.com/facebookresearch/sam2.git",
+                SAM2_GIT,
                 "lpips",
                 "einops",
             ],
             check=False,
-        )
-        status["wheels_built"] = str(build_wheels_to)
+        ).returncode
+        status["wheels_built"] = f"{build_wheels_to} (exit {rc})"
     return status
+
+
+SAM2_GIT = "git+https://github.com/facebookresearch/sam2.git"
+GSPLAT_GIT = "git+https://github.com/nerfstudio-project/gsplat.git"
+
+
+def _install_gsplat() -> str:
+    """PyPI first; if no release fits this torch/Python, build-less install from git (JIT at import)."""
+    if pip("gsplat>=1.5", check=False) == 0:
+        return "ok(pypi)"
+    env_before = os.environ.get("BUILD_NO_CUDA")
+    os.environ["BUILD_NO_CUDA"] = "1"
+    try:
+        rc = pip("--no-build-isolation", GSPLAT_GIT, check=False)
+    finally:
+        if env_before is None:
+            os.environ.pop("BUILD_NO_CUDA", None)
+        else:
+            os.environ["BUILD_NO_CUDA"] = env_before
+    return "ok(git,jit)" if rc == 0 else f"failed({rc})"
 
 
 def snapshot_models(

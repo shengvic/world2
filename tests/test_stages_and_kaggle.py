@@ -58,6 +58,27 @@ def test_manifest_and_find_input(tmp_path: Path) -> None:
     assert find_input("recon", "x", ws, require_done=True) == d and find_input("proxy", "x", ws) is None
 
 
+def test_find_input_under_nested_kaggle_mounts(tmp_path: Path) -> None:
+    """Kaggle mounts datasets at /kaggle/input/datasets/<user>/<slug>/ (seen 2026-11-03), kernel
+    outputs possibly at /kaggle/input/<slug>/; both layouts must be found, by slug and by stage."""
+    from world2.common.paths import kaggle_mount, kaggle_mounts
+
+    kin = tmp_path / "input"
+    ds = kin / "datasets" / "someone" / "world2-artifacts-recon"
+    write_manifest(ds / "artifacts" / "recon" / "x", "recon", "x", "done", {}, [])
+    kern = kin / "world2-proxy-x"
+    write_manifest(kern / "artifacts" / "proxy" / "x", "proxy", "x", "partial", {}, [])
+    (kin / "datasets" / "someone" / "world2-models" / "hf").mkdir(parents=True)
+    ws = Workspace(tmp_path / "ws")
+    assert find_input("recon", "x", ws, kaggle_input=kin) == ds / "artifacts" / "recon" / "x"
+    assert find_input("proxy", "x", ws, kaggle_input=kin) == kern / "artifacts" / "proxy" / "x"
+    assert find_input("proxy", "x", ws, require_done=True, kaggle_input=kin) is None
+    assert kaggle_mount("world2-models", kin) == kin / "datasets" / "someone" / "world2-models"
+    assert kaggle_mount("world2-wheels", kin) is None
+    assert ds in kaggle_mounts(kin) and kern in kaggle_mounts(kin)
+    assert kaggle_mounts(tmp_path / "missing") == []
+
+
 def test_capture_and_proxy_stages_end_to_end(tmp_path: Path) -> None:
     ws = Workspace(tmp_path)
     cap = stages.run(

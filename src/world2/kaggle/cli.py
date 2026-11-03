@@ -46,6 +46,7 @@ def stage_kaggle_config(stage: str) -> dict[str, Any]:
     cfg: dict[str, Any] = {
         "accelerator": "NvidiaTeslaT4" if stage in GPU_STAGES else None,
         "timeout_s": 7200,
+        "margin_s": 1200,  # TimeBudget margin before the kernel timeout (smoke uses a smaller one)
         "dataset_sources": ["world2-src", "world2-wheels", "world2-models", "world2-data"],
         "upstream": [],
     }
@@ -84,6 +85,7 @@ def render_kernel(
         stage=stage,
         scene=scene,
         timeout_s=timeout,
+        margin_s=int(kcfg.get("margin_s", 1200)),
         overrides=overrides or [],
         commit=git_commit(),
         source=source,

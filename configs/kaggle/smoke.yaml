@@ -1,4 +1,5 @@
 accelerator: NvidiaTeslaT4
 timeout_s: 1800
+margin_s: 120   # the probe needs most of its 30 min after ~5 min of installs; the default 20-min margin would skip checks
 dataset_sources: [world2-src]
 upstream: []

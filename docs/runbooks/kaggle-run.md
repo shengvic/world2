@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
-- **Status:** draft (not yet exercised end-to-end; commands follow Kaggle CLI 2.2.x docs)
-- **Last updated:** 2026-11-02
+- **Status:** draft (steps 0–1 exercised 2026-11-03 with Kaggle CLI 2.2.5; later stages not yet run)
+- **Last updated:** 2026-11-03
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -104,6 +104,8 @@ Commit the updated `docs/03-eval-plan.md` and add a `memory/SESSION_LOG.md` entr
 | Symptom | Cause / fix |
 |---|---|
 | `429 too many concurrent transfers` on push or output | the CLI's per-repo concurrency cap; wait 5 s and retry once, do not loop |
+| kernel log says `no world2 source found under /kaggle/input` | the kernel started before the new `world2-src` version was ready, or the dataset is not in `dataset_sources`; `make kaggle-src` waits for `ready` now — re-run it, then push again |
+| `git clone … could not read Username` in the log | the source dataset was not found and no `GH_TOKEN` secret exists (fixed: the kernel now exits with the message above instead) |
 | first smoke run takes > 15 min | gsplat/sam2 JIT build; promote the wheels (`make kaggle-promote-wheels`) so later kernels install from the cache |
 | kernel ends with `status: partial` immediately | `TIMEOUT` too small for the stage; raise it (max 43200 s) or lower the stage's work in its config |
 | `kernels status` stays `running` long after the timeout | Kaggle queueing; GPU kernels can wait for a free T4; check the Kaggle UI |

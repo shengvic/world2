@@ -14,6 +14,39 @@ def is_kaggle() -> bool:
     return KAGGLE_WORKING.exists() and (KAGGLE_INPUT.exists() or "KAGGLE_KERNEL_RUN_TYPE" in os.environ)
 
 
+def kaggle_mounts(root: Path = KAGGLE_INPUT, max_depth: int = 3) -> list[Path]:
+    """Every directory up to ``max_depth`` below ``/kaggle/input``.
+
+    Observed 2026-11-03: datasets are mounted at ``/kaggle/input/datasets/<user>/<slug>/`` (not at
+    ``/kaggle/input/<slug>/`` as older docs say); kernel outputs and models use sibling folders
+    ``notebooks/`` and ``models/`` ``[verify]``. Walking a few levels covers both layouts.
+    """
+    out: list[Path] = []
+    if not root.is_dir():
+        return out
+
+    def walk(d: Path, depth: int) -> None:
+        try:
+            children = sorted(p for p in d.iterdir() if p.is_dir())
+        except OSError:
+            return
+        for c in children:
+            out.append(c)
+            if depth < max_depth:
+                walk(c, depth + 1)
+
+    walk(root, 1)
+    return out
+
+
+def kaggle_mount(slug: str, root: Path = KAGGLE_INPUT) -> Path | None:
+    """The mounted folder of the dataset/kernel ``slug`` (``world2-models``), wherever Kaggle put it."""
+    for m in kaggle_mounts(root):
+        if m.name == slug:
+            return m
+    return None
+
+
 @dataclass(frozen=True)
 class Workspace:
     """Root for run outputs: ``<root>/artifacts/<stage>/<scene>/``."""
