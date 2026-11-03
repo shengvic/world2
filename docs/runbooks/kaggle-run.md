@@ -1,6 +1,6 @@
 # Runbook — running world2 stages on Kaggle T4
 
-- **Status:** draft (steps 0–1 exercised 2026-11-03 with Kaggle CLI 2.2.5; later stages not yet run)
+- **Status:** draft (steps 0–1 exercised 2026-11-03 with Kaggle CLI 2.2.5: smoke v10 all green, wheels promoted; later stages not yet run)
 - **Last updated:** 2026-11-03
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 

@@ -69,9 +69,14 @@ def run_smoke(out_dir: Path, cfg: dict[str, Any], budget: TimeBudget | None = No
 
         room = make_simroom(SimRoomSpec(spacing=0.05, image_w=640, image_h=480))
         r = GsplatRenderer()
+        t_jit = time.time()
+        out = r.render(room.gaussians, room.cameras[0])  # first call JIT-compiles gsplat unless cached
+        torch.cuda.synchronize()
+        first_s = time.time() - t_jit
         t0 = time.time()
         for cam in room.cameras[:8]:
             out = r.render(room.gaussians, cam)
+        torch.cuda.synchronize()
         fwd = (time.time() - t0) / 8
         gs = room.gaussians.to("cuda")
         params = gs.param_dict()
@@ -80,6 +85,7 @@ def run_smoke(out_dir: Path, cfg: dict[str, Any], budget: TimeBudget | None = No
         rgb.mean().backward()
         return {
             "n_gaussians": len(room.gaussians),
+            "first_render_s": round(first_s, 2),
             "fwd_s_640x480": round(fwd, 4),
             "bwd": "ok",
             "rgb_mean": float(out.rgb.mean()),

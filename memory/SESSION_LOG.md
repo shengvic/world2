@@ -2,6 +2,22 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-03 (later) — Smoke v10 all green; wheels + gsplat JIT cache promoted
+- **Done:** one more round approved by the orchestrating session. Smoke kernel v10 (source at 373b9df)
+  passed all six checks: mp4 0.41 s · mujoco_egl 1.07 s · gsplat 325 s (315 s JIT build; 91 604
+  Gaussians fwd+bwd at 640×480, peak 0.06 GB) · vjepa2 16.3 s, 1.35 s per 16-frame clip, peak 1.98 GB ·
+  sam2 5.6 s/image, peak 2.03 GB · pycolmap 28.1 s, 20/20 images registered, 1 058 points. Stage 402 s,
+  kernel 632 s. `make kaggle-promote-wheels` → `shengruan/world2-wheels` now has `sam_2`, `lpips`,
+  `einops` wheels and `torch_extensions/py313_cu128/gsplat_cuda/gsplat_cuda.so` (23 MB). Smoke now
+  mounts `world2-wheels` and times the first (JIT) render separately from the per-frame forward.
+- **Next:** (1) optional smoke v11 to confirm the JIT cache restores and read the real gsplat
+  per-frame time; (2) `make kaggle-push STAGE=fetch_models SCENE=simroom TIMEOUT=7200 &&
+  make kaggle-promote-models`; (3) `fetch_data` for `mipnerf360_room` → promote → recon.
+- **Open threads:** kernel-output mount path for `kernel_sources` still `[verify]`; gsplat per-frame
+  speed unknown (the 39.5 s "fwd" in v10 was the JIT amortised over 8 renders); SAM 2 found only 2
+  segments on the synthetic probe image (expected for a flat image; real-scene recall untested).
+  Kaggle budget used today: ~0.6 GPU-h over four smoke kernels.
+
 ## 2026-11-03 — First Kaggle T4 smoke runs (v7–v9): 4/6 checks green, gsplat fix pending re-run
 - **Done:** Kaggle CLI 2.2.5 works from the dev env (token + `www.kaggle.com` allowed). `make kaggle-src`
   versions `shengruan/world2-src` and now waits for `ready`. Three smoke kernels:

@@ -132,9 +132,11 @@ Pass = everything green in under 10 minutes.
 | v7 | no source: dataset mounted at `/kaggle/input/datasets/<user>/world2-src/`, kernel looked at `/kaggle/input/world2-src/` |
 | v8 | source found; `install_gpu_stack` crashed (`str` passed for a `Path`) |
 | v9 | stage ran (616 s wall, 394 s stage): mp4 ok 0.4 s · mujoco_egl ok 1.1 s · vjepa2 ok 17.5 s (load) / 1.46 s per 16-frame clip, latents `[1, 8, 16, 1024]`, peak 2.0 GB · sam2 ok 5.8 s per 640×480 image, peak 2.0 GB · **gsplat failed** (JIT build 308 s, then gsplat 1.5.3 `rasterize_to_pixels` asserts on `backgrounds` with `packed=True`) · **pycolmap failed** only because its test images are rendered with gsplat. Versions: Python 3.13.15, torch 2.11.0+cu128, gsplat 1.5.3, transformers 5.16.1, mujoco 3.17.0, pycolmap 4.2.1, diffusers 0.40.0. |
+| v10 | **all six green** (632 s wall, 402 s stage; installs 210 s of which sam2-from-git 119 s): mp4 ok 0.41 s · mujoco_egl ok 1.07 s · gsplat ok 325 s (315 s JIT build, 91 604 Gaussians fwd+bwd at 640×480, peak 0.06 GB; per-frame time not yet measured separately) · vjepa2 ok 16.3 s, 1.35 s per 16-frame clip, peak 1.98 GB · sam2 ok 5.6 s per image, peak 2.03 GB · pycolmap ok 28.1 s, **20/20 SimRoom renders registered, 1 058 points**. `wheels/` now carries `torch_extensions/py313_cu128/gsplat_cuda/gsplat_cuda.so` (23 MB), promoted to `world2-wheels`. |
 
-The gsplat fix (composite the background in `GsplatRenderer` instead of passing `backgrounds=`)
-and the JIT-cache save/restore are committed but not yet re-run on Kaggle `[verify next smoke]`.
+Pass criteria for the next smoke (with `world2-wheels` mounted): the gsplat JIT cache is restored
+(`jit_cache: restored 1 .so`), `first_render_s` drops from ≈ 315 s to seconds, and `fwd_s_640x480`
+gives the real per-frame time `[verify]`.
 
 ## 6. Driving it from the dev environment
 
