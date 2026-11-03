@@ -2,6 +2,33 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-03 — First Kaggle T4 smoke runs (v7–v9): 4/6 checks green, gsplat fix pending re-run
+- **Done:** Kaggle CLI 2.2.5 works from the dev env (token + `www.kaggle.com` allowed). `make kaggle-src`
+  versions `shengruan/world2-src` and now waits for `ready`. Three smoke kernels:
+  v7 found no source (Kaggle mounts datasets at `/kaggle/input/datasets/<user>/<slug>/`, not
+  `/kaggle/input/<slug>/`); v8 found it but `install_gpu_stack` got a `str` for a `Path`; v9 ran the
+  whole stage in 616 s: **mp4 ok, mujoco_egl ok, vjepa2 ok** (latents `[1, 8, 16, 1024]`, 1.46 s per
+  16-frame clip, peak 2.0 GB), **sam2 ok** (5.8 s/image at 640×480, peak 2.0 GB), **gsplat failed**
+  (gsplat 1.5.3 asserts on `backgrounds` with `packed=True`; its JIT build took 308 s), **pycolmap
+  failed** only because its images are rendered with gsplat. Image: Python 3.13.15, torch 2.11.0+cu128,
+  driver 580 / CUDA 13.0, 2× T4 15 GB, transformers 5.16.1, mujoco 3.17.0, pycolmap 4.2.1, gsplat 1.5.3.
+  Fixes committed (3 commits on main): mount discovery (`paths.kaggle_mounts/kaggle_mount`, used by
+  `find_input`, `kaggle_env`, `install_gpu_stack`), robust source lookup + clear failure in `run.py`,
+  source extracted to `/kaggle/tmp` (not output), per-stage `margin_s` (smoke 120 s), `SMOKE_TIMEOUT=1800`,
+  gsplat background composited in `GsplatRenderer` instead of `backgrounds=`, gsplat JIT build
+  saved/restored through the `world2-wheels` dataset, version reporting for sam2/lpips.
+  `make kaggle-promote-wheels` uploaded `sam_2`, `lpips`, `einops` wheels to `shengruan/world2-wheels`.
+  Docs 02 + runbook updated; 39 CPU tests green.
+- **Next:**
+  1. `make kaggle-src && make kaggle-smoke` once more (kernel v10) to confirm gsplat + pycolmap go
+     green and that the JIT cache lands in `wheels/torch_extensions/`; then `make kaggle-promote-wheels`
+     again so later kernels skip the 5-min gsplat build.
+  2. `fetch_models` (CPU) → promote; `fetch_data` for `mipnerf360_room` → promote; then recon.
+- **Open threads:** kernel-output mount path (`kernel_sources`) still `[verify]` — `find_input` walks
+  three levels so either layout works. SIFT on flat-coloured SimRoom renders may register few images
+  (the pycolmap check has never run to completion). gsplat 1.5.3 on torch 2.11 is JIT-only (PyPI
+  sdist); sam2 from git builds in ~110 s. Kaggle budget used: ~0.4 GPU-h.
+
 ## 2026-11-02 — M0–M4 code on CPU; Kaggle kernels generated (no GPU run yet)
 - **Done:** Research memo on Mundo (`docs/00`), architecture/data contracts (`docs/01`), Kaggle
   orchestration (`docs/02`), eval plan (`docs/03`), roadmap/risks (`docs/04`), runbook, ADR-001..007.
