@@ -84,6 +84,10 @@ os.chdir(repo)  # configs/ are resolved relative to the repo root
 remaining = max(600, int(TIMEOUT_S - (time.time() - T0)))
 ov = " ".join(f"-o '{o}'" for o in OVERRIDES)
 rc = sh(f"python -m world2.kaggle.stage --stage {STAGE} --scene {SCENE} --timeout-s {remaining} --margin-s {{ margin_s }} --workspace /kaggle/working {ov}", check=False)
+if STAGE == "smoke":
+    from world2.kaggle.bootstrap import save_jit_cache  # noqa: E402
+
+    print("[run] jit cache:", save_jit_cache("/kaggle/working/wheels"), flush=True)
 sh("du -sh /kaggle/working/artifacts/* 2>/dev/null || true", check=False)
 print(f"[run] stage exit code {rc} after {time.time() - T0:.0f}s", flush=True)
 sys.exit(rc)

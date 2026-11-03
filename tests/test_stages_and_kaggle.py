@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from world2 import stages
 from world2.common.budget import TimeBudget
@@ -77,6 +78,24 @@ def test_find_input_under_nested_kaggle_mounts(tmp_path: Path) -> None:
     assert kaggle_mount("world2-wheels", kin) is None
     assert ds in kaggle_mounts(kin) and kern in kaggle_mounts(kin)
     assert kaggle_mounts(tmp_path / "missing") == []
+
+
+def test_jit_cache_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from world2.kaggle import bootstrap
+
+    monkeypatch.setenv("TORCH_EXTENSIONS_DIR", str(tmp_path / "ext"))
+    build = tmp_path / "ext" / "py313_cu128" / "gsplat_cuda"
+    build.mkdir(parents=True)
+    (build / "gsplat_cuda.so").write_bytes(b"\x7fELF")
+    (build / "lock").write_text("")
+    (build / "x.o").write_bytes(b"obj")
+    assert bootstrap.save_jit_cache(tmp_path / "wheels").startswith("saved 1 .so")
+    saved = tmp_path / "wheels" / bootstrap.JIT_CACHE_NAME / "py313_cu128" / "gsplat_cuda"
+    assert (saved / "gsplat_cuda.so").exists() and not (saved / "lock").exists() and not (saved / "x.o").exists()
+    monkeypatch.setenv("TORCH_EXTENSIONS_DIR", str(tmp_path / "ext2"))
+    assert bootstrap.restore_jit_cache(tmp_path / "wheels").startswith("restored 1 .so")
+    assert (tmp_path / "ext2" / "py313_cu128" / "gsplat_cuda" / "gsplat_cuda.so").exists()
+    assert bootstrap.restore_jit_cache(tmp_path / "empty") == "none"
 
 
 def test_capture_and_proxy_stages_end_to_end(tmp_path: Path) -> None:

@@ -58,6 +58,16 @@ def _bg(background: torch.Tensor | np.ndarray | None, d: int, device: torch.devi
     return b.reshape(-1)[:d] if b.numel() >= d else b.reshape(-1).expand(d).clone()
 
 
+def composite_background(rgb: torch.Tensor, alpha: torch.Tensor, bg: torch.Tensor) -> torch.Tensor:
+    """``rgb (H,W,D)`` premultiplied by ``alpha (H,W)`` over a constant background ``bg (D,)``.
+
+    Done here instead of through gsplat's ``backgrounds=`` argument: gsplat 1.5.3's
+    ``rasterize_to_pixels`` asserts ``backgrounds.shape == (channels,)`` when ``packed=True``
+    (its ``image_dims`` is empty for packed inputs), so any background tensor fails there.
+    """
+    return rgb + (1.0 - alpha)[..., None] * bg[None, None, :]
+
+
 class CpuSplatRenderer:
     """Exact (untiled) EWA splatting in torch; fine for ≤ ~20k Gaussians at ≤ ~200 px."""
 
@@ -194,7 +204,7 @@ class GsplatRenderer:
             col = colors.to(dev).float()
             sh_degree = None
             D = col.shape[1]
-        bg = _bg(background, D, dev)[None]
+        bg = _bg(background, D, dev)
         viewmat = torch.as_tensor(cam.viewmat, dtype=torch.float32, device=dev)[None]
         K = torch.as_tensor(cam.K, dtype=torch.float32, device=dev)[None]
         out, alphas, _info = rasterization(
@@ -210,11 +220,11 @@ class GsplatRenderer:
             sh_degree=sh_degree,
             render_mode="RGB+ED",
             packed=self.packed,
-            backgrounds=bg,
         )
-        rgb = out[0, ..., :D]
+        alpha = alphas[0, ..., 0]
+        rgb = composite_background(out[0, ..., :D], alpha, bg)
         depth = out[0, ..., D]
-        return rgb, depth, alphas[0, ..., 0]
+        return rgb, depth, alpha
 
     def render(
         self,

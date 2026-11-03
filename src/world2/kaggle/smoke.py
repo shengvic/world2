@@ -50,10 +50,16 @@ def run_smoke(out_dir: Path, cfg: dict[str, Any], budget: TimeBudget | None = No
         ).strip()
     except Exception:
         report["nvidia_smi"] = None
+    dists = {"sam2": "SAM-2", "lpips": "lpips"}  # modules without __version__: ask the installed distribution
     for mod in ("gsplat", "sam2", "transformers", "mujoco", "pycolmap", "lpips", "diffusers"):
         try:
             m = __import__(mod)
-            report["versions"][mod] = getattr(m, "__version__", "?")
+            v = getattr(m, "__version__", None)
+            if v is None:
+                from importlib.metadata import version
+
+                v = version(dists.get(mod, mod))
+            report["versions"][mod] = v
         except Exception as e:
             report["versions"][mod] = f"missing: {e.__class__.__name__}"
 

@@ -30,6 +30,21 @@ def test_transform_and_concat() -> None:
     assert len(both.by_object(3)) == len(both)
 
 
+def test_composite_background_matches_cpu_renderer_background(renderer: CpuSplatRenderer) -> None:
+    """The gsplat path composites the background itself; it must equal the CPU renderer's own."""
+    import torch
+
+    from world2.render.backend import composite_background
+
+    rgb = torch.rand(5, 7, 3)
+    alpha = torch.rand(5, 7)
+    bg = torch.tensor([0.2, 0.5, 0.9])
+    out = composite_background(rgb * alpha[..., None], alpha, bg)
+    expect = rgb * alpha[..., None] + (1 - alpha)[..., None] * bg
+    assert torch.allclose(out, expect)
+    assert torch.allclose(composite_background(torch.zeros(2, 2, 3), torch.zeros(2, 2), bg)[1, 1], bg)
+
+
 def test_cpu_renderer_renders_box_in_front(renderer: CpuSplatRenderer) -> None:
     from world2.common.camera import Camera
 

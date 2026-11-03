@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -43,6 +44,8 @@ def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path
     build_wheels_to = Path(build_wheels_to) if build_wheels_to is not None else None
     pkgs = {"gsplat": "gsplat>=1.5", "lpips": "lpips", "transformers": "transformers>=4.53", "einops": "einops"}
     os.environ.setdefault("SAM2_BUILD_CUDA", "0")
+    if wheel_dir is not None and wheel_dir.exists():
+        status["jit_cache"] = restore_jit_cache(wheel_dir)
     if wheel_dir is not None and wheel_dir.exists() and any(wheel_dir.glob("*.whl")):
         # the cache holds sam2 (built from git), lpips, einops and, when the build produced one, gsplat
         rc = pip("--no-index", "--find-links", str(wheel_dir), "sam2", "lpips", "einops", check=False)
@@ -87,6 +90,35 @@ def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path
 
 SAM2_GIT = "git+https://github.com/facebookresearch/sam2.git"
 GSPLAT_GIT = "git+https://github.com/nerfstudio-project/gsplat.git"
+JIT_CACHE_NAME = "torch_extensions"  # subfolder of the world2-wheels dataset holding gsplat's JIT build
+
+
+def torch_extensions_dir() -> Path:
+    """Where torch.utils.cpp_extension puts JIT builds (gsplat 1.5.x compiles ``gsplat_cuda`` there,
+    ~5 min on a T4; a cached ``gsplat_cuda.so`` is loaded without rebuilding)."""
+    env = os.environ.get("TORCH_EXTENSIONS_DIR")
+    return Path(env) if env else Path.home() / ".cache" / "torch_extensions"
+
+
+def restore_jit_cache(wheel_dir: Path) -> str:
+    src = wheel_dir / JIT_CACHE_NAME
+    if not src.is_dir():
+        return "none"
+    dst = torch_extensions_dir()
+    shutil.copytree(src, dst, dirs_exist_ok=True)
+    for lock in dst.rglob("lock"):
+        lock.unlink(missing_ok=True)
+    return f"restored {sum(1 for _ in dst.rglob('*.so'))} .so from {src}"
+
+
+def save_jit_cache(dest_root: Path | str) -> str:
+    """Copy the JIT build directory next to the wheels so ``kaggle-promote-wheels`` ships it."""
+    src = torch_extensions_dir()
+    if not src.is_dir():
+        return "none"
+    dst = Path(dest_root) / JIT_CACHE_NAME
+    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=shutil.ignore_patterns("lock", "*.o"))
+    return f"saved {sum(1 for _ in dst.rglob('*.so'))} .so to {dst}"
 
 
 def _install_gsplat() -> str:

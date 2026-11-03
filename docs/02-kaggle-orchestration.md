@@ -64,7 +64,7 @@ The commit SHA and the config are templated into `run.py`, so every kernel versi
 | Dataset | Contents | Made by |
 |---|---|---|
 | `world2-src` | `world2-src.tgz` = `git archive HEAD` + `dataset-metadata.json` | `make kaggle-src` (dev env) |
-| `world2-wheels` | gsplat + sam2 wheels, `manifest.json {torch, cuda, python}`; rebuilt when the smoke kernel sees a different torch | smoke kernel → `make kaggle-promote-wheels` |
+| `world2-wheels` | `sam_2`, `lpips`, `einops` wheels (promoted 2026-11-03 from smoke v9) and `torch_extensions/` = gsplat's JIT build (`gsplat_cuda.so`, ≈ 5 min to compile on a T4; restored by `bootstrap.restore_jit_cache`); re-promote when torch/CUDA/Python change | smoke kernel → `make kaggle-promote-wheels` |
 | `world2-models` | SAM 2.1 hiera-small checkpoint, HF snapshot of `facebook/vjepa2-vitl-fpc64-256`, LPIPS weights, menagerie `unitree_go2` / `unitree_g1` | `fetch_models` CPU kernel (`make kaggle-push STAGE=fetch_models`) → `make kaggle-promote-models` |
 | `world2-data` | Mip-NeRF 360 `room` + `garden` at `images_4` with their COLMAP sparse models; SimRoom renders; later the phone capture; Deep Blending `playroom` as backup | `fetch_data` CPU kernel (`make kaggle-push STAGE=fetch_data SCENE=…`) → `make kaggle-promote-data SCENE=…` |
 
@@ -124,6 +124,17 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
    scene; pycolmap on 12 SimRoom renders; mp4 write;
 3. writes `smoke_report.json {versions, timings, peak_mem}` and `wheels/`.
 Pass = everything green in under 10 minutes.
+
+### Smoke results so far
+
+| Run (2026-11-03) | Outcome |
+|---|---|
+| v7 | no source: dataset mounted at `/kaggle/input/datasets/<user>/world2-src/`, kernel looked at `/kaggle/input/world2-src/` |
+| v8 | source found; `install_gpu_stack` crashed (`str` passed for a `Path`) |
+| v9 | stage ran (616 s wall, 394 s stage): mp4 ok 0.4 s · mujoco_egl ok 1.1 s · vjepa2 ok 17.5 s (load) / 1.46 s per 16-frame clip, latents `[1, 8, 16, 1024]`, peak 2.0 GB · sam2 ok 5.8 s per 640×480 image, peak 2.0 GB · **gsplat failed** (JIT build 308 s, then gsplat 1.5.3 `rasterize_to_pixels` asserts on `backgrounds` with `packed=True`) · **pycolmap failed** only because its test images are rendered with gsplat. Versions: Python 3.13.15, torch 2.11.0+cu128, gsplat 1.5.3, transformers 5.16.1, mujoco 3.17.0, pycolmap 4.2.1, diffusers 0.40.0. |
+
+The gsplat fix (composite the background in `GsplatRenderer` instead of passing `backgrounds=`)
+and the JIT-cache save/restore are committed but not yet re-run on Kaggle `[verify next smoke]`.
 
 ## 6. Driving it from the dev environment
 
