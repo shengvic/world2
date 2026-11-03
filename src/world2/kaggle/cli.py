@@ -171,6 +171,22 @@ def dataset_version(folder: Path, slug: str, title: str, message: str, user: str
         _kaggle("datasets", "version", "-p", str(folder), "-m", message, "--dir-mode", "zip")
     else:
         _kaggle("datasets", "create", "-p", str(folder), "--dir-mode", "zip")
+    wait_dataset_ready(f"{u}/{slug}")
+
+
+def wait_dataset_ready(ref: str, timeout_s: float = 600, poll_s: float = 15, settle_s: float = 30) -> str:
+    """Block until Kaggle reports the dataset ``ready`` (a fresh version is processed asynchronously; a
+    kernel pushed before that mounts nothing or the previous version), then give the mount a moment."""
+    t0 = time.time()
+    while True:
+        out = _kaggle("datasets", "status", ref, check=False, capture=True).stdout.strip()
+        print(f"[kaggle] dataset {ref}: {out or '(no status)'}", flush=True)
+        if out.lower().endswith("ready"):
+            time.sleep(settle_s)
+            return out
+        if time.time() - t0 > timeout_s:
+            raise SystemExit(f"dataset {ref} not ready after {timeout_s:.0f}s (status {out!r})")
+        time.sleep(poll_s)
 
 
 def src_dataset(user: str | None = None, build: Path | None = None) -> Path:

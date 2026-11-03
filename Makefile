@@ -4,6 +4,7 @@ UV ?= uv
 STAGE ?= smoke
 SCENE ?= simroom
 TIMEOUT ?= 7200
+SMOKE_TIMEOUT ?= 1800
 
 install:            ## create the venv and install core + dev deps
 	$(UV) sync
@@ -35,7 +36,7 @@ kaggle-src:         ## upload the repo snapshot as the private world2-src datase
 	$(UV) run world2 kaggle src
 
 kaggle-smoke:       ## 10-minute T4 probe: versions, gsplat/SAM2/V-JEPA/MuJoCo-EGL/pycolmap, wheel cache
-	$(UV) run world2 kaggle push --stage smoke --scene simroom --timeout $(TIMEOUT)
+	$(UV) run world2 kaggle push --stage smoke --scene simroom --timeout $(SMOKE_TIMEOUT)
 
 kaggle-push:        ## make kaggle-push STAGE=recon SCENE=mipnerf360_room [TIMEOUT=7200]
 	$(UV) run world2 kaggle push --stage $(STAGE) --scene $(SCENE) --timeout $(TIMEOUT)
