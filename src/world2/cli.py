@@ -284,6 +284,7 @@ def kaggle_render_all(user: User = None, source: str = "dataset") -> None:
     scenes = ["simroom", "mipnerf360_room", "mipnerf360_garden", "playroom"]
     stages_ = [
         "smoke",
+        "fetch_models",
         "fetch_data",
         "capture",
         "recon",

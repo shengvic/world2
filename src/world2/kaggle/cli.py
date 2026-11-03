@@ -228,9 +228,11 @@ def promote(
 
 
 def render_all(scenes: list[str], stages: list[str], user: str | None = None, source: str = "dataset") -> list[Path]:
+    # fetch_data has nothing to fetch for the synthetic scene; fetch_models is scene-independent and
+    # runs once, as `make kaggle-push STAGE=fetch_models SCENE=simroom`
     return [
         render_kernel(st, sc, user=user, source=source)
         for st in stages
         for sc in scenes
-        if not (st in ("fetch_data",) and sc == "simroom")
+        if not (st == "fetch_data" and sc == "simroom") and not (st == "fetch_models" and sc != "simroom")
     ]
