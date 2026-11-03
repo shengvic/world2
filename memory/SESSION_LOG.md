@@ -106,3 +106,24 @@ Newest first. Each entry: date, what changed, what's next, open threads.
 - **Open threads:** the wheel-cache and JIT-cache paths are written but unexecuted `[verify]`
   (first real GPU stage kernel exercises them; `--dir-mode zip` must leave `torch_extensions/`
   extracted on Kaggle). `/kaggle/tmp` writability is assumed (`data.py` already relies on it).
+
+## 2026-11-03 (later) — smoke v6, wheels v2 with the JIT cache, fetch_models promoted
+- **Done:** `make kaggle-smoke` v6 green again (gsplat fwd **7.5 ms** per 640×480 render of 91.6k
+  Gaussians after the warm-up; docs/03 §4.1). `make kaggle-promote-wheels` → `world2-wheels` v2:
+  wheels + `manifest.json` + `torch_extensions/gsplat_cuda/` (33 outputs, 48 MB; Kaggle extracted
+  the zipped folder). Because torch's loader always runs ninja, `restore_jit_cache` now runs after
+  the pip installs, gives each output the mtime recorded in `.ninja_log` (ninja v7, ns) and
+  back-dates gsplat's installed sources to 2000-01-01, so ninja sees nothing to rebuild
+  (`jit_cache: ok(33 outputs)` expected in the next GPU kernel's `[run] gpu stack:` line).
+  `make kaggle-push STAGE=fetch_models SCENE=simroom` (CPU, 71 s; V-JEPA 2 ViT-L + SAM 2.1 small
+  HF snapshots + menagerie `unitree_go2`, 6.4 GB) and `make kaggle-promote-models` uploaded
+  `hf.zip` (6 GB) + `menagerie.zip`; Kaggle was still processing `world2-models` at 00:39 UTC
+  (`datasets status` answers 403 and the dataset is not listed until processing ends). The dev
+  environment's disk is 24 GB: the promote holds the download, a copy and the zip at once, so the
+  download copy was deleted mid-upload; `fetch_models` is in `render-all` now (44 kernels).
+- **Next:** confirm `shengruan/world2-models` is `ready` and its `hf/` tree is extracted; then
+  `make kaggle-push STAGE=fetch_data SCENE=mipnerf360_room TIMEOUT=10800 && make kaggle-promote-data SCENE=mipnerf360_room`
+  (≈ 5 GB output: free disk before promoting, or promote from a fresh session); then recon.
+- **Open threads:** the JIT-cache realignment is `[verify]` until a GPU stage kernel logs it;
+  `promote()` copies the whole output before zipping (3× disk) — stream or move instead; the HF
+  snapshot is 6.4 GB for two models (check for duplicate weight formats in `snapshot_models`).
