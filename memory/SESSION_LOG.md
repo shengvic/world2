@@ -117,8 +117,9 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   (`jit_cache: ok(33 outputs)` expected in the next GPU kernel's `[run] gpu stack:` line).
   `make kaggle-push STAGE=fetch_models SCENE=simroom` (CPU, 71 s; V-JEPA 2 ViT-L + SAM 2.1 small
   HF snapshots + menagerie `unitree_go2`, 6.4 GB) and `make kaggle-promote-models` uploaded
-  `hf.zip` (6 GB) + `menagerie.zip`; Kaggle was still processing `world2-models` at 00:39 UTC
-  (`datasets status` answers 403 and the dataset is not listed until processing ends). The dev
+  `hf.zip` (6 GB) + `menagerie.zip`; Kaggle took ~8 min to process it (`datasets status` answers
+  403 and the dataset is not listed until then) — `world2-models` v1 ready at 00:41 UTC, 73 files,
+  6.8 GB, `hf/hub/models--facebook--{vjepa2-vitl-fpc64-256,sam2.1-hiera-small}` extracted. The dev
   environment's disk is 24 GB: the promote holds the download, a copy and the zip at once, so the
   download copy was deleted mid-upload; `fetch_models` is in `render-all` now (44 kernels).
 - **Next:** confirm `shengruan/world2-models` is `ready` and its `hf/` tree is extracted; then
