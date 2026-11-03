@@ -1,11 +1,12 @@
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 
 from world2 import stages
 from world2.common.budget import TimeBudget
-from world2.common.io import load_json
+from world2.common.io import load_json, save_json
 from world2.common.paths import Workspace
 from world2.kaggle.artifacts import find_input, write_manifest
 from world2.kaggle.cli import kernel_slug, render_kernel, stage_kaggle_config
@@ -83,9 +84,40 @@ def test_install_gpu_stack_accepts_str_paths(tmp_path: Path, monkeypatch) -> Non
     calls: list[list[str]] = []
     monkeypatch.setattr(bootstrap, "pip", lambda *a, check=True: calls.append(list(a)) or 0)
     monkeypatch.setattr(bootstrap.subprocess, "run", lambda cmd, check=True: calls.append(list(cmd)))
+    monkeypatch.delenv("TORCH_EXTENSIONS_DIR", raising=False)
     status = bootstrap.install_gpu_stack(wheel_dir=str(tmp_path / "absent"), build_wheels_to=str(tmp_path / "wheels"))
     assert status["gsplat"] == "ok" and status["sam2"] == "ok" and status["wheels_built"] == str(tmp_path / "wheels")
     assert (tmp_path / "wheels").is_dir() and any("wheel" in c for c in calls) and "wheel_cache" not in status
+    # the smoke kernel directs gsplat's JIT build into the wheels folder and records the stack
+    assert status["jit_cache"] == "absent"
+    assert os.environ["TORCH_EXTENSIONS_DIR"] == str(tmp_path / "wheels" / "torch_extensions")
+    assert load_json(tmp_path / "wheels" / "manifest.json") == bootstrap.stack_manifest()
+    # a promoted wheel cache: pinned from the filenames, dependencies still from PyPI (no --no-index)
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    for w in ("gsplat-1.5.3-py3-none-any.whl", "sam_2-1.0-py3-none-any.whl", "lpips-0.1.4-py3-none-any.whl"):
+        (cache / w).write_bytes(b"")
+    calls.clear()
+    status = bootstrap.install_gpu_stack(wheel_dir=cache)
+    assert status == {"jit_cache": "absent", "wheel_cache": "ok"} and len(calls) == 2  # pinned install + transformers
+    assert calls[0] == ["--find-links", str(cache), "--prefer-binary", "gsplat==1.5.3", "lpips==0.1.4", "sam_2==1.0"]
+
+
+def test_restore_jit_cache_checks_the_manifest(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from world2.kaggle import bootstrap
+
+    monkeypatch.delenv("TORCH_EXTENSIONS_DIR", raising=False)
+    wheels = tmp_path / "wheels"
+    (wheels / "torch_extensions" / "py313_cu128" / "gsplat_cuda").mkdir(parents=True)
+    (wheels / "torch_extensions" / "py313_cu128" / "gsplat_cuda" / "gsplat_cuda.so").write_bytes(b"not really")
+    dest = tmp_path / "scratch" / "torch_extensions"
+    assert bootstrap.restore_jit_cache(wheels, dest) == "absent" and "TORCH_EXTENSIONS_DIR" not in os.environ
+    save_json(wheels / "manifest.json", {**bootstrap.stack_manifest(), "torch": "0.0.0+other"})
+    assert bootstrap.restore_jit_cache(wheels, dest) == "stale" and not dest.exists()
+    save_json(wheels / "manifest.json", bootstrap.stack_manifest())
+    assert bootstrap.restore_jit_cache(wheels, dest) == "ok"
+    assert os.environ["TORCH_EXTENSIONS_DIR"] == str(dest)
+    assert (dest / "py313_cu128" / "gsplat_cuda" / "gsplat_cuda.so").exists()
 
 
 def test_capture_and_proxy_stages_end_to_end(tmp_path: Path) -> None:

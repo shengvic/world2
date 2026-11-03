@@ -86,3 +86,23 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   1800 s. The 43 tracked kernels embed the HEAD commit, so `kaggle push` leaves a one-line diff after
   every commit. Stages still read `world2-models` / `world2-data` as datasets; mounting the
   `fetch_*` kernel outputs via `kernel_sources` instead would avoid the download/promote round trip.
+
+## 2026-11-03 — kernel outputs reachable; wheels promoted; JIT cache wired
+- **Done:** with `www.kaggleusercontent.com` allowed, `make kaggle-output STAGE=smoke SCENE=simroom`
+  pulled v5's `smoke_report.json`, `probe.mp4` and four wheels; `make kaggle-promote-wheels` created
+  `shengruan/world2-wheels` v1 (gsplat 1.5.3, sam_2 1.0, lpips, einops — all `py3-none-any`, so the
+  gsplat CUDA ops are still JIT-built on first use). `install_gpu_stack` now pins the cached wheels
+  by filename with dependencies from PyPI (the old `--no-index` install would fail on any missing
+  dependency and fall back to building SAM 2 from git), directs gsplat's JIT build into
+  `wheels/torch_extensions/` with a `manifest.json {torch, cuda, python}` in the smoke kernel, and
+  restores that cache to `/kaggle/tmp/torch_extensions` in later kernels only when the manifest
+  matches (`jit_cache: ok|stale|absent` in the `[run] gpu stack:` log line). Kernels extract the
+  source to `/kaggle/tmp/src` so it is no longer part of every kernel output. 40 CPU tests.
+- **Next:** (1) optional but worth it: `make kaggle-smoke && make kaggle-promote-wheels` once more
+  so `world2-wheels` v2 carries the JIT cache (and the real gsplat forward timing lands in docs/03);
+  (2) `make kaggle-push STAGE=fetch_models SCENE=simroom TIMEOUT=7200 && make kaggle-promote-models`;
+  (3) `make kaggle-push STAGE=fetch_data SCENE=mipnerf360_room TIMEOUT=10800 && make kaggle-promote-data SCENE=mipnerf360_room`;
+  (4) recon on `mipnerf360_room`, then proxy → rollouts → jepa_* → eval per the runbook.
+- **Open threads:** the wheel-cache and JIT-cache paths are written but unexecuted `[verify]`
+  (first real GPU stage kernel exercises them; `--dir-mode zip` must leave `torch_extensions/`
+  extracted on Kaggle). `/kaggle/tmp` writability is assumed (`data.py` already relies on it).

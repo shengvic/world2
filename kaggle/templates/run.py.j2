@@ -55,7 +55,7 @@ for u in UPSTREAM:
     print("[run] upstream input:", u, find_input(u), flush=True)
 
 # 1. source code ------------------------------------------------------------------------------
-src_dir = "/kaggle/working/src"
+src_dir = "/kaggle/tmp/src"  # not under /kaggle/working, so the source tree is not part of the kernel output
 os.makedirs(src_dir, exist_ok=True)
 src_root = find_input("world2-src")
 tgz = glob.glob(os.path.join(src_root, "**", "world2-src.tgz"), recursive=True) if src_root else []
