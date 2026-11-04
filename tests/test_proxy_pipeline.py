@@ -129,7 +129,7 @@ def test_prune_and_settle_real_scene_cases() -> None:
     # absorbed part (old 2) now carries the table's id (0); old 7 (chair) → new 3
     assert remap2.tolist() == [0, 1, 0, 2, -1, -1, -1, 3, 0, 0, -1]
     settled, counts = settle_mobility(kept)
-    assert counts == {"on_floor": 2, "supported": 1, "fixed_unsupported": 1, "fixed_overlap": 1}
+    assert counts == {"on_floor": 2, "supported": 1, "fixed_unsupported": 1, "fixed_overlap": 1, "fixed_thin": 0}
     by_name = {o.name: o for o in settled}
     assert abs(by_name["object_1"].pose.pos[2] - 0.85) < 1e-6 and by_name["object_1"].mobility == "dynamic"
     assert by_name["object_2"].mobility == "static" and by_name["object_3"].mobility == "static"

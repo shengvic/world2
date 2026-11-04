@@ -439,7 +439,7 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         metrics["recovered_frac"] = metrics["gt_match"]["recovered_frac"]
     from world2.eval.sim_sanity import sim_sanity
 
-    metrics["sim_sanity"] = sim_sanity(program, settle_s=1.0)
+    metrics["sim_sanity"] = sim_sanity(program, settle_s=2.0)
     _ = seg_from_channels  # (kept for symmetry with synthetic masks)
     return metrics
 

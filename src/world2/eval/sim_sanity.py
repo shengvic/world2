@@ -9,7 +9,7 @@ from world2.sim.world import World
 
 
 def sim_sanity(
-    program: SceneProgram, settle_s: float = 2.0, max_penetration: float = 0.005, max_speed: float = 0.05
+    program: SceneProgram, settle_s: float = 2.0, max_penetration: float = 0.02, max_speed: float = 0.05
 ) -> dict[str, Any]:
     w = World.from_program(program)
     rep = w.settle(settle_s)

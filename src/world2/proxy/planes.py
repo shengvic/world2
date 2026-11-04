@@ -231,6 +231,7 @@ def estimate_room_layout(
     floor_tol: float = 0.05,
     cell: float = 0.2,
     min_cell_points: int = 5,
+    min_cell_frac: float = 0.1,
     wall_search: float = 2.5,
     wall_bin: float = 0.05,
     wall_min_frac: float = 0.003,
@@ -271,7 +272,10 @@ def estimate_room_layout(
     ij = np.floor((fxy - origin) / cell).astype(int)
     grid = np.zeros(ij.max(0) + 2, dtype=np.int32)
     np.add.at(grid, (ij[:, 0], ij[:, 1]), 1)
-    occ = grid >= min_cell_points
+    # a cell counts as floor when it holds a fair share of the typical floor cell: the sparse strip of
+    # floor seen through a doorway would otherwise connect the hallway patch to the room
+    typical = float(np.median(grid[grid >= min_cell_points])) if (grid >= min_cell_points).any() else 0.0
+    occ = grid >= max(min_cell_points, min_cell_frac * typical)
     labels, n_lab = label(occ, structure=np.ones((3, 3), dtype=int))
     if n_lab == 0:
         occ = grid > 0

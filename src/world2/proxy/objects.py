@@ -175,13 +175,25 @@ def settle_mobility(
     *,
     support_tol: float = 0.15,
     overlap_depth: float = 0.03,
+    min_dynamic_thickness: float = 0.1,
 ) -> tuple[list[SceneObject], dict[str, int]]:
     """Make the program simulate quietly: an object rests on the floor, rests on another object (its
     bottom is snapped to that top) or is fixed in place (``static``: shelves, wall-mounted and
     ceiling things SAM 2 found floating); a dynamic box that still overlaps a neighbour deeper than
-    ``overlap_depth`` on every axis is fixed too instead of being shot out by the solver."""
+    ``overlap_depth`` on every axis is fixed too instead of being shot out by the solver, and so is
+    a slab thinner than ``min_dynamic_thickness`` (cables, papers, rug edges: SAM 2 fragments that
+    topple)."""
     boxes = {o.id: _aabb(o) for o in objects}
-    counts = {"on_floor": 0, "supported": 0, "fixed_unsupported": 0, "fixed_overlap": 0}
+    counts = {"on_floor": 0, "supported": 0, "fixed_unsupported": 0, "fixed_overlap": 0, "fixed_thin": 0}
+    objects = [
+        o.model_copy(update={"mobility": "static"})
+        if o.mobility == "dynamic" and min(o.bbox_size()) < min_dynamic_thickness
+        else o
+        for o in objects
+    ]
+    counts["fixed_thin"] = sum(
+        1 for o in objects if o.mobility == "static" and min(o.bbox_size()) < min_dynamic_thickness
+    )
     out: list[SceneObject] = []
     by_volume = sorted(objects, key=lambda o: -float(np.prod(o.bbox_size())))
     fixed: set[int] = set()

@@ -25,7 +25,7 @@
 | M2 | real-scene proxy | ≥ 6 named objects; median proxy-vs-mask IoU ≥ 0.5 across views | `proxy/metrics.json` |
 | M2 | program → MJCF | `scene.xml` loads; `settle()` ends with all dynamic objects at rest | `eval.sim_sanity` |
 | M3 | determinism | same seed → byte-identical `rollout.npz` | `tests/test_rollout_determinism.py`, `eval.sim_sanity` |
-| M3 | contacts | max penetration ≤ 5 mm after settle; velocities ≈ 0 | `eval.sim_sanity` |
+| M3 | contacts | max penetration ≤ 2 cm after a 2 s settle (MuJoCo soft contacts under stacked boxes); velocities ≈ 0 | `eval.sim_sanity` |
 | M3 | render alignment | object silhouettes in `seg.npz` match the proxy render; depth consistent with rasterized depth (median abs diff < 2 cm on SimRoom) | `eval.video_metrics` |
 | M3 | throughput | 1000 rollouts × 64 frames rendered within the 4 GPU-h budget | kernel log |
 | M4 | latent prediction | error at horizon 4 beats the copy-last baseline by ≥ 30 % | `jepa/metrics.json` |
