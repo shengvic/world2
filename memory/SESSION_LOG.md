@@ -2,6 +2,48 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-04 (later) — Proxy stage on mipnerf360_room: M2 gate passed on kernel v2 (67 boxes, median IoU 0.53, settles)
+- **Done:** two proxy kernels (T4) plus three offline CPU re-runs on the pulled outputs (the stage reuses
+  `masks.npz`, so everything after SAM 2 iterates locally in ≈ 6 min).
+  | kernel | wall | views | result |
+  |---|---|---|---|
+  | proxy v1 (20a0aaf) | 763 s (stage 722 s: SAM 2 150 s at 1.9 s/view, lift 19 s, refine 201 s, gsplat JIT **309 s**) | 80/311 | 94 boxes in a 17 m × 8 m "room" (cloud reaches through the doorway; COLMAP units), median IoU 0.52, **sim_sanity failed** (floating SAM parts fell, 15 m/s) |
+  | proxy v2 (48c3ef8) | 883 s (stage 832 s: SAM 2 228 s, lift 45 s, refine 195 s, gsplat JIT **332 s**) | 120/311 | **67 objects** (9 dynamic, 19 absorbed), room 8.4 m × 4.4 m × 2.6 m at metric scale 0.444, mean IoU 0.29 → 0.51, **median 0.53** (37/67 ≥ 0.5), **sim_sanity ok** (0.1 mm penetration, 3 mm/s after 2 s), `complete` |
+  Objects are unlabelled (`object_<id>`, SAM 2 has no names) with size priors: the largest are the
+  sofa back (2.9 × 0.3 × 1.1 m), curtains/speaker stand/TV wall as 2.4–2.9 m tall boxes, the armchair,
+  footstool, coffee table, subwoofer; median object extent 0.5 m; 10 boxes < 0.3 m. Proxy renders
+  (distinct colour per id) put every box where the photo has the object, coarse and over-fragmented.
+  Fixes (7 commits on main, 45 CPU tests green): view subsampling `max_views` (120); sparse-matrix
+  lifting (segment co-occurrence `MᵀM`, votes `M·S`; the Python loops were O(views²) per Gaussian);
+  refiner caps (16 largest masks, 400 Powell evals); floor RANSAC with local hypotheses, heights along
+  the camera-up hint, "lowest well-supported plane with all cameras above"; **metric scale from the
+  camera-height prior** (`metric_scale: camera_height`, 1.5 m → 0.444 on this scene; similarity-aware
+  `GaussianSet.transformed` / `Camera.transformed`); **room layout** from the largest floor patch
+  (density-relative cells), outermost strong vertical plane per side, ceiling peak or 2.6 m default;
+  `prune_objects` (outside / tiny / wall-like / wall-hugging / absorbed ≥ 70 % into a bigger box) and
+  `settle_mobility` (rest on floor, snap onto support, else fixed; deep overlaps and slabs < 10 cm
+  fixed); sim_sanity settles 2 s and tolerates 2 cm soft-contact penetration (docs/03 M3 row).
+  Wheel cache: `wheel_cache: ok` (SAM-2 from `world2-wheels`) in both kernels. gsplat JIT cache:
+  rebuilt in both kernels despite the restore; a local ninja experiment showed the old restamp broke
+  ninja's deps check ("stored deps info out of date"); stamping outputs from `.ninja_log` and ageing
+  the sources passed locally but v2 still rebuilt (reason unknown: the kernel log has no ninja output).
+  Fix in flight: the smoke kernel builds a **binary gsplat wheel** (`gsplat.csrc` compiled, no JIT)
+  and `restore_jit_cache` now logs `ninja -n -d explain`; smoke v12 pushed (see below).
+- **GPU:** proxy v1 0.21 h + v2 0.25 h + smoke v12 ≈ 0.3 h ≈ **0.8 GPU-h** today (≈ 2.3 h cumulative).
+- **Next:** (1) if smoke v12 built `gsplat-1.5.3-cp313-*.whl`: `make kaggle-promote-wheels`, then the
+  next GPU kernel should log `gsplat: ok(wheel)` and no "CUDA extension has been set up" line;
+  (2) `rollouts` → `jepa_features` → `jepa_train` → `jepa_plan_eval` → `eval` on mipnerf360_room
+  (the program has 9 dynamic objects; the robot starts at the origin if free);
+  (3) `fetch_data` + `capture` + `recon` + `proxy` for `mipnerf360_garden` (outdoor: no walls, the
+  floor-based room layout will need `align`/`room` overrides).
+- **Open threads:** the room's −x side still reaches the hallway wall (−5.6 m; the doorway floor
+  strip connects the patches at low density, and "outermost strong plane" prefers the far wall);
+  no ceiling is visible in hand-held captures (2.6 m default); the metric scale rests on the 1.5 m
+  camera-height prior `[estimate]`; median mask IoU is just above the 0.5 gate and the largest boxes
+  (sofa 0.30, TV wall 0.46) are the worst; SAM 2 fragments one object into several boxes (19 absorbed,
+  more remain) and finds no labels — a VLM/CLIP naming pass is the obvious next step for classes;
+  `Camera.up` averaging as the floor-normal hint is only valid for roughly level captures.
+
 ## 2026-11-04 — First real Kaggle stages: fetch_models, fetch_data, capture, recon (room PSNR 31.9)
 - **Done:** chain run from the dev env with Kaggle CLI 2.2.5 (`uv sync --extra kaggle`).
   `world2-src` versioned four times (15f9f00 → 5f3f906 → 8794680 → wheel-cache fix).
