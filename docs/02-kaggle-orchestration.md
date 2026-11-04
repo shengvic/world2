@@ -70,7 +70,7 @@ The commit SHA and the config are templated into `run.py`, so every kernel versi
 | Dataset | Contents | Made by |
 |---|---|---|
 | `world2-src` | `world2-src.tgz` = `git archive HEAD` + `dataset-metadata.json` | `make kaggle-src` (dev env) |
-| `world2-wheels` | `sam_2`, `lpips`, `einops` wheels (installed as `SAM-2 lpips einops`; promoted 2026-11-03 from smoke v9) and `torch_extensions/` = gsplat's JIT build (`gsplat_cuda.so` **and its `.o` objects**, ≈ 5 min to compile on a T4; restored by `bootstrap.restore_jit_cache` after the installs with fresh mtimes, otherwise ninja recompiles everything — recon v1 paid 309 s although the `.so` was restored); re-promote when torch/CUDA/Python change | smoke kernel → `make kaggle-promote-wheels` |
+| `world2-wheels` | `sam_2`, `lpips`, `einops` wheels (installed as `SAM-2 lpips einops`), **`gsplat-1.5.3-cp313-cp313-linux_x86_64.whl`** with the compiled CUDA extension (sm_75; built by smoke v12 in 363 s, so no JIT build in later kernels) and `torch_extensions/` = gsplat's JIT build as a fallback (`gsplat_cuda.so`, its `.o` objects and ninja's log/deps; restored by `bootstrap.restore_jit_cache`, which stamps outputs from `.ninja_log`, ages the sources and logs ninja's verdict — recon v1, proxy v1 and proxy v2 still paid 309–332 s); re-promote when torch/CUDA/Python change | smoke kernel → `make kaggle-promote-wheels` |
 | `world2-models` | `hf/facebook/sam2.1-hiera-small/` and `hf/facebook/vjepa2-vitl-fpc64-256/` as plain files (`snapshot_download(local_dir=…)`, `original/*` skipped: the Hub cache layout's blob links do not survive a kernel-output download), menagerie `unitree_go2` under `menagerie/`; LPIPS weights not yet cached | `fetch_models` CPU kernel (`make kaggle-push STAGE=fetch_models`) → `make kaggle-promote-models` |
 | `world2-data` | Mip-NeRF 360 `room` + `garden` at `images_4` with their COLMAP sparse models; SimRoom renders; later the phone capture; Deep Blending `playroom` as backup | `fetch_data` CPU kernel (`make kaggle-push STAGE=fetch_data SCENE=…`) → `make kaggle-promote-data SCENE=…` |
 
@@ -141,9 +141,10 @@ Pass = everything green in under 10 minutes.
 | v9 | stage ran (616 s wall, 394 s stage): mp4 ok 0.4 s · mujoco_egl ok 1.1 s · vjepa2 ok 17.5 s (load) / 1.46 s per 16-frame clip, latents `[1, 8, 16, 1024]`, peak 2.0 GB · sam2 ok 5.8 s per 640×480 image, peak 2.0 GB · **gsplat failed** (JIT build 308 s, then gsplat 1.5.3 `rasterize_to_pixels` asserts on `backgrounds` with `packed=True`) · **pycolmap failed** only because its test images are rendered with gsplat. Versions: Python 3.13.15, torch 2.11.0+cu128, gsplat 1.5.3, transformers 5.16.1, mujoco 3.17.0, pycolmap 4.2.1, diffusers 0.40.0. |
 | v10 | **all six green** (632 s wall, 402 s stage; installs 210 s of which sam2-from-git 119 s): mp4 ok 0.41 s · mujoco_egl ok 1.07 s · gsplat ok 325 s (315 s JIT build, 91 604 Gaussians fwd+bwd at 640×480, peak 0.06 GB; per-frame time not yet measured separately) · vjepa2 ok 16.3 s, 1.35 s per 16-frame clip, peak 1.98 GB · sam2 ok 5.6 s per image, peak 2.03 GB · pycolmap ok 28.1 s, **20/20 SimRoom renders registered, 1 058 points**. `wheels/` now carries `torch_extensions/py313_cu128/gsplat_cuda/gsplat_cuda.so` (23 MB), promoted to `world2-wheels`. |
 
-Pass criteria for the next smoke (with `world2-wheels` mounted): the gsplat JIT cache is restored
-(`jit_cache: restored 1 .so, N .o`), `first_render_s` drops from ≈ 315 s to seconds, and `fwd_s_640x480`
-gives the real per-frame time `[verify]`.
+| v12 | **all six green** (514 s wall, 97 s stage): wheel cache `ok`; the restored JIT cache was accepted for the first time (`ninja: gsplat_cuda: no work to do`, gsplat first render 11 s) and `gsplat-1.5.3-cp313-cp313-linux_x86_64.whl` (compiled `gsplat.csrc`, sm_75) was built in 363 s → promoted with the other wheels to `world2-wheels` |
+
+Pass criteria for later GPU kernels (with `world2-wheels` mounted): `gsplat: ok(wheel)` in the
+`[run] gpu stack` line and no `gsplat: CUDA extension has been set up` line in the log.
 
 ### First real stages (2026-11-04)
 

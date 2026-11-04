@@ -27,8 +27,11 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   rebuilt in both kernels despite the restore; a local ninja experiment showed the old restamp broke
   ninja's deps check ("stored deps info out of date"); stamping outputs from `.ninja_log` and ageing
   the sources passed locally but v2 still rebuilt (reason unknown: the kernel log has no ninja output).
-  Fix in flight: the smoke kernel builds a **binary gsplat wheel** (`gsplat.csrc` compiled, no JIT)
-  and `restore_jit_cache` now logs `ninja -n -d explain`; smoke v12 pushed (see below).
+  Fix: the smoke kernel builds a **binary gsplat wheel** (`gsplat.csrc` compiled, no JIT) and
+  `restore_jit_cache` logs `ninja -n -d explain`. Smoke v12 (514 s, all green): wheel built in 363 s
+  (`gsplat-1.5.3-cp313-cp313-linux_x86_64.whl`), and the restored cache was accepted there
+  (`ninja: no work to do`, first render 11 s) — so the proxy-kernel rebuilds have a cause the smoke
+  path does not share (open). Wheels promoted to `world2-wheels`; smoke v13 verifies `gsplat: ok(wheel)`.
 - **GPU:** proxy v1 0.21 h + v2 0.25 h + smoke v12 ≈ 0.3 h ≈ **0.8 GPU-h** today (≈ 2.3 h cumulative).
 - **Next:** (1) if smoke v12 built `gsplat-1.5.3-cp313-*.whl`: `make kaggle-promote-wheels`, then the
   next GPU kernel should log `gsplat: ok(wheel)` and no "CUDA extension has been set up" line;
