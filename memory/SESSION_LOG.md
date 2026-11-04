@@ -31,13 +31,15 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   `restore_jit_cache` logs `ninja -n -d explain`. Smoke v12 (514 s, all green): wheel built in 363 s
   (`gsplat-1.5.3-cp313-cp313-linux_x86_64.whl`), and the restored cache was accepted there
   (`ninja: no work to do`, first render 11 s) — so the proxy-kernel rebuilds have a cause the smoke
-  path does not share (open). Wheels promoted to `world2-wheels`; smoke v13 verifies `gsplat: ok(wheel)`.
-- **GPU:** proxy v1 0.21 h + v2 0.25 h + smoke v12 ≈ 0.3 h ≈ **0.8 GPU-h** today (≈ 2.3 h cumulative).
-- **Next:** (1) if smoke v12 built `gsplat-1.5.3-cp313-*.whl`: `make kaggle-promote-wheels`, then the
-  next GPU kernel should log `gsplat: ok(wheel)` and no "CUDA extension has been set up" line;
-  (2) `rollouts` → `jepa_features` → `jepa_train` → `jepa_plan_eval` → `eval` on mipnerf360_room
+  path does not share (open, moot with the wheel). Wheels promoted to `world2-wheels`. Smoke v13
+  (152 s) still took gsplat from PyPI: `pip --no-index` failed on the `jaxtyping` dependency; fixed
+  (PyPI enabled for dependencies, pinned to the wheel's version). **Smoke v14 (146 s): `gsplat:
+  ok(wheel, csrc=True)`, first render 1.2 s, no CUDA build** — every later GPU kernel skips the JIT.
+- **GPU:** proxy v1 763 s + v2 883 s + smoke v12 514 s + v13 152 s + v14 146 s ≈ **0.7 GPU-h** today
+  (≈ 2.2 h cumulative).
+- **Next:** (1) `rollouts` → `jepa_features` → `jepa_train` → `jepa_plan_eval` → `eval` on mipnerf360_room
   (the program has 9 dynamic objects; the robot starts at the origin if free);
-  (3) `fetch_data` + `capture` + `recon` + `proxy` for `mipnerf360_garden` (outdoor: no walls, the
+  (2) `fetch_data` + `capture` + `recon` + `proxy` for `mipnerf360_garden` (outdoor: no walls, the
   floor-based room layout will need `align`/`room` overrides).
 - **Open threads:** the room's −x side still reaches the hallway wall (−5.6 m; the doorway floor
   strip connects the patches at low density, and "outermost strong plane" prefers the far wall);

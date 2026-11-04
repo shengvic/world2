@@ -142,6 +142,8 @@ Pass = everything green in under 10 minutes.
 | v10 | **all six green** (632 s wall, 402 s stage; installs 210 s of which sam2-from-git 119 s): mp4 ok 0.41 s · mujoco_egl ok 1.07 s · gsplat ok 325 s (315 s JIT build, 91 604 Gaussians fwd+bwd at 640×480, peak 0.06 GB; per-frame time not yet measured separately) · vjepa2 ok 16.3 s, 1.35 s per 16-frame clip, peak 1.98 GB · sam2 ok 5.6 s per image, peak 2.03 GB · pycolmap ok 28.1 s, **20/20 SimRoom renders registered, 1 058 points**. `wheels/` now carries `torch_extensions/py313_cu128/gsplat_cuda/gsplat_cuda.so` (23 MB), promoted to `world2-wheels`. |
 
 | v12 | **all six green** (514 s wall, 97 s stage): wheel cache `ok`; the restored JIT cache was accepted for the first time (`ninja: gsplat_cuda: no work to do`, gsplat first render 11 s) and `gsplat-1.5.3-cp313-cp313-linux_x86_64.whl` (compiled `gsplat.csrc`, sm_75) was built in 363 s → promoted with the other wheels to `world2-wheels` |
+| v13 | 152 s wall: the gsplat wheel was mounted but `pip --no-index` failed on its `jaxtyping` dependency → gsplat from PyPI again (JIT cache accepted, first render 1.2 s) |
+| v14 | **146 s wall**: `gsplat: ok(wheel, csrc=True)` (installed from the cache with PyPI enabled for dependencies, pinned to the wheel's version), first render 1.2 s, no CUDA build; all six green |
 
 Pass criteria for later GPU kernels (with `world2-wheels` mounted): `gsplat: ok(wheel)` in the
 `[run] gpu stack` line and no `gsplat: CUDA extension has been set up` line in the log.
