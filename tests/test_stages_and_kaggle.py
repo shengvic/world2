@@ -91,10 +91,17 @@ def test_jit_cache_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     (build / "x.o").write_bytes(b"obj")
     assert bootstrap.save_jit_cache(tmp_path / "wheels").startswith("saved 1 .so")
     saved = tmp_path / "wheels" / bootstrap.JIT_CACHE_NAME / "py313_cu128" / "gsplat_cuda"
-    assert (saved / "gsplat_cuda.so").exists() and not (saved / "lock").exists() and not (saved / "x.o").exists()
+    assert (saved / "gsplat_cuda.so").exists() and not (saved / "lock").exists() and (saved / "x.o").exists()
+    import os
+    import time
+
+    old = time.time() - 86400
+    for p in saved.rglob("*"):
+        os.utime(p, (old, old))
     monkeypatch.setenv("TORCH_EXTENSIONS_DIR", str(tmp_path / "ext2"))
-    assert bootstrap.restore_jit_cache(tmp_path / "wheels").startswith("restored 1 .so")
-    assert (tmp_path / "ext2" / "py313_cu128" / "gsplat_cuda" / "gsplat_cuda.so").exists()
+    assert bootstrap.restore_jit_cache(tmp_path / "wheels").startswith("restored 1 .so, 1 .o")
+    so = tmp_path / "ext2" / "py313_cu128" / "gsplat_cuda" / "gsplat_cuda.so"
+    assert so.exists() and so.stat().st_mtime > old + 3600  # stamped newer than any installed source
     assert bootstrap.restore_jit_cache(tmp_path / "empty") == "none"
 
 

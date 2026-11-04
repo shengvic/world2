@@ -51,17 +51,26 @@ def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path
     build_wheels_to = Path(build_wheels_to) if build_wheels_to is not None else None
     pkgs = {"gsplat": "gsplat>=1.5", "lpips": "lpips", "transformers": "transformers>=4.53", "einops": "einops"}
     os.environ.setdefault("SAM2_BUILD_CUDA", "0")
-    if wheel_dir is not None and wheel_dir.exists():
-        status["jit_cache"] = restore_jit_cache(wheel_dir)
-    if wheel_dir is not None and wheel_dir.exists() and any(wheel_dir.glob("*.whl")):
-        # the cache holds sam2 (built from git), lpips, einops and, when the build produced one, gsplat
-        rc = pip("--no-index", "--find-links", str(wheel_dir), "sam2", "lpips", "einops", check=False)
-        status["wheel_cache"] = "ok" if rc == 0 else f"failed({rc})"
-        if rc == 0:
-            if pip("--no-index", "--find-links", str(wheel_dir), "gsplat", check=False) != 0:
-                status["gsplat"] = _install_gsplat()
-            pip("transformers>=4.53", check=False)
-            return status
+    try:
+        if wheel_dir is not None and wheel_dir.exists() and any(wheel_dir.glob("*.whl")):
+            # the cache holds SAM-2 (the sam2 repo's distribution name; wheel `sam_2-*.whl`), lpips,
+            # einops and, when the build produced one, gsplat
+            rc = pip("--no-index", "--find-links", str(wheel_dir), "SAM-2", "lpips", "einops", check=False)
+            status["wheel_cache"] = "ok" if rc == 0 else f"failed({rc})"
+            if rc == 0:
+                if pip("--no-index", "--find-links", str(wheel_dir), "gsplat", check=False) != 0:
+                    status["gsplat"] = _install_gsplat()
+                pip("transformers>=4.53", check=False)
+                return status
+        _install_from_scratch(status, pkgs, build_wheels_to)
+        return status
+    finally:
+        # after the installs: the restored build must be newer than gsplat's freshly installed sources
+        if wheel_dir is not None and wheel_dir.exists():
+            status["jit_cache"] = restore_jit_cache(wheel_dir)
+
+
+def _install_from_scratch(status: dict[str, str], pkgs: dict[str, str], build_wheels_to: Path | None) -> None:
     for name, spec in pkgs.items():
         if name == "gsplat":
             status[name] = _install_gsplat()
@@ -92,7 +101,6 @@ def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path
             check=False,
         ).returncode
         status["wheels_built"] = f"{build_wheels_to} (exit {rc})"
-    return status
 
 
 SAM2_GIT = "git+https://github.com/facebookresearch/sam2.git"
@@ -108,6 +116,10 @@ def torch_extensions_dir() -> Path:
 
 
 def restore_jit_cache(wheel_dir: Path) -> str:
+    """Copy the cached build back and stamp every file with the current time: torch always re-runs
+    ninja for a JIT extension, and ninja rebuilds whatever is older than its inputs (gsplat's
+    ``.cu`` sources are reinstalled by pip in every kernel, so a copy that keeps the old mtimes, or
+    one without the ``.o`` objects, is recompiled from scratch: 309 s on the first recon run)."""
     src = wheel_dir / JIT_CACHE_NAME
     if not src.is_dir():
         return "none"
@@ -115,7 +127,12 @@ def restore_jit_cache(wheel_dir: Path) -> str:
     shutil.copytree(src, dst, dirs_exist_ok=True)
     for lock in dst.rglob("lock"):
         lock.unlink(missing_ok=True)
-    return f"restored {sum(1 for _ in dst.rglob('*.so'))} .so from {src}"
+    n_obj = 0
+    for p in dst.rglob("*"):
+        if p.is_file():
+            os.utime(p, None)
+            n_obj += p.suffix == ".o"
+    return f"restored {sum(1 for _ in dst.rglob('*.so'))} .so, {n_obj} .o from {src}"
 
 
 def save_jit_cache(dest_root: Path | str) -> str:
@@ -124,8 +141,8 @@ def save_jit_cache(dest_root: Path | str) -> str:
     if not src.is_dir():
         return "none"
     dst = Path(dest_root) / JIT_CACHE_NAME
-    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=shutil.ignore_patterns("lock", "*.o"))
-    return f"saved {sum(1 for _ in dst.rglob('*.so'))} .so to {dst}"
+    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=shutil.ignore_patterns("lock"))  # keep the .o objects
+    return f"saved {sum(1 for _ in dst.rglob('*.so'))} .so, {sum(1 for _ in dst.rglob('*.o'))} .o to {dst}"
 
 
 def _install_gsplat() -> str:

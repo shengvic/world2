@@ -67,7 +67,7 @@ The commit SHA and the config are templated into `run.py`, so every kernel versi
 | Dataset | Contents | Made by |
 |---|---|---|
 | `world2-src` | `world2-src.tgz` = `git archive HEAD` + `dataset-metadata.json` | `make kaggle-src` (dev env) |
-| `world2-wheels` | `sam_2`, `lpips`, `einops` wheels (promoted 2026-11-03 from smoke v9) and `torch_extensions/` = gsplat's JIT build (`gsplat_cuda.so`, ≈ 5 min to compile on a T4; restored by `bootstrap.restore_jit_cache`); re-promote when torch/CUDA/Python change | smoke kernel → `make kaggle-promote-wheels` |
+| `world2-wheels` | `sam_2`, `lpips`, `einops` wheels (installed as `SAM-2 lpips einops`; promoted 2026-11-03 from smoke v9) and `torch_extensions/` = gsplat's JIT build (`gsplat_cuda.so` **and its `.o` objects**, ≈ 5 min to compile on a T4; restored by `bootstrap.restore_jit_cache` after the installs with fresh mtimes, otherwise ninja recompiles everything — recon v1 paid 309 s although the `.so` was restored); re-promote when torch/CUDA/Python change | smoke kernel → `make kaggle-promote-wheels` |
 | `world2-models` | `hf/facebook/sam2.1-hiera-small/` and `hf/facebook/vjepa2-vitl-fpc64-256/` as plain files (`snapshot_download(local_dir=…)`, `original/*` skipped: the Hub cache layout's blob links do not survive a kernel-output download), menagerie `unitree_go2` under `menagerie/`; LPIPS weights not yet cached | `fetch_models` CPU kernel (`make kaggle-push STAGE=fetch_models`) → `make kaggle-promote-models` |
 | `world2-data` | Mip-NeRF 360 `room` + `garden` at `images_4` with their COLMAP sparse models; SimRoom renders; later the phone capture; Deep Blending `playroom` as backup | `fetch_data` CPU kernel (`make kaggle-push STAGE=fetch_data SCENE=…`) → `make kaggle-promote-data SCENE=…` |
 
@@ -139,8 +139,17 @@ Pass = everything green in under 10 minutes.
 | v10 | **all six green** (632 s wall, 402 s stage; installs 210 s of which sam2-from-git 119 s): mp4 ok 0.41 s · mujoco_egl ok 1.07 s · gsplat ok 325 s (315 s JIT build, 91 604 Gaussians fwd+bwd at 640×480, peak 0.06 GB; per-frame time not yet measured separately) · vjepa2 ok 16.3 s, 1.35 s per 16-frame clip, peak 1.98 GB · sam2 ok 5.6 s per image, peak 2.03 GB · pycolmap ok 28.1 s, **20/20 SimRoom renders registered, 1 058 points**. `wheels/` now carries `torch_extensions/py313_cu128/gsplat_cuda/gsplat_cuda.so` (23 MB), promoted to `world2-wheels`. |
 
 Pass criteria for the next smoke (with `world2-wheels` mounted): the gsplat JIT cache is restored
-(`jit_cache: restored 1 .so`), `first_render_s` drops from ≈ 315 s to seconds, and `fwd_s_640x480`
+(`jit_cache: restored 1 .so, N .o`), `first_render_s` drops from ≈ 315 s to seconds, and `fwd_s_640x480`
 gives the real per-frame time `[verify]`.
+
+### First real stages (2026-11-04)
+
+| Kernel | Outcome |
+|---|---|
+| `fetch_models` v2/v3 (CPU) | v2: HF snapshots in the Hub cache layout came back without their weight blobs (links dropped by the kernel-output download); v3 (18 s): plain-file snapshots, SAM 2.1-small 0.37 GB, V-JEPA 2 ViT-L 1.30 GB, menagerie `unitree_go2` → `world2-models` |
+| `fetch_data` v1 (CPU) | 360_v2.zip (11.6 GB) at ≈ 170 MB/s from `storage.googleapis.com`, stage 87 s: `room` 311 frames at images_4 (779×519), 311 registered, 112 627 points → `world2-data` (113 MB) |
+| `capture` v1 (CPU) | 42 s; kernel output of `fetch_data` found at `/kaggle/input/notebooks/<user>/<slug>/artifacts/…` |
+| `recon` v1 (T4) | 984 s wall, 832 s stage: gsplat MCMC 7 000 steps, 112 627 → 600 000 Gaussians (cap), ≈ 0.07 s/step at 779×519; **PSNR 31.87 / SSIM 0.937** on 8 held-out views (per view 28.7–33.7 dB); splats.pt 140 MB. 309 s of the stage were the gsplat JIT rebuild (cache fix above), sam2 rebuilt from git because the wheel was requested as `sam2` instead of `SAM-2`. |
 
 ## 6. Driving it from the dev environment
 
