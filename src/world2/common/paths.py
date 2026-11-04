@@ -47,6 +47,30 @@ def kaggle_mount(slug: str, root: Path = KAGGLE_INPUT) -> Path | None:
     return None
 
 
+def models_dir() -> Path | None:
+    """Root of the promoted ``world2-models`` dataset (``WORLD2_MODELS_DIR`` or the Kaggle mount)."""
+    env = os.environ.get("WORLD2_MODELS_DIR")
+    if env:
+        return Path(env)
+    return kaggle_mount("world2-models")
+
+
+def resolve_model(model_id: str, root: Path | None = None) -> str:
+    """``org/name`` → the local snapshot folder written by ``fetch_models`` (``<root>/hf/<org>/<name>``,
+    also under a ``models/`` prefix), or the id unchanged so the loader falls back to the Hub.
+
+    Snapshots are real files (``snapshot_download(local_dir=…)``): the Hub cache layout links model
+    blobs to a shared store and those links do not survive a Kaggle kernel-output download."""
+    root = root if root is not None else models_dir()
+    if root is None or not root.is_dir():
+        return model_id
+    for base in (root, root / "models", *sorted(p for p in root.glob("*/models") if p.is_dir())):
+        d = base / "hf" / model_id
+        if d.is_dir() and any(p.suffix in (".json", ".pt", ".safetensors") for p in d.iterdir()):
+            return str(d)
+    return model_id
+
+
 @dataclass(frozen=True)
 class Workspace:
     """Root for run outputs: ``<root>/artifacts/<stage>/<scene>/``."""

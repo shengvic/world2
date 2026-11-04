@@ -79,10 +79,13 @@ class HfVjepa2Encoder:
     ) -> None:
         from transformers import AutoModel, AutoVideoProcessor  # type: ignore[import-not-found]
 
+        from world2.common.paths import resolve_model
+
         self.device = torch.device(device)
         self.dtype = dtype
-        self.model = AutoModel.from_pretrained(model_id).to(self.device).eval()
-        self.processor = AutoVideoProcessor.from_pretrained(model_id)
+        src = resolve_model(model_id)  # local snapshot from the world2-models dataset when mounted
+        self.model = AutoModel.from_pretrained(src).to(self.device).eval()
+        self.processor = AutoVideoProcessor.from_pretrained(src)
         cfg = self.model.config
         self.tubelet = int(getattr(cfg, "tubelet_size", 2))
         self.patch = int(getattr(cfg, "patch_size", 16))

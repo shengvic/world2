@@ -218,10 +218,10 @@ def train_gsplat(
             cam.h,
             sh_degree=sh_deg,
             packed=False,
-            backgrounds=bg,
             render_mode="RGB",
         )
-        render = renders[0]
+        # background composited here, not through gsplat's ``backgrounds=`` (see render.backend)
+        render = renders[0] + (1.0 - alphas[0]) * bg[0]
         loss = photometric_loss(render, target, cfg.ssim_weight)
         loss = (
             loss
@@ -230,10 +230,11 @@ def train_gsplat(
         )
         strategy.step_pre_backward(params, optimizers, state, step, info)
         loss.backward()
-        strategy.step_post_backward(params, optimizers, state, step, info, lr=means_sched.get_last_lr()[0])
+        # same order as gsplat's simple_trainer: optimizer step, then the MCMC relocation / noise hook
         for o in optimizers.values():
             o.step()
             o.zero_grad(set_to_none=True)
+        strategy.step_post_backward(params, optimizers, state, step, info, lr=means_sched.get_last_lr()[0])
         means_sched.step()
         if (step + 1) % cfg.log_every == 0:
             log.info(

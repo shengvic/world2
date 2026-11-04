@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design); unverified Kaggle limits are marked `[verify]`
-- **Last updated:** 2026-11-03
+- **Last updated:** 2026-11-04
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -19,7 +19,8 @@ require a phone-verified account. Seen on the first smoke runs (2026-11-03): Pyt
 torch 2.11.0+cu128, driver 580 / CUDA 13.0, two T4s (15 360 MiB each); datasets are mounted at
 `/kaggle/input/datasets/<user>/<slug>/` (not `/kaggle/input/<slug>/`), so all code locates inputs
 through `world2.common.paths.kaggle_mounts` / `kaggle_mount`, which walk `/kaggle/input` three
-levels deep (kernel outputs likely under `/kaggle/input/notebooks/<user>/<slug>/` `[verify]`).
+levels deep (kernel outputs listed in `kernel_sources` are mounted under
+`/kaggle/input/notebooks/<user>/<slug>/`, seen on the first capture kernel 2026-11-04).
 
 ## 2. Stage kernels
 
@@ -52,8 +53,10 @@ hand.
    `SAM2_BUILD_CUDA=0`, `lpips`, `einops`, `transformers`; the smoke kernel saves the sam2/lpips/
    einops wheels to `/kaggle/working/wheels/` (gsplat is not cached: its wheel would need a 10-min
    CUDA build);
-4. set `MUJOCO_GL=egl`, and when `world2-models` is mounted `HF_HOME=<mount>/hf`,
-   `TORCH_HOME`, `MENAGERIE_CACHE_DIR`;
+4. set `MUJOCO_GL=egl`, and when `world2-models` is mounted `WORLD2_MODELS_DIR=<mount>` (HF and
+   SAM 2 model ids are resolved to the flat snapshots `<mount>/hf/<org>/<name>/` by
+   `paths.resolve_model`; `HF_HOME` / `TORCH_HOME` / `MENAGERIE_CACHE_DIR` only when such a cache
+   exists on the read-only mount);
 5. `python -m world2.kaggle.stage --stage <stage> --scene <scene> --timeout-s <remaining>
    --margin-s <margin_s>` (`margin_s` from `configs/kaggle/<stage>.yaml`, default 1200 s; smoke 120 s).
 
@@ -65,7 +68,7 @@ The commit SHA and the config are templated into `run.py`, so every kernel versi
 |---|---|---|
 | `world2-src` | `world2-src.tgz` = `git archive HEAD` + `dataset-metadata.json` | `make kaggle-src` (dev env) |
 | `world2-wheels` | `sam_2`, `lpips`, `einops` wheels (promoted 2026-11-03 from smoke v9) and `torch_extensions/` = gsplat's JIT build (`gsplat_cuda.so`, ≈ 5 min to compile on a T4; restored by `bootstrap.restore_jit_cache`); re-promote when torch/CUDA/Python change | smoke kernel → `make kaggle-promote-wheels` |
-| `world2-models` | SAM 2.1 hiera-small checkpoint, HF snapshot of `facebook/vjepa2-vitl-fpc64-256`, LPIPS weights, menagerie `unitree_go2` / `unitree_g1` | `fetch_models` CPU kernel (`make kaggle-push STAGE=fetch_models`) → `make kaggle-promote-models` |
+| `world2-models` | `hf/facebook/sam2.1-hiera-small/` and `hf/facebook/vjepa2-vitl-fpc64-256/` as plain files (`snapshot_download(local_dir=…)`, `original/*` skipped: the Hub cache layout's blob links do not survive a kernel-output download), menagerie `unitree_go2` under `menagerie/`; LPIPS weights not yet cached | `fetch_models` CPU kernel (`make kaggle-push STAGE=fetch_models`) → `make kaggle-promote-models` |
 | `world2-data` | Mip-NeRF 360 `room` + `garden` at `images_4` with their COLMAP sparse models; SimRoom renders; later the phone capture; Deep Blending `playroom` as backup | `fetch_data` CPU kernel (`make kaggle-push STAGE=fetch_data SCENE=…`) → `make kaggle-promote-data SCENE=…` |
 
 The source dataset keeps the repo **private without putting any token in a kernel**
@@ -86,8 +89,9 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
 
 - **Inputs**: `world2.kaggle.artifacts.find_input(stage, scene)` scans every mount up to three
   levels below `/kaggle/input` for `[artifacts/]<stage>/<scene>/manifest.json`, so a stage reads the
-  same layout whether its input is a kernel output (`kernel_sources`; mount path `[verify]`) or a
-  promoted dataset (`/kaggle/input/datasets/<user>/<slug>/`).
+  same layout whether its input is a kernel output (`kernel_sources` →
+  `/kaggle/input/notebooks/<user>/<slug>/artifacts/…`) or a promoted dataset
+  (`/kaggle/input/datasets/<user>/<slug>/`).
 - **Budget**: `Stage` creates `TimeBudget(deadline = start + timeout − 20 min)`. Long loops call
   `budget.should_stop()`; checkpoints are atomic (`.tmp` + `os.replace`) with `state.json {step}`;
   on budget exit the stage writes `status: partial` and exits 0.

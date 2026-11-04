@@ -20,9 +20,16 @@ def kaggle_env() -> dict[str, str]:
     }
     models = kaggle_mount("world2-models")
     if models is not None:
-        env["HF_HOME"] = str(models / "hf")
-        env["TORCH_HOME"] = str(models / "torch")
-        env["MENAGERIE_CACHE_DIR"] = str(models / "menagerie")
+        # HF / sam2 model ids are resolved to the flat snapshots in here by `paths.resolve_model`; the
+        # cache-style variables are only set when such a cache exists (the mount is read-only, so
+        # pointing HF_HOME / TORCH_HOME at an empty folder would break any download).
+        env["WORLD2_MODELS_DIR"] = str(models)
+        if (models / "hf" / "hub").is_dir():
+            env["HF_HOME"] = str(models / "hf")
+        if (models / "torch").is_dir():
+            env["TORCH_HOME"] = str(models / "torch")
+        if (models / "menagerie").is_dir():
+            env["MENAGERIE_CACHE_DIR"] = str(models / "menagerie")
     for k, v in env.items():
         os.environ.setdefault(k, v)
     return env
@@ -140,7 +147,13 @@ def _install_gsplat() -> str:
 def snapshot_models(
     out_dir: Path, hf_models: tuple[str, ...] = ("facebook/vjepa2-vitl-fpc64-256", "facebook/sam2.1-hiera-small")
 ) -> dict[str, str]:
-    """Download model weights into a folder that can be promoted to the world2-models dataset."""
+    """Download model weights into a folder that can be promoted to the world2-models dataset.
+
+    Each repo lands as plain files under ``<out_dir>/hf/<org>/<name>/`` (``local_dir`` mode): the
+    Hub cache layout (``hub/models--org--name/blobs`` → shared ``hub/blobs``) uses links that a
+    Kaggle kernel-output download drops, which left the 2026-11-04 snapshot without its weights.
+    ``original/*`` (the 4.8 GB V-JEPA 2 research checkpoint) and notebooks are skipped.
+    """
     status: dict[str, str] = {}
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -148,8 +161,15 @@ def snapshot_models(
 
         for m in hf_models:
             try:
-                snapshot_download(m, cache_dir=str(out_dir / "hf" / "hub"))
-                status[m] = "ok"
+                snapshot_download(
+                    m,
+                    local_dir=str(out_dir / "hf" / m),
+                    ignore_patterns=["original/*", "*.ipynb", ".gitattributes"],
+                )
+                local = out_dir / "hf" / m
+                shutil.rmtree(local / ".cache", ignore_errors=True)  # download metadata, not needed
+                n = sum(p.stat().st_size for p in local.rglob("*") if p.is_file())
+                status[m] = f"ok ({n / 1e9:.2f} GB)"
             except Exception as e:  # pragma: no cover
                 status[m] = f"failed: {e!r}"[:200]
     except Exception as e:  # pragma: no cover

@@ -82,13 +82,22 @@ class Sam2Segmenter:
         if self._gen is None:
             from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator  # type: ignore[import-not-found]
 
-            self._gen = SAM2AutomaticMaskGenerator.from_pretrained(
-                self.model_id,
-                points_per_side=self.points_per_side,
-                pred_iou_thresh=0.8,
-                stability_score_thresh=0.9,
-                device=self.device,
-            )
+            from world2.common.paths import resolve_model
+
+            kw = dict(points_per_side=self.points_per_side, pred_iou_thresh=0.8, stability_score_thresh=0.9)
+            local = resolve_model(self.model_id)
+            if local != self.model_id:
+                # offline: the world2-models snapshot holds the Hub repo's files (<name>.pt + yaml);
+                # sam2's hydra config of the same architecture ships inside the package
+                from pathlib import Path
+
+                from sam2.build_sam import HF_MODEL_ID_TO_FILENAMES, build_sam2  # type: ignore[import-not-found]
+
+                config_name, ckpt_name = HF_MODEL_ID_TO_FILENAMES[self.model_id]
+                model = build_sam2(config_name, str(Path(local) / ckpt_name), device=self.device)
+                self._gen = SAM2AutomaticMaskGenerator(model, **kw)
+            else:
+                self._gen = SAM2AutomaticMaskGenerator.from_pretrained(self.model_id, device=self.device, **kw)
         return self._gen
 
     def segment(self, image: np.ndarray, name: str) -> ViewMasks:

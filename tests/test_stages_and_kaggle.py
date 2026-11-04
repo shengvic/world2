@@ -159,3 +159,28 @@ def test_time_budget() -> None:
     b = TimeBudget.from_timeout(100.0, margin_s=20 * 60)
     assert 0 < b.remaining() <= 10.5  # margin capped at 90% of the timeout
     assert not TimeBudget.unlimited().should_stop() and np.isinf(TimeBudget.unlimited().remaining())
+
+
+def test_resolve_model_prefers_local_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from world2.common.paths import resolve_model
+    from world2.kaggle.bootstrap import kaggle_env
+
+    mid = "facebook/sam2.1-hiera-small"
+    assert resolve_model(mid, root=tmp_path / "missing") == mid
+    snap = tmp_path / "mount" / "hf" / mid
+    snap.mkdir(parents=True)
+    (snap / "sam2.1_hiera_small.pt").write_bytes(b"x")
+    assert resolve_model(mid, root=tmp_path / "mount") == str(snap)
+    # the flat dataset may also keep the artifacts layout (<...>/models/hf/<id>)
+    nested = tmp_path / "nested" / "fetch_models" / "models" / "hf" / "facebook" / "vjepa2-vitl-fpc64-256"
+    nested.mkdir(parents=True)
+    (nested / "config.json").write_text("{}")
+    assert resolve_model("facebook/vjepa2-vitl-fpc64-256", root=tmp_path / "nested") == str(nested)
+    monkeypatch.setenv("WORLD2_MODELS_DIR", str(tmp_path / "mount"))
+    assert resolve_model(mid) == str(snap)
+    # kaggle_env only points HF_HOME / TORCH_HOME at caches that exist on the mount
+    for k in ("HF_HOME", "TORCH_HOME", "MENAGERIE_CACHE_DIR", "WORLD2_MODELS_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr("world2.kaggle.bootstrap.kaggle_mount", lambda slug: tmp_path / "mount")
+    env = kaggle_env()
+    assert env["WORLD2_MODELS_DIR"] == str(tmp_path / "mount") and "HF_HOME" not in env and "TORCH_HOME" not in env
