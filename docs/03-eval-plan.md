@@ -78,7 +78,7 @@
 | Scene | Objects found | Recovered (IoU ≥ 0.5) | Median mask IoU | Settles |
 |---|---|---|---|---|
 | simroom | — | — | — | — |
-| mipnerf360_room | — | — | — | — |
+| mipnerf360_room (proxy v2, 2026-11-04) | 67 boxes (9 dynamic; no GT) | n/a (no GT) | 0.53 (37/67 ≥ 0.5; mean 0.29 → 0.51 by refinement) | yes (2 s settle: 0.1 mm penetration, 3 mm/s) |
 
 ### 4.4 Simulation and rendering (M3)
 

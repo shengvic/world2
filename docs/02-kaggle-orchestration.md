@@ -51,8 +51,11 @@ hand.
    present (`pip install --no-index --find-links … sam2 lpips einops`), else `gsplat` from PyPI
    (JIT-compiled at first import; git + `BUILD_NO_CUDA=1` as fallback), `sam2` from git with
    `SAM2_BUILD_CUDA=0`, `lpips`, `einops`, `transformers`; the smoke kernel saves the sam2/lpips/
-   einops wheels to `/kaggle/working/wheels/` (gsplat is not cached: its wheel would need a 10-min
-   CUDA build);
+   einops wheels to `/kaggle/working/wheels/` and builds a **binary gsplat wheel** there
+   (`pip wheel --no-build-isolation`, `TORCH_CUDA_ARCH_LIST=7.5`, ≈ 10 min once): with it installed,
+   `gsplat.csrc` is imported and no JIT build or ninja cache is needed. The JIT cache restore stays
+   as a fallback and logs ninja's own verdict (`ninja -n -d explain`), because the restored cache was
+   still rebuilt (309–332 s) in recon v1, proxy v1 and proxy v2;
 4. set `MUJOCO_GL=egl`, and when `world2-models` is mounted `WORLD2_MODELS_DIR=<mount>` (HF and
    SAM 2 model ids are resolved to the flat snapshots `<mount>/hf/<org>/<name>/` by
    `paths.resolve_model`; `HF_HOME` / `TORCH_HOME` / `MENAGERIE_CACHE_DIR` only when such a cache

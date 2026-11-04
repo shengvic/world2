@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -61,9 +62,19 @@ def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path
             rc = pip("--find-links", str(wheel_dir), "SAM-2", "lpips", "einops", check=False)
             status["wheel_cache"] = "ok" if rc == 0 else f"failed({rc})"
             if rc == 0:
-                if pip("--no-index", "--find-links", str(wheel_dir), "gsplat", check=False) != 0:
+                # a gsplat wheel in the cache carries the compiled `gsplat.csrc` extension (built by the
+                # smoke kernel): no JIT build at all. Without one, PyPI's sdist installs JIT-only.
+                if pip("--no-index", "--find-links", str(wheel_dir), "gsplat", check=False) == 0:
+                    status["gsplat"] = "ok(wheel)" if any(wheel_dir.glob("gsplat-*.whl")) else "ok(cached sdist)"
+                else:
                     status["gsplat"] = _install_gsplat()
                 pip("transformers>=4.53", check=False)
+                if build_wheels_to is not None:  # the smoke kernel: keep the cache complete for promotion
+                    build_wheels_to.mkdir(parents=True, exist_ok=True)
+                    for whl in wheel_dir.glob("*.whl"):
+                        shutil.copy2(whl, build_wheels_to / whl.name)
+                    if not any(wheel_dir.glob("gsplat-*.whl")):
+                        status["gsplat_wheel"] = build_gsplat_wheel(build_wheels_to)
                 return status
         _install_from_scratch(status, pkgs, build_wheels_to)
         return status
@@ -84,8 +95,6 @@ def _install_from_scratch(status: dict[str, str], pkgs: dict[str, str], build_wh
     status["sam2"] = "ok" if rc == 0 else f"failed({rc})"
     if build_wheels_to is not None:
         build_wheels_to.mkdir(parents=True, exist_ok=True)
-        # gsplat is left out on purpose: `pip wheel gsplat` would recompile its CUDA extension from
-        # the sdist (10+ min); its PyPI install JIT-compiles at first import instead.
         rc = subprocess.run(
             [
                 sys.executable,
@@ -104,6 +113,42 @@ def _install_from_scratch(status: dict[str, str], pkgs: dict[str, str], build_wh
             check=False,
         ).returncode
         status["wheels_built"] = f"{build_wheels_to} (exit {rc})"
+        status["gsplat_wheel"] = build_gsplat_wheel(build_wheels_to)
+
+
+def build_gsplat_wheel(dest: Path, arch_list: str = "7.5") -> str:
+    """Build a binary gsplat wheel with its CUDA extension compiled in (``gsplat.csrc``; ≈ 10 min on
+    a T4 for sm_75) so later kernels import it without any JIT step. Needs torch + nvcc at build
+    time, hence ``--no-build-isolation``."""
+    try:
+        from importlib.metadata import version
+
+        spec = f"gsplat=={version('gsplat')}"
+    except Exception:
+        spec = "gsplat>=1.5"
+    env = dict(os.environ, TORCH_CUDA_ARCH_LIST=os.environ.get("TORCH_CUDA_ARCH_LIST", arch_list), MAX_JOBS="4")
+    t0 = time.time()
+    rc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "wheel",
+            "--quiet",
+            "--disable-pip-version-check",
+            "--no-build-isolation",
+            "--no-deps",
+            "--no-binary",
+            "gsplat",
+            "-w",
+            str(dest),
+            spec,
+        ],
+        check=False,
+        env=env,
+    ).returncode
+    built = sorted(p.name for p in dest.glob("gsplat-*.whl"))
+    return f"{spec} → {built} in {time.time() - t0:.0f} s (exit {rc})"
 
 
 SAM2_GIT = "git+https://github.com/facebookresearch/sam2.git"
@@ -186,8 +231,37 @@ def restore_jit_cache(wheel_dir: Path, source_trees: list[Path] | None = None) -
     n_obj = sum(1 for _ in dst.rglob("*.o"))
     return (
         f"restored {sum(1 for _ in dst.rglob('*.so'))} .so, {n_obj} .o from {src}; "
-        f"{stamped} outputs stamped from .ninja_log, {n_src} source files aged"
+        f"{stamped} outputs stamped from .ninja_log, {n_src} source files aged; ninja: {ninja_explain(dst)}"
     )
+
+
+def ninja_explain(ext_dir: Path, max_lines: int = 3) -> str:
+    """What ninja would rebuild in each cached build directory and why (``ninja -n -d explain``),
+    so a kernel log shows the reason when a restored cache is not accepted."""
+    ninja = shutil.which("ninja")
+    if ninja is None:
+        return "ninja not found"
+    verdicts = []
+    for build_file in ext_dir.rglob("build.ninja"):
+        try:
+            p = subprocess.run(
+                [ninja, "-C", str(build_file.parent), "-n", "-d", "explain"],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except Exception as e:  # pragma: no cover - diagnostics only
+            verdicts.append(f"{build_file.parent.name}: {e.__class__.__name__}")
+            continue
+        lines = (p.stdout + p.stderr).splitlines()
+        if any("no work to do" in ln for ln in lines):
+            verdicts.append(f"{build_file.parent.name}: no work to do")
+        else:
+            why = [ln.replace("ninja explain: ", "") for ln in lines if "ninja explain:" in ln][:max_lines]
+            verdicts.append(
+                f"{build_file.parent.name}: rebuild ({'; '.join(why) or (lines[-1] if lines else 'unknown')})"
+            )
+    return "; ".join(verdicts) if verdicts else "no build.ninja"
 
 
 def save_jit_cache(dest_root: Path | str) -> str:
