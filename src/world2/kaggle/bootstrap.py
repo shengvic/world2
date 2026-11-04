@@ -54,8 +54,10 @@ def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path
     try:
         if wheel_dir is not None and wheel_dir.exists() and any(wheel_dir.glob("*.whl")):
             # the cache holds SAM-2 (the sam2 repo's distribution name; wheel `sam_2-*.whl`), lpips,
-            # einops and, when the build produced one, gsplat
-            rc = pip("--no-index", "--find-links", str(wheel_dir), "SAM-2", "lpips", "einops", check=False)
+            # einops and, when the build produced one, gsplat. SAM-2's own dependencies (hydra-core,
+            # iopath, …) are not cached, so PyPI stays enabled: `--no-index` made this step fail in
+            # every kernel so far and sam2 was rebuilt from git (≈ 2 min) each time.
+            rc = pip("--find-links", str(wheel_dir), "SAM-2", "lpips", "einops", check=False)
             status["wheel_cache"] = "ok" if rc == 0 else f"failed({rc})"
             if rc == 0:
                 if pip("--no-index", "--find-links", str(wheel_dir), "gsplat", check=False) != 0:

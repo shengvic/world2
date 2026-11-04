@@ -149,6 +149,7 @@ gives the real per-frame time `[verify]`.
 | `fetch_models` v2/v3 (CPU) | v2: HF snapshots in the Hub cache layout came back without their weight blobs (links dropped by the kernel-output download); v3 (18 s): plain-file snapshots, SAM 2.1-small 0.37 GB, V-JEPA 2 ViT-L 1.30 GB, menagerie `unitree_go2` → `world2-models` |
 | `fetch_data` v1 (CPU) | 360_v2.zip (11.6 GB) at ≈ 170 MB/s from `storage.googleapis.com`, stage 87 s: `room` 311 frames at images_4 (779×519), 311 registered, 112 627 points → `world2-data` (113 MB) |
 | `capture` v1 (CPU) | 42 s; kernel output of `fetch_data` found at `/kaggle/input/notebooks/<user>/<slug>/artifacts/…` |
+| `smoke` v11 (T4) | 730 s, all green: gsplat 7.7 ms per 640×480 forward (91 604 Gaussians), first render 304 s because the promoted cache had no `.o` objects (now saved: 29 `.o`, 48 MB, re-promoted); vjepa2 1.43 s/clip; sam2 5.7 s/image; pycolmap 20/20. `pip --no-index … SAM-2` found the wheel but not its `hydra-core` dependency → PyPI stays enabled for that step |
 | `recon` v1 (T4) | 984 s wall, 832 s stage: gsplat MCMC 7 000 steps, 112 627 → 600 000 Gaussians (cap), ≈ 0.07 s/step at 779×519; **PSNR 31.87 / SSIM 0.937** on 8 held-out views (per view 28.7–33.7 dB); splats.pt 140 MB. 309 s of the stage were the gsplat JIT rebuild (cache fix above), sam2 rebuilt from git because the wheel was requested as `sam2` instead of `SAM-2`. |
 
 ## 6. Driving it from the dev environment
