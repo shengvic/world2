@@ -64,8 +64,12 @@ def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path
             if rc == 0:
                 # a gsplat wheel in the cache carries the compiled `gsplat.csrc` extension (built by the
                 # smoke kernel): no JIT build at all. Without one, PyPI's sdist installs JIT-only.
-                if pip("--no-index", "--find-links", str(wheel_dir), "gsplat", check=False) == 0:
-                    status["gsplat"] = "ok(wheel)" if any(wheel_dir.glob("gsplat-*.whl")) else "ok(cached sdist)"
+                # Pinned to the wheel's version so pip picks the local binary wheel over PyPI's sdist;
+                # PyPI stays enabled for gsplat's dependencies (`--no-index` failed on `jaxtyping`).
+                wheels = sorted(wheel_dir.glob("gsplat-*.whl"))
+                spec = f"gsplat=={wheels[-1].name.split('-')[1]}" if wheels else "gsplat"
+                if pip("--find-links", str(wheel_dir), spec, check=False) == 0:
+                    status["gsplat"] = f"ok({'wheel' if wheels else 'cached sdist'}, csrc={_has_gsplat_csrc()})"
                 else:
                     status["gsplat"] = _install_gsplat()
                 pip("transformers>=4.53", check=False)
@@ -114,6 +118,12 @@ def _install_from_scratch(status: dict[str, str], pkgs: dict[str, str], build_wh
         ).returncode
         status["wheels_built"] = f"{build_wheels_to} (exit {rc})"
         status["gsplat_wheel"] = build_gsplat_wheel(build_wheels_to)
+
+
+def _has_gsplat_csrc() -> bool:
+    """True when the installed gsplat ships its compiled extension (no JIT build on first use)."""
+    code = "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('gsplat.csrc') else 1)"
+    return subprocess.run([sys.executable, "-c", code], check=False, capture_output=True).returncode == 0
 
 
 def build_gsplat_wheel(dest: Path, arch_list: str = "7.5") -> str:
