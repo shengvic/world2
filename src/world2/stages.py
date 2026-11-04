@@ -199,7 +199,7 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     from world2.proxy.planes import (
         architecture_mask,
         estimate_room,
-        estimate_room_from_floor,
+        estimate_room_layout,
         fit_floor,
         floor_alignment,
         yaw_matrix,
@@ -238,28 +238,36 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         yaw = 0.0
     else:
         up_hint = np.mean([c.up for c in cams], axis=0)
-        plane = fit_floor(means, up_hint, above=np.stack([c.position for c in cams]))
+        cam_pos = np.stack([c.position for c in cams])
+        plane = fit_floor(means, up_hint, above=cam_pos)
         T = floor_alignment(plane)
         means = means @ T[:3, :3].T + T[:3, 3]
-        room, yaw = estimate_room_from_floor(means, height=ctx.cfg.get("room_height"))
+        # COLMAP frames have no metric scale: a hand-held capture's camera height is the prior
+        scale = 1.0
+        if ctx.cfg.get("metric_scale", "none") == "camera_height":
+            cam_h = float(np.median((cam_pos @ T[:3, :3].T + T[:3, 3])[:, 2]))
+            if cam_h > 1e-3:
+                scale = float(ctx.cfg.get("camera_height_m", 1.5)) / cam_h
+                T = np.diag([scale, scale, scale, 1.0]) @ T
+                means = means * scale
+        room, yaw = estimate_room_layout(
+            means, height=ctx.cfg.get("room_height"), default_height=float(ctx.cfg.get("default_room_height", 2.6))
+        )
         Ty = yaw_matrix(-yaw)
         T = Ty @ T
         means = means @ Ty[:3, :3].T + Ty[:3, 3]
         log.info(
-            "proxy: floor plane %d inliers, tilt %.1f deg, room yaw %.1f deg, bounds %s, height %.2f",
+            "proxy: floor plane %d inliers, tilt %.1f deg, scale %.3f, room yaw %.1f deg, bounds %s, height %.2f",
             plane.inliers,
             float(np.degrees(np.arccos(np.clip(plane.normal @ up_hint / np.linalg.norm(up_hint), -1, 1)))),
+            scale,
             float(np.degrees(yaw)),
             [round(float(v), 2) for v in room.bounds()],
             float(room.ceiling_height or 0.0),
         )
     timings["align_s"] = round(time.time() - t_phase, 1)
     gs_w = gs.transformed(T) if not np.allclose(T, np.eye(4)) else gs
-    cams_w = (
-        [c.with_pose(c.R @ np.linalg.inv(T[:3, :3]), c.t - c.R @ np.linalg.inv(T[:3, :3]) @ T[:3, 3]) for c in cams]
-        if not np.allclose(T, np.eye(4))
-        else cams
-    )
+    cams_w = [c.transformed(T) for c in cams] if not np.allclose(T, np.eye(4)) else cams
     if room is None:
         room, _ = estimate_room(means[means[:, 2] < 2.5])
     spacing = float(gs.meta.get("spacing", ctx.cfg.get("spacing", 0.05)))
@@ -421,6 +429,7 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         "n_dynamic": sum(o.mobility == "dynamic" for o in program.objects),
         "room_bounds": [round(float(v), 2) for v in room.bounds()],
         "room_height": room.ceiling_height,
+        "metric_scale": float(abs(np.linalg.det(T[:3, :3])) ** (1.0 / 3.0)),
         "timings": timings,
     }
     if gt_program is not None:

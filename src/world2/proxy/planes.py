@@ -199,6 +199,110 @@ def estimate_room_from_floor(
     return Room.rectangle(xmin, xmax, ymin, ymax, float(height), wall_thickness), float(yaw)
 
 
+def _peak(
+    values: np.ndarray, lo: float, hi: float, bin_w: float, min_count: float, mode: str = "sharp"
+) -> float | None:
+    """Plane position from a histogram of ``values`` in [lo, hi) with ``bin_w`` bins, or None.
+    ``sharp``: the fullest bin, if it holds ≥ ``min_count`` samples and ≥ 3× any non-adjacent bin
+    (a ceiling plane; a wall's flat height distribution is rejected). ``outermost``: the last bin
+    holding ≥ ``min_count`` and ≥ half the fullest bin (a wall lies beyond the furniture in front of it)."""
+    if hi <= lo:
+        return None
+    edges = np.arange(lo, hi + bin_w, bin_w)
+    if edges.size < 3:
+        return None
+    h, e = np.histogram(values, bins=edges)
+    if h.size == 0 or h.max() < min_count:
+        return None
+    if mode == "outermost":
+        ok = np.nonzero(h >= max(min_count, 0.5 * h.max()))[0]
+        i = int(ok[-1])
+    else:
+        i = int(np.argmax(h))
+        others = np.concatenate([h[: max(i - 1, 0)], h[i + 2 :]])
+        if others.size and h[i] < 3 * max(float(others.max()), 1.0):
+            return None
+    return float((e[i] + e[i + 1]) / 2)
+
+
+def estimate_room_layout(
+    aligned_xyz: np.ndarray,
+    *,
+    floor_tol: float = 0.05,
+    cell: float = 0.2,
+    min_cell_points: int = 5,
+    wall_search: float = 2.5,
+    wall_bin: float = 0.05,
+    wall_min_frac: float = 0.003,
+    wall_margin: float = 0.3,
+    ceiling_min_frac: float = 0.01,
+    default_height: float = 2.6,
+    min_height: float = 2.2,
+    max_height: float = 4.5,
+    wall_thickness: float = 0.1,
+    height: float | None = None,
+) -> tuple[Room, float]:
+    """Room rectangle for a floor-aligned, *metric* cloud (z = 0 on the floor).
+
+    1. Floor Gaussians → yaw of their minimum-area rectangle; the rotated floor is rasterised into
+       ``cell`` cells and only the largest connected patch counts (a hallway floor seen through a
+       doorway is a separate patch). Its bounding box is the visible floor.
+    2. Each side is pushed outward to the strongest vertical plane (a peak of the horizontal
+       coordinate of the points at 0.3–2.2 m height) found within ``wall_search`` beyond the visible
+       floor, else by ``wall_margin`` (furniture against the wall hides the floor edge).
+    3. Ceiling = the strongest horizontal plane between ``min_height`` and ``max_height`` inside the
+       rectangle, else ``default_height`` (hand-held captures rarely see the ceiling).
+    Returns (room, yaw) in the frame rotated by ``-yaw``, like ``estimate_room``."""
+    from scipy.ndimage import label
+
+    pts = np.asarray(aligned_xyz, dtype=np.float64)
+    n = pts.shape[0]
+    floor = pts[np.abs(pts[:, 2]) <= floor_tol]
+    if floor.shape[0] < 200:
+        indoor = pts[(pts[:, 2] > -0.3) & (pts[:, 2] < 2.5)]
+        return estimate_room(indoor, height=height, wall_thickness=wall_thickness)
+    yaw, _centre, _size = min_area_rectangle(floor[:, :2], lo=0.5, hi=99.5)
+    c, s = np.cos(yaw), np.sin(yaw)
+    rot = np.array([[c, s], [-s, c]])
+    xy = pts[:, :2] @ rot.T
+    fxy = floor[:, :2] @ rot.T
+    # 1. main floor patch
+    origin = fxy.min(0) - cell
+    ij = np.floor((fxy - origin) / cell).astype(int)
+    grid = np.zeros(ij.max(0) + 2, dtype=np.int32)
+    np.add.at(grid, (ij[:, 0], ij[:, 1]), 1)
+    occ = grid >= min_cell_points
+    labels, n_lab = label(occ, structure=np.ones((3, 3), dtype=int))
+    if n_lab == 0:
+        occ = grid > 0
+        labels, n_lab = label(occ, structure=np.ones((3, 3), dtype=int))
+    main = int(np.argmax(np.bincount(labels[labels > 0]))) if n_lab > 0 else 0
+    cells = np.argwhere(labels == main) if main > 0 else np.argwhere(occ)
+    lo_f = origin + cells.min(0) * cell
+    hi_f = origin + (cells.max(0) + 1) * cell
+    # 2. walls
+    z = pts[:, 2]
+    mid = (z > 0.3) & (z < 2.2)
+    bounds = [lo_f[0], hi_f[0], lo_f[1], hi_f[1]]  # xmin, xmax, ymin, ymax
+    for side in range(4):
+        axis, other = (0, 1) if side < 2 else (1, 0)
+        outward = -1.0 if side % 2 == 0 else 1.0
+        edge = bounds[side]
+        band = mid & (xy[:, other] >= lo_f[other] - 0.2) & (xy[:, other] <= hi_f[other] + 0.2)
+        coord = outward * xy[band, axis]  # distance grows outward
+        peak = _peak(
+            coord, outward * edge - 0.1, outward * edge + wall_search, wall_bin, wall_min_frac * n, "outermost"
+        )
+        bounds[side] = outward * peak if peak is not None else edge + outward * wall_margin
+    xmin, xmax, ymin, ymax = bounds
+    # 3. ceiling
+    if height is None:
+        inside = (xy[:, 0] >= xmin) & (xy[:, 0] <= xmax) & (xy[:, 1] >= ymin) & (xy[:, 1] <= ymax)
+        ceiling = _peak(z[inside], min_height, max_height, 0.1, ceiling_min_frac * max(int(inside.sum()), 1))
+        height = ceiling if ceiling is not None else default_height
+    return Room.rectangle(xmin, xmax, ymin, ymax, float(height), wall_thickness), float(yaw)
+
+
 def yaw_matrix(yaw: float) -> np.ndarray:
     c, s = np.cos(yaw), np.sin(yaw)
     T = np.eye(4)

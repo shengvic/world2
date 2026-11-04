@@ -115,8 +115,15 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   ≥ 0.3 m above it; the best-supported plane within 0.2 m of it wins. Room estimation ignores Gaussians
   more than 0.3 m under the floor. SAM 2 gives no labels, so real-scene objects are `object_<id>` with
   size-based priors.
-- Room rectangle: from the floor Gaussians only (`planes.estimate_room_from_floor`; the whole cloud
-  reaches through doorways and windows), ceiling = 99.5th height percentile inside it.
+- Metric scale: COLMAP frames are not metric. With `metric_scale: camera_height` the floor-aligned
+  cloud is scaled so the median camera height equals `camera_height_m` (1.5 m, hand-held capture);
+  `world_T_recon` is then a similarity (`GaussianSet.transformed` / `Camera.transformed` handle it)
+  and `metrics.metric_scale` records the factor (0.445 on `mipnerf360_room`).
+- Room rectangle (`planes.estimate_room_layout`): the largest connected patch of floor Gaussians
+  (a hallway floor beyond a doorway is a separate patch) gives the visible floor; each side is pushed
+  outward to the strongest vertical plane within 2.5 m (the wall behind the sofa), else by 0.3 m;
+  the ceiling is the strongest horizontal plane between 2.2 and 4.5 m, else `default_room_height`
+  (2.6 m; hand-held captures rarely see the ceiling).
 - Post-processing (`objects.prune_objects` before refinement, `objects.settle_mobility` after):
   boxes outside the room, tiny boxes (< 0.15 m / < 1 L), wall-like and wall-hugging tall boxes are
   dropped, boxes ≥ 70 % inside a bigger box are absorbed (their masks join it); then every object

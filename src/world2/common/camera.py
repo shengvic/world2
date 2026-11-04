@@ -126,6 +126,16 @@ class Camera:
         t = -R @ c2w[:3, 3]
         return cls(name, w, h, float(K[0, 0]), float(K[1, 1]), float(K[0, 2]), float(K[1, 2]), R, t)
 
+    def transformed(self, T: np.ndarray) -> Camera:
+        """The same camera after the world is moved by the 4x4 rigid or similarity transform ``T``
+        (``x_new = s·R·x + t``). Camera-frame depths are rescaled by ``s`` too, so pixels are unchanged."""
+        A = np.asarray(T, dtype=np.float64)[:3, :3]
+        t = np.asarray(T, dtype=np.float64)[:3, 3]
+        s = float(abs(np.linalg.det(A)) ** (1.0 / 3.0))
+        R = A / s
+        R_new = self.R @ R.T
+        return self.with_pose(R_new, s * self.t - R_new @ t)
+
     def with_pose(self, R: np.ndarray, t: np.ndarray, name: str | None = None) -> Camera:
         return replace(self, R=np.asarray(R), t=np.asarray(t), name=name or self.name)
 

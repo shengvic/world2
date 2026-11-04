@@ -10,4 +10,7 @@ refine_max_views: 16     # largest masks per object seen by the refiner objectiv
 refine_max_fev: 400      # Powell function evaluations per object
 n_render_views: 4
 align: auto              # auto | none | floor
+metric_scale: camera_height   # none | camera_height: COLMAP frames are not metric; hand-held cameras sit ≈ camera_height_m above the floor
+camera_height_m: 1.5
+default_room_height: 2.6      # when no ceiling plane is visible
 renderer: auto

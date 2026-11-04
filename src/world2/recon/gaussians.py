@@ -138,17 +138,21 @@ class GaussianSet:
         return self.subset(self.object_ids == object_id)
 
     def transformed(self, T: np.ndarray | torch.Tensor) -> GaussianSet:
-        """Apply a rigid 4x4 transform (world ← local) to means and orientations."""
+        """Apply a 4x4 rigid or similarity transform (world ← local): means, orientations and, for a
+        uniform scale ``s`` (``det(R) = s³``), the Gaussian extents."""
         Tt = torch.as_tensor(
             np.asarray(T) if not isinstance(T, torch.Tensor) else T, dtype=torch.float32, device=self.device
         )
-        R = Tt[:3, :3]
+        A = Tt[:3, :3]
         t = Tt[:3, 3]
+        s = float(torch.det(A.double()).abs().pow(1.0 / 3.0))
+        R = A / s
         qR = rotmat_to_quat_t(R).to(self.device)
-        means = self.means @ R.T + t
+        means = self.means @ A.T + t
         quats = quat_mul_t(qR.expand_as(self.quats), self.quats)
+        scales_log = self.scales_log + float(np.log(s)) if abs(s - 1.0) > 1e-6 else self.scales_log
         return GaussianSet(
-            means, quats, self.scales_log, self.opacities_logit, self.sh0, self.shN, self.object_ids, dict(self.meta)
+            means, quats, scales_log, self.opacities_logit, self.sh0, self.shN, self.object_ids, dict(self.meta)
         )
 
     @staticmethod

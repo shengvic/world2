@@ -135,18 +135,61 @@ def test_prune_and_settle_real_scene_cases() -> None:
     assert by_name["object_2"].mobility == "static" and by_name["object_3"].mobility == "static"
 
 
-def test_room_from_floor_ignores_doorway_points() -> None:
-    from world2.proxy.planes import estimate_room_from_floor
+def test_room_layout_from_floor_walls_and_ceiling() -> None:
+    """Visible floor hidden by a sofa on the +y side, a hallway floor patch beyond a doorway at -x,
+    wall planes at x = ±3 and y = ±2.5, no ceiling: the layout must stop at the walls (not the
+    hallway), push the +y side to the wall behind the sofa and fall back to the default height."""
+    from world2.proxy.planes import estimate_room_from_floor, estimate_room_layout
 
     rng = np.random.default_rng(0)
-    floor = np.column_stack([rng.uniform(-3, 3, 4000), rng.uniform(-2, 2, 4000), rng.normal(0, 0.01, 4000)])
-    walls = np.column_stack([rng.uniform(-3, 3, 2000), rng.choice([-2.0, 2.0], 2000), rng.uniform(0, 2.7, 2000)])
-    hallway = np.column_stack([rng.uniform(-12, -3.5, 1500), rng.uniform(-1, 1, 1500), rng.uniform(0.3, 2.5, 1500)])
-    pts = np.concatenate([floor, walls, hallway])
-    room, yaw = estimate_room_from_floor(pts)
+    floor = np.column_stack([rng.uniform(-2.8, 2.8, 6000), rng.uniform(-2.3, 1.6, 6000), rng.normal(0, 0.01, 6000)])
+    hall = np.column_stack([rng.uniform(-7, -4.2, 1500), rng.uniform(-0.6, 0.6, 1500), rng.normal(0, 0.01, 1500)])
+    sofa = np.column_stack([rng.uniform(-1, 1, 1500), rng.uniform(1.6, 2.45, 1500), rng.uniform(0.0, 0.9, 1500)])
+    wx = np.column_stack(
+        [
+            rng.choice([-3.0, 3.0], 3000) + rng.normal(0, 0.01, 3000),
+            rng.uniform(-2.5, 2.5, 3000),
+            rng.uniform(0, 2.6, 3000),
+        ]
+    )
+    wy = np.column_stack(
+        [rng.uniform(-3, 3, 3000), rng.choice([-2.5, 2.5], 3000) + rng.normal(0, 0.01, 3000), rng.uniform(0, 2.6, 3000)]
+    )
+    pts = np.concatenate([floor, hall, sofa, wx, wy])
+    room, yaw = estimate_room_layout(pts)
     xmin, xmax, ymin, ymax = room.bounds()
-    assert abs(yaw) < 0.05 and abs(xmin + 3) < 0.15 and abs(xmax - 3) < 0.15 and abs(ymax - 2) < 0.15
-    assert 2.6 <= (room.ceiling_height or 0) <= 2.75
+    assert abs(yaw) < 0.05
+    assert abs(xmin + 3) < 0.1 and abs(xmax - 3) < 0.1 and abs(ymin + 2.5) < 0.1 and abs(ymax - 2.5) < 0.1
+    assert room.ceiling_height == 2.6
+    # with a ceiling plane it is measured; the old floor-only estimate still works for the simple case
+    ceiling = np.column_stack(
+        [rng.uniform(-3, 3, 3000), rng.uniform(-2.5, 2.5, 3000), 2.45 + rng.normal(0, 0.01, 3000)]
+    )
+    room2, _ = estimate_room_layout(np.concatenate([pts, ceiling]))
+    assert abs((room2.ceiling_height or 0) - 2.45) < 0.1
+    room3, _ = estimate_room_from_floor(np.concatenate([floor, wy]))
+    assert abs(room3.bounds()[1] - 2.8) < 0.15
+
+
+def test_similarity_transform_of_gaussians_and_cameras(simroom) -> None:  # type: ignore[no-untyped-def]
+    from world2.common.se3 import quat_from_yaw, quat_to_rotmat
+
+    gs = simroom.gaussians
+    cam = simroom.cameras[0]
+    s = 0.445
+    T = np.eye(4)
+    T[:3, :3] = s * quat_to_rotmat(quat_from_yaw(0.7))
+    T[:3, 3] = [1.0, -2.0, 0.5]
+    gs2 = gs.transformed(T)
+    cam2 = cam.transformed(T)
+    pts = gs.means.numpy()[:50].astype(np.float64)
+    pts2 = pts @ T[:3, :3].T + T[:3, 3]
+    assert np.allclose(gs2.means.numpy()[:50], pts2, atol=1e-4)
+    assert np.allclose(gs2.scales_log.numpy(), gs.scales_log.numpy() + np.log(s), atol=1e-5)
+    uv, z = cam.project(pts)
+    uv2, z2 = cam2.project(pts2)
+    assert np.allclose(uv, uv2, atol=1e-6) and np.allclose(z2, s * z, atol=1e-6)
+    assert np.allclose(cam2.R @ cam2.R.T, np.eye(3), atol=1e-9)
 
 
 def test_refiner_view_cap(rendered) -> None:  # type: ignore[no-untyped-def]
