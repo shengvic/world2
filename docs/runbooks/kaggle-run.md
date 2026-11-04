@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
-- **Status:** draft (steps 0–1 exercised 2026-11-03 with Kaggle CLI 2.2.5: smoke v10 all green, wheels promoted; later stages not yet run)
-- **Last updated:** 2026-11-03
+- **Status:** draft (2026-11-04: smoke, fetch_models, fetch_data, capture and recon exercised with Kaggle CLI 2.2.5; `world2-wheels`, `world2-models`, `world2-data` exist)
+- **Last updated:** 2026-11-04
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -110,6 +110,7 @@ Commit the updated `docs/03-eval-plan.md` and add a `memory/SESSION_LOG.md` entr
 | kernel ends with `status: partial` immediately | `TIMEOUT` too small for the stage; raise it (max 43200 s) or lower the stage's work in its config |
 | `kernels status` stays `running` long after the timeout | Kaggle queueing; GPU kernels can wait for a free T4; check the Kaggle UI |
 | weekly GPU quota exhausted | wait for the rolling reset `[verify]`; run CPU stages (`fetch-*`, `eval` on cached metrics) meanwhile |
+| `fetch_models` output has no weights under `hf/` | an old snapshot used the Hub cache layout whose blob links a kernel-output download drops; since 2026-11-04 the stage writes plain files under `hf/<org>/<name>/` and loaders resolve ids through `paths.resolve_model` — re-run `fetch_models` and promote again |
 | `MUJOCO_GL` errors in the log | EGL not available in the image; the stage falls back to `osmesa` or skips MuJoCo rendering (the compositor does not need it) |
 | HF model missing offline | `world2-models` not mounted or incomplete; re-run `fetch_models` and `make kaggle-promote-models` |
 | output > 20 GB | reduce `rollouts.count`, keep `keep_frames: false`, store depth as fp16 |
