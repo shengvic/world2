@@ -2,6 +2,37 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-04 — First real Kaggle stages: fetch_models, fetch_data, capture, recon (room PSNR 31.9)
+- **Done:** chain run from the dev env with Kaggle CLI 2.2.5 (`uv sync --extra kaggle`).
+  `world2-src` versioned three times (15f9f00 → 5f3f906 → 8794680).
+  | stage / kernel | wall | result |
+  |---|---|---|
+  | `fetch_models` v2 (CPU) | 65 s | HF snapshots in the Hub cache layout; the pulled output had no weight blobs (the new huggingface_hub layout links per-model blobs to a shared store and the kernel-output download drops the links; 4.8 GB `original/model.pth` downloaded for nothing) |
+  | `fetch_models` v3 (CPU) | 50 s | plain-file snapshots: SAM 2.1-small 0.37 GB, V-JEPA 2 ViT-L 1.30 GB, menagerie `unitree_go2` → **`shengruan/world2-models`** (1.6 GB, replaces a 6.3 GB broken version) |
+  | `fetch_data` v1 (CPU) | 108 s | 360_v2.zip 11.6 GB at ≈ 170 MB/s; `room` 311 frames at images_4 (779×519), 311/311 registered, 112 627 points → **`shengruan/world2-data`** (113 MB) |
+  | `capture` v1 (CPU) | 42 s | copies the fetch_data kernel output; kernel outputs mount at `/kaggle/input/notebooks/<user>/<slug>/` (resolved `[verify]`) |
+  | `recon` v1 (T4) | 984 s | gsplat 1.5.3 MCMC, 7 000 steps, 112 627 → 600 000 Gaussians, ≈ 0.07 s/step; **PSNR 31.87 / SSIM 0.937** on 8 held-out views (28.7–33.7 dB per view); `complete: true`, first try |
+  | `smoke` v11 (T4) | running | pushed at 8794680 to rebuild the wheel cache with the `.o` objects; result in the follow-up entry |
+  Fixes (3 commits on main, 40 CPU tests green): `snapshot_models` writes `hf/<org>/<name>/` as real
+  files and skips `original/*`; `paths.resolve_model` + `WORLD2_MODELS_DIR` route V-JEPA 2
+  (`from_pretrained(folder)`) and SAM 2 (`build_sam2` on the `.pt`) to the mounted dataset;
+  `kaggle_env` only sets `HF_HOME`/`TORCH_HOME` when such a cache exists on the read-only mount;
+  recon's optimizer step now precedes the MCMC post-backward hook (gsplat's reference order) and the
+  background is composited outside gsplat; the wheel cache installs `SAM-2` (not `sam2`, which fell
+  back to a 2-min git build); the gsplat JIT cache keeps its `.o` objects and is restored after the
+  installs with fresh mtimes (recon v1 recompiled gsplat for 309 s although the `.so` was restored).
+  GPU used today: recon 0.27 h + smoke ≈ 0.2 h ≈ **0.5 GPU-h** (≈ 1.5 h cumulative this week).
+- **Next:** (1) `make kaggle-push STAGE=proxy SCENE=mipnerf360_room TIMEOUT=7200` (SAM 2.1 from
+  `world2-models`, first real-scene segmentation; expect to tune `min_area_frac` / lifting on 311
+  views); (2) `rollouts` → `jepa_features` → `jepa_train` → `jepa_plan_eval` → `eval`;
+  (3) `fetch_data` + `capture` + `recon` for `mipnerf360_garden`; (4) `uv run world2 report` into
+  `docs/results/mipnerf360_room.md` once eval exists.
+- **Open threads:** recon's first 100 steps include image loading from the mount (≈ 18 s) — fine;
+  `max_image_side` in `ReconConfig` is not applied by `ColmapDataset` (irrelevant at 779 px, matters
+  for `garden` images_4 at 1297 px); LPIPS weights are not cached in `world2-models` (`lpips: false`
+  in recon); `world2-models` has two identical versions (duplicate upload). Proxy / rollouts / JEPA
+  GPU paths remain `[verify]`.
+
 ## 2026-11-03 (later) — Smoke v10 all green; wheels + gsplat JIT cache promoted
 - **Done:** one more round approved by the orchestrating session. Smoke kernel v10 (source at 373b9df)
   passed all six checks: mp4 0.41 s · mujoco_egl 1.07 s · gsplat 325 s (315 s JIT build; 91 604
