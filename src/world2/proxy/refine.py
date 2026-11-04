@@ -65,13 +65,29 @@ class Refiner(Protocol):
 
 
 class GeometricRefiner:
-    def __init__(self, max_iter: int = 60, min_views: int = 1, max_shift: float = 0.5, max_scale: float = 0.5) -> None:
+    """``max_views`` caps the views the objective sees (the largest masks are kept) and ``max_fev``
+    bounds Powell's function evaluations: on a real scene (hundreds of views, dozens of objects)
+    every evaluation rasterises one silhouette per view."""
+
+    def __init__(
+        self,
+        max_iter: int = 60,
+        min_views: int = 1,
+        max_shift: float = 0.5,
+        max_scale: float = 0.5,
+        max_views: int | None = 16,
+        max_fev: int | None = 400,
+    ) -> None:
         self.max_iter = max_iter
         self.min_views = min_views
         self.max_shift = max_shift
         self.max_scale = max_scale
+        self.max_views = max_views
+        self.max_fev = max_fev
 
-    def _targets(self, obj_members: list[tuple[str, int]], views: dict[str, ViewMasks]) -> dict[str, np.ndarray]:
+    def _targets(
+        self, obj_members: list[tuple[str, int]], views: dict[str, ViewMasks], max_views: int | None = None
+    ) -> dict[str, np.ndarray]:
         targets: dict[str, np.ndarray] = {}
         for view_name, seg_id in obj_members:
             vm = views.get(view_name)
@@ -79,6 +95,9 @@ class GeometricRefiner:
                 continue
             m = vm.labels == seg_id
             targets[view_name] = np.logical_or(targets[view_name], m) if view_name in targets else m
+        if max_views is not None and len(targets) > max_views:
+            keep = sorted(targets, key=lambda k: -int(targets[k].sum()))[:max_views]
+            targets = {k: targets[k] for k in keep}
         return targets
 
     def _score(
@@ -118,7 +137,7 @@ class GeometricRefiner:
         reports: list[RefineReport] = []
         new_objects: list[SceneObject] = []
         for obj in program.objects:
-            targets = self._targets(membership.get(obj.id, []), vmap)
+            targets = self._targets(membership.get(obj.id, []), vmap, self.max_views)
             if len(targets) < self.min_views:
                 new_objects.append(obj)
                 continue
@@ -132,12 +151,10 @@ class GeometricRefiner:
                 [p0[0] + self.max_shift, p0[1] + self.max_shift, p0[2] + np.pi / 4, *(size0 * (1 + self.max_scale))]
             )
             objective = functools.partial(self._neg_score, obj=obj, targets=targets, cams=cmap, lo=lo, hi=hi)
-            res = minimize(
-                objective,
-                p0,
-                method="Powell",
-                options={"maxiter": self.max_iter, "xtol": 1e-2, "ftol": 1e-3},
-            )
+            options: dict[str, float] = {"maxiter": self.max_iter, "xtol": 1e-2, "ftol": 1e-3}
+            if self.max_fev is not None:
+                options["maxfev"] = self.max_fev
+            res = minimize(objective, p0, method="Powell", options=options)
             p1 = np.clip(res.x, lo, hi)
             after = self._score(p1, obj, targets, cmap)
             if after <= before + 1e-4:

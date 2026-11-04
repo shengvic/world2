@@ -1,9 +1,12 @@
 segmenter: auto          # auto | synthetic | sam2
 sam2_model: facebook/sam2.1-hiera-small
+max_views: 80            # SAM 2 + lifting on at most this many views (evenly spaced over the capture)
 depth_tol: 0.2
 min_views: 2
 refine: true
 refine_iters: 40
+refine_max_views: 16     # largest masks per object seen by the refiner objective
+refine_max_fev: 400      # Powell function evaluations per object
 n_render_views: 4
 align: auto              # auto | none | floor
 renderer: auto

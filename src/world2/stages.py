@@ -209,7 +209,16 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     assert cap is not None and rec is not None
     gs = GaussianSet.load_pt(rec / "splats.pt")
     cams = load_cameras(cap / "cameras.json")
+    n_views_total = len(cams)
+    max_views = ctx.cfg.get("max_views")
+    if max_views and len(cams) > int(max_views):
+        # evenly spaced over the capture order so the subset still covers the whole orbit
+        keep = np.unique(np.linspace(0, len(cams) - 1, int(max_views)).round().astype(int))
+        cams = [cams[int(i)] for i in keep]
+    log.info("proxy: %d Gaussians, %d/%d views", len(gs), len(cams), n_views_total)
     images = {c.name: read_image(next((cap / "frames" / "images").glob(f"{c.name}.*"))) for c in cams}
+    timings: dict[str, float] = {}
+    t_phase = time.time()
     # 1. gravity / room alignment -----------------------------------------------------------
     means = gs.means.numpy().astype(np.float64)
     gt_program = (
@@ -222,13 +231,23 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         yaw = 0.0
     else:
         up_hint = np.mean([c.up for c in cams], axis=0)
-        plane = fit_floor(means, up_hint)
+        plane = fit_floor(means, up_hint, above=np.stack([c.position for c in cams]))
         T = floor_alignment(plane)
         means = means @ T[:3, :3].T + T[:3, 3]
-        room, yaw = estimate_room(means[means[:, 2] < 2.5], height=ctx.cfg.get("room_height"))
+        indoor = (means[:, 2] > -0.3) & (means[:, 2] < 2.5)  # drop under-floor floaters and the ceiling
+        room, yaw = estimate_room(means[indoor], height=ctx.cfg.get("room_height"))
         Ty = yaw_matrix(-yaw)
         T = Ty @ T
         means = means @ Ty[:3, :3].T + Ty[:3, 3]
+        log.info(
+            "proxy: floor plane %d inliers, tilt %.1f deg, room yaw %.1f deg, bounds %s, height %.2f",
+            plane.inliers,
+            float(np.degrees(np.arccos(np.clip(plane.normal @ up_hint / np.linalg.norm(up_hint), -1, 1)))),
+            float(np.degrees(yaw)),
+            [round(float(v), 2) for v in room.bounds()],
+            float(room.ceiling_height or 0.0),
+        )
+    timings["align_s"] = round(time.time() - t_phase, 1)
     gs_w = gs.transformed(T) if not np.allclose(T, np.eye(4)) else gs
     cams_w = (
         [c.with_pose(c.R @ np.linalg.inv(T[:3, :3]), c.t - c.R @ np.linalg.inv(T[:3, :3]) @ T[:3, 3]) for c in cams]
@@ -249,9 +268,23 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         segmenter = Sam2Segmenter(
             model_id=ctx.cfg.get("sam2_model", "facebook/sam2.1-hiera-small"), device=ctx.device()
         )
-    views = [segmenter.segment(images[c.name], c.name) for c in cams_w]
+    t_phase = time.time()
+    views = []
+    for i, c in enumerate(cams_w):
+        views.append(segmenter.segment(images[c.name], c.name))
+        if i % 20 == 0 or i == len(cams_w) - 1:
+            log.info(
+                "proxy: segmented %d/%d views (%d segments in %s, %.1f s/view)",
+                i + 1,
+                len(cams_w),
+                len(views[-1].segment_ids()),
+                c.name,
+                (time.time() - t_phase) / (i + 1),
+            )
     save_masks(ctx.out / "masks.npz", views)
+    timings["segment_s"] = round(time.time() - t_phase, 1)
     # 3. lift + boxes -------------------------------------------------------------------------
+    t_phase = time.time()
     excl = architecture_mask(gs_w.means.numpy(), room, spacing)
     res = lift_masks(
         gs_w,
@@ -286,13 +319,37 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         ]
         if new >= 0
     }
+    timings["lift_s"] = round(time.time() - t_phase, 1)
+    log.info(
+        "proxy: %d groups → %d objects (%d Gaussians excluded as architecture, %d assigned)",
+        len(res.groups),
+        len(objects),
+        int(excl.sum()),
+        int((remap >= 0).sum()),
+    )
+    t_phase = time.time()
     agreement_before = proxy_mask_agreement(program, views, cams_w, membership)
     reports: list[Any] = []
     if ctx.cfg.get("refine", True):
-        program, reports = GeometricRefiner(max_iter=int(ctx.cfg.get("refine_iters", 40))).refine(
-            program, views, cams_w, membership
+        refiner = GeometricRefiner(
+            max_iter=int(ctx.cfg.get("refine_iters", 40)),
+            max_views=ctx.cfg.get("refine_max_views", 16),
+            max_fev=ctx.cfg.get("refine_max_fev", 400),
         )
+        program, reports = refiner.refine(program, views, cams_w, membership)
     agreement = proxy_mask_agreement(program, views, cams_w, membership)
+    timings["refine_s"] = round(time.time() - t_phase, 1)
+    for o in program.objects:
+        log.info(
+            "proxy: object %d %s size %s pos %s views %d iou %.2f → %.2f",
+            o.id,
+            o.cls,
+            [round(float(v), 2) for v in o.bbox_size()],
+            [round(float(v), 2) for v in o.pose.pos],
+            len({v for v, _ in membership.get(o.id, [])}),
+            agreement_before.get(o.id, float("nan")),
+            agreement.get(o.id, float("nan")),
+        )
     # place the robot on free floor if its configured pose collides
     grid = occupancy_from_program(program, 0.1, inflate=robot.radius + 0.05)
     if not grid.is_free(np.asarray(robot.pose.pos[:2])):
@@ -326,11 +383,16 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     metrics: dict[str, Any] = {
         "n_objects": len(program.objects),
         "n_groups": len(res.groups),
+        "n_views_used": len(cams_w),
+        "n_views_total": n_views_total,
         "classes": [o.cls for o in program.objects],
         "mask_agreement_before": float(np.mean(list(agreement_before.values()))) if agreement_before else None,
         "mask_agreement": float(np.mean(list(agreement.values()))) if agreement else None,
+        "mask_agreement_median": float(np.median(list(agreement.values()))) if agreement else None,
+        "per_object_iou": {int(k): round(float(v), 3) for k, v in agreement.items()},
         "refined": len(reports),
         "aligned": not np.allclose(T, np.eye(4)),
+        "timings": timings,
     }
     if gt_program is not None:
         from world2.eval.proxy_metrics import match_objects

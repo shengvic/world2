@@ -6,7 +6,7 @@ import pytest
 
 from world2 import stages
 from world2.common.budget import TimeBudget
-from world2.common.io import load_json
+from world2.common.io import load_json, load_npz
 from world2.common.paths import Workspace
 from world2.kaggle.artifacts import find_input, write_manifest
 from world2.kaggle.cli import kernel_slug, render_kernel, stage_kaggle_config
@@ -138,6 +138,18 @@ def test_capture_and_proxy_stages_end_to_end(tmp_path: Path) -> None:
     assert any(g["layer"] == "objects" for g in geo)
     man = load_json(ws.artifacts / "proxy" / "simroom" / "manifest.json")
     assert man["status"] == "done" and [i["stage"] for i in man["inputs"]] == ["capture", "recon"]
+    assert prox["n_views_used"] == 8 and prox["n_views_total"] == 8 and "segment_s" in prox["timings"]
+    # view subsampling (real scenes: SAM 2 on every view is too slow) keeps an even spread
+    prox5 = stages.run(
+        "proxy",
+        "simroom",
+        {"segmenter": "synthetic", "refine": True, "n_render_views": 1, "renderer": "cpu", "max_views": 5},
+        ws,
+        TimeBudget.unlimited(),
+    )
+    masks = load_npz(ws.artifacts / "proxy" / "simroom" / "masks.npz")
+    assert prox5["n_views_used"] == 5 and len(masks) == 5 and prox5["n_views_total"] == 8
+    assert prox5["mask_agreement_median"] is not None and len(prox5["per_object_iou"]) == prox5["n_objects"]
 
 
 def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]

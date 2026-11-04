@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-02
+- **Last updated:** 2026-11-04
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..007), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -103,8 +103,18 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
 - `recon/metrics.json` (`psnr`, `ssim`, `lpips`, `n_gaussians`, `steps`), `recon/val_renders/*.png`.
 
 ### 6.3 proxy
-- `proxy/masks/<view>.npz` (`labels` uint16 `H×W`, `scores[L]`), `proxy/object_ids.npy` (per-Gaussian
-  object id), `proxy/renders/<view>_{photo,proxy,overlay}.png`, `proxy/metrics.json`.
+- `proxy/masks.npz` (one `H×W` int16 label map per segmented view, `-1` = none; `masks.json` holds
+  scores/names), `proxy/object_ids.npy` (per-Gaussian object id), `proxy/renders/<view>_{photo,proxy}.png`,
+  `proxy/metrics.json` (`n_objects`, `classes`, `mask_agreement{,_before,_median}`, `per_object_iou`,
+  `n_views_used/total`, `timings`, `sim_sanity`).
+- Scale knobs (real scenes have hundreds of views and ~10⁶ Gaussians): `max_views` segments and lifts an
+  evenly spaced subset of the capture (default 80); lifting is sparse-matrix vectorised (segment
+  co-occurrence = `MᵀM`, votes = `M·S`); the refiner sees the `refine_max_views` largest masks per object
+  and at most `refine_max_fev` Powell evaluations. The floor is the lowest RANSAC plane (local-neighbour
+  hypotheses, heights along the camera-up hint) with ≥ 25 % of the best plane's inliers and every camera
+  ≥ 0.3 m above it; the best-supported plane within 0.2 m of it wins. Room estimation ignores Gaussians
+  more than 0.3 m under the floor. SAM 2 gives no labels, so real-scene objects are `object_<id>` with
+  size-based priors.
 - **`proxy/scene_program.json`** (schema v1):
 ```json
 {"version": 1, "units": "m", "up": "z", "world_T_recon": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],

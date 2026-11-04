@@ -69,6 +69,41 @@ def test_planes_and_room(simroom) -> None:  # type: ignore[no-untyped-def]
     assert abs((xmax - xmin) - 6.0) < 0.5 and abs((ymax - ymin) - 5.0) < 0.5 and abs(yaw) < 0.1
 
 
+def test_fit_floor_in_unaligned_frame() -> None:
+    """A floor (small fraction of the cloud), a table top, a wall and floaters below the floor, all
+    rotated into a tilted frame: the floor must win over the (larger) table plane."""
+    rng = np.random.default_rng(1)
+    floor = np.column_stack([rng.uniform(-3, 3, 1500), rng.uniform(-2, 2, 1500), rng.normal(0, 0.01, 1500)])
+    table = np.column_stack([rng.uniform(-1, 1, 4000), rng.uniform(-0.6, 0.6, 4000), 0.75 + rng.normal(0, 0.01, 4000)])
+    wall = np.column_stack([rng.uniform(-3, 3, 3000), 2.0 + rng.normal(0, 0.01, 3000), rng.uniform(0, 2.5, 3000)])
+    floaters = np.column_stack([rng.uniform(-3, 3, 300), rng.uniform(-2, 2, 300), rng.uniform(-3, -0.5, 300)])
+    pts = np.concatenate([floor, table, wall, floaters])
+    ang = np.radians(25.0)
+    rot = np.array([[1, 0, 0], [0, np.cos(ang), -np.sin(ang)], [0, np.sin(ang), np.cos(ang)]])
+    pts_r = pts @ rot.T + np.array([1.0, -2.0, 5.0])
+    up_hint = rot @ np.array([0.0, 0.0, 1.0]) + np.array([0.1, 0.05, 0.0])  # noisy camera-up average
+    plane = fit_floor(pts_r, up_hint, n_iter=400)
+    assert plane.normal @ (rot @ np.array([0.0, 0.0, 1.0])) > 0.999
+    h = (floor @ rot.T + np.array([1.0, -2.0, 5.0])) @ plane.normal + plane.offset
+    assert np.abs(h).mean() < 0.02
+    T = floor_alignment(plane)
+    aligned = pts_r @ T[:3, :3].T + T[:3, 3]
+    assert (
+        abs(float(np.median(aligned[: len(floor), 2]))) < 0.02
+        and float(np.median(aligned[len(floor) : len(floor) + len(table), 2])) > 0.7
+    )
+
+
+def test_refiner_view_cap(rendered) -> None:  # type: ignore[no-untyped-def]
+    ref = GeometricRefiner(max_views=2)
+    vmap = {v.name: v for v in rendered.views}
+    members = [(v.name, sid) for v in rendered.views for sid in v.segment_ids()[:1]]
+    full = ref._targets(members, vmap)
+    capped = ref._targets(members, vmap, 2)
+    assert len(full) == len(rendered.views) and len(capped) == 2
+    assert min(int(m.sum()) for m in capped.values()) >= sorted(int(m.sum()) for m in full.values())[-2]
+
+
 def test_box_iou_and_masks_io(tmp_path, rendered) -> None:  # type: ignore[no-untyped-def]
     a = rendered.room.program.objects[0]
     assert abs(box_iou_3d(a, a) - 1.0) < 1e-6

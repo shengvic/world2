@@ -26,23 +26,50 @@ def fit_floor(
     n_iter: int = 300,
     seed: int = 0,
     max_tilt_deg: float = 30.0,
+    max_points: int = 60_000,
+    min_inlier_frac: float = 0.05,
+    support_frac: float = 0.25,
+    above: np.ndarray | None = None,
+    above_margin: float = 0.3,
+    cluster_height: float = 0.2,
 ) -> Plane:
-    """RANSAC plane whose normal is near ``up_hint``; among good planes prefer the lowest (floor)."""
-    pts = np.asarray(points, dtype=np.float64)
+    """RANSAC plane whose normal is near ``up_hint``; among good planes prefer the lowest (floor).
+
+    Hypotheses come from a point and two of its near neighbours (a local plane), so the floor is
+    hit often even when it holds a small fraction of a large cloud. A candidate needs at least
+    ``min_inlier_frac`` of the points and ``support_frac`` of the best candidate's inliers; among
+    those the lowest plane along the up hint wins (table tops lie above the floor, however large),
+    or the best-supported plane within ``cluster_height`` of it (the floor's own thickness / noise).
+    ``above`` (e.g. camera positions) must lie ``above_margin`` above the plane. Clouds larger than
+    ``max_points`` are subsampled for the search; the final least-squares fit uses all points."""
+    from scipy.spatial import cKDTree
+
+    pts_all = np.asarray(points, dtype=np.float64)
     rng = np.random.default_rng(seed)
     up = np.array([0.0, 0.0, 1.0]) if up_hint is None else np.asarray(up_hint) / np.linalg.norm(up_hint)
-    best: Plane | None = None
-    best_score = -1.0
-    n = pts.shape[0]
-    if n < 3:
+    if pts_all.shape[0] < 3:
         raise ValueError("fit_floor needs >= 3 points")
+    pts = (
+        pts_all if pts_all.shape[0] <= max_points else pts_all[rng.choice(pts_all.shape[0], max_points, replace=False)]
+    )
+    n = pts.shape[0]
+    h_all = pts @ up
+    k_nn = int(min(30, n - 1))
+    tree = cKDTree(pts)
+    above_pts = None if above is None else np.asarray(above, dtype=np.float64).reshape(-1, 3)
+    candidates: list[tuple[float, int, Plane]] = []  # (height, inliers, plane)
     cos_max = np.cos(np.radians(max_tilt_deg))
-    for _ in range(n_iter):
-        i = rng.choice(n, 3, replace=False)
+    for it in range(n_iter):
+        if it % 2 == 0 and k_nn >= 2:  # local hypothesis: a point and two of its neighbours
+            i0 = int(rng.integers(n))
+            _, nb = tree.query(pts[i0], k=k_nn + 1)
+            i = np.concatenate([[i0], rng.choice(np.asarray(nb)[1:], 2, replace=False)])
+        else:  # global hypothesis
+            i = rng.choice(n, 3, replace=False)
         p = pts[i]
         nrm = np.cross(p[1] - p[0], p[2] - p[0])
         nn = np.linalg.norm(nrm)
-        if nn < 1e-9:
+        if nn < 1e-12:
             continue
         nrm /= nn
         if nrm @ up < 0:
@@ -50,20 +77,26 @@ def fit_floor(
         if nrm @ up < cos_max:
             continue
         off = -nrm @ p[0]
+        if above_pts is not None and not np.all(above_pts @ nrm + off > above_margin):
+            continue
         d = np.abs(pts @ nrm + off)
         inl = int((d < tol).sum())
-        # prefer planes with many inliers but penalise height: floor is the lowest big plane
-        height = -(off)  # signed height of plane along up (approx when nrm ≈ up)
-        score = inl - 0.5 * n * max(0.0, (height - pts[:, 2].min())) / max(np.ptp(pts[:, 2]), 1e-6)
-        if inl >= 0.05 * n and score > best_score:
-            best_score = score
-            best = Plane(nrm, off, inl)
+        if inl >= min_inlier_frac * n:
+            candidates.append((float(-off), inl, Plane(nrm, off, inl)))  # -off: height along the normal
+    best: Plane | None = None
+    if candidates:
+        top = max(c[1] for c in candidates)
+        eligible = [c for c in candidates if c[1] >= support_frac * top]
+        # lowest plane first; among planes within one tolerance of each other the better-supported one
+        eligible.sort(key=lambda c: (c[0], -c[1]))
+        lowest = eligible[0][0]
+        best = max((c for c in eligible if c[0] <= lowest + cluster_height), key=lambda c: c[1])[2]
     if best is None:  # fallback: lowest 10% of points along up
-        z = pts @ up
-        low = pts[z <= np.quantile(z, 0.1)]
+        low = pts[h_all <= np.quantile(h_all, 0.1)]
         c = low.mean(0)
         best = Plane(up.copy(), float(-up @ c), low.shape[0])
     # refine with least squares on inliers
+    pts = pts_all
     d = np.abs(best.distance(pts))
     inl_pts = pts[d < tol]
     if inl_pts.shape[0] >= 3:

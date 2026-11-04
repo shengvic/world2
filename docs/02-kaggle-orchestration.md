@@ -111,7 +111,7 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
 |---|---|---|---|
 | smoke | `smoke` ×2–3 | 0.5 | 10-min probe, builds the wheel cache the first time |
 | recon | `recon` per scene | 4 | 7k–15k iterations, ≤ 1k px, MCMC cap 600k–1M |
-| proxy | `proxy` per scene | 3 | SAM 2.1-small on ≤ 225 views, lifting, OBBs, refinement, proxy renders |
+| proxy | `proxy` per scene | 1.5 | SAM 2.1-small on `max_views` (80) evenly spaced views (≈ 6 s/view on T4), lifting, OBBs, refinement, proxy renders; 5400 s timeout |
 | rollouts | `rollouts` | 4 | 300–1000 rollouts × 64 frames at 256 px, sharded |
 | jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | features ≈ 15 min, train 1–2 h, plan eval ≈ 1 h |
 | refiner (optional) | `refiner-probe`, `refiner-train`, `refiner-eval` | 12 | cut first |
