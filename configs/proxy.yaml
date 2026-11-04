@@ -1,8 +1,9 @@
 segmenter: auto          # auto | synthetic | sam2
 sam2_model: facebook/sam2.1-hiera-small
-max_views: 80            # SAM 2 + lifting on at most this many views (evenly spaced over the capture)
+max_views: 120           # SAM 2 + lifting on at most this many views (evenly spaced over the capture; ≈ 2 s/view on T4)
 depth_tol: 0.2
 min_views: 2
+min_points: 50           # Gaussians per lifted group (real scenes: ~600k Gaussians at 3-5 cm)
 refine: true
 refine_iters: 40
 refine_max_views: 16     # largest masks per object seen by the refiner objective

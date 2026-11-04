@@ -195,11 +195,18 @@ def stage_recon(ctx: StageContext) -> dict[str, Any]:
 def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     from world2.proxy.compile_mjcf import compile_mjcf
     from world2.proxy.lift import lift_masks
-    from world2.proxy.objects import objects_from_lift
-    from world2.proxy.planes import architecture_mask, estimate_room, fit_floor, floor_alignment, yaw_matrix
+    from world2.proxy.objects import objects_from_lift, prune_objects, settle_mobility
+    from world2.proxy.planes import (
+        architecture_mask,
+        estimate_room,
+        estimate_room_from_floor,
+        fit_floor,
+        floor_alignment,
+        yaw_matrix,
+    )
     from world2.proxy.program import RobotSpec, SceneProgram
     from world2.proxy.refine import GeometricRefiner, proxy_mask_agreement
-    from world2.proxy.segment import Sam2Segmenter, SyntheticSegmenter, save_masks
+    from world2.proxy.segment import Sam2Segmenter, SyntheticSegmenter, load_masks, save_masks
     from world2.recon.gaussians import GaussianSet
     from world2.render.backend import seg_from_channels
     from world2.sim.occupancy import occupancy_from_program
@@ -234,8 +241,7 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         plane = fit_floor(means, up_hint, above=np.stack([c.position for c in cams]))
         T = floor_alignment(plane)
         means = means @ T[:3, :3].T + T[:3, 3]
-        indoor = (means[:, 2] > -0.3) & (means[:, 2] < 2.5)  # drop under-floor floaters and the ceiling
-        room, yaw = estimate_room(means[indoor], height=ctx.cfg.get("room_height"))
+        room, yaw = estimate_room_from_floor(means, height=ctx.cfg.get("room_height"))
         Ty = yaw_matrix(-yaw)
         T = Ty @ T
         means = means @ Ty[:3, :3].T + Ty[:3, 3]
@@ -268,10 +274,16 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         segmenter = Sam2Segmenter(
             model_id=ctx.cfg.get("sam2_model", "facebook/sam2.1-hiera-small"), device=ctx.device()
         )
+    # masks already segmented (a resumed kernel, or an offline re-run of everything after SAM 2)
+    stored: dict[str, Any] = {}
+    masks_in = Path(str(ctx.cfg["masks"])) if ctx.cfg.get("masks") else ctx.out / "masks.npz"
+    if ctx.cfg.get("reuse_masks", True) and masks_in.exists():
+        stored = {m.name: m for m in load_masks(masks_in)}
+        log.info("proxy: reusing %d stored views from %s", len(stored), masks_in)
     t_phase = time.time()
     views = []
     for i, c in enumerate(cams_w):
-        views.append(segmenter.segment(images[c.name], c.name))
+        views.append(stored[c.name] if c.name in stored else segmenter.segment(images[c.name], c.name))
         if i % 20 == 0 or i == len(cams_w) - 1:
             log.info(
                 "proxy: segmented %d/%d views (%d segments in %s, %.1f s/view)",
@@ -296,8 +308,16 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         min_views=int(ctx.cfg.get("min_views", 2)),
     )
     objects, remap = objects_from_lift(
-        gs_w, res.object_ids, res.groups, room.bounds(), room.ceiling_height or 2.8, spacing=spacing
+        gs_w,
+        res.object_ids,
+        res.groups,
+        room.bounds(),
+        room.ceiling_height or 2.8,
+        spacing=spacing,
+        min_points=int(ctx.cfg.get("min_points", 20)),
     )
+    n_raw = len(objects)
+    objects, remap, dropped = prune_objects(objects, remap, room)
     robot = (
         RobotSpec(**ctx.cfg["robot"])
         if "robot" in ctx.cfg
@@ -311,19 +331,19 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         robots=[robot],
         meta={"n_groups": len(res.groups)},
     )
-    membership = {
-        new: res.groups[old].members
-        for old in range(len(res.groups))
-        for new in [
-            int(np.unique(remap[res.object_ids == old])[0]) if (remap[res.object_ids == old] >= 0).any() else -1
-        ]
-        if new >= 0
-    }
+    membership: dict[int, list[tuple[str, int]]] = {}
+    for old, group in enumerate(res.groups):
+        ids = remap[res.object_ids == old]
+        ids = ids[ids >= 0]
+        if ids.size:  # absorbed groups contribute their masks to the absorbing object
+            membership.setdefault(int(np.argmax(np.bincount(ids))), []).extend(group.members)
     timings["lift_s"] = round(time.time() - t_phase, 1)
     log.info(
-        "proxy: %d groups → %d objects (%d Gaussians excluded as architecture, %d assigned)",
+        "proxy: %d groups → %d boxes → %d objects after pruning %s (%d Gaussians are architecture, %d assigned)",
         len(res.groups),
+        n_raw,
         len(objects),
+        dropped,
         int(excl.sum()),
         int((remap >= 0).sum()),
     )
@@ -338,6 +358,9 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         )
         program, reports = refiner.refine(program, views, cams_w, membership)
     agreement = proxy_mask_agreement(program, views, cams_w, membership)
+    settled_objects, mobility_counts = settle_mobility(program.objects)
+    program = program.copy_with(objects=settled_objects)
+    log.info("proxy: mobility %s", mobility_counts)
     timings["refine_s"] = round(time.time() - t_phase, 1)
     for o in program.objects:
         log.info(
@@ -392,6 +415,12 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         "per_object_iou": {int(k): round(float(v), 3) for k, v in agreement.items()},
         "refined": len(reports),
         "aligned": not np.allclose(T, np.eye(4)),
+        "n_boxes_raw": n_raw,
+        "pruned": dropped,
+        "mobility": mobility_counts,
+        "n_dynamic": sum(o.mobility == "dynamic" for o in program.objects),
+        "room_bounds": [round(float(v), 2) for v in room.bounds()],
+        "room_height": room.ceiling_height,
         "timings": timings,
     }
     if gt_program is not None:

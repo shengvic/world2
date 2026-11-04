@@ -52,7 +52,10 @@ make kaggle-push STAGE=fetch_data SCENE=mipnerf360_room TIMEOUT=10800 && make ka
 make kaggle-push STAGE=recon    SCENE=mipnerf360_room TIMEOUT=7200
 make kaggle-status STAGE=recon  SCENE=mipnerf360_room        # polls every 60 s
 make kaggle-output STAGE=recon  SCENE=mipnerf360_room        # out/kaggle/recon/mipnerf360_room/
-make kaggle-push STAGE=proxy    SCENE=mipnerf360_room TIMEOUT=5400   # -o max_views=80 is the default (configs/proxy.yaml)
+make kaggle-push STAGE=proxy    SCENE=mipnerf360_room TIMEOUT=5400   # max_views: 120 in configs/proxy.yaml
+# offline re-run of everything after SAM 2 (pull capture, recon and proxy outputs first):
+#   python -m world2.kaggle.stage --stage proxy --scene mipnerf360_room --workspace out/local \
+#     -o masks=out/kaggle/proxy/mipnerf360_room/artifacts/proxy/mipnerf360_room/masks.npz -o renderer=cpu
 make kaggle-push STAGE=rollouts SCENE=mipnerf360_room TIMEOUT=10800
 make kaggle-push STAGE=jepa_features SCENE=mipnerf360_room TIMEOUT=3600
 make kaggle-push STAGE=jepa_train    SCENE=mipnerf360_room TIMEOUT=10800

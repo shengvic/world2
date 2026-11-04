@@ -7,7 +7,7 @@ import numpy as np
 from world2.proxy.lift import LiftedGroup
 from world2.proxy.planes import min_area_rectangle
 from world2.proxy.priors import prior_for
-from world2.proxy.program import BoxShape, Pose, SceneObject
+from world2.proxy.program import BoxShape, Pose, Room, SceneObject
 from world2.recon.gaussians import GaussianSet
 
 
@@ -76,13 +76,162 @@ def oriented_box(
 
 
 def is_architecture(size: np.ndarray, room_bounds: tuple[float, float, float, float], room_height: float) -> bool:
+    """Wall-like (tall and thin) or floor-like (flat and room-sized) boxes are not objects."""
     xmin, xmax, ymin, ymax = room_bounds
     rw, rd = xmax - xmin, ymax - ymin
-    thin_tall = (
-        size[2] > 0.8 * room_height and min(size[0], size[1]) < 0.3 and max(size[0], size[1]) > 0.5 * min(rw, rd)
-    )
+    thin = min(size[0], size[1])
+    thin_tall = (size[2] > 0.7 * room_height and thin < 0.3) or (size[2] > 0.9 * room_height and thin < 0.6)
     flat_big = size[2] < 0.12 and size[0] * size[1] > 0.3 * rw * rd
     return bool(thin_tall or flat_big)
+
+
+def _aabb(obj: SceneObject) -> tuple[np.ndarray, np.ndarray]:
+    c = obj.corners()
+    return c.min(0), c.max(0)
+
+
+def _overlap(lo_a: np.ndarray, hi_a: np.ndarray, lo_b: np.ndarray, hi_b: np.ndarray) -> np.ndarray:
+    return np.maximum(0.0, np.minimum(hi_a, hi_b) - np.maximum(lo_a, lo_b))
+
+
+def _near_wall(obj: SceneObject, room: Room, dist: float) -> bool:
+    c = np.asarray(obj.pose.pos[:2], dtype=np.float64)
+    for w in room.walls:
+        p0, p1 = np.asarray(w.p0, dtype=np.float64), np.asarray(w.p1, dtype=np.float64)
+        d = p1 - p0
+        length = max(float(np.linalg.norm(d)), 1e-9)
+        d = d / length
+        rel = c - p0
+        along = float(rel @ d)
+        perp = abs(float(rel[0] * d[1] - rel[1] * d[0]))
+        if perp <= dist and -dist <= along <= length + dist:
+            return True
+    return False
+
+
+def prune_objects(
+    objects: list[SceneObject],
+    remap: np.ndarray,
+    room: Room,
+    *,
+    margin: float = 0.1,
+    min_extent: float = 0.15,
+    min_volume: float = 1e-3,
+    wall_dist: float = 0.35,
+    wall_thin: float = 0.4,
+    wall_height: float = 1.0,
+    contain_frac: float = 0.7,
+) -> tuple[list[SceneObject], np.ndarray, dict[str, int]]:
+    """Real-scene clean-up before refinement: drop boxes outside the room (seen through doors and
+    windows), tiny boxes, wall-like boxes and wall fixtures (curtains, doors: tall, thin, hugging a
+    wall), then absorb boxes mostly contained in a bigger one (SAM 2 parts of the same object).
+    Ids are renumbered contiguously; ``remap`` (per-Gaussian id) follows."""
+    xmin, xmax, ymin, ymax = room.bounds()
+    height = room.ceiling_height or 2.8
+    dropped: dict[str, int] = {"outside": 0, "tiny": 0, "architecture": 0, "wall_fixture": 0, "absorbed": 0}
+    new_id = np.full(int(np.max(remap)) + 2 if remap.size else 1, -1, dtype=np.int64)
+    keep: list[SceneObject] = []
+    for o in sorted(objects, key=lambda o: -float(np.prod(o.bbox_size()))):
+        size = np.asarray(o.bbox_size())
+        x, y = o.pose.pos[0], o.pose.pos[1]
+        reason = None
+        if not (xmin - margin <= x <= xmax + margin and ymin - margin <= y <= ymax + margin):
+            reason = "outside"
+        elif float(np.max(size)) < min_extent or float(np.prod(size)) < min_volume:
+            reason = "tiny"
+        elif is_architecture(size, room.bounds(), height):
+            reason = "architecture"
+        elif size[2] > wall_height and min(size[0], size[1]) < wall_thin and _near_wall(o, room, wall_dist):
+            reason = "wall_fixture"
+        if reason is None:
+            lo, hi = _aabb(o)
+            vol = float(np.prod(hi - lo))
+            for k in keep:
+                klo, khi = _aabb(k)
+                if float(np.prod(_overlap(lo, hi, klo, khi))) >= contain_frac * max(vol, 1e-9):
+                    reason = "absorbed"
+                    new_id[o.id] = k.id
+                    break
+        if reason is None:
+            keep.append(o)
+        else:
+            dropped[reason] += 1
+    keep.sort(key=lambda o: o.id)
+    out: list[SceneObject] = []
+    final = np.full_like(new_id, -1)
+    for i, o in enumerate(keep):
+        final[o.id] = i
+        out.append(o.model_copy(update={"id": i, "name": f"{o.cls}_{i}"}))
+    for old in range(new_id.size):
+        if new_id[old] >= 0:  # absorbed → its absorber's new id
+            final[old] = final[new_id[old]]
+    remap_out = np.where(remap >= 0, final[np.clip(remap, 0, new_id.size - 1)], -1)
+    return out, remap_out, dropped
+
+
+def settle_mobility(
+    objects: list[SceneObject],
+    floor_z: float = 0.0,
+    *,
+    support_tol: float = 0.15,
+    overlap_depth: float = 0.03,
+) -> tuple[list[SceneObject], dict[str, int]]:
+    """Make the program simulate quietly: an object rests on the floor, rests on another object (its
+    bottom is snapped to that top) or is fixed in place (``static``: shelves, wall-mounted and
+    ceiling things SAM 2 found floating); a dynamic box that still overlaps a neighbour deeper than
+    ``overlap_depth`` on every axis is fixed too instead of being shot out by the solver."""
+    boxes = {o.id: _aabb(o) for o in objects}
+    counts = {"on_floor": 0, "supported": 0, "fixed_unsupported": 0, "fixed_overlap": 0}
+    out: list[SceneObject] = []
+    by_volume = sorted(objects, key=lambda o: -float(np.prod(o.bbox_size())))
+    fixed: set[int] = set()
+    for o in by_volume:
+        lo, hi = boxes[o.id]
+        bottom = float(lo[2])
+        area = float((hi[0] - lo[0]) * (hi[1] - lo[1]))
+        new = o
+        if bottom <= floor_z + support_tol:
+            counts["on_floor"] += 1
+        else:
+            support = None
+            for k in objects:
+                if k.id == o.id:
+                    continue
+                klo, khi = boxes[k.id]
+                if abs(float(khi[2]) - bottom) <= support_tol:
+                    ov = _overlap(lo, hi, klo, khi)
+                    if ov[0] * ov[1] >= 0.5 * max(area, 1e-9):
+                        support = k if support is None or khi[2] > boxes[support.id][1][2] else support
+            if support is not None:
+                top = float(boxes[support.id][1][2])
+                dz = top - bottom
+                new = o.model_copy(
+                    update={
+                        "pose": o.pose.model_copy(update={"pos": [o.pose.pos[0], o.pose.pos[1], o.pose.pos[2] + dz]})
+                    }
+                )
+                boxes[o.id] = (lo + np.array([0, 0, dz]), hi + np.array([0, 0, dz]))
+                counts["supported"] += 1
+            elif o.mobility == "dynamic":
+                new = o.model_copy(update={"mobility": "static"})
+                fixed.add(o.id)
+                counts["fixed_unsupported"] += 1
+        out.append(new)
+    # deep overlaps between a dynamic box and anything else: fix the smaller (later) one
+    final: list[SceneObject] = []
+    for o in out:
+        if o.mobility == "dynamic":
+            lo, hi = boxes[o.id]
+            for k in out:
+                if k.id == o.id or float(np.prod(k.bbox_size())) < float(np.prod(o.bbox_size())):
+                    continue
+                if bool(np.all(_overlap(lo, hi, *boxes[k.id]) > overlap_depth)):
+                    o = o.model_copy(update={"mobility": "static"})
+                    counts["fixed_overlap"] += 1
+                    break
+        final.append(o)
+    final.sort(key=lambda o: o.id)
+    return final, counts
 
 
 def objects_from_lift(

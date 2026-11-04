@@ -167,6 +167,38 @@ def estimate_room(
     return room, yaw
 
 
+def estimate_room_from_floor(
+    aligned_xyz: np.ndarray,
+    floor_tol: float = 0.05,
+    min_floor_points: int = 1000,
+    max_height: float = 6.0,
+    height: float | None = None,
+    wall_thickness: float = 0.1,
+) -> tuple[Room, float]:
+    """Room rectangle from the *floor* Gaussians of a floor-aligned cloud (z = 0 on the floor): the
+    floor stops at the walls, whereas the whole cloud reaches through doorways and windows (the
+    first real-scene run gave a 17 m × 8 m rectangle for a 6 m living room). The ceiling height is
+    the 99.5th height percentile of the points inside that rectangle (at least 2.4 m). Falls back to
+    ``estimate_room`` on the indoor points when too few floor points exist. Returns (room, yaw) with
+    the room expressed in the frame rotated by ``-yaw``, like ``estimate_room``."""
+    pts = np.asarray(aligned_xyz, dtype=np.float64)
+    floor = pts[np.abs(pts[:, 2]) <= floor_tol]
+    if floor.shape[0] < min_floor_points:
+        indoor = pts[(pts[:, 2] > -0.3) & (pts[:, 2] < 2.5)]
+        return estimate_room(indoor, height=height, wall_thickness=wall_thickness)
+    yaw, centre, size = min_area_rectangle(floor[:, :2], lo=0.5, hi=99.5)
+    c, s = np.cos(yaw), np.sin(yaw)
+    rot = np.array([[c, s], [-s, c]])
+    cr = centre @ rot.T
+    xmin, xmax, ymin, ymax = cr[0] - size[0] / 2, cr[0] + size[0] / 2, cr[1] - size[1] / 2, cr[1] + size[1] / 2
+    if height is None:
+        xy = pts[:, :2] @ rot.T
+        inside = (xy[:, 0] >= xmin) & (xy[:, 0] <= xmax) & (xy[:, 1] >= ymin) & (xy[:, 1] <= ymax)
+        z = pts[inside & (pts[:, 2] > 0) & (pts[:, 2] < max_height), 2]
+        height = float(max(2.4, np.percentile(z, 99.5))) if z.size else 2.4
+    return Room.rectangle(xmin, xmax, ymin, ymax, float(height), wall_thickness), float(yaw)
+
+
 def yaw_matrix(yaw: float) -> np.ndarray:
     c, s = np.cos(yaw), np.sin(yaw)
     T = np.eye(4)

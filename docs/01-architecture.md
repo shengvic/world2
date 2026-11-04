@@ -115,6 +115,16 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   ≥ 0.3 m above it; the best-supported plane within 0.2 m of it wins. Room estimation ignores Gaussians
   more than 0.3 m under the floor. SAM 2 gives no labels, so real-scene objects are `object_<id>` with
   size-based priors.
+- Room rectangle: from the floor Gaussians only (`planes.estimate_room_from_floor`; the whole cloud
+  reaches through doorways and windows), ceiling = 99.5th height percentile inside it.
+- Post-processing (`objects.prune_objects` before refinement, `objects.settle_mobility` after):
+  boxes outside the room, tiny boxes (< 0.15 m / < 1 L), wall-like and wall-hugging tall boxes are
+  dropped, boxes ≥ 70 % inside a bigger box are absorbed (their masks join it); then every object
+  either rests on the floor, rests on another box (bottom snapped to its top) or is fixed in place
+  (`static`), and a dynamic box overlapping a neighbour by > 3 cm on every axis is fixed too. Counts
+  land in `metrics.json` (`pruned`, `mobility`).
+- `masks.npz` in the stage directory (or `-o masks=<path>`) is reused instead of running SAM 2 again,
+  so everything after segmentation can be re-run offline on a pulled kernel output.
 - **`proxy/scene_program.json`** (schema v1):
 ```json
 {"version": 1, "units": "m", "up": "z", "world_T_recon": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],

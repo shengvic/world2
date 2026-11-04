@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 from world2.common.paths import KAGGLE_WORKING, kaggle_mount
@@ -117,11 +118,43 @@ def torch_extensions_dir() -> Path:
     return Path(env) if env else Path.home() / ".cache" / "torch_extensions"
 
 
-def restore_jit_cache(wheel_dir: Path) -> str:
-    """Copy the cached build back and stamp every file with the current time: torch always re-runs
-    ninja for a JIT extension, and ninja rebuilds whatever is older than its inputs (gsplat's
-    ``.cu`` sources are reinstalled by pip in every kernel, so a copy that keeps the old mtimes, or
-    one without the ``.o`` objects, is recompiled from scratch: 309 s on the first recon run)."""
+def _ninja_log_entries(log: Path) -> list[tuple[str, int]]:
+    """(output path, mtime in ns) per ``.ninja_log`` line (v6 stores ns; older versions ms or s)."""
+    out: list[tuple[str, int]] = []
+    for line in log.read_text(errors="replace").splitlines():
+        parts = line.split("\t")
+        if line.startswith("#") or len(parts) < 5:
+            continue
+        try:
+            t = int(parts[2])
+        except ValueError:
+            continue
+        t_ns = t if t > 10**15 else (t * 10**6 if t > 10**11 else t * 10**9)
+        out.append((parts[3], t_ns))
+    return out
+
+
+def source_trees_for_jit(names: Iterable[str] = ("gsplat",)) -> list[Path]:
+    """Installed packages whose sources feed JIT builds (gsplat's ``cuda/csrc``)."""
+    import importlib.util
+
+    trees: list[Path] = []
+    for name in names:
+        spec = importlib.util.find_spec(name)
+        if spec and spec.origin:
+            trees.append(Path(spec.origin).parent)
+    return trees
+
+
+def restore_jit_cache(wheel_dir: Path, source_trees: list[Path] | None = None) -> str:
+    """Copy the cached build back so ninja finds nothing to do. torch always re-emits build.ninja and
+    runs ninja; ninja rebuilds an output when (a) it is older than an input, (b) its ``.ninja_log``
+    entry is missing, has another command hash or an mtime older than an input, or (c) its mtime
+    differs from the one recorded in ``.ninja_deps`` ("stored deps info out of date"). gsplat's
+    sources are reinstalled by pip in every kernel (fresh mtimes), so: every output is stamped with
+    the mtime its ``.ninja_log`` entry records (satisfies b and c) and the installed source trees are
+    stamped one day older than the oldest entry (satisfies a). Restamping everything to "now", as
+    before, broke (c) and rebuilt gsplat for 309 s in recon v1 and proxy v1."""
     src = wheel_dir / JIT_CACHE_NAME
     if not src.is_dir():
         return "none"
@@ -129,12 +162,32 @@ def restore_jit_cache(wheel_dir: Path) -> str:
     shutil.copytree(src, dst, dirs_exist_ok=True)
     for lock in dst.rglob("lock"):
         lock.unlink(missing_ok=True)
-    n_obj = 0
-    for p in dst.rglob("*"):
-        if p.is_file():
-            os.utime(p, None)
-            n_obj += p.suffix == ".o"
-    return f"restored {sum(1 for _ in dst.rglob('*.so'))} .so, {n_obj} .o from {src}"
+    stamped = 0
+    oldest: int | None = None
+    for log in dst.rglob(".ninja_log"):
+        for out, t_ns in _ninja_log_entries(log):
+            p = log.parent / out
+            if p.exists():
+                os.utime(p, ns=(t_ns, t_ns))
+                stamped += 1
+            oldest = t_ns if oldest is None else min(oldest, t_ns)
+    n_src = 0
+    if oldest is not None:
+        old = oldest - 86400 * 10**9
+        for tree in source_trees if source_trees is not None else source_trees_for_jit():
+            for p in tree.rglob("*"):
+                if p.is_file():
+                    os.utime(p, ns=(old, old))
+                    n_src += 1
+    else:  # no ninja log in the cache: at least make the outputs newer than the sources
+        for p in dst.rglob("*"):
+            if p.is_file():
+                os.utime(p, None)
+    n_obj = sum(1 for _ in dst.rglob("*.o"))
+    return (
+        f"restored {sum(1 for _ in dst.rglob('*.so'))} .so, {n_obj} .o from {src}; "
+        f"{stamped} outputs stamped from .ninja_log, {n_src} source files aged"
+    )
 
 
 def save_jit_cache(dest_root: Path | str) -> str:

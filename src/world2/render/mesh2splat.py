@@ -7,7 +7,7 @@ import torch
 
 from world2.common.se3 import quat_from_yaw, quat_multiply, quat_to_rotmat, rotmat_to_quat
 from world2.recon.gaussians import GaussianSet
-from world2.render.palette import category_color, id_color, layer_color
+from world2.render.palette import BOX_PALETTE, canonical_category, category_color, id_color, layer_color
 
 _FACES = (  # (axis, sign)
     (0, 1),
@@ -121,7 +121,11 @@ def program_to_gaussians(
 
     def colour_for(obj_cls: str, obj_color: list[float], obj_id: int) -> np.ndarray:
         if mode == "proxy":
-            return np.asarray(category_color(obj_cls))
+            # known classes take Mundo's palette; unlabelled objects (SAM 2 has no names) get a
+            # distinct colour per id so proxy renders can be checked against the photos
+            if canonical_category(obj_cls) in BOX_PALETTE:
+                return np.asarray(category_color(obj_cls))
+            return np.asarray(id_color(obj_id))
         if mode == "ids":
             return np.asarray(id_color(obj_id))
         return np.asarray(obj_color, dtype=np.float32)

@@ -98,11 +98,24 @@ def test_jit_cache_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     old = time.time() - 86400
     for p in saved.rglob("*"):
         os.utime(p, (old, old))
+    # without a ninja log: outputs are simply stamped newer than any installed source
     monkeypatch.setenv("TORCH_EXTENSIONS_DIR", str(tmp_path / "ext2"))
-    assert bootstrap.restore_jit_cache(tmp_path / "wheels").startswith("restored 1 .so, 1 .o")
+    assert bootstrap.restore_jit_cache(tmp_path / "wheels", source_trees=[]).startswith("restored 1 .so, 1 .o")
     so = tmp_path / "ext2" / "py313_cu128" / "gsplat_cuda" / "gsplat_cuda.so"
-    assert so.exists() and so.stat().st_mtime > old + 3600  # stamped newer than any installed source
+    assert so.exists() and so.stat().st_mtime > old + 3600
     assert bootstrap.restore_jit_cache(tmp_path / "empty") == "none"
+    # with a ninja log (v6, ns): outputs get the logged mtime, sources are aged a day older than it
+    t_so, t_o = 1_793_805_243_755_539_707, 1_793_805_243_725_383_642
+    (saved / ".ninja_log").write_text(f"# ninja log v6\n92\t118\t{t_so}\tgsplat_cuda.so\tabc\n1\t90\t{t_o}\tx.o\tdef\n")
+    srcs = tmp_path / "site-packages" / "gsplat"
+    (srcs / "cuda" / "csrc").mkdir(parents=True)
+    (srcs / "cuda" / "csrc" / "k.cu").write_text("//")
+    monkeypatch.setenv("TORCH_EXTENSIONS_DIR", str(tmp_path / "ext3"))
+    msg = bootstrap.restore_jit_cache(tmp_path / "wheels", source_trees=[srcs])
+    assert "2 outputs stamped" in msg and "1 source files aged" in msg
+    ext3 = tmp_path / "ext3" / "py313_cu128" / "gsplat_cuda"
+    assert (ext3 / "gsplat_cuda.so").stat().st_mtime_ns == t_so and (ext3 / "x.o").stat().st_mtime_ns == t_o
+    assert (srcs / "cuda" / "csrc" / "k.cu").stat().st_mtime_ns == t_o - 86400 * 10**9
 
 
 def test_capture_and_proxy_stages_end_to_end(tmp_path: Path) -> None:

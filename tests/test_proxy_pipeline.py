@@ -94,6 +94,61 @@ def test_fit_floor_in_unaligned_frame() -> None:
     )
 
 
+def _box(i: int, size, pos, mobility="dynamic"):  # type: ignore[no-untyped-def]
+    from world2.proxy.program import BoxShape, Pose, SceneObject
+
+    return SceneObject(
+        id=i,
+        name=f"object_{i}",
+        cls="object",
+        shape=BoxShape(size=list(size)),
+        pose=Pose.from_yaw(list(pos), 0.0),
+        mobility=mobility,
+    )
+
+
+def test_prune_and_settle_real_scene_cases() -> None:
+    from world2.proxy.objects import prune_objects, settle_mobility
+    from world2.proxy.program import Room
+
+    room = Room.rectangle(-3, 3, -2.5, 2.5, 2.6, 0.1)
+    objs = [
+        _box(0, (1.4, 1.1, 0.75), (0.0, 0.0, 0.375), "static"),  # table on the floor
+        _box(1, (0.3, 0.3, 0.2), (0.2, 0.1, 0.9)),  # bowl 5 cm above the table top → supported, snapped
+        _box(2, (0.5, 0.4, 0.3), (0.1, -0.1, 0.5)),  # SAM part inside the table → absorbed
+        _box(3, (0.2, 0.2, 0.3), (2.0, 1.0, 2.2)),  # ceiling lamp, nothing below → fixed
+        _box(4, (0.5, 0.5, 0.5), (-7.0, 0.0, 0.25)),  # seen through the doorway → outside
+        _box(5, (0.08, 0.08, 0.1), (1.0, 1.0, 0.05)),  # tiny
+        _box(6, (1.6, 0.35, 1.5), (0.0, 2.4, 0.75), "static"),  # radiator hugging the far wall
+        _box(7, (0.4, 0.6, 0.5), (0.8, 0.3, 0.25)),  # chair overlapping the table edge → fixed
+    ]
+    remap = np.array([0, 1, 2, 3, 4, 5, 6, 7, 2, 2, -1])
+    kept, remap2, dropped = prune_objects(objs, remap, room)
+    assert [o.name for o in kept] == ["object_0", "object_1", "object_2", "object_3"]
+    assert dropped == {"outside": 1, "tiny": 1, "architecture": 0, "wall_fixture": 1, "absorbed": 1}
+    # absorbed part (old 2) now carries the table's id (0); old 7 (chair) → new 3
+    assert remap2.tolist() == [0, 1, 0, 2, -1, -1, -1, 3, 0, 0, -1]
+    settled, counts = settle_mobility(kept)
+    assert counts == {"on_floor": 2, "supported": 1, "fixed_unsupported": 1, "fixed_overlap": 1}
+    by_name = {o.name: o for o in settled}
+    assert abs(by_name["object_1"].pose.pos[2] - 0.85) < 1e-6 and by_name["object_1"].mobility == "dynamic"
+    assert by_name["object_2"].mobility == "static" and by_name["object_3"].mobility == "static"
+
+
+def test_room_from_floor_ignores_doorway_points() -> None:
+    from world2.proxy.planes import estimate_room_from_floor
+
+    rng = np.random.default_rng(0)
+    floor = np.column_stack([rng.uniform(-3, 3, 4000), rng.uniform(-2, 2, 4000), rng.normal(0, 0.01, 4000)])
+    walls = np.column_stack([rng.uniform(-3, 3, 2000), rng.choice([-2.0, 2.0], 2000), rng.uniform(0, 2.7, 2000)])
+    hallway = np.column_stack([rng.uniform(-12, -3.5, 1500), rng.uniform(-1, 1, 1500), rng.uniform(0.3, 2.5, 1500)])
+    pts = np.concatenate([floor, walls, hallway])
+    room, yaw = estimate_room_from_floor(pts)
+    xmin, xmax, ymin, ymax = room.bounds()
+    assert abs(yaw) < 0.05 and abs(xmin + 3) < 0.15 and abs(xmax - 3) < 0.15 and abs(ymax - 2) < 0.15
+    assert 2.6 <= (room.ceiling_height or 0) <= 2.75
+
+
 def test_refiner_view_cap(rendered) -> None:  # type: ignore[no-untyped-def]
     ref = GeometricRefiner(max_views=2)
     vmap = {v.name: v for v in rendered.views}
