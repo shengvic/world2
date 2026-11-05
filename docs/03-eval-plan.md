@@ -92,7 +92,7 @@
 | Scene | Latent error h=1 / h=4 (vs copy-last) | Planning success (CEM / A*) | Critic AUROC |
 |---|---|---|---|
 | simroom | — | — | — |
-| mipnerf360_room (jepa v1, 2026-11-05) | 0.36 / 0.42 vs copy-last 0.70 / 0.84 → **−48 % / −50 %** (all 6 900 windows; val split during training: −47 % / −48 %) | **0 / 20** (CEM, default: start heading ±0.8 rad off the goal) vs A* 20 / 20; tuned run (facing the goal, forward-only, CEM horizon 6 × 128 samples): TUNED_PLACEHOLDER | **0.93** (shuffle 1.00, reverse 1.00, wrong actions 0.80; 200 clips) |
+| mipnerf360_room (jepa v1, 2026-11-05) | 0.36 / 0.42 vs copy-last 0.70 / 0.84 → **−48 % / −50 %** (all 6 900 windows; val split during training: −47 % / −48 %) | **0 / 20** (CEM, default: start heading ±0.8 rad off the goal) vs A* 20 / 20; tuned run (facing the goal, forward-only, CEM horizon 6 × 128 samples): **2 / 20** (mean closest approach 1.09 m from 1.59 m; gate ≥ 10 / 20 missed) | **0.93** (shuffle 1.00, reverse 1.00, wrong actions 0.80; 200 clips) |
 
 ### 4.6 Refiner (M5, only if the probe passes)
 

@@ -2,6 +2,47 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-05 (later) — JEPA chain on mipnerf360_room: prediction and critic gates pass, planning gate missed (M4 partial)
+- **Done:** five kernels, no failed runs; every stage pulled selectively (`--file-pattern`, a regex) because
+  `kernels output` rate-limits (HTTP 429) after a few calls.
+  | kernel | image | wall (stage) | result |
+  |---|---|---|---|
+  | `jepa_features` v1 (9b521a4, 2 × T4) | cu130 | 353 s (276 s) | **300/300** rollouts encoded with V-JEPA 2 ViT-L fp16 from `world2-models`, sharded across both GPUs (150 each, exit 0/0), 1.07 s per rollout per GPU (4 clips of ≤ 16 frames; 0.27 s per clip), latents (30, 16, 1024) fp16 per rollout, `norm.json` finite (std 0.33–11.2) |
+  | `jepa_train` v1 (bbdb4ef, T4) | cu130 | 3482 s (3420 s) | 20 000 steps × batch 32 on 6 900 windows (context 4 + horizon 4), 0.17 s/step; loss 1.03 → 0.56 (teacher-forced 0.36, rollout 0.40), plateau from ≈ 10k; held-out L1 0.37 / 0.42 / 0.43 / 0.44 at h = 1–4 vs copy-last 0.70 / 0.78 / 0.82 / 0.85 → **improvement 0.47 / 0.47 / 0.48 / 0.48** (gate ≥ 0.30 at h = 4 ✓), `complete` |
+  | `jepa_plan_eval` v1 (bbdb4ef, T4) | cu130 (gsplat JIT 393 s) | 1015 s (946 s) | predictor on all windows −0.48 … −0.50; **critic AUROC 0.93** (shuffle 1.00, reverse 1.00, wrong actions 0.80; gate ≥ 0.8 ✓); **planning 0/20** (default protocol: start heading ±0.8 rad off the goal, CEM horizon 4 × 64 samples, 40 steps = 6.7 s, 17 s per goal): the robot drove 1.0–3.2 m per goal but its closest approach ≈ the start distance (mean 1.46 vs 1.59 m), 6–53 blocked moves per goal |
+  | `jepa_plan_eval` **tuned** (`…-tuned` v1, a535698, T4) | cu130 (JIT 301 s) | 1447 s (1385 s) | start facing the goal (`yaw_noise 0`), speed bounded to [0, 1], CEM horizon 6 × 128 samples × 5 iterations: **2/20** (goals 4, 12), mean closest 1.09 m, 47 s per goal; most goals crept (0.2–0.5 m) or pressed into the inflated obstacle band (30–69 blocked moves of 80) |
+  | `eval` v1 (bfbd204, CPU) | — | 61 s | `report.json` / `report.md` over recon, proxy, rollouts, jepa_features, jepa_train, jepa_plan_eval, all found on the mounted kernel outputs; `make report SCENE=mipnerf360_room` → `docs/results/mipnerf360_room.md` from the pulled layout |
+  Fixes (6 commits on main, 48 CPU tests green): **`jepa_features` shards across both GPUs** (shared
+  `_launch_shards` with rollouts; each child encodes every `n_shards`-th rollout into `latents/`, the parent
+  writes `norm.json`, finishes leftovers and reports `partial` on budget); `encode_rollouts` honours the
+  TimeBudget and flags non-finite latents; **device bugs the CPU tests never hit** (`critic.energy` and the
+  planner normalised cuda latents with cpu mean/std); **`_observe` fed float frames to `frames_to_tensor`**
+  (scaled by 1/255 again → near-black observations in every planning run so far, incl. the CPU e2e);
+  `report.collect` finds upstream `metrics.json` through `find_input` and the pulled layout (the eval
+  kernel's report was empty before) and flattens nested metrics; planning eval takes the rollouts'
+  coverage mask, `goal_radius`, `yaw_noise`, per-dimension CEM bounds, and records start/goal, A* length,
+  distance driven, closest approach, blocked moves and seconds per goal; docs/03 recon row restored (the
+  rollouts row had replaced it) and the rollouts row moved to the M3 table.
+- **Gate (docs/03 M4):** latent prediction ✓ (−48 % vs copy-last at h = 4, gate −30 %); critic ✓ (0.93,
+  gate 0.8); **planning ✗** (0/20 default, 2/20 tuned; gate 10/20). Diagnosis: the training rollouts follow
+  simplified A* paths that are almost always one straight segment at full speed — over 30 pulled latent
+  files the angular action is non-zero in 4 % of steps and the speed is 1.0 in 61 % — so turning is
+  untrained and the CEM's heading dimension is noise; the latent objective is fine (distance to the final
+  first-person view falls monotonically along real rollouts, correlation −0.80).
+- **GPU:** features 0.10 h + train 0.97 h + plan eval 0.28 h + tuned 0.40 h ≈ **1.75 GPU-h** today (≈ 5.3 h
+  cumulative; chain budget was 6 h).
+- **Next:** (1) rollouts v5 with random start headings and turning / stop segments (and maybe a
+  wandering policy instead of A* only), then `jepa_features` → `jepa_train` → `jepa_plan_eval` again
+  (≈ 2 GPU-h); (2) goal latent from a short moving clip rather than a static 2-frame one; (3) a cu130
+  gsplat wheel (`make kaggle-smoke && make kaggle-promote-wheels` on a cu130 image) — every GPU kernel
+  today paid a 300–390 s JIT build; (4) garden.
+- **Open threads:** the critic's wrong-action AUROC (0.80) is the weak negative — expected with v ≈ 1
+  everywhere; `critic_metrics` runs the predictor over 29-step clips while it was trained on 8-step
+  windows (`step_pos` beyond 8 untrained; AUROC still 1.0 on shuffle/reverse); planning uses a 2-step
+  context (4 frames) against a 4-step training context; the tuned run's 47 s per goal is CEM-bound
+  (128 × 5 × 6 predictor rollouts per step); `make check` runs the sharded `jepa_features` test with two
+  child processes (≈ 10 s); the GitHub push hit a transient 500 once (retried).
+
 ## 2026-11-05 — Rollouts stage on mipnerf360_room: M3 gate passed (300 rollouts on 2 × T4, kernel v4)
 - **Done:** four rollouts kernels plus one smoke kernel; everything after the first run was driven by
   inspecting pulled frames (rgb | proxy | seg tiles) and a local MuJoCo re-sim of the pulled rollouts.

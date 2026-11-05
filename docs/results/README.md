@@ -18,7 +18,7 @@ produced.
 | jepa_features | `world2-jepa-features-mipnerf360-room` v1 (2 × T4) | 353 s (stage 276 s) | V-JEPA 2 ViT-L fp16, 300/300 rollouts → latents (30, 16, 1024) fp16 each (16-frame clips, 2-frame tubelets, 4 × 4 token pool), 1.07 s per rollout per GPU, all finite |
 | jepa_train | `world2-jepa-train-mipnerf360-room` v1 (T4) | 3482 s (stage 3420 s) | predictor d_model 256 × 4 layers, 20 000 steps × batch 32 on 6 900 windows (context 4 + horizon 4), loss 1.03 → 0.56; held-out latent L1 0.37 / 0.44 at h = 1 / 4 vs copy-last 0.70 / 0.85 (**−47 % / −48 %**, gate −30 %) |
 | jepa_plan_eval | `world2-jepa-plan-eval-mipnerf360-room` v1 (T4) | 1015 s (stage 946 s, gsplat JIT 393 s) | predictor on all windows −48 % … −50 % at h = 1 … 4; critic AUROC **0.93** (shuffle 1.00, reverse 1.00, wrong actions 0.80); closed-loop CEM navigation **0 / 20** goals (first-person 128 × 96 renders, 40 planner steps = 6.7 s; the robot drove 1.0–3.2 m per goal but its closest approach ≈ the start distance) |
-| jepa_plan_eval (tuned) | `world2-jepa-plan-eval-mipnerf360-room-tuned` v1 (T4) | TUNED_WALL | start facing the goal (`yaw_noise 0`), forward-only speed, CEM horizon 6 × 128 samples × 5 iterations: TUNED_PLACEHOLDER |
+| jepa_plan_eval (tuned) | `world2-jepa-plan-eval-mipnerf360-room-tuned` v1 (T4) | 1447 s (stage 1385 s, gsplat JIT 301 s) | start facing the goal (`yaw_noise 0`), forward-only speed, CEM horizon 6 × 128 samples × 5 iterations: **2 / 20** (goals 4 and 12 reached in 27 and 9 steps; mean closest approach 1.09 m from a 1.59 m mean start distance, 0.2–2.0 m driven per goal, 47 s per goal); critic unchanged (0.93) |
 | eval | `world2-eval-mipnerf360-room` v1 (CPU) | 61 s | `report.json` / `report.md` over every stage above; `docs/results/mipnerf360_room.md` is the same report regenerated locally (`make report SCENE=mipnerf360_room`) |
 
 ### JEPA (M4)
@@ -32,8 +32,12 @@ speed 1.0 in 61 %), so the predictor never saw turning and the CEM's heading dim
 untrained; with the start heading up to 0.8 rad off the goal the robot wandered (1–3 m driven, many
 blocked moves into walls) without closing the distance. The latent objective itself is sound: along
 real first-person rollouts the distance to the final view falls monotonically (mean correlation
-with time −0.80 over 10 rollouts). Next: rollouts with random start headings and turning segments,
-then retrain (≈ 2 GPU-h).
+with time −0.80 over 10 rollouts). The tuned run (facing the goal, forward-only speed, CEM horizon
+6 × 128 samples) reached 2 / 20 and closed the mean distance from 1.59 m to 1.09 m, but in most goals
+the planner either crept (0.2–0.5 m in 6.7 s) or drove into the inflated obstacle band next to the
+start (30–69 blocked moves out of 80). Next: rollouts with random start headings and turning
+segments, then retrain (≈ 2 GPU-h); the goal latent (a static 2-frame clip) may also deserve a
+short moving clip so it lives in the same part of latent space as the context.
 
 ### Rollouts (M3)
 
