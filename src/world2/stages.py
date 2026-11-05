@@ -495,6 +495,17 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
     done_dir.mkdir(exist_ok=True)
     _seed_rollouts(ctx, done_dir)
     t0 = time.time()
+    if torch.cuda.is_available():
+        # gsplat without a compiled wheel JIT-builds its extension on first import and wipes the
+        # build directory first: two shards doing that at once crashed one of them (rollouts v3,
+        # FileNotFoundError on torch_extensions/py313_cu130/gsplat_cuda). Build once, here.
+        try:
+            import importlib
+
+            importlib.import_module("gsplat.cuda._backend")
+            log.info("gsplat backend ready in %.0fs", time.time() - t0)
+        except Exception as e:  # pragma: no cover - no gsplat in CPU tests
+            log.warning("gsplat backend import failed (%r); shards will try on their own", e)
     procs: list[subprocess.Popen[bytes]] = []
     for i in range(n_gpus):
         cfg_i = {**ctx.cfg, "shard": i, "n_shards": n_gpus, "n_gpus": 1}
@@ -514,6 +525,11 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
     for i, c in enumerate(codes):
         if c != 0:
             log.error("shard %d exited with code %d", i, c)
+    if n_done < n and not ctx.budget.should_stop():
+        # a shard died (or stopped early): the parent renders what is missing, single-process
+        log.warning("%d/%d rollouts after the shards; the parent finishes the rest", n_done, n)
+        rest = _rollouts_single(ctx)
+        return {**rest, "n_gpus": n_gpus, "shard_exit_codes": codes, "seconds": time.time() - t0}
     from world2.eval.sim_sanity import sim_sanity
 
     program = SceneProgram.load(prox / "scene_program.json")
@@ -524,21 +540,26 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
         "n_gpus": n_gpus,
         "shard_exit_codes": codes,
         "sim_sanity": sim_sanity(program, 2.0),  # docs/03 M3 gate: 2 s settle
-        "complete": n_done >= n and all(c == 0 for c in codes),
+        "complete": n_done >= n,
     }
 
 
 @stage("rollouts")
 def stage_rollouts(ctx: StageContext) -> dict[str, Any]:
+    n_gpus = _n_gpus(ctx.cfg)
+    if n_gpus > 1 and int(ctx.cfg.get("n_shards", 1)) == 1:
+        return _rollouts_sharded(ctx, n_gpus)
+    return _rollouts_single(ctx)
+
+
+def _rollouts_single(ctx: StageContext) -> dict[str, Any]:
+    """This process simulates and renders every rollout of its shard that is not finished yet."""
     from world2.proxy.program import SceneProgram
     from world2.recon.gaussians import GaussianSet
     from world2.render.compositor import SceneAssets, render_rollout
     from world2.sim.rollout import RolloutConfig, camera_fn_for, random_navigation_timeline, run_rollout
     from world2.sim.world import World
 
-    n_gpus = _n_gpus(ctx.cfg)
-    if n_gpus > 1 and int(ctx.cfg.get("n_shards", 1)) == 1:
-        return _rollouts_sharded(ctx, n_gpus)
     prox = ctx.input("proxy")
     assert prox is not None
     program = SceneProgram.load(prox / "scene_program.json")
