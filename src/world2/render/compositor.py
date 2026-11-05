@@ -100,9 +100,30 @@ class SceneAssets:
             parts.append(rob.transformed(pose_to_matrix(robot_pose[0], robot_pose[1])))
         return GaussianSet.concat(parts)
 
+    def to(self, device: torch.device | str) -> SceneAssets:
+        """Move every Gaussian set to ``device`` (once per stage, so per-frame assembly never
+        touches the host: at 600k Gaussians the CPU concat + copies cost ≈ 0.8 s per frame)."""
+        return SceneAssets(
+            self.program,
+            self.background.to(device),
+            {k: v.to(device) for k, v in self.dynamic.items()},
+            self.proxy_background.to(device),
+            {k: v.to(device) for k, v in self.proxy_dynamic.items()},
+            None if self.robot is None else self.robot.to(device),
+            None if self.robot_proxy is None else self.robot_proxy.to(device),
+            list(self.channel_ids),
+        )
+
     def _onehot(self, gs: GaussianSet) -> torch.Tensor:
-        lut = {oid: k + 1 for k, oid in enumerate(self.channel_ids)}
-        chan = torch.tensor([lut.get(int(i), 0) for i in gs.object_ids.tolist()], dtype=torch.int64)
+        """One channel per id in ``channel_ids`` (+ channel 0 for everything else), built with a
+        lookup table on the Gaussians' device (no Python loop over the ids)."""
+        ids = gs.object_ids
+        lo = int(min([-1, *self.channel_ids, int(ids.min())] if len(ids) else [-1, *self.channel_ids]))
+        hi = int(max([-1, *self.channel_ids, int(ids.max())] if len(ids) else [-1, *self.channel_ids]))
+        lut = torch.zeros(hi - lo + 1, dtype=torch.int64, device=ids.device)
+        for k, oid in enumerate(self.channel_ids):
+            lut[oid - lo] = k + 1
+        chan = lut[ids - lo]
         return torch.nn.functional.one_hot(chan, num_classes=len(self.channel_ids) + 1).float()
 
 

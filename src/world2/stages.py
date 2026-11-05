@@ -461,6 +461,14 @@ def stage_rollouts(ctx: StageContext) -> dict[str, Any]:
     cameras = list(ctx.cfg.get("cameras", ["follow", "first", "orbit"]))
     renderer = ctx.renderer()
     assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
+    assets = assets.to(getattr(renderer, "device", "cpu"))  # per-frame assembly stays on the GPU
+    log.info(
+        "assets: background %d, dynamic %s, proxy %d, robot %s",
+        len(assets.background),
+        {k: len(v) for k, v in assets.dynamic.items()},
+        len(assets.proxy_background),
+        None if assets.robot is None else len(assets.robot),
+    )
     done_dir = ctx.out / "rollouts"
     done_dir.mkdir(exist_ok=True)
     seed0 = int(ctx.cfg.get("seed", 0))
@@ -486,8 +494,14 @@ def stage_rollouts(ctx: StageContext) -> dict[str, Any]:
         ro.save(rdir)
         render_rollout(ro, assets, renderer, rdir, modes=tuple(ctx.cfg.get("modes", ["rgb", "depth", "proxy", "seg"])))
         n_done += 1
-        if n_done % 10 == 0:
-            log.info("rollouts %d/%d (%.1fs)", n_done, n, time.time() - t0)
+        if n_done == 1 or n_done % 10 == 0:
+            log.info(
+                "rollouts %d/%d (%.1fs, %.2f s/frame)",
+                n_done,
+                n,
+                time.time() - t0,
+                (time.time() - t0) / max(1, n_done * cfg.n_frames),
+            )
     from world2.eval.sim_sanity import sim_sanity
 
     return {
