@@ -2,6 +2,48 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-05 — Rollouts stage on mipnerf360_room: M3 gate passed (300 rollouts on 2 × T4, kernel v4)
+- **Done:** four rollouts kernels plus one smoke kernel; everything after the first run was driven by
+  inspecting pulled frames (rgb | proxy | seg tiles) and a local MuJoCo re-sim of the pulled rollouts.
+  | kernel | image | wall (stage) | result |
+  |---|---|---|---|
+  | rollouts v1 (68a2563) | torch 2.11.0+**cu130** | 1273 s (1210 s) | **300/300**, 2 shards; gsplat JIT **328 s per shard** (the cached cu128 wheel does not import on cu130); 0.13 s/frame steady; follow camera started behind a wall (r00003), orbit passed through a curtain box (r00005), robot idle > 50 % of frames (goals ≥ 1 m only), sim_sanity `ok: false` only because the stage settled 1 s (6.5 cm/s) |
+  | rollouts v2 (b17c896) | cu130 | 1151 s (1103 s) | 300/300; cameras on free cells, longest plannable path per rollout (robot 1.0–2.3 m per 5 s, ≈ 60 % frames moving), pushes visible (8–85 cm); but rollouts spawned in the **hallway** behind the doorway (x < −2 m, 1–10 % of the main room's Gaussian density) render blurred frames and the orbit (free-floor centroid, looking at 0.8 m) mostly showed floor + floaters |
+  | smoke v15 (3830386) | **cu128** | 173 s | all six green on the *other* image of Kaggle's pool: cached wheel imports (`csrc=True`, first render 1.9 s, `ninja: no work to do`) → promoted as `world2-wheels` with `cu128/gsplat-*.whl` |
+  | rollouts v3 (ed43a54) | cu130 | 1105 s (1049 s) | **partial 150/300**: both shards JIT-built gsplat at once in the same build dir and gsplat's `rmtree` killed shard 0 (`FileNotFoundError … py313_cu130/gsplat_cuda`); shard 1's 150 rollouts with the coverage mask look right (robot x ≥ −2.2 m, orbit frames the piano / sofa / door) |
+  | rollouts v4 (b8eeece) | V4_IMAGE | V4_WALL | V4_RESULT |
+  Fixes (8 commits on main, 48 CPU tests green): **compositor assets on the renderer device + vectorised
+  seg one-hot** (the CPU-side concat / Python one-hot / H2D copies cost ≈ 0.8 s per frame at 600k
+  Gaussians); **`n_gpus: auto` shards** across both T4s (one `world2.kaggle.stage --config-file` child per
+  GPU, `CUDA_VISIBLE_DEVICES=i`, shared output folder and deadline; the parent builds gsplat once first
+  and finishes what a dead shard leaves); **resume by seeding** finished `rollouts/rNNNNN` from any input
+  root; **cameras on free floor cells** (0.15 m clearance grid; follow eye pulled toward the robot, orbit
+  eye toward the free-floor centroid, orbit looks at 1.1 m from 1.5 m); **longest plannable path** among
+  sampled start/goal pairs (the room has ≈ 5 m² of free floor at the robot's clearance in three pockets,
+  so a distance threshold never held); **coverage mask** from splat density (`coverage_grid`: 0.2 m
+  columns, 1 m box-smoothed, blocked below 10 % of the 90th percentile → 55 % of the grid incl. the
+  hallway and the wall bands); sim_sanity in the stage settles 2 s (docs/03 gate); **bootstrap
+  import-tests the gsplat wheel and files wheels per CUDA tag** (`wheels/cu128/…`; a stale wheel is
+  uninstalled, PyPI JIT for that kernel, the smoke kernel builds the missing tag). Results page
+  `docs/results/README.md` with six rgb | proxy | seg tiles under `docs/results/mipnerf360_room/`.
+- **Gate (docs/03 M3):** determinism — the pulled `rollout.npz` of every inspected rollout matches a local
+  CPU re-sim bit-exactly (max |Δpose| = 0); contacts — 0.1 mm penetration, 2.7 mm/s after a 2 s settle;
+  render alignment — robot pixels in `depth.npz` are 0.1–0.2 m nearer than the robot centre (its front
+  face), `seg.npz` silhouettes sit on the rgb objects; throughput — ≈ 0.12 s per frame per T4 for
+  rgb+depth, seg (128-channel one-hot) and proxy at 256 × 192 with 580k background Gaussians, i.e. 300 × 60
+  frames in ≈ 18 min on two T4s. Output ≈ V4_SIZE.
+- **GPU:** v1 0.35 h + v2 0.32 h + smoke 0.05 h + v3 0.31 h + v4 V4_H ≈ **V4_TOTAL GPU-h** today (≈ 3.5 h cumulative).
+- **Next:** (1) `jepa_features` → `jepa_train` → `jepa_plan_eval` → `eval` on mipnerf360_room (the
+  rollouts kernel v4 output is the input; `jepa_features` is still single-process); (2) a smoke run
+  that lands on a cu130 image builds `wheels/cu130/gsplat-*.whl` (`make kaggle-smoke && make
+  kaggle-promote-wheels`) — until then every cu130 kernel pays one 310 s JIT build; (3) garden.
+- **Open threads:** which image a kernel gets (cu128 vs cu130) is luck; seg ids are SAM-2 fragments
+  (noisy, over-segmented) and two of nine dynamic objects (sofa parts 11, 12) are wedged and never move
+  when pushed; orbit views still contain floaters where the capture looked at the room centre; the
+  `first` camera ignores `fov_x_deg` (80° built in); the Kaggle CLI rate-limits `kernels output`
+  (HTTP 429) after a few calls — pulls need retries with ≥ 60 s pauses; `jepa_features` reads
+  `rollouts/*/rgb.mp4` so the 300-rollout output (several GB) must stay a kernel output, not be promoted.
+
 ## 2026-11-04 (later) — Proxy stage on mipnerf360_room: M2 gate passed on kernel v2 (67 boxes, median IoU 0.53, settles)
 - **Done:** two proxy kernels (T4) plus three offline CPU re-runs on the pulled outputs (the stage reuses
   `masks.npz`, so everything after SAM 2 iterates locally in ≈ 6 min).

@@ -1,7 +1,7 @@
 # 03 — Evaluation plan and results
 
-- **Status:** accepted (gates); results tables empty until the first Kaggle runs
-- **Last updated:** 2026-11-02
+- **Status:** accepted (gates); results filled as Kaggle stages complete (M1 recon, M2 proxy, M3 rollouts on mipnerf360_room)
+- **Last updated:** 2026-11-05
 - **Related:** `docs/04-roadmap-and-risks.md`, `docs/02-kaggle-orchestration.md`, `src/world2/eval/`
 
 ## 1. Principles
@@ -69,7 +69,7 @@
 
 | Scene | Views | Steps | PSNR | SSIM | LPIPS | #Gaussians | T4 minutes |
 |---|---|---|---|---|---|---|---|
-| mipnerf360_room | — | — | — | — | — | — | — |
+| mipnerf360_room (rollouts v4, 2026-11-05) | 300 × 60 frames, 256 × 192, follow / first / orbit | yes (pulled `rollout.npz` = local CPU re-sim bit-exactly) | 0.1 (2 s settle, 2.7 mm/s) | n/a (no GT; robot-pixel depth 0.1–0.2 m in front of the robot centre, as its box front face) | ≈ 8 per T4 (rgb+depth, seg, proxy; 0.12 s/frame) | — | — |
 | mipnerf360_garden | — | — | — | — | — | — | — |
 | simroom (pose error) | — | — | — | — | — | — | — |
 
