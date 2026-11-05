@@ -118,8 +118,8 @@ def test_jit_cache_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert (srcs / "cuda" / "csrc" / "k.cu").stat().st_mtime_ns == t_o - 86400 * 10**9
 
 
-def test_capture_and_proxy_stages_end_to_end(tmp_path: Path) -> None:
-    ws = Workspace(tmp_path)
+def test_capture_and_proxy_stages_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = Workspace(tmp_path / "ws")
     cap = stages.run(
         "capture",
         "simroom",
@@ -163,6 +163,20 @@ def test_capture_and_proxy_stages_end_to_end(tmp_path: Path) -> None:
     masks = load_npz(ws.artifacts / "proxy" / "simroom" / "masks.npz")
     assert prox5["n_views_used"] == 5 and len(masks) == 5 and prox5["n_views_total"] == 8
     assert prox5["mask_agreement_median"] is not None and len(prox5["per_object_iou"]) == prox5["n_objects"]
+    # rollouts sharded over two child processes (the dual-T4 kernel path), then a resumed run that
+    # seeds the finished rollouts from the first workspace and renders only the missing one
+    rcfg = {"fps": 2, "duration_s": 1.0, "image_w": 32, "image_h": 24, "renderer": "cpu", "modes": ["rgb", "seg"]}
+    ro = stages.run("rollouts", "simroom", {**rcfg, "n_rollouts": 2, "n_gpus": 2}, ws, TimeBudget.unlimited())
+    assert ro["n_rollouts"] == 2 and ro["complete"] and ro["shard_exit_codes"] == [0, 0] and ro["n_gpus"] == 2
+    rdir = ws.artifacts / "rollouts" / "simroom" / "rollouts"
+    assert (rdir / "r00000" / "rgb.mp4").exists() and (rdir / "r00001" / "seg.npz").exists()
+    assert load_json(ws.artifacts / "rollouts" / "simroom" / "manifest.json")["status"] == "done"
+    ws2 = Workspace(tmp_path / "resume")
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(ws.artifacts))
+    ro2 = stages.run("rollouts", "simroom", {**rcfg, "n_rollouts": 3, "n_gpus": 1}, ws2, TimeBudget.unlimited())
+    rdir2 = ws2.artifacts / "rollouts" / "simroom" / "rollouts"
+    assert ro2["n_rollouts"] == 3 and ro2["complete"] and (rdir2 / "r00002" / "rgb.mp4").exists()
+    assert load_json(rdir2 / "r00001" / "meta.json") == load_json(rdir / "r00001" / "meta.json")
 
 
 def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]

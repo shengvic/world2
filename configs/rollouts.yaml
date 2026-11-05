@@ -10,4 +10,5 @@ modes: [rgb, depth, proxy, seg]
 seed: 0
 shard: 0
 n_shards: 1
+n_gpus: auto     # > 1 (or auto on a dual-T4 kernel): one child process per GPU, shards = GPUs
 renderer: auto

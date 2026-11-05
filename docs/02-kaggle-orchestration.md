@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design); unverified Kaggle limits are marked `[verify]`
-- **Last updated:** 2026-11-04
+- **Last updated:** 2026-11-05
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -102,8 +102,11 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
   **ping-pong ids** (`world2-<stage>-<scene>-a` ← `…-b`, `…-b` ← `…-a`; `kaggle push` alternates)
   or `make kaggle-promote` first (durable, versioned `world2-artifacts-<stage>` dataset).
   Resume matters for `refiner-train` (6–9 h); it is a convenience elsewhere.
-- **Both T4s**: `rollouts` and `jepa-features` shard work across `cuda:0` / `cuda:1` with two
-  subprocesses (no DataParallel). The refiner may split its model across both cards with
+- **Both T4s**: `rollouts` shards work across `cuda:0` / `cuda:1` with one child process per GPU
+  (`n_gpus: auto` in `configs/rollouts.yaml` → each child runs `python -m world2.kaggle.stage
+  --config-file …` with `shard=i, n_shards=2` and `CUDA_VISIBLE_DEVICES=i`, same output folder, same
+  deadline; implemented 2026-11-05). `jepa-features` is still single-process `[planned]`. No
+  DataParallel. The refiner may split its model across both cards with
   `device_map`.
 - **Quota is wall time**: every push passes `-t`, stages honour `--max-minutes`, outputs are fp16
   / mp4 to stay under the 20 GB cap, and a kernel is never left idle.

@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** draft (2026-11-04: smoke, fetch_models, fetch_data, capture and recon exercised with Kaggle CLI 2.2.5; `world2-wheels`, `world2-models`, `world2-data` exist)
-- **Last updated:** 2026-11-04
+- **Last updated:** 2026-11-05
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -88,6 +88,13 @@ make kaggle-push STAGE=refiner_train SCENE=mipnerf360_room TIMEOUT=32400
 The push alternates between the `…-a` and `…-b` kernel ids and mounts the previous output as
 input, so the stage resumes from its last checkpoint. For anything you want to keep across
 re-runs, promote it first:
+
+`rollouts` resumes by **seeding**: finished `rollouts/rNNNNN` folders found under any input root
+(a mounted kernel output, a promoted `world2-artifacts-rollouts` dataset, or `WORLD2_INPUT_ROOTS`
+locally) are copied into the new run and skipped. To resume on Kaggle: `make kaggle-promote
+STAGE=rollouts SCENE=<scene>`, add `world2-artifacts-rollouts` to `dataset_sources` in
+`configs/kaggle/rollouts.yaml`, push again. On the dual-T4 kernel the stage runs one child process
+per GPU (`n_gpus: auto` → `shard`/`n_shards`), both writing into the same `rollouts/` folder.
 
 ```bash
 make kaggle-promote STAGE=recon SCENE=mipnerf360_room   # → <user>/world2-artifacts-recon (new version)

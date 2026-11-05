@@ -444,6 +444,90 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     return metrics
 
 
+def _rollout_finished(rdir: Path) -> bool:
+    return (rdir / "rgb.mp4").exists() or (rdir / "rgb").exists()
+
+
+def _seed_rollouts(ctx: StageContext, done_dir: Path) -> int:
+    """Resume: copy finished rollouts of an earlier (partial) run of this stage found under any
+    input root (a promoted ``world2-artifacts-rollouts`` dataset, a mounted kernel output or
+    ``WORLD2_INPUT_ROOTS``) into this run, so only the missing ones are simulated and rendered."""
+    import shutil
+
+    from world2.kaggle.artifacts import input_roots
+
+    n_seeded = 0
+    for root in input_roots(ctx.ws):
+        prev = root / ctx.stage / ctx.scene / "rollouts"
+        if not prev.is_dir() or prev.resolve() == done_dir.resolve():
+            continue
+        for src in sorted(prev.iterdir()):
+            dst = done_dir / src.name
+            if src.is_dir() and _rollout_finished(src) and not _rollout_finished(dst):
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+                n_seeded += 1
+        if n_seeded:
+            log.info("seeded %d finished rollouts from %s", n_seeded, prev)
+            break
+    return n_seeded
+
+
+def _n_gpus(cfg: dict[str, Any]) -> int:
+    v = cfg.get("n_gpus", "auto")
+    if v in (None, "auto"):
+        return max(1, torch.cuda.device_count()) if torch.cuda.is_available() else 1
+    return max(1, int(v))
+
+
+def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
+    """One child process per GPU (``CUDA_VISIBLE_DEVICES=i``), each taking every ``n_gpus``-th
+    rollout (``shard`` / ``n_shards``) into the same output folder; the parent only waits and
+    collects. The children share this run's deadline."""
+    import subprocess
+    import sys
+
+    from world2.proxy.program import SceneProgram
+
+    prox = ctx.input("proxy")
+    assert prox is not None
+    n = int(ctx.cfg.get("n_rollouts", 8))
+    done_dir = ctx.out / "rollouts"
+    done_dir.mkdir(exist_ok=True)
+    _seed_rollouts(ctx, done_dir)
+    t0 = time.time()
+    procs: list[subprocess.Popen[bytes]] = []
+    for i in range(n_gpus):
+        cfg_i = {**ctx.cfg, "shard": i, "n_shards": n_gpus, "n_gpus": 1}
+        cfg_path = ctx.out / f"shard{i}_config.json"
+        save_json(cfg_path, cfg_i)
+        cmd = [sys.executable, "-m", "world2.kaggle.stage", "--stage", ctx.stage, "--scene", ctx.scene]
+        cmd += ["--workspace", str(ctx.ws.root), "--config-file", str(cfg_path), "--margin-s", str(ctx.budget.margin_s)]
+        if ctx.budget.deadline is not None:
+            cmd += ["--timeout-s", str(max(1.0, ctx.budget.deadline - time.time()))]
+        env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(i)}
+        roots = [str(ctx.ws.artifacts), *filter(None, os.environ.get("WORLD2_INPUT_ROOTS", "").split(os.pathsep))]
+        env["WORLD2_INPUT_ROOTS"] = os.pathsep.join(roots)
+        log.info("shard %d/%d: %s", i, n_gpus, " ".join(cmd))
+        procs.append(subprocess.Popen(cmd, env=env))
+    codes = [p.wait() for p in procs]
+    n_done = sum(_rollout_finished(done_dir / f"r{i:05d}") for i in range(n))
+    for i, c in enumerate(codes):
+        if c != 0:
+            log.error("shard %d exited with code %d", i, c)
+    from world2.eval.sim_sanity import sim_sanity
+
+    program = SceneProgram.load(prox / "scene_program.json")
+    return {
+        "n_rollouts": n_done,
+        "requested": n,
+        "seconds": time.time() - t0,
+        "n_gpus": n_gpus,
+        "shard_exit_codes": codes,
+        "sim_sanity": sim_sanity(program, 1.0),
+        "complete": n_done >= n and all(c == 0 for c in codes),
+    }
+
+
 @stage("rollouts")
 def stage_rollouts(ctx: StageContext) -> dict[str, Any]:
     from world2.proxy.program import SceneProgram
@@ -452,6 +536,9 @@ def stage_rollouts(ctx: StageContext) -> dict[str, Any]:
     from world2.sim.rollout import RolloutConfig, camera_fn_for, random_navigation_timeline, run_rollout
     from world2.sim.world import World
 
+    n_gpus = _n_gpus(ctx.cfg)
+    if n_gpus > 1 and int(ctx.cfg.get("n_shards", 1)) == 1:
+        return _rollouts_sharded(ctx, n_gpus)
     prox = ctx.input("proxy")
     assert prox is not None
     program = SceneProgram.load(prox / "scene_program.json")
@@ -473,13 +560,15 @@ def stage_rollouts(ctx: StageContext) -> dict[str, Any]:
     done_dir.mkdir(exist_ok=True)
     seed0 = int(ctx.cfg.get("seed", 0))
     shard, n_shards = int(ctx.cfg.get("shard", 0)), int(ctx.cfg.get("n_shards", 1))
+    if n_shards == 1:
+        _seed_rollouts(ctx, done_dir)
     n_done = 0
     t0 = time.time()
     for i in range(n):
         if i % n_shards != shard:
             continue
         rdir = done_dir / f"r{i:05d}"
-        if (rdir / "rgb.mp4").exists() or (rdir / "rgb").exists():
+        if _rollout_finished(rdir):
             n_done += 1
             continue
         if ctx.budget.should_stop():

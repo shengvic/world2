@@ -22,11 +22,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workspace", default=None)
     ap.add_argument("--configs", default=None, help="configs/ directory (defaults to the installed repo's)")
     ap.add_argument("-o", "--override", action="append", default=[], help="key.sub=value")
+    ap.add_argument("--config-file", default=None, help="JSON with the full stage config (used by shard children)")
     args = ap.parse_args(argv)
     from world2 import stages
+    from world2.common.config import apply_overrides
+    from world2.common.io import load_json
 
     ws = Workspace(Path(args.workspace)) if args.workspace else Workspace.default()
-    cfg = stages.load_stage_config(args.stage, args.scene, args.override, Path(args.configs) if args.configs else None)
+    if args.config_file:
+        cfg = apply_overrides(dict(load_json(args.config_file)), args.override)
+    else:
+        cfg = stages.load_stage_config(
+            args.stage, args.scene, args.override, Path(args.configs) if args.configs else None
+        )
     budget = TimeBudget.from_timeout(args.timeout_s, args.margin_s)
     metrics = stages.run(args.stage, args.scene, cfg, ws, budget)
     print(
