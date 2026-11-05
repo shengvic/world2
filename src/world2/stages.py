@@ -751,6 +751,14 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     splats = GaussianSet.load_pt(prox / "splats.pt")
     assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
     cem = CemConfig(**{k: v for k, v in ctx.cfg.get("cem", {}).items() if k in CemConfig.__dataclass_fields__})
+    blocked = None
+    if ctx.cfg.get("coverage_mask", True):
+        # same mask as the rollouts stage: goals and starts stay where the splat has Gaussians
+        from world2.sim.occupancy import coverage_grid
+
+        blocked = coverage_grid(
+            program, splats.means.cpu().numpy(), min_frac=float(ctx.cfg.get("coverage_min_frac", 0.1))
+        )
     out["planning"] = planning_success(
         program,
         assets,
@@ -763,6 +771,8 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         image=tuple(ctx.cfg.get("image", [64, 48])),
         cem=cem,
         seed=int(ctx.cfg.get("seed", 0)),
+        goal_radius=float(ctx.cfg.get("goal_radius", 0.5)),
+        blocked=blocked,
     )
     out["success_rate"] = out["planning"]["success_rate"]
     out["auroc_mean"] = out["critic"]["auroc_mean"]

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import time
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
 import torch
 
 from world2.common.io import to_uint8
+from world2.common.log import get_logger
 from world2.jepa.encoder import VideoEncoder
 from world2.jepa.features import frames_to_tensor
 from world2.jepa.planner import CemConfig, cem_plan
@@ -16,11 +19,13 @@ from world2.proxy.program import SceneProgram
 from world2.render.backend import SplatRenderer
 from world2.render.compositor import SceneAssets, compose
 from world2.sim.cameras import first_person_camera
-from world2.sim.occupancy import occupancy_from_program
+from world2.sim.occupancy import OccupancyGrid, occupancy_from_program
 from world2.sim.planner import plan_path
 from world2.sim.robots import DiffDriveController
 from world2.sim.rollout import random_free_point
 from world2.sim.world import World
+
+log = get_logger("world2.eval")
 
 
 def _observe(world: World, assets: SceneAssets, renderer: SplatRenderer, w: int, h: int) -> np.ndarray:
@@ -48,23 +53,36 @@ def planning_success(
     seed: int = 0,
     min_dist: float = 1.0,
     max_dist: float = 3.0,
+    blocked: OccupancyGrid | None = None,
 ) -> dict[str, Any]:
+    """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
+    ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``). Success: the robot base
+    comes within ``goal_radius`` of the goal within ``max_steps`` planner steps (docs/03 M4). The A*
+    baseline is the shortest path length on the same grid, reported per goal."""
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     rng = np.random.default_rng(seed)
-    grid = occupancy_from_program(program, 0.1, inflate=(program.robots[0].radius if program.robots else 0.3) + 0.05)
+    grid = occupancy_from_program(
+        program, 0.1, inflate=(program.robots[0].radius if program.robots else 0.3) + 0.05, blocked=blocked
+    )
     mean = torch.tensor(norm["mean"]) if norm and norm.get("mean") else None
     std = torch.tensor(norm["std"]) if norm and norm.get("std") else None
     ctrl = DiffDriveController()
     results = []
     for g in range(n_goals):
         world = World.from_program(program)
+        path = None
         for _ in range(50):
             start, goal = random_free_point(grid, rng), random_free_point(grid, rng)
             dist = float(np.linalg.norm(goal - start))
-            if min_dist <= dist <= max_dist and plan_path(grid, start, goal) is not None:
-                break
+            if min_dist <= dist <= max_dist:
+                path = plan_path(grid, start, goal)
+                if path is not None:
+                    break
         else:
             continue
+        assert path is not None
+        pts = [np.asarray(q, dtype=np.float64) for q in path]
+        astar_m = float(sum(np.linalg.norm(b - a) for a, b in pairwise(pts)))
         yaw0 = float(np.arctan2(goal[1] - start[1], goal[0] - start[0])) + float(rng.uniform(-0.8, 0.8))
         world.set_robot_pose(np.array([start[0], start[1], 0.0]), yaw0)
         # goal latent: observation from the goal pose, facing the same direction we approach from
@@ -80,10 +98,15 @@ def planning_success(
         success = False
         prev: torch.Tensor | None = None
         steps_used = 0
+        travelled = 0.0
+        closest = dist
+        n_blocked = 0
+        t_goal = time.time()
         for step in range(max_steps):
             steps_used = step + 1
             frames.append(_observe(world, assets, renderer, *image))
             pos, yaw = world.robot_pose()
+            closest = min(closest, float(np.linalg.norm(pos[:2] - goal)))
             if np.linalg.norm(pos[:2] - goal) < goal_radius:
                 success = True
                 break
@@ -102,15 +125,48 @@ def planning_success(
             for _ in range(encoder.tubelet):
                 p2, y2 = DiffDriveController.integrate(pos, yaw, v, w, 1.0 / fps)
                 if grid.is_free(p2[:2]):
+                    travelled += float(np.linalg.norm(p2[:2] - pos[:2]))
                     pos, yaw = p2, y2
+                else:
+                    n_blocked += 1
                 world.set_robot_pose(pos, yaw)
                 world.advance(1.0 / fps)
         final = float(np.linalg.norm(world.robot_pose()[0][:2] - goal))
-        results.append({"goal": g, "success": success, "steps": steps_used, "final_dist": final, "start_dist": dist})
+        results.append(
+            {
+                "goal": g,
+                "success": success,
+                "steps": steps_used,
+                "final_dist": final,
+                "start_dist": dist,
+                "closest": closest,
+                "astar_path_m": astar_m,
+                "travelled_m": travelled,
+                "n_blocked_moves": n_blocked,
+                "start": [round(float(start[0]), 3), round(float(start[1]), 3)],
+                "goal_xy": [round(float(goal[0]), 3), round(float(goal[1]), 3)],
+                "seconds": time.time() - t_goal,
+            }
+        )
+        log.info(
+            "goal %d: %s in %d steps, start→goal %.2f m, final %.2f m, closest %.2f m, A* %.2f m, drove %.2f m (%.0fs)",
+            g,
+            "success" if success else "miss",
+            steps_used,
+            dist,
+            final,
+            closest,
+            astar_m,
+            travelled,
+            time.time() - t_goal,
+        )
     n = len(results)
     return {
         "n_goals": n,
         "success_rate": float(np.mean([r["success"] for r in results])) if n else 0.0,
+        "astar_success_rate": 1.0 if n else 0.0,  # every sampled goal has an A* path by construction
         "mean_final_dist": float(np.mean([r["final_dist"] for r in results])) if n else float("nan"),
+        "mean_closest": float(np.mean([r["closest"] for r in results])) if n else float("nan"),
+        "mean_start_dist": float(np.mean([r["start_dist"] for r in results])) if n else float("nan"),
         "per_goal": results,
     }
