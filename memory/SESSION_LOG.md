@@ -11,7 +11,7 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   | rollouts v2 (b17c896) | cu130 | 1151 s (1103 s) | 300/300; cameras on free cells, longest plannable path per rollout (robot 1.0–2.3 m per 5 s, ≈ 60 % frames moving), pushes visible (8–85 cm); but rollouts spawned in the **hallway** behind the doorway (x < −2 m, 1–10 % of the main room's Gaussian density) render blurred frames and the orbit (free-floor centroid, looking at 0.8 m) mostly showed floor + floaters |
   | smoke v15 (3830386) | **cu128** | 173 s | all six green on the *other* image of Kaggle's pool: cached wheel imports (`csrc=True`, first render 1.9 s, `ninja: no work to do`) → promoted as `world2-wheels` with `cu128/gsplat-*.whl` |
   | rollouts v3 (ed43a54) | cu130 | 1105 s (1049 s) | **partial 150/300**: both shards JIT-built gsplat at once in the same build dir and gsplat's `rmtree` killed shard 0 (`FileNotFoundError … py313_cu130/gsplat_cuda`); shard 1's 150 rollouts with the coverage mask look right (robot x ≥ −2.2 m, orbit frames the piano / sofa / door) |
-  | rollouts v4 (b8eeece) | V4_IMAGE | V4_WALL | V4_RESULT |
+  | rollouts v4 (b8eeece) | cu130 `[verify]` (log pull rate-limited, HTTP 429) | ≈ 1190 s (1074 s) | **300/300 `done`**, both shards exit 0; the nine pulled rollouts re-simulate bit-exactly, robot drives 1.4–2.4 m per 5 s (≈ 55 % of frames moving), pushes move objects 19–31 cm, every camera on covered free floor; six tiles in `docs/results/` |
   Fixes (8 commits on main, 48 CPU tests green): **compositor assets on the renderer device + vectorised
   seg one-hot** (the CPU-side concat / Python one-hot / H2D copies cost ≈ 0.8 s per frame at 600k
   Gaussians); **`n_gpus: auto` shards** across both T4s (one `world2.kaggle.stage --config-file` child per
@@ -31,8 +31,8 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   render alignment — robot pixels in `depth.npz` are 0.1–0.2 m nearer than the robot centre (its front
   face), `seg.npz` silhouettes sit on the rgb objects; throughput — ≈ 0.12 s per frame per T4 for
   rgb+depth, seg (128-channel one-hot) and proxy at 256 × 192 with 580k background Gaussians, i.e. 300 × 60
-  frames in ≈ 18 min on two T4s. Output ≈ V4_SIZE.
-- **GPU:** v1 0.35 h + v2 0.32 h + smoke 0.05 h + v3 0.31 h + v4 V4_H ≈ **V4_TOTAL GPU-h** today (≈ 3.5 h cumulative).
+  frames in ≈ 18 min on two T4s. Output ≈ 300 × (rgb.mp4 + proxy.mp4 ≈ 0.3 MB, depth.npz ≈ 1.5 MB fp16, seg.npz ≈ 0.3 MB) ≈ 0.7 GB `[estimate]`.
+- **GPU:** v1 0.35 h + v2 0.32 h + smoke 0.05 h + v3 0.31 h + v4 0.33 h ≈ **1.4 GPU-h** today (≈ 3.5 h cumulative).
 - **Next:** (1) `jepa_features` → `jepa_train` → `jepa_plan_eval` → `eval` on mipnerf360_room (the
   rollouts kernel v4 output is the input; `jepa_features` is still single-process); (2) a smoke run
   that lands on a cu130 image builds `wheels/cu130/gsplat-*.whl` (`make kaggle-smoke && make

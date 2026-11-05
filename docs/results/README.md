@@ -14,7 +14,7 @@ produced.
 |---|---|---|---|
 | recon | `world2-recon-mipnerf360-room` v1 (T4) | 984 s | gsplat MCMC, 7 000 steps, 600 000 Gaussians, PSNR 31.87 / SSIM 0.937 on 8 held-out views |
 | proxy | `world2-proxy-mipnerf360-room` v2 (T4) | 883 s | 67 boxes (9 dynamic), median mask IoU 0.53, room 8.4 × 4.4 × 2.6 m, settles |
-| rollouts | `world2-rollouts-mipnerf360-room` v3 (2 × T4) | see below | 300 rollouts × 60 frames (5 s at 12 fps, 256 × 192), rgb / depth / proxy / seg |
+| rollouts | `world2-rollouts-mipnerf360-room` v4 (2 × T4) | ≈ 1190 s (stage 1074 s) | 300 rollouts × 60 frames (5 s at 12 fps, 256 × 192), rgb / depth / proxy / seg; deterministic (bit-exact CPU re-sim), 0.1 mm penetration after a 2 s settle |
 
 ### Rollouts (M3)
 
@@ -33,5 +33,5 @@ What to look for: the robot drives through the real room (piano, plant, sofa are
 mesh); pushed dynamic objects move in rgb, proxy and seg together; depth on robot pixels is
 0.1–0.2 m nearer than the robot centre, i.e. the front face of its box. Known limits: SAM 2
 fragments give noisy, over-segmented ids; views the capture never covered (looking down at the
-floor near the room centre, the hallway behind the doorway) show splat floaters — rollouts v3 keep
+floor near the room centre, the hallway behind the doorway) show splat floaters — rollouts v4 keep
 robot and cameras out of low-density regions (`coverage_mask`).
