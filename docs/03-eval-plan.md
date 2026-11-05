@@ -69,7 +69,7 @@
 
 | Scene | Views | Steps | PSNR | SSIM | LPIPS | #Gaussians | T4 minutes |
 |---|---|---|---|---|---|---|---|
-| mipnerf360_room (rollouts v4, 2026-11-05) | 300 × 60 frames, 256 × 192, follow / first / orbit | yes (pulled `rollout.npz` = local CPU re-sim bit-exactly) | 0.1 (2 s settle, 2.7 mm/s) | n/a (no GT; robot-pixel depth 0.1–0.2 m in front of the robot centre, as its box front face) | ≈ 8 per T4 (rgb+depth, seg, proxy; 0.12 s/frame) | — | — |
+| mipnerf360_room (recon v1, 2026-11-04) | 311 at 779 × 519 (every 8th held out; 8 of the 39 held-out views scored, `max_val_views`) | 7 000 (gsplat MCMC) | 31.87 | 0.937 | — (LPIPS weights not cached) | 600 000 (cap) | 14 (stage 832 s, kernel 984 s) |
 | mipnerf360_garden | — | — | — | — | — | — | — |
 | simroom (pose error) | — | — | — | — | — | — | — |
 
@@ -85,7 +85,7 @@
 | Scene | Rollouts | Deterministic | Max penetration (mm) | Depth diff (cm) | Frames/s |
 |---|---|---|---|---|---|
 | simroom | — | — | — | — | — |
-| mipnerf360_room | — | — | — | — | — |
+| mipnerf360_room (rollouts v4, 2026-11-05) | 300 × 60 frames (5 s at 12 fps, 256 × 192, follow / first / orbit) on 2 × T4 | yes (pulled `rollout.npz` = local CPU re-sim bit-exactly) | 0.1 (2 s settle, 2.7 mm/s) | n/a (no GT; robot-pixel depth 0.1–0.2 m in front of the robot centre, as its box front face) | ≈ 8 per T4 (rgb+depth, seg, proxy; 0.12 s/frame) |
 
 ### 4.5 JEPA predictor and planning (M4)
 
