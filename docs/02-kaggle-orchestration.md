@@ -105,7 +105,8 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
 - **Both T4s**: `rollouts` shards work across `cuda:0` / `cuda:1` with one child process per GPU
   (`n_gpus: auto` in `configs/rollouts.yaml` → each child runs `python -m world2.kaggle.stage
   --config-file …` with `shard=i, n_shards=2` and `CUDA_VISIBLE_DEVICES=i`, same output folder, same
-  deadline; implemented 2026-11-05). `jepa-features` is still single-process `[planned]`. No
+  deadline; implemented 2026-11-05). `jepa-features` shards the same way (each child encodes every
+  `n_shards`-th rollout into the shared `latents/`, the parent writes `norm.json`). No
   DataParallel. The refiner may split its model across both cards with
   `device_map`.
 - **Quota is wall time**: every push passes `-t`, stages honour `--max-minutes`, outputs are fp16

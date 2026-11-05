@@ -483,9 +483,6 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
     """One child process per GPU (``CUDA_VISIBLE_DEVICES=i``), each taking every ``n_gpus``-th
     rollout (``shard`` / ``n_shards``) into the same output folder; the parent only waits and
     collects. The children share this run's deadline."""
-    import subprocess
-    import sys
-
     from world2.proxy.program import SceneProgram
 
     prox = ctx.input("proxy")
@@ -506,25 +503,8 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
             log.info("gsplat backend ready in %.0fs", time.time() - t0)
         except Exception as e:  # pragma: no cover - no gsplat in CPU tests
             log.warning("gsplat backend import failed (%r); shards will try on their own", e)
-    procs: list[subprocess.Popen[bytes]] = []
-    for i in range(n_gpus):
-        cfg_i = {**ctx.cfg, "shard": i, "n_shards": n_gpus, "n_gpus": 1}
-        cfg_path = ctx.out / f"shard{i}_config.json"
-        save_json(cfg_path, cfg_i)
-        cmd = [sys.executable, "-m", "world2.kaggle.stage", "--stage", ctx.stage, "--scene", ctx.scene]
-        cmd += ["--workspace", str(ctx.ws.root), "--config-file", str(cfg_path), "--margin-s", str(ctx.budget.margin_s)]
-        if ctx.budget.deadline is not None:
-            cmd += ["--timeout-s", str(max(1.0, ctx.budget.deadline - time.time()))]
-        env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(i)}
-        roots = [str(ctx.ws.artifacts), *filter(None, os.environ.get("WORLD2_INPUT_ROOTS", "").split(os.pathsep))]
-        env["WORLD2_INPUT_ROOTS"] = os.pathsep.join(roots)
-        log.info("shard %d/%d: %s", i, n_gpus, " ".join(cmd))
-        procs.append(subprocess.Popen(cmd, env=env))
-    codes = [p.wait() for p in procs]
+    codes = _launch_shards(ctx, n_gpus)
     n_done = sum(_rollout_finished(done_dir / f"r{i:05d}") for i in range(n))
-    for i, c in enumerate(codes):
-        if c != 0:
-            log.error("shard %d exited with code %d", i, c)
     if n_done < n and not ctx.budget.should_stop():
         # a shard died (or stopped early): the parent renders what is missing, single-process
         log.warning("%d/%d rollouts after the shards; the parent finishes the rest", n_done, n)
@@ -639,24 +619,91 @@ def _encoder(ctx: StageContext) -> Any:
     return get_encoder(kind, **kw)
 
 
+def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
+    """One child process per GPU (``CUDA_VISIBLE_DEVICES=i``) running this stage with
+    ``shard=i, n_shards=n_gpus`` into the same output folder under this run's deadline; returns the
+    exit codes once every child is done."""
+    import subprocess
+    import sys
+
+    procs: list[subprocess.Popen[bytes]] = []
+    for i in range(n_gpus):
+        cfg_i = {**ctx.cfg, "shard": i, "n_shards": n_gpus, "n_gpus": 1}
+        cfg_path = ctx.out / f"shard{i}_config.json"
+        save_json(cfg_path, cfg_i)
+        cmd = [sys.executable, "-m", "world2.kaggle.stage", "--stage", ctx.stage, "--scene", ctx.scene]
+        cmd += ["--workspace", str(ctx.ws.root), "--config-file", str(cfg_path), "--margin-s", str(ctx.budget.margin_s)]
+        if ctx.budget.deadline is not None:
+            cmd += ["--timeout-s", str(max(1.0, ctx.budget.deadline - time.time()))]
+        env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(i)}
+        roots = [str(ctx.ws.artifacts), *filter(None, os.environ.get("WORLD2_INPUT_ROOTS", "").split(os.pathsep))]
+        env["WORLD2_INPUT_ROOTS"] = os.pathsep.join(roots)
+        log.info("shard %d/%d: %s", i, n_gpus, " ".join(cmd))
+        procs.append(subprocess.Popen(cmd, env=env))
+    codes = [p.wait() for p in procs]
+    for i, c in enumerate(codes):
+        if c != 0:
+            log.error("shard %d exited with code %d", i, c)
+    return codes
+
+
+def _rollout_dirs(ro: Path) -> list[Path]:
+    return sorted(d for d in (ro / "rollouts").iterdir() if d.is_dir() and _rollout_finished(d))
+
+
 @stage("jepa_features")
 def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
-    from world2.jepa.features import encode_rollouts
+    """Encode every rendered rollout with the frozen video encoder. On a multi-GPU kernel one child
+    per GPU encodes every ``n_shards``-th rollout into the shared ``latents/`` folder (`shard` /
+    `n_shards`), then the parent writes ``norm.json`` over all of them and finishes any leftovers."""
+    from world2.jepa.features import encode_rollouts, write_norm
 
     ro = ctx.input("rollouts")
     assert ro is not None
-    dirs = sorted(
-        d for d in (ro / "rollouts").iterdir() if d.is_dir() and ((d / "rgb.mp4").exists() or (d / "rgb").exists())
-    )
+    dirs = _rollout_dirs(ro)
+    out = ctx.out / "latents"
+    clip_len = int(ctx.cfg.get("clip_len", 16))
+    shard, n_shards = int(ctx.cfg.get("shard", 0)), int(ctx.cfg.get("n_shards", 1))
+    n_gpus = _n_gpus(ctx.cfg)
+    t0 = time.time()
+    if n_gpus > 1 and n_shards == 1:
+        codes = _launch_shards(ctx, n_gpus)
+        info: dict[str, Any] = {"n_gpus": n_gpus, "shard_exit_codes": codes}
+        missing = [d for d in dirs if not (out / f"{d.name}.npz").exists()]
+        if missing and not ctx.budget.should_stop():
+            log.warning("%d rollouts left after the shards; the parent encodes them", len(missing))
+            enc = _encoder(ctx)
+            rest = encode_rollouts(enc, dirs, out, clip_len=clip_len, device=ctx.device(), budget=ctx.budget)
+            info.update({k: v for k, v in rest.items() if k not in ("latent_dim", "finite")})
+            info["encoder"] = type(enc).__name__
+        else:
+            n_present = len(dirs) - len(missing)
+            info.update({"n_rollouts": n_present, "requested": len(dirs), "complete": not missing})
+            for i in range(n_gpus):
+                m = ctx.out / f"shard{i}_metrics.json"
+                if m.exists():
+                    info[f"shard{i}"] = load_json(m)
+        if len(dirs) > len(missing):
+            norm = write_norm(out, [d.name for d in dirs])
+            info["latent_dim"], info["finite"] = norm["latent_dim"], norm["finite"]
+        info["seconds"] = time.time() - t0
+        return info
+    mine = [d for i, d in enumerate(dirs) if i % n_shards == shard]
     enc = _encoder(ctx)
     info = encode_rollouts(
         enc,
-        dirs,
-        ctx.out / "latents",
-        clip_len=int(ctx.cfg.get("clip_len", 16)),
+        mine,
+        out,
+        clip_len=clip_len,
         device=ctx.device() if not isinstance(enc, torch.nn.Module) else "cpu",
+        budget=ctx.budget,
+        write_norm_json=n_shards == 1,
     )
     info["encoder"] = type(enc).__name__
+    if n_shards > 1:
+        # a shard child: leave norm.json to the parent and keep the stage's own metrics.json out of
+        # the way (the parent writes the final one)
+        save_json(ctx.out / f"shard{shard}_metrics.json", {**info, "shard": shard, "n_shards": n_shards})
     return info
 
 

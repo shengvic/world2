@@ -177,6 +177,27 @@ def test_capture_and_proxy_stages_end_to_end(tmp_path: Path, monkeypatch: pytest
     rdir2 = ws2.artifacts / "rollouts" / "simroom" / "rollouts"
     assert ro2["n_rollouts"] == 3 and ro2["complete"] and (rdir2 / "r00002" / "rgb.mp4").exists()
     assert load_json(rdir2 / "r00001" / "meta.json") == load_json(rdir / "r00001" / "meta.json")
+    # jepa_features sharded the same way: each child encodes every other rollout, the parent
+    # writes norm.json over all of them
+    jf = stages.run(
+        "jepa_features", "simroom", {"encoder": "tiny", "clip_len": 4, "n_gpus": 2}, ws2, TimeBudget.unlimited()
+    )
+    lat = ws2.artifacts / "jepa_features" / "simroom" / "latents"
+    assert jf["complete"] and jf["n_rollouts"] == 3 and jf["shard_exit_codes"] == [0, 0] and jf["finite"]
+    assert sorted(p.name for p in lat.glob("*.npz")) == ["r00000.npz", "r00001.npz", "r00002.npz"]
+    assert (
+        load_json(lat / "norm.json")["n_rollouts"] == 3
+        and jf["latent_dim"] == load_npz(lat / "r00000.npz")["z"].shape[-1]
+    )
+    # a run with no budget left encodes nothing and reports partial
+    jf2 = stages.run(
+        "jepa_features",
+        "simroom",
+        {"encoder": "tiny", "clip_len": 4, "n_gpus": 1},
+        Workspace(tmp_path / "nb"),
+        TimeBudget(deadline=0.0),
+    )
+    assert jf2["encoded"] == 0 and not jf2["complete"]
 
 
 def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]

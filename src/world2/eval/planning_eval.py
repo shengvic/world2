@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from world2.common.io import to_uint8
 from world2.jepa.encoder import VideoEncoder
 from world2.jepa.features import frames_to_tensor
 from world2.jepa.planner import CemConfig, cem_plan
@@ -28,7 +29,7 @@ def _observe(world: World, assets: SceneAssets, renderer: SplatRenderer, w: int,
     obj = {o.id: world.object_pose(o.id) for o in world.program.objects}
     fr = compose(assets, obj, (pos, np.array([np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])), cam, renderer, modes=("rgb",))
     assert fr.rgb is not None
-    return fr.rgb
+    return to_uint8(fr.rgb)  # the renderer returns floats in [0, 1]; the encoder expects uint8 frames
 
 
 def planning_success(
@@ -74,7 +75,7 @@ def planning_success(
         goal_frames = np.stack([_observe(world_goal, assets, renderer, *image)] * encoder.tubelet)
         z_goal = encoder.encode(frames_to_tensor(goal_frames)[None])[0, -1]
         if mean is not None and std is not None:
-            z_goal = (z_goal - mean) / std
+            z_goal = (z_goal - mean.to(z_goal.device)) / std.to(z_goal.device)
         frames: list[np.ndarray] = []
         success = False
         prev: torch.Tensor | None = None
@@ -93,7 +94,7 @@ def planning_success(
             )
             z_ctx = encoder.encode(frames_to_tensor(ctx_frames)[None])[0]
             if mean is not None and std is not None:
-                z_ctx = (z_ctx - mean) / std
+                z_ctx = (z_ctx - mean.to(z_ctx.device)) / std.to(z_ctx.device)
             seq, _cost = cem_plan(model, z_ctx, z_goal, cem, prev)
             a = seq[0]
             prev = torch.cat([seq[1:], seq[-1:]], 0)

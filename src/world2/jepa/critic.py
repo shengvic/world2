@@ -12,6 +12,8 @@ from world2.jepa.predictor import ActionConditionedPredictor
 @torch.no_grad()
 def energy(model: ActionConditionedPredictor, z: torch.Tensor, actions: torch.Tensor, context: int = 2) -> float:
     """z (S,N,D) normalised latents, actions (S,A). Mean one-step prediction error after ``context`` steps."""
+    dev = next(model.parameters()).device
+    z, actions = z.to(dev), actions.to(dev)
     pred = model(z[None, :-1], actions[None, :-1])[0]
     err = (pred[context - 1 :] - z[context:]).abs().mean()
     return float(err)
