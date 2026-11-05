@@ -53,6 +53,32 @@ def test_rollout_determinism_and_io(tmp_path) -> None:  # type: ignore[no-untype
     assert back.n_frames == outs[0].n_frames and back.meta["camera"] == "first" and len(back.cameras) == back.n_frames
 
 
+def test_rollout_cameras_stay_in_free_space() -> None:
+    """Follow / orbit / fixed eyes never sit inside walls or object footprints (real rooms put
+    furniture where the naive eye would be), and navigation goals are far enough to keep driving."""
+    from world2.sim.rollout import camera_grid, free_eye
+
+    prog = simroom_program()
+    grid = camera_grid(prog)
+    xmin, xmax, ymin, ymax = prog.bounds()
+    for cam_kind in ("orbit", "fixed", "follow"):
+        for seed in range(4):
+            rng = np.random.default_rng(seed)
+            w = World.from_program(prog)
+            cfg = RolloutConfig(fps=4, duration_s=3.0, image_w=32, image_h=24, camera=cam_kind, seed=seed)
+            tl, info = random_navigation_timeline(prog, w, cfg, rng)
+            ro = run_rollout(w, tl, cfg, camera_fn_for(cfg, prog, rng), meta=info)
+            for c in ro.cameras:
+                p = c.position
+                assert grid.is_free(p[:2]), (cam_kind, seed, c.name, p)
+                assert xmin < p[0] < xmax and ymin < p[1] < ymax
+            assert np.linalg.norm(np.asarray(info["goal"]) - np.asarray(info["start"])) >= 1.0
+    # pulling an eye out of a wall lands on a free cell on the way to the target
+    bad = np.array([xmin - 0.3, (ymin + ymax) / 2, 1.2])
+    tgt = np.array([(xmin + xmax) / 2, (ymin + ymax) / 2])
+    assert not grid.is_free(bad[:2]) and grid.is_free(free_eye(grid, bad, tgt)[:2])
+
+
 def test_camera_helpers() -> None:
     cams = orbit_path(np.zeros(3), 2.0, 1.5, 5, 32, 24)
     assert len(cams) == 5 and all(np.isclose(np.linalg.norm(c.position[:2]), 2.0) for c in cams)

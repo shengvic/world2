@@ -523,7 +523,7 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
         "seconds": time.time() - t0,
         "n_gpus": n_gpus,
         "shard_exit_codes": codes,
-        "sim_sanity": sim_sanity(program, 1.0),
+        "sim_sanity": sim_sanity(program, 2.0),  # docs/03 M3 gate: 2 s settle
         "complete": n_done >= n and all(c == 0 for c in codes),
     }
 
@@ -597,7 +597,7 @@ def stage_rollouts(ctx: StageContext) -> dict[str, Any]:
         "n_rollouts": n_done,
         "requested": n,
         "seconds": time.time() - t0,
-        "sim_sanity": sim_sanity(program, 1.0),
+        "sim_sanity": sim_sanity(program, 2.0),  # docs/03 M3 gate: 2 s settle
         "complete": n_done >= len(range(shard, n, n_shards)),
     }
 
