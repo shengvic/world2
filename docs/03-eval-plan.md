@@ -1,6 +1,6 @@
 # 03 — Evaluation plan and results
 
-- **Status:** accepted (gates); results filled as Kaggle stages complete (M1 recon, M2 proxy, M3 rollouts on mipnerf360_room)
+- **Status:** accepted (gates); results filled as Kaggle stages complete (M1 recon, M2 proxy, M3 rollouts, M4 JEPA on mipnerf360_room: prediction and critic gates pass, planning gate missed)
 - **Last updated:** 2026-11-05
 - **Related:** `docs/04-roadmap-and-risks.md`, `docs/02-kaggle-orchestration.md`, `src/world2/eval/`
 
@@ -92,7 +92,7 @@
 | Scene | Latent error h=1 / h=4 (vs copy-last) | Planning success (CEM / A*) | Critic AUROC |
 |---|---|---|---|
 | simroom | — | — | — |
-| mipnerf360_room | — | — | — |
+| mipnerf360_room (jepa v1, 2026-11-05) | 0.36 / 0.42 vs copy-last 0.70 / 0.84 → **−48 % / −50 %** (all 6 900 windows; val split during training: −47 % / −48 %) | **0 / 20** (CEM, default: start heading ±0.8 rad off the goal) vs A* 20 / 20; tuned run (facing the goal, forward-only, CEM horizon 6 × 128 samples): TUNED_PLACEHOLDER | **0.93** (shuffle 1.00, reverse 1.00, wrong actions 0.80; 200 clips) |
 
 ### 4.6 Refiner (M5, only if the probe passes)
 

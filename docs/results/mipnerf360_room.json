@@ -1,0 +1,803 @@
+{
+  "scene": "mipnerf360_room",
+  "sources": {
+    "jepa_features": "out/kaggle/jepa_features/mipnerf360_room/artifacts/jepa_features/mipnerf360_room/metrics.json",
+    "jepa_plan_eval": "out/kaggle/jepa_plan_eval/mipnerf360_room/artifacts/jepa_plan_eval/mipnerf360_room/metrics.json",
+    "jepa_train": "out/kaggle/jepa_train/mipnerf360_room/artifacts/jepa_train/mipnerf360_room/metrics.json",
+    "proxy": "out/kaggle/proxy/mipnerf360_room/artifacts/proxy/mipnerf360_room/metrics.json",
+    "recon": "out/kaggle/recon/mipnerf360_room/artifacts/recon/mipnerf360_room/metrics.json",
+    "rollouts": "out/kaggle/rollouts/mipnerf360_room/artifacts/rollouts/mipnerf360_room/metrics.json"
+  },
+  "stages": {
+    "jepa_features": {
+      "complete": true,
+      "finite": true,
+      "latent_dim": 1024,
+      "n_gpus": 2,
+      "n_rollouts": 300,
+      "requested": 300,
+      "seconds": 275.8446841239929,
+      "shard0": {
+        "complete": true,
+        "encoded": 150,
+        "encoder": "HfVjepa2Encoder",
+        "latent_dim": 1024,
+        "n_nonfinite": 0,
+        "n_rollouts": 150,
+        "n_shards": 2,
+        "requested": 150,
+        "s_per_rollout": 1.05705867767334,
+        "shard": 0
+      },
+      "shard1": {
+        "complete": true,
+        "encoded": 150,
+        "encoder": "HfVjepa2Encoder",
+        "latent_dim": 1024,
+        "n_nonfinite": 0,
+        "n_rollouts": 150,
+        "n_shards": 2,
+        "requested": 150,
+        "s_per_rollout": 1.070404806137085,
+        "shard": 1
+      },
+      "shard_exit_codes": [
+        0,
+        0
+      ]
+    },
+    "jepa_plan_eval": {
+      "auroc_mean": 0.9318833333333334,
+      "critic": {
+        "auroc_mean": 0.9318833333333334,
+        "auroc_reverse": 1.0,
+        "auroc_shuffle": 1.0,
+        "auroc_wrong_actions": 0.79565,
+        "energy_real": 0.39990196138620376,
+        "energy_reverse": 0.7297179374098778,
+        "energy_shuffle": 0.8180729377269745,
+        "energy_wrong_actions": 0.4365558013319969,
+        "n_clips": 200
+      },
+      "planning": {
+        "astar_success_rate": 1.0,
+        "mean_closest": 1.4583077997534308,
+        "mean_final_dist": 1.7184379957108884,
+        "mean_start_dist": 1.5882576167575722,
+        "n_goals": 20,
+        "per_goal": [
+          {
+            "astar_path_m": 1.2401754250991386,
+            "closest": 1.170469991071963,
+            "final_dist": 1.6556770681691337,
+            "goal": 0,
+            "goal_xy": [
+              -0.207,
+              -0.67
+            ],
+            "n_blocked_moves": 33,
+            "seconds": 16.74683928489685,
+            "start": [
+              -1.307,
+              -0.27
+            ],
+            "start_dist": 1.170469991071963,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 2.102869044740994
+          },
+          {
+            "astar_path_m": 2.118962010041709,
+            "closest": 1.848924536619239,
+            "final_dist": 1.9878034496599652,
+            "goal": 1,
+            "goal_xy": [
+              -1.907,
+              0.23
+            ],
+            "n_blocked_moves": 29,
+            "seconds": 16.485206604003906,
+            "start": [
+              0.093,
+              -0.47
+            ],
+            "start_dist": 2.118962010041709,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 1.7961412588755292
+          },
+          {
+            "astar_path_m": 1.9924858845171278,
+            "closest": 1.7789261364472593,
+            "final_dist": 1.9849703736260575,
+            "goal": 2,
+            "goal_xy": [
+              -1.907,
+              0.23
+            ],
+            "n_blocked_moves": 6,
+            "seconds": 16.436763286590576,
+            "start": [
+              -0.007,
+              -0.37
+            ],
+            "start_dist": 1.9924858845171278,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 2.999797684450947
+          },
+          {
+            "astar_path_m": 1.406332420304661,
+            "closest": 1.2931415086192117,
+            "final_dist": 1.423577855738974,
+            "goal": 3,
+            "goal_xy": [
+              -1.207,
+              0.23
+            ],
+            "n_blocked_moves": 14,
+            "seconds": 16.872334480285645,
+            "start": [
+              0.093,
+              -0.27
+            ],
+            "start_dist": 1.3928388277184118,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 3.1963025232156106
+          },
+          {
+            "astar_path_m": 1.6552945357246849,
+            "closest": 1.6552945357246849,
+            "final_dist": 2.1814440911077324,
+            "goal": 4,
+            "goal_xy": [
+              0.093,
+              -0.47
+            ],
+            "n_blocked_moves": 31,
+            "seconds": 17.328267097473145,
+            "start": [
+              -1.407,
+              0.23
+            ],
+            "start_dist": 1.6552945357246849,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 1.749822848041853
+          },
+          {
+            "astar_path_m": 1.5652475842498532,
+            "closest": 1.4359310394759857,
+            "final_dist": 1.5015911098755992,
+            "goal": 5,
+            "goal_xy": [
+              -1.307,
+              -0.07
+            ],
+            "n_blocked_moves": 39,
+            "seconds": 16.877387046813965,
+            "start": [
+              0.093,
+              -0.77
+            ],
+            "start_dist": 1.5652475842498532,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 1.8379765381415685
+          },
+          {
+            "astar_path_m": 2.00957552546425,
+            "closest": 1.724237967749677,
+            "final_dist": 2.171347815799195,
+            "goal": 6,
+            "goal_xy": [
+              0.193,
+              -0.77
+            ],
+            "n_blocked_moves": 16,
+            "seconds": 16.936493635177612,
+            "start": [
+              -1.707,
+              -0.17
+            ],
+            "start_dist": 1.9924858845171272,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 2.8755572517712906
+          },
+          {
+            "astar_path_m": 1.2806248474865698,
+            "closest": 1.1070440264608472,
+            "final_dist": 1.1070440264608472,
+            "goal": 7,
+            "goal_xy": [
+              -1.107,
+              0.03
+            ],
+            "n_blocked_moves": 26,
+            "seconds": 16.627092599868774,
+            "start": [
+              -0.107,
+              -0.77
+            ],
+            "start_dist": 1.2806248474865698,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 1.8410115102926883
+          },
+          {
+            "astar_path_m": 1.652417469626003,
+            "closest": 1.4611273566132148,
+            "final_dist": 2.1177731325123768,
+            "goal": 8,
+            "goal_xy": [
+              -2.007,
+              0.03
+            ],
+            "n_blocked_moves": 16,
+            "seconds": 16.7736656665802,
+            "start": [
+              -0.407,
+              -0.37
+            ],
+            "start_dist": 1.6492422502470647,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 2.933142179250717
+          },
+          {
+            "astar_path_m": 1.3892443989449808,
+            "closest": 1.3892443989449808,
+            "final_dist": 1.5248358710102803,
+            "goal": 9,
+            "goal_xy": [
+              -1.907,
+              0.53
+            ],
+            "n_blocked_moves": 53,
+            "seconds": 16.87676191329956,
+            "start": [
+              -0.707,
+              -0.17
+            ],
+            "start_dist": 1.3892443989449808,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 1.2487828155358633
+          },
+          {
+            "astar_path_m": 2.2360679774997902,
+            "closest": 2.174598607152563,
+            "final_dist": 2.2450976883185296,
+            "goal": 10,
+            "goal_xy": [
+              -0.007,
+              -0.27
+            ],
+            "n_blocked_moves": 47,
+            "seconds": 17.382718801498413,
+            "start": [
+              -2.207,
+              0.13
+            ],
+            "start_dist": 2.2360679774997902,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 1.0904077132542926
+          },
+          {
+            "astar_path_m": 1.3152946437965902,
+            "closest": 1.2094993506625864,
+            "final_dist": 1.3407653635367638,
+            "goal": 11,
+            "goal_xy": [
+              -1.907,
+              0.13
+            ],
+            "n_blocked_moves": 17,
+            "seconds": 16.723203420639038,
+            "start": [
+              -0.607,
+              -0.07
+            ],
+            "start_dist": 1.3152946437965902,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 2.5014532133936886
+          },
+          {
+            "astar_path_m": 1.1000000000000005,
+            "closest": 1.084877044692219,
+            "final_dist": 1.4398570663956416,
+            "goal": 12,
+            "goal_xy": [
+              -1.307,
+              -0.27
+            ],
+            "n_blocked_moves": 42,
+            "seconds": 16.600828647613525,
+            "start": [
+              -0.207,
+              -0.27
+            ],
+            "start_dist": 1.1000000000000005,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 1.6553885350624722
+          },
+          {
+            "astar_path_m": 1.20415945787923,
+            "closest": 0.8930709565488414,
+            "final_dist": 0.8798164881164562,
+            "goal": 13,
+            "goal_xy": [
+              -1.307,
+              0.33
+            ],
+            "n_blocked_moves": 13,
+            "seconds": 16.587908029556274,
+            "start": [
+              -0.507,
+              -0.57
+            ],
+            "start_dist": 1.20415945787923,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 2.699261195460953
+          },
+          {
+            "astar_path_m": 1.5132745950421556,
+            "closest": 1.4706885666505625,
+            "final_dist": 1.682430855660409,
+            "goal": 14,
+            "goal_xy": [
+              -0.407,
+              -0.07
+            ],
+            "n_blocked_moves": 39,
+            "seconds": 17.084973573684692,
+            "start": [
+              -1.907,
+              0.13
+            ],
+            "start_dist": 1.5132745950421556,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 1.7184277375539152
+          },
+          {
+            "astar_path_m": 1.360147050873544,
+            "closest": 1.360147050873544,
+            "final_dist": 1.8340320447801395,
+            "goal": 15,
+            "goal_xy": [
+              0.093,
+              -0.27
+            ],
+            "n_blocked_moves": 46,
+            "seconds": 16.797106742858887,
+            "start": [
+              -1.207,
+              0.13
+            ],
+            "start_dist": 1.360147050873544,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 1.568566803137461
+          },
+          {
+            "astar_path_m": 1.4866068747318508,
+            "closest": 1.4866068747318508,
+            "final_dist": 1.652925757456869,
+            "goal": 16,
+            "goal_xy": [
+              -1.607,
+              0.23
+            ],
+            "n_blocked_moves": 17,
+            "seconds": 16.66918134689331,
+            "start": [
+              -0.207,
+              -0.27
+            ],
+            "start_dist": 1.4866068747318508,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 2.4641726563374196
+          },
+          {
+            "astar_path_m": 1.3928388277184118,
+            "closest": 1.3717505238657246,
+            "final_dist": 1.6271420840593476,
+            "goal": 17,
+            "goal_xy": [
+              -0.807,
+              -0.37
+            ],
+            "n_blocked_moves": 46,
+            "seconds": 17.274056673049927,
+            "start": [
+              -2.107,
+              0.13
+            ],
+            "start_dist": 1.3928388277184118,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 1.0340107192595804
+          },
+          {
+            "astar_path_m": 2.147091055358389,
+            "closest": 1.4477998844316662,
+            "final_dist": 1.6602130403066615,
+            "goal": 18,
+            "goal_xy": [
+              -0.207,
+              -0.57
+            ],
+            "n_blocked_moves": 11,
+            "seconds": 16.844833374023438,
+            "start": [
+              -2.107,
+              0.43
+            ],
+            "start_dist": 2.147091055358389,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 2.7188270986080165
+          },
+          {
+            "astar_path_m": 1.8027756377319948,
+            "closest": 1.8027756377319948,
+            "final_dist": 2.3504147316267905,
+            "goal": 19,
+            "goal_xy": [
+              -0.007,
+              -0.57
+            ],
+            "n_blocked_moves": 30,
+            "seconds": 17.449500799179077,
+            "start": [
+              -1.707,
+              0.03
+            ],
+            "start_dist": 1.8027756377319948,
+            "steps": 40,
+            "success": false,
+            "travelled_m": 1.9277567669749263
+          }
+        ],
+        "success_rate": 0.0
+      },
+      "predictor": {
+        "copy_last": [
+          0.6967540979385376,
+          0.7785494327545166,
+          0.8167950510978699,
+          0.8445002436637878
+        ],
+        "improvement_at_h": [
+          0.4839422106742859,
+          0.4914884567260742,
+          0.4997597932815552,
+          0.5023160874843597
+        ],
+        "n_windows": 6900,
+        "predictor": [
+          0.3595653772354126,
+          0.3959013521671295,
+          0.4085937440395355,
+          0.4202941954135895
+        ]
+      },
+      "seconds": 946.4560322761536,
+      "success_rate": 0.0
+    },
+    "jepa_train": {
+      "complete": true,
+      "horizon": {
+        "copy_last": [
+          0.7035214900970459,
+          0.7832801342010498,
+          0.8241321444511414,
+          0.8476153016090393
+        ],
+        "improvement_at_h": [
+          0.47056901454925537,
+          0.4695085287094116,
+          0.47809791564941406,
+          0.4789120554924011
+        ],
+        "predictor": [
+          0.3724660873413086,
+          0.4155234098434448,
+          0.43011629581451416,
+          0.4416821300983429
+        ]
+      },
+      "improvement_at_h4": 0.4789120554924011,
+      "n_windows": 6900,
+      "seconds": 3420.0232162475586,
+      "steps": 20000
+    },
+    "proxy": {
+      "aligned": true,
+      "classes": [
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+        "object"
+      ],
+      "mask_agreement": 0.5146909688201226,
+      "mask_agreement_before": 0.2882845527943308,
+      "mask_agreement_median": 0.5283785023160394,
+      "metric_scale": 0.4439757977770504,
+      "mobility": {
+        "fixed_overlap": 9,
+        "fixed_thin": 6,
+        "fixed_unsupported": 26,
+        "on_floor": 18,
+        "supported": 10
+      },
+      "n_boxes_raw": 89,
+      "n_dynamic": 9,
+      "n_groups": 122,
+      "n_objects": 67,
+      "n_views_total": 311,
+      "n_views_used": 120,
+      "per_object_iou": {
+        "0": 0.24,
+        "1": 0.295,
+        "10": 0.258,
+        "11": 0.681,
+        "12": 0.546,
+        "13": 0.857,
+        "14": 0.321,
+        "15": 0.635,
+        "16": 0.458,
+        "17": 0.632,
+        "18": 0.616,
+        "19": 0.642,
+        "2": 0.48,
+        "20": 0.456,
+        "21": 0.661,
+        "22": 0.571,
+        "23": 0.612,
+        "24": 0.622,
+        "25": 0.528,
+        "26": 0.593,
+        "27": 0.241,
+        "28": 0.289,
+        "29": 0.706,
+        "3": 0.196,
+        "30": 0.505,
+        "31": 0.619,
+        "32": 0.726,
+        "33": 0.427,
+        "34": 0.165,
+        "35": 0.313,
+        "36": 0.211,
+        "37": 0.649,
+        "38": 0.505,
+        "39": 0.848,
+        "4": 0.508,
+        "40": 0.253,
+        "41": 0.529,
+        "42": 0.618,
+        "43": 0.443,
+        "44": 0.364,
+        "45": 0.651,
+        "46": 0.43,
+        "47": 0.405,
+        "48": 0.284,
+        "49": 0.417,
+        "5": 0.544,
+        "50": 0.556,
+        "51": 0.578,
+        "52": 0.46,
+        "53": 0.66,
+        "54": 0.486,
+        "55": 0.72,
+        "56": 0.87,
+        "57": 0.738,
+        "58": 0.857,
+        "59": 0.814,
+        "6": 0.499,
+        "60": 0.383,
+        "61": 0.546,
+        "62": 0.699,
+        "63": 0.396,
+        "64": 0.442,
+        "65": 0.596,
+        "66": 0.461,
+        "7": 0.325,
+        "8": 0.202,
+        "9": 0.649
+      },
+      "pruned": {
+        "absorbed": 19,
+        "architecture": 0,
+        "outside": 0,
+        "tiny": 2,
+        "wall_fixture": 1
+      },
+      "refined": 67,
+      "room_bounds": [
+        -5.56,
+        2.84,
+        -2.62,
+        1.78
+      ],
+      "room_height": 2.6,
+      "seconds": 831.8906948566437,
+      "sim_sanity": {
+        "deterministic": true,
+        "max_penetration": 0.00010625617982811274,
+        "max_speed": 0.00272290544735796,
+        "moved": {
+          "11": 0.38442636306410927,
+          "12": 0.018740296331135525,
+          "18": 1.3312697854425072e-05,
+          "23": 5.369724531754429e-06,
+          "25": 1.3312697773130289e-05,
+          "52": 0.19804384249667237,
+          "53": 1.3312697743529735e-05,
+          "60": 0.0010279317422816374,
+          "66": 1.3312697810365767e-05
+        },
+        "n_dynamic": 9,
+        "ok": true
+      },
+      "timings": {
+        "align_s": 2.1,
+        "lift_s": 45.0,
+        "refine_s": 195.2,
+        "segment_s": 228.2
+      }
+    },
+    "recon": {
+      "backend": "gsplat",
+      "complete": true,
+      "n_gaussians": 600000,
+      "n_views": 8,
+      "per_view": [
+        {
+          "psnr": 29.170005798339844,
+          "ssim": 0.9104081392288208,
+          "view": "DSCF4667"
+        },
+        {
+          "psnr": 33.702693939208984,
+          "ssim": 0.9402238726615906,
+          "view": "DSCF4675"
+        },
+        {
+          "psnr": 32.365299224853516,
+          "ssim": 0.9315840005874634,
+          "view": "DSCF4683"
+        },
+        {
+          "psnr": 33.61652374267578,
+          "ssim": 0.9469980001449585,
+          "view": "DSCF4691"
+        },
+        {
+          "psnr": 32.47331237792969,
+          "ssim": 0.9550985097885132,
+          "view": "DSCF4699"
+        },
+        {
+          "psnr": 28.718353271484375,
+          "ssim": 0.920730471611023,
+          "view": "DSCF4707"
+        },
+        {
+          "psnr": 32.53129577636719,
+          "ssim": 0.9424569606781006,
+          "view": "DSCF4715"
+        },
+        {
+          "psnr": 32.367862701416016,
+          "ssim": 0.9524193406105042,
+          "view": "DSCF4723"
+        }
+      ],
+      "psnr": 31.868168354034424,
+      "seconds": 831.7251214981079,
+      "ssim": 0.9374899119138718,
+      "steps": 7000
+    },
+    "rollouts": {
+      "complete": true,
+      "n_gpus": 2,
+      "n_rollouts": 300,
+      "requested": 300,
+      "seconds": 1073.9492599964142,
+      "shard_exit_codes": [
+        0,
+        0
+      ],
+      "sim_sanity": {
+        "deterministic": true,
+        "max_penetration": 0.00010625617982811274,
+        "max_speed": 0.00272290544735796,
+        "moved": {
+          "11": 0.38442636306410927,
+          "12": 0.018740296331135525,
+          "18": 1.3312697854425072e-05,
+          "23": 5.369724531754429e-06,
+          "25": 1.3312697773130289e-05,
+          "52": 0.19804384249667237,
+          "53": 1.3312697743529735e-05,
+          "60": 0.0010279317422816374,
+          "66": 1.3312697810365767e-05
+        },
+        "n_dynamic": 9,
+        "ok": true
+      }
+    }
+  }
+}

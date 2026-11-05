@@ -120,7 +120,7 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
 | recon | `recon` per scene | 4 | 7k–15k iterations, ≤ 1k px, MCMC cap 600k–1M |
 | proxy | `proxy` per scene | 1.5 | SAM 2.1-small on `max_views` (80) evenly spaced views (≈ 6 s/view on T4), lifting, OBBs, refinement, proxy renders; 5400 s timeout |
 | rollouts | `rollouts` | 4 | 300–1000 rollouts × 64 frames at 256 px, sharded |
-| jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | features ≈ 15 min, train 1–2 h, plan eval ≈ 1 h |
+| jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | measured on mipnerf360_room (2026-11-05): features 6 min on 2 × T4 (300 rollouts, 1.07 s each per GPU), train 58 min (20k steps, 0.17 s/step), plan eval 17 min + a gsplat JIT build on cu130 images; ≈ 1.4 GPU-h per scene per round |
 | refiner (optional) | `refiner-probe`, `refiner-train`, `refiner-eval` | 12 | cut first |
 | eval | `eval` | 2 | regenerates `eval/report.md` |
 | **total** | | **≈ 35** | over 3–4 weeks, ≤ 30 h in any week |

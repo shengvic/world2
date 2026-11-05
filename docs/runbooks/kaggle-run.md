@@ -113,7 +113,8 @@ Commit the updated `docs/03-eval-plan.md` and add a `memory/SESSION_LOG.md` entr
 
 | Symptom | Cause / fix |
 |---|---|
-| `429 too many concurrent transfers` on push or output | the CLI's per-repo concurrency cap; wait 5 s and retry once, do not loop |
+| `429 too many concurrent transfers` / `Too Many Requests` on push or output | the CLI's per-repo concurrency cap and a rate limit on `kernels output` after a few calls in a row; wait ≥ 60 s and retry once, do not loop. Pull selectively: `kaggle kernels output <slug> -p <dest> -o --file-pattern '.*\.(json\|log)$'` (a **regex**, not a glob: `*.json` is rejected) |
+| a tuned re-run must not overwrite a kernel's result | push under another id: `uv run world2 kaggle push --stage jepa_plan_eval --scene <scene> --suffix -tuned -o key.sub=value …` (overrides are YAML values, lists included; `--suffix` goes on the status/output commands too) |
 | kernel log says `no world2 source found under /kaggle/input` | the kernel started before the new `world2-src` version was ready, or the dataset is not in `dataset_sources`; `make kaggle-src` waits for `ready` now — re-run it, then push again |
 | `git clone … could not read Username` in the log | the source dataset was not found and no `GH_TOKEN` secret exists (fixed: the kernel now exits with the message above instead) |
 | first smoke run takes > 15 min | gsplat/sam2 JIT build; promote the wheels (`make kaggle-promote-wheels`) so later kernels install from the cache |

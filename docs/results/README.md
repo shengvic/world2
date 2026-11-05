@@ -15,6 +15,25 @@ produced.
 | recon | `world2-recon-mipnerf360-room` v1 (T4) | 984 s | gsplat MCMC, 7 000 steps, 600 000 Gaussians, PSNR 31.87 / SSIM 0.937 on 8 held-out views |
 | proxy | `world2-proxy-mipnerf360-room` v2 (T4) | 883 s | 67 boxes (9 dynamic), median mask IoU 0.53, room 8.4 × 4.4 × 2.6 m, settles |
 | rollouts | `world2-rollouts-mipnerf360-room` v4 (2 × T4) | ≈ 1190 s (stage 1074 s) | 300 rollouts × 60 frames (5 s at 12 fps, 256 × 192), rgb / depth / proxy / seg; deterministic (bit-exact CPU re-sim), 0.1 mm penetration after a 2 s settle |
+| jepa_features | `world2-jepa-features-mipnerf360-room` v1 (2 × T4) | 353 s (stage 276 s) | V-JEPA 2 ViT-L fp16, 300/300 rollouts → latents (30, 16, 1024) fp16 each (16-frame clips, 2-frame tubelets, 4 × 4 token pool), 1.07 s per rollout per GPU, all finite |
+| jepa_train | `world2-jepa-train-mipnerf360-room` v1 (T4) | 3482 s (stage 3420 s) | predictor d_model 256 × 4 layers, 20 000 steps × batch 32 on 6 900 windows (context 4 + horizon 4), loss 1.03 → 0.56; held-out latent L1 0.37 / 0.44 at h = 1 / 4 vs copy-last 0.70 / 0.85 (**−47 % / −48 %**, gate −30 %) |
+| jepa_plan_eval | `world2-jepa-plan-eval-mipnerf360-room` v1 (T4) | 1015 s (stage 946 s, gsplat JIT 393 s) | predictor on all windows −48 % … −50 % at h = 1 … 4; critic AUROC **0.93** (shuffle 1.00, reverse 1.00, wrong actions 0.80); closed-loop CEM navigation **0 / 20** goals (first-person 128 × 96 renders, 40 planner steps = 6.7 s; the robot drove 1.0–3.2 m per goal but its closest approach ≈ the start distance) |
+| jepa_plan_eval (tuned) | `world2-jepa-plan-eval-mipnerf360-room-tuned` v1 (T4) | TUNED_WALL | start facing the goal (`yaw_noise 0`), forward-only speed, CEM horizon 6 × 128 samples × 5 iterations: TUNED_PLACEHOLDER |
+| eval | `world2-eval-mipnerf360-room` v1 (CPU) | 61 s | `report.json` / `report.md` over every stage above; `docs/results/mipnerf360_room.md` is the same report regenerated locally (`make report SCENE=mipnerf360_room`) |
+
+### JEPA (M4)
+
+The predictor beats copy-last by ≈ 48 % at every horizon and the energy critic separates real
+rollouts from time-shuffled or reversed ones perfectly (wrong-action negatives are harder: 0.80),
+so the two latent gates pass. Closed-loop planning does not: 0 / 20 goals with the default protocol.
+The training rollouts explain most of it — the robot follows simplified A* paths that are almost
+always one straight segment at full speed (angular action non-zero in 4 % of latent steps, forward
+speed 1.0 in 61 %), so the predictor never saw turning and the CEM's heading dimension is
+untrained; with the start heading up to 0.8 rad off the goal the robot wandered (1–3 m driven, many
+blocked moves into walls) without closing the distance. The latent objective itself is sound: along
+real first-person rollouts the distance to the final view falls monotonically (mean correlation
+with time −0.80 over 10 rollouts). Next: rollouts with random start headings and turning segments,
+then retrain (≈ 2 GPU-h).
 
 ### Rollouts (M3)
 
