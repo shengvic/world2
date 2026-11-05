@@ -58,17 +58,60 @@ class OccupancyGrid:
         return cls(d["origin"], float(d["resolution"][0]), d["occupied"].astype(bool))
 
 
+def grid_frame(program: SceneProgram, resolution: float = 0.1, margin: float = 0.5) -> tuple[np.ndarray, int, int]:
+    """``(origin, rows, cols)`` shared by every grid built over ``program`` at this resolution."""
+    xmin, xmax, ymin, ymax = program.bounds()
+    origin = np.array([xmin - margin, ymin - margin])
+    cols = int(np.ceil((xmax - xmin + 2 * margin) / resolution))
+    rows = int(np.ceil((ymax - ymin + 2 * margin) / resolution))
+    return origin, rows, cols
+
+
+def coverage_grid(
+    program: SceneProgram,
+    points: np.ndarray,
+    resolution: float = 0.1,
+    cell: float = 0.2,
+    smooth: float = 1.0,
+    min_frac: float = 0.1,
+    z_range: tuple[float, float] = (-0.2, 3.0),
+    margin: float = 0.5,
+) -> OccupancyGrid:
+    """Floor cells the capture did not cover, from the density of reconstructed Gaussians above
+    them. The per-``cell`` column counts are box-smoothed over ``smooth`` metres (single floor cells
+    hold few Gaussians even in well-seen areas) and a cell is *blocked* where the smoothed density is
+    below ``min_frac`` × its 90th percentile. Robots and cameras stay out of such regions because the
+    splat renders garbage there (mipnerf360_room: the hallway behind the doorway holds 1–10 % of the
+    main room's density; rollouts spawned there gave blurred frames)."""
+    origin, rows, cols = grid_frame(program, resolution, margin)
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    pts = pts[(pts[:, 2] > z_range[0]) & (pts[:, 2] < z_range[1])]
+    k = max(1, int(round(cell / resolution)))
+    crow, ccol = int(np.ceil(rows / k)), int(np.ceil(cols / k))
+    c = np.floor((pts[:, 0] - origin[0]) / (k * resolution)).astype(np.int64)
+    r = np.floor((pts[:, 1] - origin[1]) / (k * resolution)).astype(np.int64)
+    ok = (c >= 0) & (c < ccol) & (r >= 0) & (r < crow)
+    hist = np.zeros((crow, ccol), dtype=np.float32)
+    np.add.at(hist, (r[ok], c[ok]), 1)
+    w = max(1, int(round(smooth / (k * resolution))))
+    dens = cv2.blur(hist, (w, w), borderType=cv2.BORDER_REPLICATE) if w > 1 else hist
+    nonzero = dens[dens > 0]
+    thresh = min_frac * float(np.percentile(nonzero, 90)) if nonzero.size else 0.0
+    blocked_coarse = dens < max(thresh, 1e-6)
+    blocked = np.repeat(np.repeat(blocked_coarse, k, axis=0), k, axis=1)[:rows, :cols]
+    return OccupancyGrid(origin, resolution, blocked)
+
+
 def occupancy_from_program(
     program: SceneProgram,
     resolution: float = 0.1,
     inflate: float = 0.0,
     include_dynamic: bool = True,
     margin: float = 0.5,
+    blocked: OccupancyGrid | None = None,
 ) -> OccupancyGrid:
-    xmin, xmax, ymin, ymax = program.bounds()
-    origin = np.array([xmin - margin, ymin - margin])
-    cols = int(np.ceil((xmax - xmin + 2 * margin) / resolution))
-    rows = int(np.ceil((ymax - ymin + 2 * margin) / resolution))
+    """Walls + object footprints (+ ``blocked``: extra cells on the same frame, e.g. ``coverage_grid``)."""
+    origin, rows, cols = grid_frame(program, resolution, margin)
     occ = np.ones((rows, cols), dtype=np.uint8)  # outside the floor polygon is occupied
 
     def to_px(pts: np.ndarray) -> np.ndarray:
@@ -89,5 +132,9 @@ def occupancy_from_program(
             continue
         corners = box_corners(np.asarray(o.bbox_size()), np.asarray(o.pose.pos), np.asarray(o.pose.quat))[:4, :2]
         cv2.fillPoly(occ, [to_px(corners)], 1)
+    if blocked is not None:
+        if blocked.occupied.shape != occ.shape or not np.allclose(blocked.origin, origin):
+            raise ValueError("blocked grid must share the program's grid frame (see grid_frame)")
+        occ |= blocked.occupied.astype(np.uint8)
     grid = OccupancyGrid(origin, resolution, occ > 0)
     return grid.inflated(inflate) if inflate > 0 else grid

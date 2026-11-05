@@ -89,12 +89,12 @@ CameraFn = Callable[[World, int], Camera]
 CAMERA_CLEARANCE = 0.15  # m: cameras keep this distance from walls and object footprints
 
 
-def camera_grid(program: SceneProgram) -> OccupancyGrid:
+def camera_grid(program: SceneProgram, blocked: OccupancyGrid | None = None) -> OccupancyGrid:
     """Floor cells a camera may stand above: inside the room and off every object footprint
     (inflated by ``CAMERA_CLEARANCE``). Real rooms put furniture and walls where a naive follow /
     orbit eye would be (seen on mipnerf360_room: follow camera behind a wall, orbit through a
     curtain box), so every camera eye is pulled toward its target until it is on a free cell."""
-    return occupancy_from_program(program, resolution=0.1, inflate=CAMERA_CLEARANCE)
+    return occupancy_from_program(program, resolution=0.1, inflate=CAMERA_CLEARANCE, blocked=blocked)
 
 
 def free_eye(grid: OccupancyGrid, eye: np.ndarray, towards: np.ndarray, step: float = 0.1) -> np.ndarray:
@@ -115,9 +115,12 @@ def free_eye(grid: OccupancyGrid, eye: np.ndarray, towards: np.ndarray, step: fl
     return e
 
 
-def camera_fn_for(cfg: RolloutConfig, program: SceneProgram, rng: np.random.Generator) -> CameraFn:
+def camera_fn_for(
+    cfg: RolloutConfig, program: SceneProgram, rng: np.random.Generator, blocked: OccupancyGrid | None = None
+) -> CameraFn:
+    """``blocked``: extra floor cells cameras avoid (``coverage_grid``: regions the capture never saw)."""
     xmin, xmax, ymin, ymax = program.bounds()
-    grid = camera_grid(program)
+    grid = camera_grid(program, blocked)
     free = grid.free_cells()
     if len(free):  # centroid of the free floor (the room's bounds centre may sit in furniture)
         mean_rc = free.mean(0)
@@ -132,10 +135,10 @@ def camera_fn_for(cfg: RolloutConfig, program: SceneProgram, rng: np.random.Gene
         centre = np.array([(xmin + xmax) / 2, (ymin + ymax) / 2, 0.8])
     if cfg.camera == "orbit":
         radius = 0.35 * min(xmax - xmin, ymax - ymin)
-        path = orbit_path(
-            centre,
+        path = orbit_path(  # eye 1.5 m up looking at 1.1 m: a shallow look-down keeps the room, not the floor, in view
+            np.array([centre[0], centre[1], 1.1]),
             radius,
-            1.6,
+            1.5,
             cfg.n_frames,
             cfg.image_w,
             cfg.image_h,
@@ -144,7 +147,14 @@ def camera_fn_for(cfg: RolloutConfig, program: SceneProgram, rng: np.random.Gene
             sweep_deg=120.0,
         )
         path = [
-            Camera.look_at(c.name, free_eye(grid, c.position, centre), centre, cfg.image_w, cfg.image_h, cfg.fov_x_deg)
+            Camera.look_at(
+                c.name,
+                free_eye(grid, c.position, centre),
+                np.array([centre[0], centre[1], 1.1]),
+                cfg.image_w,
+                cfg.image_h,
+                cfg.fov_x_deg,
+            )
             for c in path
         ]
         return lambda world, k: path[min(k, len(path) - 1)]
@@ -210,12 +220,18 @@ def random_free_point(grid: OccupancyGrid, rng: np.random.Generator) -> np.ndarr
 
 
 def random_navigation_timeline(
-    program: SceneProgram, world: World, cfg: RolloutConfig, rng: np.random.Generator, push_prob: float = 0.5
+    program: SceneProgram,
+    world: World,
+    cfg: RolloutConfig,
+    rng: np.random.Generator,
+    push_prob: float = 0.5,
+    blocked: OccupancyGrid | None = None,
 ) -> tuple[Timeline, dict[str, Any]]:
-    """Random start/goal navigation on A*, plus an optional random push of a dynamic object."""
+    """Random start/goal navigation on A*, plus an optional random push of a dynamic object.
+    ``blocked``: extra floor cells the robot avoids (``coverage_grid``)."""
     robot = program.robots[0] if program.robots else None
     radius = robot.radius if robot else 0.3
-    grid = occupancy_from_program(program, resolution=0.1, inflate=radius + 0.05)
+    grid = occupancy_from_program(program, resolution=0.1, inflate=radius + 0.05, blocked=blocked)
     tl = Timeline()
     info: dict[str, Any] = {}
     # keep the longest plannable path among a few random start/goal pairs so the robot drives for

@@ -11,4 +11,6 @@ seed: 0
 shard: 0
 n_shards: 1
 n_gpus: auto     # > 1 (or auto on a dual-T4 kernel): one child process per GPU, shards = GPUs
+coverage_mask: true      # keep robot + cameras where the splat has Gaussians (coverage_grid)
+coverage_min_frac: 0.1   # blocked below this fraction of the smoothed density's 90th percentile
 renderer: auto

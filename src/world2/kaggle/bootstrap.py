@@ -66,32 +66,45 @@ def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path
                 # smoke kernel): no JIT build at all. Without one, PyPI's sdist installs JIT-only.
                 # Pinned to the wheel's version so pip picks the local binary wheel over PyPI's sdist;
                 # PyPI stays enabled for gsplat's dependencies (`--no-index` failed on `jaxtyping`).
-                wheels = sorted(wheel_dir.glob("gsplat-*.whl"))
-                spec = f"gsplat=={wheels[-1].name.split('-')[1]}" if wheels else "gsplat"
+                tag = cuda_tag()
+                wheel = find_gsplat_wheel(wheel_dir, tag)
+                spec = f"gsplat=={wheel.name.split('-')[1]}" if wheel else "gsplat"
+                links = str(wheel.parent) if wheel else str(wheel_dir)
                 stale_wheel = False
-                if pip("--find-links", str(wheel_dir), spec, check=False) == 0:
+                if pip("--find-links", links, spec, check=False) == 0:
                     ok, info = gsplat_csrc_status()
-                    if ok or not wheels:
-                        status["gsplat"] = f"ok({'wheel' if wheels else 'cached sdist'}, csrc={ok}, {info})"
+                    if ok or wheel is None:
+                        where = f"wheel {wheel.parent.name}/" if wheel else "cached sdist"
+                        status["gsplat"] = f"ok({where}, csrc={ok}, {info}, {tag})"
                     else:
                         # the wheel is on disk but its extension does not import: it was built for
-                        # another torch/CUDA tag (2026-11-05: Kaggle moved from torch cu128 to cu130 and
-                        # every kernel silently fell back to a 330 s JIT build per process). Drop it,
-                        # JIT from PyPI now, and let the smoke kernel build a fresh wheel.
+                        # another torch/CUDA tag (2026-11-05: Kaggle's image pool mixes torch cu128 and
+                        # cu130 and every cu130 kernel silently fell back to a 330 s JIT build per
+                        # process). Drop it, JIT from PyPI now, and let the smoke kernel build a
+                        # wheel for this tag.
                         stale_wheel = True
                         subprocess.run([sys.executable, "-m", "pip", "uninstall", "-y", "-q", "gsplat"], check=False)
-                        status["gsplat"] = f"stale wheel ({info}) → {_install_gsplat()}"
+                        status["gsplat"] = (
+                            f"stale wheel {wheel.parent.name}/{wheel.name} ({info}) → {_install_gsplat()}"
+                        )
                 else:
                     status["gsplat"] = _install_gsplat()
                 pip("transformers>=4.53", check=False)
                 if build_wheels_to is not None:  # the smoke kernel: keep the cache complete for promotion
                     build_wheels_to.mkdir(parents=True, exist_ok=True)
                     for whl in wheel_dir.glob("*.whl"):
-                        if stale_wheel and whl.name.startswith("gsplat-"):
+                        if whl.name.startswith("gsplat-"):
+                            if wheel == whl and not stale_wheel:  # legacy root wheel that works: file it by tag
+                                (build_wheels_to / tag).mkdir(exist_ok=True)
+                                shutil.copy2(whl, build_wheels_to / tag / whl.name)
                             continue
                         shutil.copy2(whl, build_wheels_to / whl.name)
-                    if stale_wheel or not any(wheel_dir.glob("gsplat-*.whl")):
-                        status["gsplat_wheel"] = build_gsplat_wheel(build_wheels_to)
+                    for sub in wheel_dir.glob("cu*/gsplat-*.whl"):  # every other tag's wheel survives
+                        if not (stale_wheel and sub == wheel):
+                            (build_wheels_to / sub.parent.name).mkdir(exist_ok=True)
+                            shutil.copy2(sub, build_wheels_to / sub.parent.name / sub.name)
+                    if stale_wheel or wheel is None or wheel.parent.name != tag:
+                        status["gsplat_wheel"] = build_gsplat_wheel(build_wheels_to / tag)
                 return status
         _install_from_scratch(status, pkgs, build_wheels_to)
         return status
@@ -130,7 +143,28 @@ def _install_from_scratch(status: dict[str, str], pkgs: dict[str, str], build_wh
             check=False,
         ).returncode
         status["wheels_built"] = f"{build_wheels_to} (exit {rc})"
-        status["gsplat_wheel"] = build_gsplat_wheel(build_wheels_to)
+        status["gsplat_wheel"] = build_gsplat_wheel(build_wheels_to / cuda_tag())
+
+
+def cuda_tag() -> str:
+    """``cu128`` / ``cu130`` … from the installed torch (``cpu`` without CUDA): compiled extensions
+    are only valid for the torch build that compiled them, so cached wheels are filed per tag."""
+    try:
+        import torch
+
+        return "cu" + torch.version.cuda.replace(".", "") if torch.version.cuda else "cpu"
+    except Exception:  # pragma: no cover
+        return "cpu"
+
+
+def find_gsplat_wheel(wheel_dir: Path, tag: str) -> Path | None:
+    """``<wheel_dir>/<tag>/gsplat-*.whl`` if present, else a legacy wheel at the root (whose tag is
+    unknown: it is import-tested before use)."""
+    for folder in (wheel_dir / tag, wheel_dir):
+        found = sorted(folder.glob("gsplat-*.whl"))
+        if found:
+            return found[-1]
+    return None
 
 
 def gsplat_csrc_status() -> tuple[bool, str]:
@@ -149,7 +183,8 @@ def gsplat_csrc_status() -> tuple[bool, str]:
 def build_gsplat_wheel(dest: Path, arch_list: str = "7.5") -> str:
     """Build a binary gsplat wheel with its CUDA extension compiled in (``gsplat.csrc``; ≈ 10 min on
     a T4 for sm_75) so later kernels import it without any JIT step. Needs torch + nvcc at build
-    time, hence ``--no-build-isolation``."""
+    time, hence ``--no-build-isolation``. ``dest`` is normally ``wheels/<cuda_tag()>/``."""
+    dest.mkdir(parents=True, exist_ok=True)
     try:
         from importlib.metadata import version
 

@@ -201,11 +201,22 @@ def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: i
     )
 
 
-def test_gsplat_csrc_status_reports_import_failure() -> None:
-    from world2.kaggle.bootstrap import gsplat_csrc_status
+def test_gsplat_csrc_status_reports_import_failure(tmp_path: Path) -> None:
+    from world2.kaggle.bootstrap import cuda_tag, find_gsplat_wheel, gsplat_csrc_status
 
     ok, info = gsplat_csrc_status()  # no gsplat in the CPU dev env: the status names the error
     assert not ok and ("gsplat" in info or "No module" in info)
+    assert cuda_tag() == "cpu" or cuda_tag().startswith("cu")
+    # wheels are filed per CUDA tag; a legacy root wheel is the fallback
+    name = "gsplat-1.5.3-cp313-cp313-linux_x86_64.whl"
+    (tmp_path / name).write_bytes(b"")
+    assert find_gsplat_wheel(tmp_path, "cu130") == tmp_path / name
+    (tmp_path / "cu130").mkdir()
+    (tmp_path / "cu130" / name).write_bytes(b"")
+    assert find_gsplat_wheel(tmp_path, "cu130") == tmp_path / "cu130" / name
+    assert (
+        find_gsplat_wheel(tmp_path, "cu128") == tmp_path / name and find_gsplat_wheel(tmp_path / "x", "cu128") is None
+    )
 
 
 def test_time_budget() -> None:

@@ -79,6 +79,28 @@ def test_rollout_cameras_stay_in_free_space() -> None:
     assert not grid.is_free(bad[:2]) and grid.is_free(free_eye(grid, bad, tgt)[:2])
 
 
+def test_coverage_mask_keeps_robot_and_cameras_in_covered_space() -> None:
+    """Gaussians only over the x < 0 half of SimRoom: navigation and every camera stay there."""
+    from world2.sim.occupancy import coverage_grid, occupancy_from_program
+
+    prog = simroom_program()
+    xmin, xmax, ymin, ymax = prog.bounds()
+    rng = np.random.default_rng(0)
+    pts = np.column_stack([rng.uniform(xmin, 0.0, 20000), rng.uniform(ymin, ymax, 20000), rng.uniform(0, 2, 20000)])
+    cov = coverage_grid(prog, pts)
+    occ = occupancy_from_program(prog, 0.1, blocked=cov)
+    assert not occ.is_free(np.array([xmax - 0.3, 0.0])) and cov.occupied.mean() > 0.4
+    for cam_kind in ("follow", "orbit", "first"):
+        for seed in range(3):
+            rng = np.random.default_rng(seed)
+            w = World.from_program(prog)
+            cfg = RolloutConfig(fps=4, duration_s=3.0, image_w=32, image_h=24, camera=cam_kind, seed=seed)
+            tl, info = random_navigation_timeline(prog, w, cfg, rng, blocked=cov)
+            ro = run_rollout(w, tl, cfg, camera_fn_for(cfg, prog, rng, cov), meta=info)
+            assert info["start"][0] < 0.0 and info["goal"][0] < 0.0 and ro.robot_base[:, 0].max() < 0.3
+            assert all(c.position[0] < 0.3 for c in ro.cameras), cam_kind
+
+
 def test_camera_helpers() -> None:
     cams = orbit_path(np.zeros(3), 2.0, 1.5, 5, 32, 24)
     assert len(cams) == 5 and all(np.isclose(np.linalg.norm(c.position[:2]), 2.0) for c in cams)

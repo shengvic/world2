@@ -562,6 +562,14 @@ def stage_rollouts(ctx: StageContext) -> dict[str, Any]:
     shard, n_shards = int(ctx.cfg.get("shard", 0)), int(ctx.cfg.get("n_shards", 1))
     if n_shards == 1:
         _seed_rollouts(ctx, done_dir)
+    blocked = None
+    if ctx.cfg.get("coverage_mask", True):
+        from world2.sim.occupancy import coverage_grid
+
+        blocked = coverage_grid(
+            program, splats.means.cpu().numpy(), min_frac=float(ctx.cfg.get("coverage_min_frac", 0.1))
+        )
+        log.info("coverage mask: %.0f%% of the floor grid blocked (low splat density)", 100 * blocked.occupied.mean())
     n_done = 0
     t0 = time.time()
     for i in range(n):
@@ -578,8 +586,8 @@ def stage_rollouts(ctx: StageContext) -> dict[str, Any]:
         cfg = RolloutConfig(camera=str(cameras[i % len(cameras)]), seed=seed0 + i, **rc)
         world = World.from_program(program)
         world.settle(cfg.settle_s)
-        tl, info = random_navigation_timeline(program, world, cfg, rng)
-        ro = run_rollout(world, tl, cfg, camera_fn_for(cfg, program, rng), meta={"index": i, **info})
+        tl, info = random_navigation_timeline(program, world, cfg, rng, blocked=blocked)
+        ro = run_rollout(world, tl, cfg, camera_fn_for(cfg, program, rng, blocked), meta={"index": i, **info})
         ro.save(rdir)
         render_rollout(ro, assets, renderer, rdir, modes=tuple(ctx.cfg.get("modes", ["rgb", "depth", "proxy", "seg"])))
         n_done += 1
