@@ -117,6 +117,7 @@ Commit the updated `docs/03-eval-plan.md` and add a `memory/SESSION_LOG.md` entr
 | kernel log says `no world2 source found under /kaggle/input` | the kernel started before the new `world2-src` version was ready, or the dataset is not in `dataset_sources`; `make kaggle-src` waits for `ready` now — re-run it, then push again |
 | `git clone … could not read Username` in the log | the source dataset was not found and no `GH_TOKEN` secret exists (fixed: the kernel now exits with the message above instead) |
 | first smoke run takes > 15 min | gsplat/sam2 JIT build; promote the wheels (`make kaggle-promote-wheels`) so later kernels install from the cache |
+| kernel log says `gsplat: CUDA extension has been set up successfully in 330 seconds` although `gsplat: ok(wheel, …)` | the cached wheel was built for another torch/CUDA tag (Kaggle moved from torch 2.11+cu128 to +cu130 on 2026-11-05); since then the bootstrap import-tests the wheel (`csrc=False` → `stale wheel`), JITs from PyPI for that kernel, and the next `make kaggle-smoke && make kaggle-promote-wheels` rebuilds and republishes it |
 | kernel ends with `status: partial` immediately | `TIMEOUT` too small for the stage; raise it (max 43200 s) or lower the stage's work in its config |
 | `kernels status` stays `running` long after the timeout | Kaggle queueing; GPU kernels can wait for a free T4; check the Kaggle UI |
 | weekly GPU quota exhausted | wait for the rolling reset `[verify]`; run CPU stages (`fetch-*`, `eval` on cached metrics) meanwhile |

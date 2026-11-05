@@ -201,6 +201,13 @@ def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: i
     )
 
 
+def test_gsplat_csrc_status_reports_import_failure() -> None:
+    from world2.kaggle.bootstrap import gsplat_csrc_status
+
+    ok, info = gsplat_csrc_status()  # no gsplat in the CPU dev env: the status names the error
+    assert not ok and ("gsplat" in info or "No module" in info)
+
+
 def test_time_budget() -> None:
     b = TimeBudget.from_timeout(100.0, margin_s=20 * 60)
     assert 0 < b.remaining() <= 10.5  # margin capped at 90% of the timeout

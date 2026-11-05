@@ -68,16 +68,29 @@ def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path
                 # PyPI stays enabled for gsplat's dependencies (`--no-index` failed on `jaxtyping`).
                 wheels = sorted(wheel_dir.glob("gsplat-*.whl"))
                 spec = f"gsplat=={wheels[-1].name.split('-')[1]}" if wheels else "gsplat"
+                stale_wheel = False
                 if pip("--find-links", str(wheel_dir), spec, check=False) == 0:
-                    status["gsplat"] = f"ok({'wheel' if wheels else 'cached sdist'}, csrc={_has_gsplat_csrc()})"
+                    ok, info = gsplat_csrc_status()
+                    if ok or not wheels:
+                        status["gsplat"] = f"ok({'wheel' if wheels else 'cached sdist'}, csrc={ok}, {info})"
+                    else:
+                        # the wheel is on disk but its extension does not import: it was built for
+                        # another torch/CUDA tag (2026-11-05: Kaggle moved from torch cu128 to cu130 and
+                        # every kernel silently fell back to a 330 s JIT build per process). Drop it,
+                        # JIT from PyPI now, and let the smoke kernel build a fresh wheel.
+                        stale_wheel = True
+                        subprocess.run([sys.executable, "-m", "pip", "uninstall", "-y", "-q", "gsplat"], check=False)
+                        status["gsplat"] = f"stale wheel ({info}) → {_install_gsplat()}"
                 else:
                     status["gsplat"] = _install_gsplat()
                 pip("transformers>=4.53", check=False)
                 if build_wheels_to is not None:  # the smoke kernel: keep the cache complete for promotion
                     build_wheels_to.mkdir(parents=True, exist_ok=True)
                     for whl in wheel_dir.glob("*.whl"):
+                        if stale_wheel and whl.name.startswith("gsplat-"):
+                            continue
                         shutil.copy2(whl, build_wheels_to / whl.name)
-                    if not any(wheel_dir.glob("gsplat-*.whl")):
+                    if stale_wheel or not any(wheel_dir.glob("gsplat-*.whl")):
                         status["gsplat_wheel"] = build_gsplat_wheel(build_wheels_to)
                 return status
         _install_from_scratch(status, pkgs, build_wheels_to)
@@ -120,10 +133,17 @@ def _install_from_scratch(status: dict[str, str], pkgs: dict[str, str], build_wh
         status["gsplat_wheel"] = build_gsplat_wheel(build_wheels_to)
 
 
-def _has_gsplat_csrc() -> bool:
-    """True when the installed gsplat ships its compiled extension (no JIT build on first use)."""
-    code = "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('gsplat.csrc') else 1)"
-    return subprocess.run([sys.executable, "-c", code], check=False, capture_output=True).returncode == 0
+def gsplat_csrc_status() -> tuple[bool, str]:
+    """Import gsplat's compiled extension for real in a fresh interpreter: ``(True, torch version)``
+    or ``(False, last error line)``. Checking only that ``gsplat/csrc*.so`` exists is not enough: a
+    wheel built against another torch/CUDA tag is present but raises ImportError, and gsplat then
+    quietly JIT-compiles instead."""
+    code = "import torch, gsplat.csrc; print('torch', torch.__version__)"
+    r = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True)
+    if r.returncode == 0:
+        return True, r.stdout.strip()
+    lines = [ln for ln in r.stderr.strip().splitlines() if ln.strip()]
+    return False, (lines[-1] if lines else f"exit {r.returncode}")[:200]
 
 
 def build_gsplat_wheel(dest: Path, arch_list: str = "7.5") -> str:
