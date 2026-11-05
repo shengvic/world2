@@ -773,6 +773,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         seed=int(ctx.cfg.get("seed", 0)),
         goal_radius=float(ctx.cfg.get("goal_radius", 0.5)),
         blocked=blocked,
+        yaw_noise=float(ctx.cfg.get("yaw_noise", 0.8)),
     )
     out["success_rate"] = out["planning"]["success_rate"]
     out["auroc_mean"] = out["critic"]["auroc_mean"]

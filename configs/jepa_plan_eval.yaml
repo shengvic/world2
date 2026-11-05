@@ -8,3 +8,6 @@ cem:
   n_elite: 8
   n_iter: 4
 renderer: auto
+goal_radius: 0.5
+yaw_noise: 0.8          # start heading offset (rad) from the goal direction; 0 = facing the goal
+coverage_mask: true     # starts and goals on captured floor only (same mask as rollouts)

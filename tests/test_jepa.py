@@ -65,6 +65,10 @@ def test_predictor_learns_simple_dynamics(tmp_path) -> None:  # type: ignore[no-
     assert base.shape == (1, 3, 16, 8)
     seq, cost = cem_plan(model, z[:2], z[-1], CemConfig(horizon=3, n_samples=16, n_elite=4, n_iter=2))
     assert seq.shape == (3, 2) and np.isfinite(cost)
+    seq2, _ = cem_plan(
+        model, z[:2], z[-1], CemConfig(horizon=3, n_samples=16, n_elite=4, n_iter=2, action_low=[0.0, -1.0])
+    )
+    assert float(seq2[:, 0].min()) >= 0.0  # per-dimension bounds: forward-only speed
     e_real = energy(model, z, a)
     zc, ac = corrupt_latents(z.numpy(), a.numpy(), "wrong_actions", np.random.default_rng(123))
     e_bad = energy(model, torch.from_numpy(zc), torch.from_numpy(ac))

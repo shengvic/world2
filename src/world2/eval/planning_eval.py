@@ -54,11 +54,14 @@ def planning_success(
     min_dist: float = 1.0,
     max_dist: float = 3.0,
     blocked: OccupancyGrid | None = None,
+    yaw_noise: float = 0.8,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``). Success: the robot base
     comes within ``goal_radius`` of the goal within ``max_steps`` planner steps (docs/03 M4). The A*
-    baseline is the shortest path length on the same grid, reported per goal."""
+    baseline is the shortest path length on the same grid, reported per goal. The robot starts facing
+    the goal up to ``yaw_noise`` radians off (0 = facing it; the rollouts the predictor was trained on
+    almost never turn)."""
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     rng = np.random.default_rng(seed)
     grid = occupancy_from_program(
@@ -83,7 +86,7 @@ def planning_success(
         assert path is not None
         pts = [np.asarray(q, dtype=np.float64) for q in path]
         astar_m = float(sum(np.linalg.norm(b - a) for a, b in pairwise(pts)))
-        yaw0 = float(np.arctan2(goal[1] - start[1], goal[0] - start[0])) + float(rng.uniform(-0.8, 0.8))
+        yaw0 = float(np.arctan2(goal[1] - start[1], goal[0] - start[0])) + float(rng.uniform(-yaw_noise, yaw_noise))
         world.set_robot_pose(np.array([start[0], start[1], 0.0]), yaw0)
         # goal latent: observation from the goal pose, facing the same direction we approach from
         world_goal = World.from_program(program)

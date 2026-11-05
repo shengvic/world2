@@ -17,8 +17,8 @@ class CemConfig:
     n_elite: int = 8
     n_iter: int = 4
     init_std: float = 0.6
-    action_low: float = -1.0
-    action_high: float = 1.0
+    action_low: float | list[float] = -1.0  # scalar or one bound per action dimension
+    action_high: float | list[float] = 1.0
     action_cost: float = 0.01
     seed: int = 0
 
@@ -42,6 +42,8 @@ def cem_plan(
     action sequence (H, A) and its cost."""
     a_dim = model.cfg.action_dim
     g = torch.Generator(device="cpu").manual_seed(cfg.seed)
+    low = torch.as_tensor(cfg.action_low, dtype=torch.float32).expand(a_dim).clone()
+    high = torch.as_tensor(cfg.action_high, dtype=torch.float32).expand(a_dim).clone()
     mean = torch.zeros(cfg.horizon, a_dim)
     std = torch.full((cfg.horizon, a_dim), cfg.init_std)
     if prev_actions is not None:
@@ -51,8 +53,9 @@ def cem_plan(
     best_cost = float("inf")
     c = z_ctx.shape[0]
     for _ in range(cfg.n_iter):
-        samples = (mean[None] + std[None] * torch.randn(cfg.n_samples, cfg.horizon, a_dim, generator=g)).clamp(
-            cfg.action_low, cfg.action_high
+        samples = torch.minimum(
+            torch.maximum(mean[None] + std[None] * torch.randn(cfg.n_samples, cfg.horizon, a_dim, generator=g), low),
+            high,
         )
         ctx = z_ctx[None].expand(cfg.n_samples, -1, -1, -1).to(device)
         # actions for the context transitions are unknown here: use zeros for the C-1 past steps
