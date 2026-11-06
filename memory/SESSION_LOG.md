@@ -22,7 +22,7 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   | jepa_features `-v5` v1 (2 × T4, cu130) | 444 s (338 s) | 300/300 latents (30, 16, 1024), 1.07 s per rollout per GPU, finite |
   | jepa_train `-v5` v1 (T4) | 3296 s (3238 s) | 20 000 × 32, loss 1.06 → 0.61 (tf 0.40, ro 0.43); held-out improvement over copy-last **44 / 45 / 46 / 46 %** at h = 1–4 (v1: 47 / 48; the turning data is harder) |
   | jepa_plan_eval `-v5` v1 (T4) | 990 s (933 s) | predictor −45 … −49 %; critic AUROC **0.87** (shuffle 1.00, reverse 1.00, wrong actions 0.60 — down from 0.80); planning **1/20** (goal 7), mean closest 1.26 m from 1.59 m, 1.8–3.9 m driven, 24 s per goal |
-  | jepa_plan_eval `-v5-tuned` v1 (6ecf…, T4) | 1568 s (1516 s) | 16-frame clips + CEM horizon 6 × 96: **2/20** (goals 0, 5), mean closest 1.27 m, 51 s per goal |
+  | jepa_plan_eval `-v5-tuned` v1 (0e33eb3, T4) | 1568 s (1516 s) | 16-frame clips + CEM horizon 6 × 96: **2/20** (goals 0, 5), mean closest 1.27 m, 51 s per goal |
   | eval `-v5` v1 (CPU) | see below | `report.json` over recon, proxy, rollouts v5, jepa v5 → `docs/results/mipnerf360_room.md` |
 - **Diagnosis (one pass, as planned):** the per-goal traces show the objective being minimised (latent
   distance to the goal ≈ 2.5 → 1.0) while the robot stays 0.7–2 m away. Over 5 220 same-rollout pairs of
