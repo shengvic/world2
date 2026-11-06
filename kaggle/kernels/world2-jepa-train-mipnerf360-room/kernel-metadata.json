@@ -10,6 +10,7 @@
   "id": "shengruan/world2-jepa-train-mipnerf360-room",
   "is_private": "true",
   "kernel_sources": [
+    "shengruan/world2-rollouts-mipnerf360-room",
     "shengruan/world2-jepa-features-mipnerf360-room"
   ],
   "kernel_type": "script",

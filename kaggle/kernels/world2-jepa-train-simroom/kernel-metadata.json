@@ -10,6 +10,7 @@
   "id": "shengruan/world2-jepa-train-simroom",
   "is_private": "true",
   "kernel_sources": [
+    "shengruan/world2-rollouts-simroom",
     "shengruan/world2-jepa-features-simroom"
   ],
   "kernel_type": "script",

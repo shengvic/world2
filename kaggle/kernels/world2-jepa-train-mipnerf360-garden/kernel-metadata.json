@@ -10,6 +10,7 @@
   "id": "shengruan/world2-jepa-train-mipnerf360-garden",
   "is_private": "true",
   "kernel_sources": [
+    "shengruan/world2-rollouts-mipnerf360-garden",
     "shengruan/world2-jepa-features-mipnerf360-garden"
   ],
   "kernel_type": "script",
