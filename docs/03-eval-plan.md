@@ -93,7 +93,7 @@
 | Scene | Latent error h=1 / h=4 (vs copy-last) | Planning success (CEM / A*) | Critic AUROC |
 |---|---|---|---|
 | simroom | — | — | — |
-| mipnerf360_room (jepa **v5** on rollouts v5, 2026-11-06) | 0.40 / 0.49 vs copy-last 0.71 / 0.91 → **−44 % / −46 %** (held-out split; all windows −45 % / −49 %) | **1 / 20** (default protocol with the moving goal clip, 4-step context + past actions; mean closest 1.26 m from 1.59 m) vs A* 20 / 20; tuned run (16-frame clips for goal and context, CEM horizon 6 × 96): pending | **0.87** (shuffle 1.00, reverse 1.00, wrong actions 0.60; 200 clips) |
+| mipnerf360_room (jepa **v5** on rollouts v5, 2026-11-06) | 0.40 / 0.49 vs copy-last 0.71 / 0.91 → **−44 % / −46 %** (held-out split; all windows −45 % / −49 %) | **1 / 20** (default protocol with the moving goal clip, 4-step context + past actions; mean closest 1.26 m from 1.59 m) vs A* 20 / 20; tuned run (16-frame clips for goal and context, CEM horizon 6 × 96): **2 / 20** (mean closest 1.27 m; gate ≥ 10 / 20 missed) | **0.87** (shuffle 1.00, reverse 1.00, wrong actions 0.60; 200 clips) |
 | mipnerf360_room (jepa v1, 2026-11-05) | 0.36 / 0.42 vs copy-last 0.70 / 0.84 → **−48 % / −50 %** (all 6 900 windows; val split during training: −47 % / −48 %) | **0 / 20** (CEM, default: start heading ±0.8 rad off the goal) vs A* 20 / 20; tuned run (facing the goal, forward-only, CEM horizon 6 × 128 samples): **2 / 20** (mean closest approach 1.09 m from 1.59 m; gate ≥ 10 / 20 missed) | **0.93** (shuffle 1.00, reverse 1.00, wrong actions 0.80; 200 clips) |
 
 ### 4.6 Refiner (M5, only if the probe passes)

@@ -2,6 +2,54 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-06 — Rollouts v5 (diverse actions) + JEPA chain v5 on mipnerf360_room: prediction and critic gates pass again, planning 1/20 → 2/20 tuned (M4 still partial)
+- **Done:** the rollout policy no longer drives straight at full speed. `sim/actions.Drive` open-loop
+  segments; a grid-checked `Executor` (blocked steps keep the position, apply the rotation);
+  `sim/rollout.sample_timeline` mixes A* navigation from a **uniform random start heading** (`astar_frac`
+  0.4) with **random walks** (forward runs at 0.2–1.0 of full speed, 10 % of them backwards, arcs, turns in
+  place up to the maximum rate, stops) pre-simulated on the robot's grid with the executor's own integrator
+  (collision-free, bit-exact replay per seed, quaternion round trip included); `action_stats` logged as
+  `actions` in `rollouts/metrics.json` (turning / stopped / reverse / full-speed fractions, speed histogram,
+  policy counts). Planning eval: every executed frame observed, the predictor's training context (4 steps)
+  with the executed past actions (`cem_plan(past_actions=…)`), goal latent from a clip **approaching** the
+  goal (`goal_clip`), blocked moves rotate in place, per-goal latent-distance trace; after the diagnosis
+  below, goal and context are encoded from **16-frame clips** (`clip_len`, as `jepa_features` does). Kaggle
+  CLI: `--upstream-suffix rollouts=-v5,…` per-stage pairs so a re-run chain keeps the plain `proxy` id. 4
+  new CPU tests (54 total, `make check` green). Six kernels under new `-v5` ids (the v4 / v1 outputs stay):
+  | kernel | wall (stage) | result |
+  |---|---|---|
+  | rollouts `-v5` v1 (fbf9407, 2 × T4) | ≈ 1200 s `[verify]` (1127 s; log pull rate-limited) | **300/300**, 94 A* + 206 walks; **turning 55 %** of frames (v4: 4 %), stopped 10 %, reverse 3.5 %, **full speed 15 %** (v4: 61 %), mean \|ω\| 0.37; deterministic, settles; pulled videos: follow r00000 sweeps 215° of heading, first-person r00001 pans 186° (strips in `docs/results/mipnerf360_room/v5_*`) |
+  | jepa_features `-v5` v1 (2 × T4, cu130) | 444 s (338 s) | 300/300 latents (30, 16, 1024), 1.07 s per rollout per GPU, finite |
+  | jepa_train `-v5` v1 (T4) | 3296 s (3238 s) | 20 000 × 32, loss 1.06 → 0.61 (tf 0.40, ro 0.43); held-out improvement over copy-last **44 / 45 / 46 / 46 %** at h = 1–4 (v1: 47 / 48; the turning data is harder) |
+  | jepa_plan_eval `-v5` v1 (T4) | 990 s (933 s) | predictor −45 … −49 %; critic AUROC **0.87** (shuffle 1.00, reverse 1.00, wrong actions 0.60 — down from 0.80); planning **1/20** (goal 7), mean closest 1.26 m from 1.59 m, 1.8–3.9 m driven, 24 s per goal |
+  | jepa_plan_eval `-v5-tuned` v1 (6ecf…, T4) | 1568 s (1516 s) | 16-frame clips + CEM horizon 6 × 96: **2/20** (goals 0, 5), mean closest 1.27 m, 51 s per goal |
+  | eval `-v5` v1 (CPU) | see below | `report.json` over recon, proxy, rollouts v5, jepa v5 → `docs/results/mipnerf360_room.md` |
+- **Diagnosis (one pass, as planned):** the per-goal traces show the objective being minimised (latent
+  distance to the goal ≈ 2.5 → 1.0) while the robot stays 0.7–2 m away. Over 5 220 same-rollout pairs of
+  first-person v5 latents the normalised token MSE is **1.1 at the same pose**, 1.6 after 1 rad of heading or
+  1.2 m of travel, 1.9 two metres away (fit: 1.28 + 0.32·Δpos[m] + 0.19·Δyaw[rad]): position is encoded,
+  but weakly under a high floor, and 1 rad ≈ 1.2 m. The eval's distances (2.3–3.3 start, ≈ 0.9 minima) were
+  off that scale because training latents come from 16-frame clips (V-JEPA attends over the clip) while the
+  eval encoded 8-frame contexts and 2-frame goals; with 16-frame clips the tuned run sits on the training
+  scale (3.4–4.7 → 0.8–1.6) but still 2/20. What the planner does now: turns onto a heading whose view
+  resembles the goal view and drives 2–4 m per episode (blocked moves fell from ≤ 69 to 0–36) but circles
+  at 0.7–2 m — the objective cannot separate "1 m short" from "at the goal, slightly turned".
+- **Gate (docs/03 M4):** prediction ✓ (−46 % at h = 4), critic ✓ (0.87), **planning ✗** (1/20 default,
+  2/20 tuned; gate 10/20). Chain stopped here per plan.
+- **GPU:** rollouts 0.33 h + features 0.12 h + train 0.92 h + plan eval 0.28 h + tuned 0.44 h ≈ **2.1 GPU-h**
+  (≈ 7.4 h cumulative; chain budget was 5 h).
+- **Next:** (1) a goal representation with positional signal — pool V-JEPA tokens less aggressively (8 × 8
+  instead of 4 × 4) or learn a goal-distance / progress head on the predictor's latents from the rollouts'
+  known poses, and evaluate that head's correlation with metric distance *before* another planning run;
+  (2) a longer planning horizon (8 steps ≈ 1 m of travel) once the objective is positional; (3) the critic's
+  wrong-action AUROC (0.60) deserves a look — with diverse actions the predictor should separate them better,
+  so the 29-step critic clips (trained on 8) are the suspect; (4) garden.
+- **Open threads:** rollouts v5 kernel wall time not read (`kernels output` 429 on every log pull after the
+  first); the `-v5` kernels are new ids, so `make kaggle-push STAGE=… SCENE=mipnerf360_room` without a suffix
+  still targets the v4 / v1 chain; r00004 is a first-person turn-in-place next to the door (blurry wall
+  close-ups) — such samples are legitimate but low-information; `jepa_plan_eval` default `clip_len` changed
+  to 16, so the v1 / v5-default rows are not directly comparable with later runs.
+
 ## 2026-11-05 (later) — JEPA chain on mipnerf360_room: prediction and critic gates pass, planning gate missed (M4 partial)
 - **Done:** five kernels, no failed runs; every stage pulled selectively (`--file-pattern`, a regex) because
   `kernels output` rate-limits (HTTP 429) after a few calls.

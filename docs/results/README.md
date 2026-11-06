@@ -23,7 +23,7 @@ produced.
 | jepa_features v5 | `world2-jepa-features-mipnerf360-room-v5` v1 (2 × T4) | 444 s (stage 338 s) | 300/300 rollouts → (30, 16, 1024) fp16 latents, 1.07 s per rollout per GPU, finite |
 | jepa_train v5 | `world2-jepa-train-mipnerf360-room-v5` v1 (T4) | 3296 s (stage 3238 s) | same config (20 000 × 32, context 4 + horizon 4, 6 900 windows), loss 1.06 → 0.61 (tf 0.40, rollout 0.43); held-out L1 0.40 / 0.49 at h = 1 / 4 vs copy-last 0.71 / 0.91 → **−44 % / −46 %** (gate −30 %) |
 | jepa_plan_eval v5 | `world2-jepa-plan-eval-mipnerf360-room-v5` v1 (T4) | 990 s (stage 933 s) | predictor on all windows −45 % … −49 %; critic AUROC **0.87** (shuffle 1.00, reverse 1.00, wrong actions 0.60); planning with the moving goal clip and a 4-step context + known past actions: **1 / 20** (goal 7 in 28 steps), mean closest 1.26 m from 1.59 m, 1.8–3.9 m driven per goal, 24 s per goal; latent distance to the goal fell along every trajectory (≈ 2.5 → 1.0–1.4) while the robot stayed 0.7–2.0 m away |
-| jepa_plan_eval v5 tuned | `world2-jepa-plan-eval-mipnerf360-room-v5-tuned` v1 (T4) | pending | pending (kernel running) |
+| jepa_plan_eval v5 tuned | `world2-jepa-plan-eval-mipnerf360-room-v5-tuned` v1 (T4) | 1568 s (stage 1516 s) | goal and context encoded from 16-frame clips (now the default), CEM horizon 6 × 96 samples × 4 iterations: **2 / 20** (goals 0 and 5 in 40 and 33 steps), mean closest 1.27 m from 1.59 m, 1.7–4.3 m driven per goal, 51 s per goal; latent distances now on the training scale (3.4–4.7 at the start → minima 0.8–1.6) |
 | eval | `world2-eval-mipnerf360-room` v1 (CPU) | 61 s | `report.json` / `report.md` over every stage above; `docs/results/mipnerf360_room.md` is the same report regenerated locally (`make report SCENE=mipnerf360_room`) |
 
 ### JEPA (M4)
@@ -65,7 +65,16 @@ travel, 1.9 two metres away: the latent carries position, but weakly, under a hi
 of heading is worth 1.2 m. The eval's distances (2.3–3.3 at the start, minima ≈ 0.9) sit on a
 different scale, consistent with V-JEPA's clip-level attention: training latents are encoded from
 16-frame clips, the eval encoded an 8-frame context and a 2-frame goal clip. The tuned run encodes
-both from 16-frame clips (now the default) with CEM horizon 6 × 96 samples: pending.
+both from 16-frame clips (now the default) with CEM horizon 6 × 96 samples: the distances moved onto
+the training scale (start 3.4–4.7, minima 0.8–1.6 against the 1.1 same-pose floor) but planning
+reached **2 / 20** (goals 0 and 5), mean closest approach 1.27 m — the gate (10 / 20) is missed
+again and the chain stops here for this round. What the planner does now: it turns onto a heading
+whose view resembles the goal view and drives 2–4 m in 6.7 s (blocked moves fell from up to 69 to
+0–36), but with 1 rad of heading worth 1.2 m of travel in latent space and a floor of ≈ 1.1 the
+objective cannot tell "1 m short of the goal" from "at the goal, slightly turned", so most runs
+circle at 0.7–2 m. Open: a goal representation with more positional signal (e.g. latents pooled
+less aggressively than 4 × 4, a learned goal-distance head on the predictor's own latents, or a
+depth/pose-aware goal), and a planning horizon longer than 0.5 m of travel.
 
 ### Rollouts (M3)
 
