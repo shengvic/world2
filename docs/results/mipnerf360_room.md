@@ -35,14 +35,6 @@
 | n_views_used | 120 |
 | per_object_iou.0 | 0.24 |
 | per_object_iou.1 | 0.295 |
-| per_object_iou.2 | 0.48 |
-| per_object_iou.3 | 0.196 |
-| per_object_iou.4 | 0.508 |
-| per_object_iou.5 | 0.544 |
-| per_object_iou.6 | 0.499 |
-| per_object_iou.7 | 0.325 |
-| per_object_iou.8 | 0.202 |
-| per_object_iou.9 | 0.649 |
 | per_object_iou.10 | 0.258 |
 | per_object_iou.11 | 0.681 |
 | per_object_iou.12 | 0.546 |
@@ -53,6 +45,7 @@
 | per_object_iou.17 | 0.632 |
 | per_object_iou.18 | 0.616 |
 | per_object_iou.19 | 0.642 |
+| per_object_iou.2 | 0.48 |
 | per_object_iou.20 | 0.456 |
 | per_object_iou.21 | 0.661 |
 | per_object_iou.22 | 0.571 |
@@ -63,6 +56,7 @@
 | per_object_iou.27 | 0.241 |
 | per_object_iou.28 | 0.289 |
 | per_object_iou.29 | 0.706 |
+| per_object_iou.3 | 0.196 |
 | per_object_iou.30 | 0.505 |
 | per_object_iou.31 | 0.619 |
 | per_object_iou.32 | 0.726 |
@@ -73,6 +67,7 @@
 | per_object_iou.37 | 0.649 |
 | per_object_iou.38 | 0.505 |
 | per_object_iou.39 | 0.848 |
+| per_object_iou.4 | 0.508 |
 | per_object_iou.40 | 0.253 |
 | per_object_iou.41 | 0.529 |
 | per_object_iou.42 | 0.618 |
@@ -83,6 +78,7 @@
 | per_object_iou.47 | 0.405 |
 | per_object_iou.48 | 0.284 |
 | per_object_iou.49 | 0.417 |
+| per_object_iou.5 | 0.544 |
 | per_object_iou.50 | 0.556 |
 | per_object_iou.51 | 0.578 |
 | per_object_iou.52 | 0.46 |
@@ -93,6 +89,7 @@
 | per_object_iou.57 | 0.738 |
 | per_object_iou.58 | 0.857 |
 | per_object_iou.59 | 0.814 |
+| per_object_iou.6 | 0.499 |
 | per_object_iou.60 | 0.383 |
 | per_object_iou.61 | 0.546 |
 | per_object_iou.62 | 0.699 |
@@ -100,6 +97,9 @@
 | per_object_iou.64 | 0.442 |
 | per_object_iou.65 | 0.596 |
 | per_object_iou.66 | 0.461 |
+| per_object_iou.7 | 0.325 |
+| per_object_iou.8 | 0.202 |
+| per_object_iou.9 | 0.649 |
 | pruned.absorbed | 19 |
 | pruned.architecture | 0 |
 | pruned.outside | 0 |
@@ -132,11 +132,22 @@
 
 | metric | value |
 |---|---|
+| actions.full_speed_frac | 0.1477 |
+| actions.mean_abs_omega | 0.3724 |
+| actions.mean_speed | 0.2996 |
+| actions.n_frames | 18000 |
+| actions.n_rollouts | 300 |
+| actions.policies.astar | 94 |
+| actions.policies.walk | 206 |
+| actions.reverse_frac | 0.03522 |
+| actions.speed_hist | [0, 0.0352, 0.5086, 0.0028, 0.1438, 0.1134, 0.0484, 0.1477] |
+| actions.stopped_frac | 0.1047 |
+| actions.turning_frac | 0.5469 |
 | complete | True |
 | n_gpus | 2 |
 | n_rollouts | 300 |
 | requested | 300 |
-| seconds | 1074 |
+| seconds | 1127 |
 | shard_exit_codes | [0, 0] |
 | sim_sanity.deterministic | True |
 | sim_sanity.max_penetration | 0.0001063 |
@@ -163,7 +174,7 @@
 | n_gpus | 2 |
 | n_rollouts | 300 |
 | requested | 300 |
-| seconds | 275.8 |
+| seconds | 338.3 |
 | shard0.complete | True |
 | shard0.encoded | 150 |
 | shard0.encoder | HfVjepa2Encoder |
@@ -172,7 +183,7 @@
 | shard0.n_rollouts | 150 |
 | shard0.n_shards | 2 |
 | shard0.requested | 150 |
-| shard0.s_per_rollout | 1.057 |
+| shard0.s_per_rollout | 1.082 |
 | shard0.shard | 0 |
 | shard1.complete | True |
 | shard1.encoded | 150 |
@@ -182,7 +193,7 @@
 | shard1.n_rollouts | 150 |
 | shard1.n_shards | 2 |
 | shard1.requested | 150 |
-| shard1.s_per_rollout | 1.07 |
+| shard1.s_per_rollout | 1.055 |
 | shard1.shard | 1 |
 | shard_exit_codes | [0, 0] |
 
@@ -191,37 +202,39 @@
 | metric | value |
 |---|---|
 | complete | True |
-| horizon.copy_last | [0.7035, 0.7833, 0.8241, 0.8476] |
-| horizon.improvement_at_h | [0.4706, 0.4695, 0.4781, 0.4789] |
-| horizon.predictor | [0.3725, 0.4155, 0.4301, 0.4417] |
-| improvement_at_h4 | 0.4789 |
+| horizon.copy_last | [0.7101, 0.8165, 0.8715, 0.9055] |
+| horizon.improvement_at_h | [0.4401, 0.4521, 0.4635, 0.4635] |
+| horizon.predictor | [0.3976, 0.4473, 0.4675, 0.4858] |
+| improvement_at_h4 | 0.4635 |
 | n_windows | 6900 |
-| seconds | 3420 |
+| seconds | 3238 |
 | steps | 20000 |
 
 ## jepa_plan_eval
 
 | metric | value |
 |---|---|
-| auroc_mean | 0.9319 |
-| critic.auroc_mean | 0.9319 |
+| auroc_mean | 0.8665 |
+| critic.auroc_mean | 0.8665 |
 | critic.auroc_reverse | 1 |
 | critic.auroc_shuffle | 1 |
-| critic.auroc_wrong_actions | 0.7956 |
-| critic.energy_real | 0.3999 |
-| critic.energy_reverse | 0.7297 |
-| critic.energy_shuffle | 0.8181 |
-| critic.energy_wrong_actions | 0.4366 |
+| critic.auroc_wrong_actions | 0.5994 |
+| critic.energy_real | 0.4469 |
+| critic.energy_reverse | 0.7319 |
+| critic.energy_shuffle | 0.8313 |
+| critic.energy_wrong_actions | 0.4599 |
 | critic.n_clips | 200 |
 | planning.astar_success_rate | 1 |
-| planning.mean_closest | 1.458 |
-| planning.mean_final_dist | 1.718 |
+| planning.context | 4 |
+| planning.goal_clip | True |
+| planning.mean_closest | 1.264 |
+| planning.mean_final_dist | 1.438 |
 | planning.mean_start_dist | 1.588 |
 | planning.n_goals | 20 |
-| planning.success_rate | 0 |
-| predictor.copy_last | [0.6968, 0.7785, 0.8168, 0.8445] |
-| predictor.improvement_at_h | [0.4839, 0.4915, 0.4998, 0.5023] |
+| planning.success_rate | 0.05 |
+| predictor.copy_last | [0.7118, 0.8155, 0.8703, 0.904] |
+| predictor.improvement_at_h | [0.4542, 0.4716, 0.4865, 0.4906] |
 | predictor.n_windows | 6900 |
-| predictor.predictor | [0.3596, 0.3959, 0.4086, 0.4203] |
-| seconds | 946.5 |
-| success_rate | 0 |
+| predictor.predictor | [0.3885, 0.4309, 0.4469, 0.4605] |
+| seconds | 933 |
+| success_rate | 0.05 |
