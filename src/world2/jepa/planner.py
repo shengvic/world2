@@ -1,8 +1,9 @@
-"""Cross-entropy-method planning in latent space (V-JEPA 2-AC style)."""
+"""Cross-entropy-method planning in latent space (V-JEPA 2-AC style) with an optional metric goal
+term from the predictor's pose head."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import torch
@@ -20,7 +21,18 @@ class CemConfig:
     action_low: float | list[float] = -1.0  # scalar or one bound per action dimension
     action_high: float | list[float] = 1.0
     action_cost: float = 0.01
+    latent_weight: float = 1.0  # weight of the latent distance to the goal latent
+    pose_weight: float = 0.0  # cost per metre between the predicted pose at the horizon and the goal pose
+    heading_weight: float = 0.0  # cost of (1 - cos Δyaw) between the predicted heading and the goal heading
     seed: int = 0
+
+
+@dataclass
+class Plan:
+    actions: torch.Tensor  # (H, A) best action sequence
+    cost: float
+    pose: torch.Tensor | None = None  # (H, 4) predicted relative poses along the best sequence (pose head)
+    parts: dict[str, float] = field(default_factory=dict)  # cost terms of the best sequence
 
 
 def latent_distance(pred: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
@@ -31,6 +43,18 @@ def latent_distance(pred: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
     return last + 0.25 * path
 
 
+def pose_distance(pose: torch.Tensor, goal_pose: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """pose (S, H, 4) predicted relative poses (dx, dy, sin, cos); goal_pose (3,) = (dx, dy, yaw) of the
+    goal in the same reference frame. Returns the metric term (S,) — distance at the horizon plus a
+    quarter of the mean distance along the path, in metres — and the heading term (S,) = 1 − cos of the
+    heading error at the horizon."""
+    d = (pose[..., :2] - goal_pose[None, None, :2]).norm(dim=-1)  # (S, H)
+    metric = d[:, -1] + 0.25 * d.mean(dim=1)
+    yaw = torch.atan2(pose[:, -1, 2], pose[:, -1, 3])
+    heading = 1.0 - torch.cos(yaw - goal_pose[2])
+    return metric, heading
+
+
 def cem_plan(
     model: ActionConditionedPredictor,
     z_ctx: torch.Tensor,
@@ -38,11 +62,14 @@ def cem_plan(
     cfg: CemConfig,
     prev_actions: torch.Tensor | None = None,
     past_actions: torch.Tensor | None = None,
-) -> tuple[torch.Tensor, float]:
+    goal_pose: torch.Tensor | None = None,
+) -> Plan:
     """z_ctx (C,N,D) normalised latents of the context frames; z_goal (N,D). ``prev_actions``
     (≤ H, A) warm-start the sampling mean; ``past_actions`` (C-1, A) are the actions that produced
-    the context transitions (zeros when unknown). Returns the best action sequence (H, A) and its
-    cost."""
+    the context transitions (zeros when unknown). ``goal_pose`` (3,) = (dx, dy, yaw) of the goal
+    relative to the first context step's pose (its frame) enables the metric terms
+    (``cfg.pose_weight``, ``cfg.heading_weight``) when the model has a pose head. Returns the best
+    action sequence, its cost, its predicted poses and the cost terms."""
     a_dim = model.cfg.action_dim
     g = torch.Generator(device="cpu").manual_seed(cfg.seed)
     low = torch.as_tensor(cfg.action_low, dtype=torch.float32).expand(a_dim).clone()
@@ -52,8 +79,8 @@ def cem_plan(
     if prev_actions is not None:
         mean[: prev_actions.shape[0]] = prev_actions.cpu()
     device = z_ctx.device
-    best_seq = mean.clone()
-    best_cost = float("inf")
+    use_pose = goal_pose is not None and model.pose_head is not None and (cfg.pose_weight > 0 or cfg.heading_weight > 0)
+    best = Plan(mean.clone(), float("inf"))
     c = z_ctx.shape[0]
     past_one = torch.zeros(c - 1, a_dim)
     if past_actions is not None and c > 1:
@@ -67,16 +94,35 @@ def cem_plan(
         ctx = z_ctx[None].expand(cfg.n_samples, -1, -1, -1).to(device)
         past = past_one[None].expand(cfg.n_samples, -1, -1)
         acts = torch.cat([past, samples], 1).to(device)
-        pred = model.rollout(ctx, acts)
-        cost = latent_distance(pred, z_goal.to(device)).cpu() + cfg.action_cost * samples.pow(2).mean(dim=(1, 2))
+        pred, pose = model.rollout_with_pose(ctx, acts)
+        lat = cfg.latent_weight * latent_distance(pred, z_goal.to(device)).cpu()
+        act = cfg.action_cost * samples.pow(2).mean(dim=(1, 2))
+        cost = lat + act
+        metric = torch.zeros_like(cost)
+        heading = torch.zeros_like(cost)
+        if use_pose:
+            assert pose is not None and goal_pose is not None
+            m, h = pose_distance(pose.float(), goal_pose.to(pose.device).float())
+            metric, heading = cfg.pose_weight * m.cpu(), cfg.heading_weight * h.cpu()
+            cost = cost + metric + heading
         elite_idx = torch.argsort(cost)[: cfg.n_elite]
         elite = samples[elite_idx]
         mean = elite.mean(0)
         std = elite.std(0).clamp_min(0.05)
-        if float(cost[elite_idx[0]]) < best_cost:
-            best_cost = float(cost[elite_idx[0]])
-            best_seq = samples[elite_idx[0]].clone()
-    return best_seq, best_cost
+        i0 = int(elite_idx[0])
+        if float(cost[i0]) < best.cost:
+            best = Plan(
+                samples[i0].clone(),
+                float(cost[i0]),
+                pose[i0].cpu() if pose is not None else None,
+                {
+                    "latent": float(lat[i0]),
+                    "action": float(act[i0]),
+                    "metric": float(metric[i0]),
+                    "heading": float(heading[i0]),
+                },
+            )
+    return best
 
 
 def to_numpy_actions(seq: torch.Tensor) -> np.ndarray:

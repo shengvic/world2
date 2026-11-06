@@ -1,4 +1,4 @@
 accelerator: NvidiaTeslaT4
 timeout_s: 10800
 dataset_sources: [world2-src, world2-wheels]
-upstream: [jepa_features]
+upstream: [rollouts, jepa_features]   # rollouts: rollout.npz poses label the pose head when the latents carry none

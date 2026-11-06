@@ -71,3 +71,30 @@ Mundo's `geometry.json` format for side-by-side comparison when their code lands
 box pose/size against per-view 2D masks (IoU), with a `VlmRefiner` hook left as an interface.
 **Consequences.** Refinement is measurable and cheap; semantic errors (wrong class, missing object)
 need the optional VLM hook or manual edits.
+
+## ADR-008 — The predictor carries a metric pose head; planning minimises latent + metric goal cost (accepted, 2026-11-06)
+**Context.** On mipnerf360_room the JEPA predictor (−46 % vs copy-last at h = 4) and critic (AUROC 0.87)
+pass their M4 gates but closed-loop CEM planning reached 1/20 goals (2/20 tuned; gate ≥ 10/20). The
+diagnosis: pooled V-JEPA latents encode position weakly (normalised token MSE 1.1 at the same pose, 1.6
+after 1 rad of heading or 1.2 m of travel), so latent distance cannot separate "1 m short" from "at the
+goal, slightly turned" and the planner circles 0.7–2 m away.
+**Decision.** `ActionConditionedPredictor` gains an auxiliary pose head on the step embedding (mean over
+the step's tokens → MLP → `(dx, dy, sin Δyaw, cos Δyaw)` of step s+1 relative to the sequence's first
+step, in that step's robot frame). Labels come free from `rollout.npz` (`robot_base`): `jepa_features`
+stores a `pose` array (x, y, yaw at the first frame of each tubelet) next to the latents, and
+`LatentWindowDataset` derives it from the rollouts mounted alongside when a features artifact predates it
+(so features v5 is reused). Training adds `pose_weight ×` (teacher-forced + rollout-mode L1) to the
+latent losses; the checkpoint records `pose_trained`, and `load_predictor` builds older checkpoints
+without a head. The CEM cost becomes `latent_weight · latent distance + pose_weight · metres between the
+head's pose at the horizon and the goal pose (+ ¼ of the mean distance along the path) + heading_weight ·
+(1 − cos Δyaw)`; the goal pose is known from the goal view's camera pose and is expressed relative to the
+first context step, whose pose the eval tracks. `jepa_plan_eval` reports the head's held-out error
+(metres / degrees at the horizon, rollout mode) before planning and gates on `pose_gate_m` (0.3 m), logging
+a failure but still running planning so a number exists. The pose head is part of the predictor contract
+(`PredictorConfig.pose_head`, default on); the planner's metric terms are optional (weights 0 → the
+previous objective).
+**Consequences.** The planner has a metric objective at the cost of a head trained on the simulator's
+own ground truth (robot pose), which only exists for self-generated rollouts; the head's accuracy is a
+measurable prerequisite that the eval prints before the planning number. Planning context and goal
+remain latent, so the objective still carries the visual match; the metric term is what the latent one
+lacked.

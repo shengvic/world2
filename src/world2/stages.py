@@ -741,23 +741,31 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
 
     feats = ctx.input("jepa_features")
     assert feats is not None
+    # pose-head labels: the latents' `pose` arrays, or the rollouts' rollout.npz when the features
+    # artifact predates them (features v5 on mipnerf360_room is reused that way)
+    ro = ctx.input("rollouts", required=False)
     tcfg = TrainConfig(
         **{k: v for k, v in ctx.cfg.get("train", {}).items() if k in TrainConfig.model_fields}, device=ctx.device()
     )
     pcfg = PredictorConfig(
         **{k: v for k, v in ctx.cfg.get("predictor", {}).items() if k in PredictorConfig.model_fields}
     )
-    metrics = train_predictor(tcfg, pcfg, feats / "latents", ctx.out, ctx.budget)
+    metrics = train_predictor(
+        tcfg, pcfg, feats / "latents", ctx.out, ctx.budget, rollout_dir=(ro / "rollouts") if ro else None
+    )
     curve = metrics["horizon"]
     h = min(4, len(curve["improvement_at_h"]))
     metrics["improvement_at_h4"] = curve["improvement_at_h"][h - 1] if h else None
+    pose = metrics.get("pose", {})
+    metrics["pose_err_m"] = pose.get("pos_m_at_horizon")
+    metrics["pose_err_deg"] = pose.get("yaw_deg_at_horizon")
     metrics.pop("history", None)
     return metrics
 
 
 @stage("jepa_plan_eval")
 def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
-    from world2.eval.jepa_metrics import critic_metrics, predictor_metrics
+    from world2.eval.jepa_metrics import critic_metrics, pose_metrics, predictor_metrics
     from world2.eval.planning_eval import planning_success
     from world2.jepa.planner import CemConfig
     from world2.jepa.train import load_predictor
@@ -768,16 +776,44 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     prox = ctx.input("proxy")
     feats = ctx.input("jepa_features")
     trained = ctx.input("jepa_train")
+    ro = ctx.input("rollouts", required=False)
     assert prox is not None and feats is not None and trained is not None
     model, ck = load_predictor(trained / "predictor.pt", ctx.device())
     tcfg = ck.get("train_cfg", {})
     context, horizon = int(tcfg.get("context", 4)), int(tcfg.get("horizon", 4))
     out: dict[str, Any] = {"predictor": predictor_metrics(model, feats / "latents", context, horizon, ctx.device())}
     out["critic"] = critic_metrics(model, feats / "latents", context=max(1, context // 2))
+    cem = CemConfig(**{k: v for k, v in ctx.cfg.get("cem", {}).items() if k in CemConfig.__dataclass_fields__})
+    # pose head: held-out error before planning; the metric objective is gated on it (docs/03 M4)
+    gate_m = float(ctx.cfg.get("pose_gate_m", 0.3))
+    out["pose"] = pose_metrics(
+        model,
+        feats / "latents",
+        context,
+        horizon,
+        ctx.device(),
+        rollout_dir=(ro / "rollouts") if ro else None,
+        val_frac=float(tcfg.get("val_frac", 0.1)),
+        seed=int(tcfg.get("seed", 0)),
+        gate_m=gate_m,
+    )
+    out["pose_err_m"] = out["pose"].get("pos_m_at_horizon")
+    out["pose_err_deg"] = out["pose"].get("yaw_deg_at_horizon")
+    out["pose_gate_ok"] = bool(out["pose"]["gate_ok"])
+    if out["pose"].get("available"):
+        log.info(
+            "pose head held-out error at h=%d: %.3f m / %.1f° (gate < %.2f m): %s",
+            horizon,
+            out["pose"]["pos_m_at_horizon"],
+            out["pose"]["yaw_deg_at_horizon"],
+            gate_m,
+            "PASS" if out["pose_gate_ok"] else "FAIL — planning runs anyway for the number",
+        )
+    elif cem.pose_weight > 0 or cem.heading_weight > 0:
+        log.warning("pose gate FAIL: %s; planning runs on the latent objective only", out["pose"].get("reason"))
     program = SceneProgram.load(prox / "scene_program.json")
     splats = GaussianSet.load_pt(prox / "splats.pt")
     assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
-    cem = CemConfig(**{k: v for k, v in ctx.cfg.get("cem", {}).items() if k in CemConfig.__dataclass_fields__})
     blocked = None
     if ctx.cfg.get("coverage_mask", True):
         # same mask as the rollouts stage: goals and starts stay where the splat has Gaussians

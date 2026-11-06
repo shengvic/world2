@@ -172,8 +172,11 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `seg.npz` (uint8 `[T,H,W]` object ids), `cameras.json` (per frame).
 
 ### 6.5 jepa / eval
-- `latents/<rollout_id>.npz {z[T',N_tok,D] fp16, action[T',A]}`, `latents/norm.json`.
-- `jepa/predictor.pt {state_dict, cfg, step, norm}`, `jepa/metrics.json`, `jepa/plan_eval.json`.
+- `latents/<rollout_id>.npz {z[T',N_tok,D] fp16, action[T',A], pose[T',3]}`, `latents/norm.json`. `pose`
+  is the world-frame robot `(x, y, yaw)` at the first frame of each tubelet (since 2026-11-06; the
+  window dataset derives it from `rollouts/<id>/rollout.npz` when a features artifact lacks it).
+- `jepa/predictor.pt {state_dict, cfg, step, norm, train_cfg, pose_trained}`, `jepa/metrics.json`
+  (horizon curve + pose-head held-out error), `jepa/plan_eval.json`.
 - `eval/report.json`, `eval/report.md`.
 
 ## 7. One-call compositor (ADR-002)
@@ -198,12 +201,22 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   block-causal transformer over (latent tokens, action embedding) per step; predicts the next
   latent tokens. Loss: teacher-forced one-step L1 plus multi-step rollout L1 (horizon 4–8) with the
   predictor fed its own outputs. Trained fp32 on T4; inputs normalised by `norm.json`.
-- **Planner** `cem_plan(predictor, z0, z_goal, horizon, n_samples, n_iters)`: cross-entropy method
-  over action sequences minimising `‖ẑ_H − z_goal‖`; receding horizon in the loop. The closed-loop
-  eval (`eval/planning_eval.py`) observes every executed frame, feeds the predictor its training
-  context (`context` latent steps) together with the actions that produced it, and encodes the goal
-  latent from a short first-person clip **approaching** the goal pose at full speed (`goal_clip`,
-  default on; a repeated static goal view is the fallback) so it lives where training clips do.
+  **Pose head** (ADR-008): an MLP on the step embedding (mean over the step's tokens) regresses the
+  robot pose of step s+1 relative to the sequence's first step, `(dx, dy, sin Δyaw, cos Δyaw)` in that
+  step's robot frame; labelled from the rollouts' `robot_base`, trained jointly (`pose_weight`, L1,
+  teacher-forced and on the predictor's own rollout) and evaluated as metres / degrees at the horizon
+  on held-out windows (`pose_curve`; `rollout_with_pose` returns the poses of the predicted steps).
+- **Planner** `cem_plan(predictor, z_ctx, z_goal, cfg, goal_pose=…)`: cross-entropy method over
+  action sequences minimising `latent_weight · ‖ẑ_H − z_goal‖ + pose_weight · ‖p̂_H − p_goal‖ (+ ¼ of
+  the mean path distance) + heading_weight · (1 − cos Δyaw_H)`; receding horizon in the loop. The
+  goal pose is known from the goal view's camera pose and expressed relative to the first context
+  step (whose pose the eval tracks); with the metric weights at 0 the objective is the pure latent
+  one. The closed-loop eval (`eval/planning_eval.py`) observes every executed frame, feeds the
+  predictor its training context (`context` latent steps) together with the actions that produced
+  it, encodes the goal latent from a short first-person clip **approaching** the goal pose at full
+  speed (`goal_clip`, default on; a repeated static goal view is the fallback) so it lives where
+  training clips do, and reports the pose head's held-out error before planning (gate
+  `pose_gate_m`, docs/03).
 - **Critic** `energy(video)`: mean one-step prediction error of a clip under the predictor; used to
   rank candidate renders and to flag refiner hallucinations (AUROC gate in `docs/03-eval-plan.md`).
 

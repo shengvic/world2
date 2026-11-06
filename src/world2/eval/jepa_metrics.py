@@ -1,4 +1,5 @@
-"""Predictor horizon errors vs copy-last, and critic AUROC on corrupted rollouts."""
+"""Predictor horizon errors vs copy-last, pose-head error on held-out windows, and critic AUROC on
+corrupted rollouts."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from torch.utils.data import DataLoader
 from world2.jepa.critic import auroc, corrupt_latents, energy
 from world2.jepa.data import LatentWindowDataset
 from world2.jepa.predictor import ActionConditionedPredictor
-from world2.jepa.train import horizon_curve
+from world2.jepa.train import horizon_curve, pose_curve, split_dataset
 
 
 def predictor_metrics(
@@ -22,6 +23,38 @@ def predictor_metrics(
     loader = DataLoader(ds, batch_size=32)
     curve = horizon_curve(model, loader, context, horizon, device)
     return {"n_windows": len(ds), **curve}
+
+
+def pose_metrics(
+    model: ActionConditionedPredictor,
+    latent_dir: Path,
+    context: int,
+    horizon: int,
+    device: str = "cpu",
+    rollout_dir: Path | None = None,
+    val_frac: float = 0.1,
+    seed: int = 0,
+    gate_m: float = 0.3,
+) -> dict[str, Any]:
+    """Pose-head error (metres / degrees at the horizon, rollout mode) on the held-out windows of the
+    training split (same ``val_frac`` / ``seed`` as ``train_predictor``). ``gate_ok`` is whether the
+    position error at the horizon is below ``gate_m`` (docs/03 M4: the metric planning objective is
+    only meaningful when the head is accurate to a fraction of the goal radius)."""
+    if model.pose_head is None:
+        return {"available": False, "gate_ok": False, "reason": "predictor has no pose head"}
+    ds = LatentWindowDataset(latent_dir, context, horizon, rollout_dir=rollout_dir)
+    if not ds.has_pose:
+        return {"available": False, "gate_ok": False, "reason": "no robot poses next to the latents"}
+    _train, val = split_dataset(ds, val_frac, seed)
+    curve = pose_curve(model, DataLoader(val, batch_size=32), context, horizon, device)
+    err = float(curve["pos_m_at_horizon"])
+    return {
+        **curve,
+        "n_val_windows": len(val),
+        "horizon": horizon,
+        "gate_m": gate_m,
+        "gate_ok": bool(np.isfinite(err) and err < gate_m),
+    }
 
 
 def critic_metrics(
@@ -36,7 +69,7 @@ def critic_metrics(
     rng = np.random.default_rng(seed)
     pos: list[float] = []
     negs: dict[str, list[float]] = {m: [] for m in modes}
-    for z, a in ds.clips[:max_clips]:
+    for z, a, _p in ds.clips[:max_clips]:
         zt = ds.normalize(torch.from_numpy(z.astype(np.float32)))
         at = torch.from_numpy(a.astype(np.float32))
         pos.append(energy(model, zt, at, context))

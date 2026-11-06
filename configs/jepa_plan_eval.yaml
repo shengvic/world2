@@ -3,10 +3,13 @@ n_goals: 20
 max_steps: 40
 image: [128, 96]
 cem:
-  horizon: 4
-  n_samples: 64
+  horizon: 6
+  n_samples: 96
   n_elite: 8
   n_iter: 4
+  latent_weight: 1.0    # latent distance to the goal clip's latent
+  pose_weight: 2.0      # cost per metre between the pose head's prediction at the horizon and the goal pose
+  heading_weight: 0.3   # cost of (1 - cos Δyaw) to the goal heading at the horizon
 renderer: auto
 goal_radius: 0.5
 yaw_noise: 0.8          # start heading offset (rad) from the goal direction; 0 = facing the goal
@@ -14,3 +17,4 @@ coverage_mask: true     # starts and goals on captured floor only (same mask as 
 context: auto           # latent steps of history fed to the planner (auto = the predictor's training context)
 goal_clip: true         # goal latent from a short clip approaching the goal (false: the goal view repeated)
 clip_len: 16            # frames per encoder clip for the context and the goal (= jepa_features clip_len)
+pose_gate_m: 0.3        # pose-head held-out position error at the horizon must be below this (logged; planning runs anyway)

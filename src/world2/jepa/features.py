@@ -1,4 +1,5 @@
-"""Encode rendered rollouts into latent clips: latents/<rollout>.npz {z (T', N, D) fp16, action (T', A)}."""
+"""Encode rendered rollouts into latent clips: latents/<rollout>.npz {z (T', N, D) fp16, action (T', A),
+pose (T', 3) world-frame robot (x, y, yaw) at the first frame of each tubelet}."""
 
 from __future__ import annotations
 
@@ -25,7 +26,8 @@ def encode_rollout(
     encoder: VideoEncoder, rollout_dir: Path, clip_len: int = 16, device: str = "cpu"
 ) -> dict[str, np.ndarray]:
     frames = read_mp4(rollout_dir / "rgb.mp4") if (rollout_dir / "rgb.mp4").exists() else read_mp4(rollout_dir / "rgb")
-    actions = load_npz(rollout_dir / "rollout.npz")["action"]
+    rollout = load_npz(rollout_dir / "rollout.npz")
+    actions = rollout["action"]
     t = min(frames.shape[0], actions.shape[0])
     t = (t // encoder.tubelet) * encoder.tubelet
     frames, actions = frames[:t], actions[:t]
@@ -37,7 +39,12 @@ def encode_rollout(
         zs.append(encoder.encode(clip)[0].cpu())
     z = torch.cat(zs, 0).numpy().astype(np.float16)
     a = actions.reshape(-1, encoder.tubelet, actions.shape[1]).mean(1).astype(np.float32)[: z.shape[0]]
-    return {"z": z, "action": a}
+    out: dict[str, np.ndarray] = {"z": z, "action": a}
+    if "robot_base" in rollout:  # world-frame robot pose (x, y, yaw) per latent step: pose-head labels
+        from world2.jepa.data import poses_from_robot_base
+
+        out["pose"] = poses_from_robot_base(rollout["robot_base"], z.shape[0], encoder.tubelet)
+    return out
 
 
 def write_norm(out_dir: Path, rollout_names: list[str]) -> dict[str, Any]:

@@ -1,4 +1,4 @@
 accelerator: NvidiaTeslaT4
 timeout_s: 5400
 dataset_sources: [world2-src, world2-wheels, world2-models]
-upstream: [proxy, jepa_features, jepa_train]
+upstream: [proxy, rollouts, jepa_features, jepa_train]

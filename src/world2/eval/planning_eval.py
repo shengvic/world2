@@ -95,8 +95,12 @@ def planning_success(
     actions that produced them, and the goal latent comes from a short clip approaching the goal at
     full speed (``goal_clip``) rather than a repeated static view. Both are encoded from
     ``clip_len``-frame clips (the ``jepa_features`` clip length: V-JEPA attends over the whole clip,
-    so latents of shorter clips live on another scale than the training latents)."""
+    so latents of shorter clips live on another scale than the training latents). With a pose head
+    and ``cem.pose_weight`` / ``cem.heading_weight`` > 0 the CEM cost adds the metric distance between
+    the head's predicted pose at the horizon and the goal pose (known from the goal view's camera
+    pose) expressed relative to the first context step's pose, which the eval tracks."""
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
+    use_pose = model.pose_head is not None and (cem.pose_weight > 0 or cem.heading_weight > 0)
     rng = np.random.default_rng(seed)
     grid = occupancy_from_program(
         program, 0.1, inflate=(program.robots[0].radius if program.robots else 0.3) + 0.05, blocked=blocked
@@ -144,6 +148,7 @@ def planning_success(
         )
         z_goal = _norm(encoder.encode(frames_to_tensor(gframes)[None])[0, -1])
         frames: list[np.ndarray] = []
+        poses: list[np.ndarray] = []  # robot (x, y, yaw) at each observed frame
         acts: list[np.ndarray] = []  # normalised action executed after each observed frame
         success = False
         prev: torch.Tensor | None = None
@@ -152,12 +157,15 @@ def planning_success(
         closest = dist
         n_blocked = 0
         trace: list[float] = []  # latent distance of the current observation to the goal per step
+        plan_trace: list[float] = []  # planner's predicted distance to the goal at its horizon per step
+        pose_err: list[float] = []  # pose head: predicted vs executed relative pose after one step
         t_goal = time.time()
         pos, yaw = world.robot_pose()
         for step in range(max_steps):
             steps_used = step + 1
             if not frames:
                 frames.append(_observe(world, assets, renderer, *image))
+                poses.append(np.array([pos[0], pos[1], yaw], np.float64))
             closest = min(closest, float(np.linalg.norm(pos[:2] - goal)))
             if np.linalg.norm(pos[:2] - goal) < goal_radius:
                 success = True
@@ -180,7 +188,15 @@ def planning_success(
                 if context > 1
                 else None
             )
-            seq, _cost = cem_plan(model, z_ctx, z_goal, cem, prev, past)
+            # the pose head's reference: the first context step = the first frame of its tubelet
+            ref = poses[max(0, len(frames) - context * tb)]
+            goal_pose = None
+            if use_pose:
+                goal_pose = torch.from_numpy(relative_goal(ref, goal, heading))
+            plan = cem_plan(model, z_ctx, z_goal, cem, prev, past, goal_pose=goal_pose)
+            seq = plan.actions
+            if goal_pose is not None and plan.pose is not None:
+                plan_trace.append(round(float((plan.pose[-1, :2] - goal_pose[:2]).norm()), 3))
             a = seq[0]
             prev = torch.cat([seq[1:], seq[-1:]], 0)
             v, w = float(a[0]) * ctrl.max_v, float(a[1]) * ctrl.max_w
@@ -196,7 +212,13 @@ def planning_success(
                 world.advance(1.0 / fps)
                 acts.append(np.array([float(a[0]), float(a[1])], np.float32))
                 frames.append(_observe(world, assets, renderer, *image))
+                poses.append(np.array([pos[0], pos[1], yaw], np.float64))
             pos, yaw = world.robot_pose()
+            if plan.pose is not None:
+                # the head's one-step prediction against the pose the step actually produced (the
+                # predicted step's first frame = the frame we just arrived at, both relative to ``ref``)
+                actual = relative_goal(ref, poses[-1][:2], float(poses[-1][2]))
+                pose_err.append(float(np.linalg.norm(plan.pose[0, :2].numpy() - actual[:2])))
         final = float(np.linalg.norm(world.robot_pose()[0][:2] - goal))
         results.append(
             {
@@ -216,6 +238,8 @@ def planning_success(
                 "latent_dist_min": min(trace) if trace else None,
                 "latent_dist_last": trace[-1] if trace else None,
                 "latent_dist_trace": trace,
+                "plan_goal_dist_trace": plan_trace,
+                "pose_err_1step_m": float(np.mean(pose_err)) if pose_err else None,
                 "seconds": time.time() - t_goal,
             }
         )
@@ -246,5 +270,26 @@ def planning_success(
         "context": context,
         "goal_clip": goal_clip,
         "clip_len": clip_len,
+        "metric_goal": use_pose,
+        "cem": {
+            "horizon": cem.horizon,
+            "n_samples": cem.n_samples,
+            "pose_weight": cem.pose_weight,
+            "heading_weight": cem.heading_weight,
+        },
+        "mean_pose_err_1step_m": (
+            float(np.mean([r["pose_err_1step_m"] for r in results if r["pose_err_1step_m"] is not None]))
+            if any(r["pose_err_1step_m"] is not None for r in results)
+            else None
+        ),
         "per_goal": results,
     }
+
+
+def relative_goal(ref: np.ndarray, goal_xy: np.ndarray, goal_yaw: float) -> np.ndarray:
+    """(dx, dy, Δyaw) of a goal pose in the frame of ``ref`` = (x, y, yaw): the pose head's output
+    convention (its sin/cos pair replaced by the angle), float32."""
+    c, s = np.cos(ref[2]), np.sin(ref[2])
+    dx, dy = goal_xy[0] - ref[0], goal_xy[1] - ref[1]
+    dyaw = (goal_yaw - ref[2] + np.pi) % (2 * np.pi) - np.pi
+    return np.array([c * dx + s * dy, -s * dx + c * dy, dyaw], np.float32)

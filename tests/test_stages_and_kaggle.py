@@ -222,6 +222,7 @@ def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: i
     m2 = json.loads((f2 / "kernel-metadata.json").read_text())
     assert m2["id"] == "tester/world2-jepa-plan-eval-simroom-v5" and m2["kernel_sources"] == [
         "tester/world2-proxy-simroom",
+        "tester/world2-rollouts-simroom",
         "tester/world2-jepa-features-simroom-v5",
         "tester/world2-jepa-train-simroom-v5",
     ]

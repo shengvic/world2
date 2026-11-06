@@ -12,20 +12,32 @@ from world2.jepa.predictor import ActionConditionedPredictor, PredictorConfig, b
 from world2.jepa.train import TrainConfig, load_predictor, train_predictor
 
 
-def _fake_latents(dir_: Path, n_clips: int = 3, t: int = 12, n: int = 16, d: int = 8) -> None:
+def _fake_latents(dir_: Path, n_clips: int = 3, t: int = 12, n: int = 16, d: int = 8, poses: bool = True) -> None:
     rng = np.random.default_rng(0)
     dir_.mkdir(parents=True, exist_ok=True)
     for i in range(n_clips):
         a = rng.uniform(-1, 1, size=(t, 2)).astype(np.float32)
         z = np.zeros((t, n, d), np.float32)
         z[0] = rng.normal(size=(n, d))
+        pose = np.zeros((t, 3), np.float32)
+        pose[0] = [rng.uniform(-2, 2), rng.uniform(-2, 2), rng.uniform(-np.pi, np.pi)]
         for k in range(1, t):  # simple controllable dynamics: latents drift with the action
             z[k] = (
                 z[k - 1]
                 + 0.3 * np.concatenate([np.tile(a[k - 1], d // 2)] * 1)[None, :d]
                 + 0.01 * rng.normal(size=(n, d))
             )
-        save_npz(dir_ / f"r{i}.npz", z=z.astype(np.float16), action=a)
+            # the robot drives like a differential drive: 0.2 m per unit speed, 0.3 rad per unit turn
+            x, y, yaw = pose[k - 1]
+            pose[k] = [
+                x + 0.2 * a[k - 1, 0] * np.cos(yaw),
+                y + 0.2 * a[k - 1, 0] * np.sin(yaw),
+                yaw + 0.3 * a[k - 1, 1],
+            ]
+        if poses:
+            save_npz(dir_ / f"r{i}.npz", z=z.astype(np.float16), action=a, pose=pose)
+        else:
+            save_npz(dir_ / f"r{i}.npz", z=z.astype(np.float16), action=a)
     from world2.common.io import save_json
 
     save_json(dir_ / "norm.json", {"mean": [0.0] * d, "std": [1.0] * d})
@@ -50,7 +62,7 @@ def test_predictor_learns_simple_dynamics(tmp_path) -> None:  # type: ignore[no-
     lat = tmp_path / "latents"
     _fake_latents(lat)
     ds = LatentWindowDataset(lat, context=2, horizon=3)
-    assert len(ds) > 0 and ds.action_dim == 2
+    assert len(ds) > 0 and ds.action_dim == 2 and ds.has_pose
     m = train_predictor(
         TrainConfig(steps=120, batch_size=8, context=2, horizon=3, log_every=60, checkpoint_every=60, lr=1e-3),
         PredictorConfig(d_model=32, n_layers=2, n_heads=4),
@@ -59,15 +71,22 @@ def test_predictor_learns_simple_dynamics(tmp_path) -> None:  # type: ignore[no-
     )
     assert m["complete"] and len(m["horizon"]["predictor"]) == 3
     assert m["horizon"]["improvement_at_h"][0] > 0.2  # beats copy-last by a wide margin at h=1
+    assert (
+        m["pose"]["available"]
+        and len(m["pose"]["pos_m"]) == 3
+        and m["pose"]["pos_m_at_horizon"] < m["pose"]["moved_m"][-1]
+    )
     model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
-    z, a = ds[0]
+    assert ck["pose_trained"] and model.pose_head is not None
+    z, a, _p = ds[0]
     base = copy_last_baseline(z[None, :2], 3)
     assert base.shape == (1, 3, 16, 8)
-    seq, cost = cem_plan(model, z[:2], z[-1], CemConfig(horizon=3, n_samples=16, n_elite=4, n_iter=2))
-    assert seq.shape == (3, 2) and np.isfinite(cost)
-    seq2, _ = cem_plan(
+    plan = cem_plan(model, z[:2], z[-1], CemConfig(horizon=3, n_samples=16, n_elite=4, n_iter=2))
+    seq, cost = plan.actions, plan.cost
+    assert seq.shape == (3, 2) and np.isfinite(cost) and plan.pose is not None and plan.pose.shape == (3, 4)
+    seq2 = cem_plan(
         model, z[:2], z[-1], CemConfig(horizon=3, n_samples=16, n_elite=4, n_iter=2, action_low=[0.0, -1.0])
-    )
+    ).actions
     assert float(seq2[:, 0].min()) >= 0.0  # per-dimension bounds: forward-only speed
     e_real = energy(model, z, a)
     zc, ac = corrupt_latents(z.numpy(), a.numpy(), "wrong_actions", np.random.default_rng(123))
@@ -100,10 +119,11 @@ def test_cem_uses_past_actions_and_goal_clip_moves() -> None:
     m = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=4, d_model=32, n_layers=1, n_heads=4))
     z_ctx, z_goal = torch.randn(3, 4, 8), torch.randn(4, 8)
     cfg = CemConfig(horizon=2, n_samples=8, n_elite=2, n_iter=1)
-    seq0, c0 = cem_plan(m, z_ctx, z_goal, cfg)
-    seq1, c1 = cem_plan(m, z_ctx, z_goal, cfg, past_actions=torch.tensor([[1.0, 0.0], [0.0, 1.0]]))
+    p0 = cem_plan(m, z_ctx, z_goal, cfg)
+    p1 = cem_plan(m, z_ctx, z_goal, cfg, past_actions=torch.tensor([[1.0, 0.0], [0.0, 1.0]]))
+    seq0, c0, seq1, c1 = p0.actions, p0.cost, p1.actions, p1.cost
     assert seq0.shape == (2, 2) and seq1.shape == (2, 2) and c0 != c1  # the known history changes the prediction
-    seq2, _ = cem_plan(m, z_ctx, z_goal, cfg, past_actions=torch.tensor([[0.0, 1.0]]))  # shorter history: padded
+    seq2 = cem_plan(m, z_ctx, z_goal, cfg, past_actions=torch.tensor([[0.0, 1.0]])).actions  # shorter history: padded
     assert seq2.shape == (2, 2)
     prog = simroom_program()
     from world2.capture.synthetic import SimRoomSpec, make_simroom
@@ -140,12 +160,104 @@ def test_planning_success_runs_closed_loop_with_training_context() -> None:
         max_steps=3,
         fps=4,
         image=(32, 24),
-        cem=CemConfig(horizon=2, n_samples=4, n_elite=2, n_iter=1),
+        cem=CemConfig(horizon=2, n_samples=4, n_elite=2, n_iter=1, pose_weight=2.0, heading_weight=0.3),
         context=3,
         goal_clip=True,
         clip_len=8,
     )
     assert out["n_goals"] == 1 and out["context"] == 3 and out["goal_clip"] and out["clip_len"] == 8
+    assert out["metric_goal"] and out["cem"]["pose_weight"] == 2.0
     g = out["per_goal"][0]
     assert g["steps"] == 3 and len(g["latent_dist_trace"]) == 3 and g["latent_dist_min"] <= g["latent_dist_first"]
     assert g["travelled_m"] + g["n_blocked_moves"] * 0.0 >= 0.0 and "yaw_off" in g
+    assert (
+        len(g["plan_goal_dist_trace"]) == 3 and g["pose_err_1step_m"] is not None and out["mean_pose_err_1step_m"] >= 0
+    )
+
+
+def test_relative_pose_and_errors() -> None:
+    from world2.eval.planning_eval import relative_goal
+    from world2.jepa.predictor import pose_errors, relative_pose
+
+    # robot at (1, 2) facing +y; one metre ahead is (1, 3) → dx = 1 in its frame; a left turn of 90° → yaw π
+    seq = torch.tensor([[1.0, 2.0, np.pi / 2], [1.0, 3.0, np.pi]])
+    rel = relative_pose(seq)
+    assert torch.allclose(rel[0], torch.tensor([0.0, 0.0, 0.0, 1.0]), atol=1e-6)
+    assert torch.allclose(rel[1], torch.tensor([1.0, 0.0, 1.0, 0.0]), atol=1e-6)
+    g = relative_goal(np.array([1.0, 2.0, np.pi / 2]), np.array([1.0, 3.0]), float(np.pi))
+    assert np.allclose(g, [1.0, 0.0, np.pi / 2], atol=1e-6)  # the same goal as the eval expresses it
+    pos, yaw = pose_errors(rel[1:], torch.tensor([[1.0, 0.0, 0.0, 1.0]]))
+    assert abs(float(pos[0])) < 1e-6 and abs(float(yaw[0]) - np.pi / 2) < 1e-6
+    batched = relative_pose(torch.stack([seq, seq]))
+    assert batched.shape == (2, 2, 4)
+
+
+def test_pose_labels_from_rollout_npz_and_pose_gate(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from world2.common.se3 import quat_from_yaw
+    from world2.eval.jepa_metrics import pose_metrics
+    from world2.jepa.data import poses_from_robot_base
+
+    # features without `pose` (the v5 artifact) + rollouts mounted alongside → poses derived at train time
+    lat = tmp_path / "latents"
+    _fake_latents(lat, poses=False)
+    assert not LatentWindowDataset(lat, 2, 3).has_pose
+    ro = tmp_path / "rollouts"
+    for f in sorted(lat.glob("*.npz")):
+        t = 12
+        rb = np.zeros((2 * t, 7), np.float32)  # tubelet 2: two frames per latent step
+        for k in range(2 * t):
+            rb[k, :3] = [0.1 * k, 0.0, 0.0]
+            rb[k, 3:] = quat_from_yaw(0.05 * k)
+        (ro / f.stem).mkdir(parents=True)
+        save_npz(ro / f.stem / "rollout.npz", robot_base=rb, action=np.zeros((2 * t, 2), np.float32))
+    p = poses_from_robot_base(rb, t)
+    assert p.shape == (t, 3) and np.allclose(p[1], [0.2, 0.0, 0.1], atol=1e-5)  # first frame of each tubelet
+    ds = LatentWindowDataset(lat, 2, 3, rollout_dir=ro)
+    assert ds.has_pose
+    _z, _a, pose = ds[0]
+    assert pose.shape == (5, 4) and torch.allclose(pose[0], torch.tensor([0.0, 0.0, 0.0, 1.0]), atol=1e-6)
+    # an untrained head misses the 0.3 m gate; the gate reports instead of raising
+    m = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=16, d_model=16, n_layers=1, n_heads=2))
+    pm = pose_metrics(m, lat, 2, 3, rollout_dir=ro, gate_m=0.3)
+    assert pm["available"] and pm["gate_m"] == 0.3 and isinstance(pm["gate_ok"], bool) and len(pm["pos_m"]) == 3
+    assert pose_metrics(m, lat, 2, 3)["gate_ok"] is False  # no poses at all → not available
+    m2 = ActionConditionedPredictor(
+        PredictorConfig(latent_dim=8, n_tokens=16, d_model=16, n_layers=1, n_heads=2, pose_head=False)
+    )
+    assert m2.pose_head is None and pose_metrics(m2, lat, 2, 3, rollout_dir=ro)["available"] is False
+    assert m2.rollout_with_pose(torch.zeros(1, 2, 16, 8), torch.zeros(1, 3, 2))[1] is None
+
+
+def test_metric_goal_cost_steers_the_planner(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A predictor whose pose head learned the fake kinematics: with the metric term the planner drives
+    toward a goal 0.6 m ahead (positive speed), and away from it when the goal is behind."""
+    from world2.jepa.planner import pose_distance
+
+    lat = tmp_path / "latents"
+    _fake_latents(lat, n_clips=6, t=16)
+    train_predictor(
+        TrainConfig(steps=200, batch_size=16, context=2, horizon=3, log_every=100, checkpoint_every=100, lr=2e-3),
+        PredictorConfig(d_model=32, n_layers=2, n_heads=4),
+        lat,
+        tmp_path / "pred",
+    )
+    model, _ck = load_predictor(tmp_path / "pred" / "predictor.pt")
+    ds = LatentWindowDataset(lat, 2, 3)
+    z, _a, _p = ds[0]
+    cfg = CemConfig(horizon=3, n_samples=64, n_elite=8, n_iter=3, latent_weight=0.0, pose_weight=2.0, action_cost=0.0)
+    ahead = cem_plan(model, z[:2], z[-1], cfg, goal_pose=torch.tensor([0.6, 0.0, 0.0]))
+    behind = cem_plan(model, z[:2], z[-1], cfg, goal_pose=torch.tensor([-0.6, 0.0, 0.0]))
+    assert ahead.parts["metric"] > 0 and ahead.parts["latent"] == 0.0
+    assert float(ahead.actions[:, 0].mean()) > 0.3 and float(behind.actions[:, 0].mean()) < -0.3
+    assert ahead.pose is not None and float(ahead.pose[-1, 0]) > float(behind.pose[-1, 0])
+    # the heading term alone prefers turning toward the goal heading
+    turn = cem_plan(
+        model,
+        z[:2],
+        z[-1],
+        CemConfig(horizon=3, n_samples=64, n_elite=8, n_iter=3, latent_weight=0.0, heading_weight=1.0, action_cost=0.0),
+        goal_pose=torch.tensor([0.0, 0.0, 0.8]),
+    )
+    assert float(turn.actions[:, 1].mean()) > 0.0
+    metric, heading = pose_distance(torch.tensor([[[0.5, 0.0, 0.0, 1.0]]]), torch.tensor([0.5, 0.0, np.pi]))
+    assert abs(float(metric[0]) - 0.0) < 1e-6 and abs(float(heading[0]) - 2.0) < 1e-6

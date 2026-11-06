@@ -29,6 +29,7 @@
 | M3 | render alignment | object silhouettes in `seg.npz` match the proxy render; depth consistent with rasterized depth (median abs diff < 2 cm on SimRoom) | `eval.video_metrics` |
 | M3 | throughput | 1000 rollouts × 64 frames rendered within the 4 GPU-h budget | kernel log |
 | M4 | latent prediction | error at horizon 4 beats the copy-last baseline by ≥ 30 % | `jepa/metrics.json` |
+| M4 | pose head | held-out position error of the predictor's pose head at the planning horizon < 0.3 m (prerequisite for the metric planning objective; planning still runs when it fails) | `jepa/plan_eval.json` |
 | M4 | planning | success ≥ 50 % on 20 navigation goals (reach within 0.5 m); A* baseline reported alongside | `jepa/plan_eval.json` |
 | M4 | critic | AUROC ≥ 0.8 separating real rollouts from corrupted ones (shuffled frames, teleported objects) | `jepa/metrics.json` |
 | M5 | refiner probe | peak memory < 14 GB and < 8 s/step at 16×256×256 fp16, else abandon | `refiner/probe.json` |
@@ -48,6 +49,10 @@
 - **Penetration**: `-min(contact.dist)` over all contacts after `settle()`.
 - **Latent error**: mean L1 between predicted and encoded latent tokens at horizon h, normalised
   by the copy-last baseline (predict `z_t` for `z_{t+h}`).
+- **Pose-head error**: the predictor's pose head run in the planner's regime (context true steps,
+  then its own rollout) against the robot's true pose relative to the first context step; mean
+  position error (m) and absolute heading error (degrees) per horizon step on the held-out windows,
+  next to how far the robot really moved (the error of predicting no motion).
 - **Planning success**: fraction of goals where the robot base ends within 0.5 m of the goal
   without a collision within 200 steps.
 - **Critic AUROC**: energy of real vs. corrupted clips, area under the ROC curve.
