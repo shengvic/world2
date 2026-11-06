@@ -37,9 +37,12 @@ def cem_plan(
     z_goal: torch.Tensor,
     cfg: CemConfig,
     prev_actions: torch.Tensor | None = None,
+    past_actions: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, float]:
-    """z_ctx (C,N,D) normalised latents of the context frames; z_goal (N,D). Returns the best
-    action sequence (H, A) and its cost."""
+    """z_ctx (C,N,D) normalised latents of the context frames; z_goal (N,D). ``prev_actions``
+    (≤ H, A) warm-start the sampling mean; ``past_actions`` (C-1, A) are the actions that produced
+    the context transitions (zeros when unknown). Returns the best action sequence (H, A) and its
+    cost."""
     a_dim = model.cfg.action_dim
     g = torch.Generator(device="cpu").manual_seed(cfg.seed)
     low = torch.as_tensor(cfg.action_low, dtype=torch.float32).expand(a_dim).clone()
@@ -52,14 +55,17 @@ def cem_plan(
     best_seq = mean.clone()
     best_cost = float("inf")
     c = z_ctx.shape[0]
+    past_one = torch.zeros(c - 1, a_dim)
+    if past_actions is not None and c > 1:
+        pa = past_actions.detach().cpu().float()[-(c - 1) :]
+        past_one[c - 1 - pa.shape[0] :] = pa
     for _ in range(cfg.n_iter):
         samples = torch.minimum(
             torch.maximum(mean[None] + std[None] * torch.randn(cfg.n_samples, cfg.horizon, a_dim, generator=g), low),
             high,
         )
         ctx = z_ctx[None].expand(cfg.n_samples, -1, -1, -1).to(device)
-        # actions for the context transitions are unknown here: use zeros for the C-1 past steps
-        past = torch.zeros(cfg.n_samples, c - 1, a_dim)
+        past = past_one[None].expand(cfg.n_samples, -1, -1)
         acts = torch.cat([past, samples], 1).to(device)
         pred = model.rollout(ctx, acts)
         cost = latent_distance(pred, z_goal.to(device)).cpu() + cfg.action_cost * samples.pow(2).mean(dim=(1, 2))

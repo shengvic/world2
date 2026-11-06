@@ -136,3 +136,72 @@ def test_render_rollout_writes_outputs(tmp_path, simroom, renderer) -> None:  # 
     from world2.common.io import load_npz, read_mp4
 
     assert read_mp4(paths["rgb"]).shape[0] == 4 and load_npz(paths["seg"])["seg"].shape == (4, 24, 32)
+
+
+def test_drive_segments_replay_open_loop_and_respect_the_grid() -> None:
+    """``Drive`` commands run for their duration (frame-aligned) and a grid-checked executor keeps
+    the base on free cells while still applying the rotation."""
+    from world2.sim.actions import Drive, Executor
+    from world2.sim.rollout import robot_grid
+
+    prog = simroom_program()
+    grid = robot_grid(prog)
+    w = World.from_program(prog)
+    w.set_robot_pose(np.array([0.0, 1.0, 0.0]), 0.0)
+    tl = Timeline().add(0.0, Drive(0.5, 0.0, 0.5)).add(0.5, Drive(0.0, 1.0, 0.5)).add(1.0, Drive(0.0, 0.0, 0.5))
+    ex = Executor(w, tl, fps=4, grid=grid)
+    acts = np.stack([ex.frame() for _ in range(6)])
+    assert np.allclose(acts[:2], [0.5, 0.0]) and np.allclose(acts[2:4], [0.0, 1.0]) and np.allclose(acts[4:], 0.0)
+    assert ex.n_blocked == 0
+    # driving straight into the wall: the position stops at the last free cell, the yaw still changes
+    w2 = World.from_program(prog)
+    w2.set_robot_pose(np.array([0.0, 1.0, 0.0]), 0.0)
+    ex2 = Executor(w2, Timeline().add(0.0, Drive(1.0, 0.3, 20.0)), fps=4, grid=grid)
+    for _ in range(80):
+        ex2.frame()
+    pos, yaw = w2.robot_pose()
+    assert ex2.n_blocked > 0 and grid.is_free(pos[:2]) and abs(yaw) > 0.5
+
+
+def test_sampled_rollouts_are_diverse_collision_free_and_deterministic() -> None:
+    """The policy mix (A* from a random heading + random walks) turns, stops, varies its speed,
+    never enters an occupied cell, and replays bit-exactly for a seed; the pure straight-path
+    policy the first real rollouts used barely turns."""
+    from world2.sim.rollout import action_stats, robot_grid, sample_timeline
+
+    prog = simroom_program()
+    grid = robot_grid(prog)
+    acts, policies, replays = [], [], []
+    for seed in range(12):
+        for rep in range(2):
+            rng = np.random.default_rng(seed)
+            w = World.from_program(prog)
+            cfg = RolloutConfig(fps=6, duration_s=4.0, image_w=32, image_h=24, camera="first", seed=seed)
+            tl, info = sample_timeline(prog, w, cfg, rng, grid=grid)
+            ro = run_rollout(w, tl, cfg, camera_fn_for(cfg, prog, rng), meta=info, grid=grid)
+            if rep == 0:
+                acts.append(ro.action)
+                policies.append(info["policy"])
+                assert all(grid.is_free(p[:2]) for p in ro.robot_base), (seed, info)
+                assert ro.meta["n_blocked_steps"] == 0 or info["policy"] == "astar"
+                if info["policy"] == "walk":
+                    assert ro.meta["n_blocked_steps"] == 0 and sum(info["segments"].values()) >= 2
+            else:
+                replays.append(np.array_equal(ro.action, acts[-1]))
+    assert all(replays)
+    assert {"astar", "walk"} <= set(policies)
+    s = action_stats(np.concatenate(acts))
+    assert 0.15 <= s["turning_frac"] <= 0.75, s
+    assert s["stopped_frac"] > 0.02 and s["full_speed_frac"] < 0.6, s
+    assert sum(h > 0 for h in s["speed_hist"]) >= 4 and abs(sum(s["speed_hist"]) - 1) < 1e-3, s
+    # the old protocol (A* only, facing the path) for comparison: almost no turning
+    old = []
+    for seed in range(8):
+        rng = np.random.default_rng(seed)
+        w = World.from_program(prog)
+        cfg = RolloutConfig(
+            fps=6, duration_s=4.0, image_w=32, image_h=24, camera="first", seed=seed, random_heading=False
+        )
+        tl, info = random_navigation_timeline(prog, w, cfg, rng, grid=grid)
+        old.append(run_rollout(w, tl, cfg, camera_fn_for(cfg, prog, rng), meta=info, grid=grid).action)
+    assert action_stats(np.concatenate(old))["turning_frac"] < s["turning_frac"]

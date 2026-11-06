@@ -88,3 +88,63 @@ def test_predictor_resume(tmp_path) -> None:  # type: ignore[no-untyped-def]
     model = ActionConditionedPredictor(PredictorConfig(d_model=16, n_layers=1, n_heads=2, latent_dim=8))
     out = model(torch.zeros(1, 4, 16, 8), torch.zeros(1, 4, 2))
     assert out.shape == (1, 4, 16, 8)
+
+
+def test_cem_uses_past_actions_and_goal_clip_moves() -> None:
+    from world2.capture.synthetic import simroom_program
+    from world2.eval.planning_eval import goal_frames
+    from world2.render.backend import CpuSplatRenderer
+    from world2.render.compositor import SceneAssets
+    from world2.sim.world import World
+
+    m = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=4, d_model=32, n_layers=1, n_heads=4))
+    z_ctx, z_goal = torch.randn(3, 4, 8), torch.randn(4, 8)
+    cfg = CemConfig(horizon=2, n_samples=8, n_elite=2, n_iter=1)
+    seq0, c0 = cem_plan(m, z_ctx, z_goal, cfg)
+    seq1, c1 = cem_plan(m, z_ctx, z_goal, cfg, past_actions=torch.tensor([[1.0, 0.0], [0.0, 1.0]]))
+    assert seq0.shape == (2, 2) and seq1.shape == (2, 2) and c0 != c1  # the known history changes the prediction
+    seq2, _ = cem_plan(m, z_ctx, z_goal, cfg, past_actions=torch.tensor([[0.0, 1.0]]))  # shorter history: padded
+    assert seq2.shape == (2, 2)
+    prog = simroom_program()
+    from world2.capture.synthetic import SimRoomSpec, make_simroom
+
+    room = make_simroom(SimRoomSpec(spacing=0.25, image_w=32, image_h=24, n_ring=4, n_corner=0))
+    assets = SceneAssets.from_program(room.program, room.gaussians, spacing=0.25)
+    r = CpuSplatRenderer()
+    goal = np.array([0.5, 0.5])
+    moving = goal_frames(World.from_program(prog), goal, 0.3, 2, assets, r, (32, 24), step_m=0.2)
+    static = goal_frames(World.from_program(prog), goal, 0.3, 2, assets, r, (32, 24), step_m=0.0)
+    assert moving.shape == (2, 24, 32, 3) and moving.dtype == np.uint8
+    assert np.array_equal(static[0], static[1]) and not np.array_equal(moving[0], moving[1])
+    assert np.array_equal(moving[1], static[1])  # both clips end at the goal view
+
+
+def test_planning_success_runs_closed_loop_with_training_context() -> None:
+    from world2.capture.synthetic import SimRoomSpec, make_simroom
+    from world2.eval.planning_eval import planning_success
+    from world2.render.backend import CpuSplatRenderer
+    from world2.render.compositor import SceneAssets
+
+    room = make_simroom(SimRoomSpec(spacing=0.25, image_w=32, image_h=24, n_ring=4, n_corner=0))
+    assets = SceneAssets.from_program(room.program, room.gaussians, spacing=0.25)
+    enc = TinyEncoder(latent_dim=8, size=16, tubelet=2, grid=(2, 2))
+    m = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=4, d_model=32, n_layers=1, n_heads=4))
+    out = planning_success(
+        room.program,
+        assets,
+        CpuSplatRenderer(),
+        enc,
+        m,
+        None,
+        n_goals=1,
+        max_steps=3,
+        fps=4,
+        image=(32, 24),
+        cem=CemConfig(horizon=2, n_samples=4, n_elite=2, n_iter=1),
+        context=3,
+        goal_clip=True,
+    )
+    assert out["n_goals"] == 1 and out["context"] == 3 and out["goal_clip"]
+    g = out["per_goal"][0]
+    assert g["steps"] == 3 and len(g["latent_dist_trace"]) == 3 and g["latent_dist_min"] <= g["latent_dist_first"]
+    assert g["travelled_m"] + g["n_blocked_moves"] * 0.0 >= 0.0 and "yaw_off" in g

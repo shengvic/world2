@@ -7,6 +7,7 @@ from typing import Union
 
 import numpy as np
 
+from world2.sim.occupancy import OccupancyGrid
 from world2.sim.robots import DiffDriveController
 from world2.sim.world import World
 
@@ -26,6 +27,16 @@ class MoveTo:
 class FollowPath:
     waypoints: list[np.ndarray]
     tolerance: float = 0.15
+
+
+@dataclass
+class Drive:
+    """Open-loop base command for ``duration`` seconds: ``v`` / ``w`` are fractions of the
+    controller's ``max_v`` / ``max_w`` in [-1, 1] (0, 0 = stand still)."""
+
+    v: float
+    w: float
+    duration: float
 
 
 @dataclass
@@ -51,7 +62,7 @@ class Freeze:
     duration: float  # bullet time: cameras move, physics stands still
 
 
-Action = Union[Wait, MoveTo, FollowPath, Push, Throw, SetJoint, Freeze]  # noqa: UP007
+Action = Union[Wait, MoveTo, FollowPath, Drive, Push, Throw, SetJoint, Freeze]  # noqa: UP007
 
 
 @dataclass
@@ -78,22 +89,33 @@ class Timeline:
 
 
 class Executor:
-    """Advances the world one frame at a time; returns the normalised robot action per frame."""
+    """Advances the world one frame at a time; returns the normalised robot action per frame.
+
+    ``grid`` (the robot's inflated occupancy grid) makes the base collision-checked: a step whose
+    new position is not on a free cell keeps the position and applies only the rotation, so a
+    controller facing a wall can still turn away. The recorded action stays the commanded one."""
 
     ACTION_DIM = 2
 
     def __init__(
-        self, world: World, timeline: Timeline, fps: int = 12, controller: DiffDriveController | None = None
+        self,
+        world: World,
+        timeline: Timeline,
+        fps: int = 12,
+        controller: DiffDriveController | None = None,
+        grid: OccupancyGrid | None = None,
     ) -> None:
         self.world = world
         self.timeline = timeline
         self.fps = fps
         self.ctrl = controller or DiffDriveController()
+        self.grid = grid
         self.pending = list(timeline.events)
         self.task: Action | None = None
         self.task_until = 0.0
         self.frozen_until = -1.0
         self.frame_idx = 0
+        self.n_blocked = 0
         self.log: list[dict[str, object]] = []
 
     @property
@@ -110,7 +132,7 @@ class Executor:
             w.set_joint(action.object_id, action.value)
         elif isinstance(action, Freeze):
             self.frozen_until = self.t + action.duration
-        elif isinstance(action, Wait):
+        elif isinstance(action, (Wait, Drive)):
             self.task, self.task_until = action, self.t + action.duration
         else:  # MoveTo / FollowPath
             self.task = action
@@ -121,9 +143,14 @@ class Executor:
             return 0.0, 0.0
         pos, yaw = self.world.robot_pose()
         if isinstance(self.task, Wait):
-            if self.t >= self.task_until:
+            if self.t >= self.task_until - 1e-6:
                 self.task = None
             return 0.0, 0.0
+        if isinstance(self.task, Drive):
+            if self.t >= self.task_until - 1e-6:
+                self.task = None
+                return 0.0, 0.0
+            return self.task.v * self.ctrl.max_v, self.task.w * self.ctrl.max_w
         if isinstance(self.task, MoveTo):
             if np.linalg.norm(self.task.target[:2] - pos[:2]) < self.task.tolerance:
                 self.task = None
@@ -151,6 +178,9 @@ class Executor:
         if self.world.robot_mocap >= 0 and (v != 0.0 or w != 0.0):
             pos, yaw = self.world.robot_pose()
             pos2, yaw2 = DiffDriveController.integrate(pos, yaw, v, w, dt)
+            if self.grid is not None and not self.grid.is_free(pos2[:2]):
+                self.n_blocked += 1
+                pos2 = pos
             self.world.set_robot_pose(pos2, yaw2)
         if self.t >= self.frozen_until:
             self.world.advance(dt)

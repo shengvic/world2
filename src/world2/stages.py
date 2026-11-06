@@ -511,8 +511,13 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
         rest = _rollouts_single(ctx)
         return {**rest, "n_gpus": n_gpus, "shard_exit_codes": codes, "seconds": time.time() - t0}
     from world2.eval.sim_sanity import sim_sanity
+    from world2.sim.rollout import action_stats_for
 
     program = SceneProgram.load(prox / "scene_program.json")
+    actions = action_stats_for([done_dir / f"r{i:05d}" for i in range(n)])
+    log.info(
+        "actions over %d rollouts: %s", actions["n_rollouts"], {k: v for k, v in actions.items() if k != "speed_bins"}
+    )
     return {
         "n_rollouts": n_done,
         "requested": n,
@@ -520,6 +525,7 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
         "n_gpus": n_gpus,
         "shard_exit_codes": codes,
         "sim_sanity": sim_sanity(program, 2.0),  # docs/03 M3 gate: 2 s settle
+        "actions": actions,
         "complete": n_done >= n,
     }
 
@@ -537,7 +543,14 @@ def _rollouts_single(ctx: StageContext) -> dict[str, Any]:
     from world2.proxy.program import SceneProgram
     from world2.recon.gaussians import GaussianSet
     from world2.render.compositor import SceneAssets, render_rollout
-    from world2.sim.rollout import RolloutConfig, camera_fn_for, random_navigation_timeline, run_rollout
+    from world2.sim.rollout import (
+        RolloutConfig,
+        action_stats_for,
+        camera_fn_for,
+        robot_grid,
+        run_rollout,
+        sample_timeline,
+    )
     from world2.sim.world import World
 
     prox = ctx.input("proxy")
@@ -571,6 +584,7 @@ def _rollouts_single(ctx: StageContext) -> dict[str, Any]:
             program, splats.means.cpu().numpy(), min_frac=float(ctx.cfg.get("coverage_min_frac", 0.1))
         )
         log.info("coverage mask: %.0f%% of the floor grid blocked (low splat density)", 100 * blocked.occupied.mean())
+    grid = robot_grid(program, blocked)
     n_done = 0
     t0 = time.time()
     for i in range(n):
@@ -587,8 +601,10 @@ def _rollouts_single(ctx: StageContext) -> dict[str, Any]:
         cfg = RolloutConfig(camera=str(cameras[i % len(cameras)]), seed=seed0 + i, **rc)
         world = World.from_program(program)
         world.settle(cfg.settle_s)
-        tl, info = random_navigation_timeline(program, world, cfg, rng, blocked=blocked)
-        ro = run_rollout(world, tl, cfg, camera_fn_for(cfg, program, rng, blocked), meta={"index": i, **info})
+        tl, info = sample_timeline(program, world, cfg, rng, blocked=blocked, grid=grid)
+        ro = run_rollout(
+            world, tl, cfg, camera_fn_for(cfg, program, rng, blocked), meta={"index": i, **info}, grid=grid
+        )
         ro.save(rdir)
         render_rollout(ro, assets, renderer, rdir, modes=tuple(ctx.cfg.get("modes", ["rgb", "depth", "proxy", "seg"])))
         n_done += 1
@@ -602,11 +618,22 @@ def _rollouts_single(ctx: StageContext) -> dict[str, Any]:
             )
     from world2.eval.sim_sanity import sim_sanity
 
+    actions = action_stats_for([done_dir / f"r{i:05d}" for i in range(n)])
+    log.info(
+        "actions over %d rollouts: turning %.0f%%, stopped %.0f%%, reverse %.0f%%, full speed %.0f%%, policies %s",
+        actions["n_rollouts"],
+        100 * actions.get("turning_frac", 0.0),
+        100 * actions.get("stopped_frac", 0.0),
+        100 * actions.get("reverse_frac", 0.0),
+        100 * actions.get("full_speed_frac", 0.0),
+        actions["policies"],
+    )
     return {
         "n_rollouts": n_done,
         "requested": n,
         "seconds": time.time() - t0,
         "sim_sanity": sim_sanity(program, 2.0),  # docs/03 M3 gate: 2 s settle
+        "actions": actions,
         "complete": n_done >= len(range(shard, n, n_shards)),
     }
 
@@ -774,6 +801,8 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         goal_radius=float(ctx.cfg.get("goal_radius", 0.5)),
         blocked=blocked,
         yaw_noise=float(ctx.cfg.get("yaw_noise", 0.8)),
+        context=context if ctx.cfg.get("context", "auto") in ("auto", None) else int(ctx.cfg["context"]),
+        goal_clip=bool(ctx.cfg.get("goal_clip", True)),
     )
     out["success_rate"] = out["planning"]["success_rate"]
     out["auroc_mean"] = out["critic"]["auroc_mean"]

@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-04
+- **Last updated:** 2026-11-06
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..007), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -24,7 +24,7 @@ photos/video ─► capture: frames, pycolmap (CPU SIFT) ─► cameras.json + s
                                  │
                                  ▼
                 sim: SceneProgram → MJCF → MuJoCo World; robots (menagerie Go2/G1 or built-in diff-drive);
-                     occupancy grid + A*; action DSL (MoveTo/FollowPath/Push/Wait/CameraMove) ─► rollout.npz
+                     occupancy grid + A*; action DSL (MoveTo/FollowPath/Drive/Push/Wait/Freeze) ─► rollout.npz
                                  │
                                  ▼
                 render: one gsplat call per frame = background + transformed object Gaussians + robot Gaussians
@@ -154,6 +154,17 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
 ### 6.4 sim / rollouts
 - `sim/scene.xml` — deterministic MJCF compiled from the program (sha recorded in the manifest);
   `sim/occupancy.npz` (`grid` uint8, `origin[2]`, `resolution`, `inflation`).
+- Rollout policy (`sim/rollout.py sample_timeline`, 2026-11-06): with probability `astar_frac`
+  (0.4) the robot follows an A* path from a **uniform random start heading** (it turns onto the
+  path first); otherwise it performs a **random walk** of open-loop `Drive` segments (forward runs at
+  speeds in [0.2, 1] incl. occasional reversals, arcs, turns in place up to the maximum rate, stops),
+  pre-simulated on the robot's inflated occupancy grid with the executor's own integrator so no step
+  enters an occupied cell and the replay is bit-exact per seed. The executor is grid-checked as well
+  (a blocked step keeps the position and applies the rotation). The stage logs the action
+  distribution (`actions`: turning / stopped / reverse / full-speed fractions, speed histogram,
+  policy counts) in `rollouts/metrics.json`. Motivation: the first 300 A*-only rollouts on
+  mipnerf360_room had a non-zero angular action in 4 % of steps, so the predictor's heading
+  conditioning was untrained and planning failed (docs/03 M4).
 - `rollouts/<id>/rollout.npz`: `t[T]`, `obj_pose[T,n_obj,7]` (pos + wxyz), `robot_base[T,7]`,
   `robot_qpos[T,nq]`, `action[T,A]` (normalised `v, ω, …`), `cam_K[T,3,3]`, `cam_T[T,4,4]`
   (world→cam), `events` (json string); `actions.json`; `meta.json {dt, fps, seed, program_sha}`.
@@ -188,8 +199,11 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   latent tokens. Loss: teacher-forced one-step L1 plus multi-step rollout L1 (horizon 4–8) with the
   predictor fed its own outputs. Trained fp32 on T4; inputs normalised by `norm.json`.
 - **Planner** `cem_plan(predictor, z0, z_goal, horizon, n_samples, n_iters)`: cross-entropy method
-  over action sequences minimising `‖ẑ_H − z_goal‖` with the goal latent encoded from a render at the
-  goal pose; receding horizon in the loop.
+  over action sequences minimising `‖ẑ_H − z_goal‖`; receding horizon in the loop. The closed-loop
+  eval (`eval/planning_eval.py`) observes every executed frame, feeds the predictor its training
+  context (`context` latent steps) together with the actions that produced it, and encodes the goal
+  latent from a short first-person clip **approaching** the goal pose at full speed (`goal_clip`,
+  default on; a repeated static goal view is the fallback) so it lives where training clips do.
 - **Critic** `energy(video)`: mean one-step prediction error of a clip under the predictor; used to
   rank candidate renders and to flag refiner hallucinations (AUROC gate in `docs/03-eval-plan.md`).
 

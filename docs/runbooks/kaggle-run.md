@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** draft (2026-11-04: smoke, fetch_models, fetch_data, capture and recon exercised with Kaggle CLI 2.2.5; `world2-wheels`, `world2-models`, `world2-data` exist)
-- **Last updated:** 2026-11-05
+- **Last updated:** 2026-11-06
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -114,6 +114,7 @@ Commit the updated `docs/03-eval-plan.md` and add a `memory/SESSION_LOG.md` entr
 | Symptom | Cause / fix |
 |---|---|
 | `429 too many concurrent transfers` / `Too Many Requests` on push or output | the CLI's per-repo concurrency cap and a rate limit on `kernels output` after a few calls in a row; wait ≥ 60 s and retry once, do not loop. Pull selectively: `kaggle kernels output <slug> -p <dest> -o --file-pattern '.*\.(json\|log)$'` (a **regex**, not a glob: `*.json` is rejected) |
+| a stage must be re-run under a new id and the chain below it re-run on top | `--suffix -v5` on the first stage, then `--suffix -v5 --upstream-suffix rollouts=-v5` (comma-separated `stage=suffix` pairs; upstream stages not named keep their plain ids, e.g. `proxy`) on each following stage; a bare `--upstream-suffix -v5` suffixes every upstream |
 | a tuned re-run must not overwrite a kernel's result | push under another id: `uv run world2 kaggle push --stage jepa_plan_eval --scene <scene> --suffix -tuned -o key.sub=value …` (overrides are YAML values, lists included; `--suffix` goes on the status/output commands too) |
 | kernel log says `no world2 source found under /kaggle/input` | the kernel started before the new `world2-src` version was ready, or the dataset is not in `dataset_sources`; `make kaggle-src` waits for `ready` now — re-run it, then push again |
 | `git clone … could not read Username` in the log | the source dataset was not found and no `GH_TOKEN` secret exists (fixed: the kernel now exits with the message above instead) |

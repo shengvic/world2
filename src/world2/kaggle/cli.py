@@ -60,6 +60,16 @@ def kernel_slug(stage: str, scene: str, suffix: str = "") -> str:
     return f"world2-{stage.replace('_', '-')}-{scene.replace('_', '-')}{suffix}"
 
 
+def upstream_slug(stage: str, scene: str, upstream_suffix: str = "") -> str:
+    """Kernel id of an upstream stage. ``upstream_suffix`` is one suffix for every upstream
+    (``-v5``) or per-stage pairs ``rollouts=-v5,jepa_train=-v5`` (stages not named keep the plain
+    id, e.g. ``proxy`` when only the JEPA chain was re-run under a new id)."""
+    if "=" in upstream_suffix:
+        pairs = dict(p.split("=", 1) for p in upstream_suffix.split(",") if p)
+        return kernel_slug(stage, scene, pairs.get(stage, ""))
+    return kernel_slug(stage, scene, upstream_suffix)
+
+
 def render_kernel(
     stage: str,
     scene: str,
@@ -91,7 +101,7 @@ def render_kernel(
         source=source,
         git_url=kcfg.get("git_url", "https://github.com/shengvic/world2"),
         needs_gpu_stack=stage in GPU_STAGES,
-        upstream=[kernel_slug(u, scene, upstream_suffix) for u in kcfg.get("upstream", [])],
+        upstream=[upstream_slug(u, scene, upstream_suffix) for u in kcfg.get("upstream", [])],
         configs_subdir="configs",
     )
     (folder / "run.py").write_text(script, encoding="utf-8")
@@ -107,7 +117,7 @@ def render_kernel(
         "machine_shape": kcfg.get("accelerator") or "",
         "dataset_sources": [f"{user}/{d}" for d in kcfg.get("dataset_sources", [])],
         "competition_sources": [],
-        "kernel_sources": [f"{user}/{kernel_slug(u, scene, upstream_suffix)}" for u in kcfg.get("upstream", [])],
+        "kernel_sources": [f"{user}/{upstream_slug(u, scene, upstream_suffix)}" for u in kcfg.get("upstream", [])],
         "model_sources": [],
     }
     save_json(folder / "kernel-metadata.json", meta)

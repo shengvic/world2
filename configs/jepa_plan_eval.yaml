@@ -11,3 +11,5 @@ renderer: auto
 goal_radius: 0.5
 yaw_noise: 0.8          # start heading offset (rad) from the goal direction; 0 = facing the goal
 coverage_mask: true     # starts and goals on captured floor only (same mask as rollouts)
+context: auto           # latent steps of history fed to the planner (auto = the predictor's training context)
+goal_clip: true         # goal latent from a short clip approaching the goal (false: the goal view repeated)

@@ -215,6 +215,16 @@ def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: i
     )
     script = (folder / "run.py").read_text()
     assert 'STAGE = "recon"' in script and "TIMEOUT_S = 1234" in script and "max_steps=10" in script
+    # a re-run under a new id mounts the re-run upstream kernels and the unchanged ones by their plain ids
+    f2 = render_kernel(
+        "jepa_plan_eval", "simroom", suffix="-v5", upstream_suffix="jepa_features=-v5,jepa_train=-v5", out_root=tmp_path
+    )
+    m2 = json.loads((f2 / "kernel-metadata.json").read_text())
+    assert m2["id"] == "tester/world2-jepa-plan-eval-simroom-v5" and m2["kernel_sources"] == [
+        "tester/world2-proxy-simroom",
+        "tester/world2-jepa-features-simroom-v5",
+        "tester/world2-jepa-train-simroom-v5",
+    ]
     compile(script, "run.py", "exec")
     assert (
         stage_kaggle_config("fetch_data")["accelerator"] is None
