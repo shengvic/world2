@@ -803,6 +803,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         yaw_noise=float(ctx.cfg.get("yaw_noise", 0.8)),
         context=context if ctx.cfg.get("context", "auto") in ("auto", None) else int(ctx.cfg["context"]),
         goal_clip=bool(ctx.cfg.get("goal_clip", True)),
+        clip_len=int(ctx.cfg.get("clip_len", 16)),
     )
     out["success_rate"] = out["planning"]["success_rate"]
     out["auroc_mean"] = out["critic"]["auroc_mean"]

@@ -143,8 +143,9 @@ def test_planning_success_runs_closed_loop_with_training_context() -> None:
         cem=CemConfig(horizon=2, n_samples=4, n_elite=2, n_iter=1),
         context=3,
         goal_clip=True,
+        clip_len=8,
     )
-    assert out["n_goals"] == 1 and out["context"] == 3 and out["goal_clip"]
+    assert out["n_goals"] == 1 and out["context"] == 3 and out["goal_clip"] and out["clip_len"] == 8
     g = out["per_goal"][0]
     assert g["steps"] == 3 and len(g["latent_dist_trace"]) == 3 and g["latent_dist_min"] <= g["latent_dist_first"]
     assert g["travelled_m"] + g["n_blocked_moves"] * 0.0 >= 0.0 and "yaw_off" in g

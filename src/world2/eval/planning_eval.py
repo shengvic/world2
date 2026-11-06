@@ -46,14 +46,19 @@ def goal_frames(
     renderer: SplatRenderer,
     image: tuple[int, int],
     step_m: float = 0.0,
+    grid: OccupancyGrid | None = None,
 ) -> np.ndarray:
     """``n_frames`` first-person frames ending at the goal pose facing ``heading``. With
     ``step_m`` > 0 the robot approaches the goal along ``heading`` by ``step_m`` per frame (a short
-    moving clip, like every clip the encoder saw in training); with 0 the goal view is repeated."""
+    moving clip, like every clip the encoder saw in training); with 0 the goal view is repeated.
+    With ``grid`` an approach position inside an obstacle is pulled toward the goal until free."""
     out = []
     for k in range(n_frames):
         back = (n_frames - 1 - k) * step_m
         p = np.array([goal[0] - back * np.cos(heading), goal[1] - back * np.sin(heading), 0.0])
+        while grid is not None and back > 0 and not grid.is_free(p[:2]):
+            back = max(0.0, back - 0.05)
+            p = np.array([goal[0] - back * np.cos(heading), goal[1] - back * np.sin(heading), 0.0])
         world_goal.set_robot_pose(p, heading)
         out.append(_observe(world_goal, assets, renderer, *image))
     return np.stack(out)
@@ -79,6 +84,7 @@ def planning_success(
     yaw_noise: float = 0.8,
     context: int = 2,
     goal_clip: bool = True,
+    clip_len: int = 16,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``). Success: the robot base
@@ -87,7 +93,9 @@ def planning_success(
     the goal up to ``yaw_noise`` radians off (0 = facing it). Every executed frame is observed; the
     planner's context is the last ``context`` latent steps (the predictor's training context) with the
     actions that produced them, and the goal latent comes from a short clip approaching the goal at
-    full speed (``goal_clip``) rather than a repeated static view."""
+    full speed (``goal_clip``) rather than a repeated static view. Both are encoded from
+    ``clip_len``-frame clips (the ``jepa_features`` clip length: V-JEPA attends over the whole clip,
+    so latents of shorter clips live on another scale than the training latents)."""
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     rng = np.random.default_rng(seed)
     grid = occupancy_from_program(
@@ -98,6 +106,7 @@ def planning_success(
     ctrl = DiffDriveController()
     tb = encoder.tubelet
     context = max(1, int(context))
+    clip_len = max(tb, (int(clip_len) // tb) * tb)
     results = []
 
     def _norm(z: torch.Tensor) -> torch.Tensor:
@@ -126,11 +135,12 @@ def planning_success(
             World.from_program(program),
             goal,
             heading,
-            tb,
+            clip_len,
             assets,
             renderer,
             image,
             step_m=ctrl.max_v / fps if goal_clip else 0.0,
+            grid=grid,
         )
         z_goal = _norm(encoder.encode(frames_to_tensor(gframes)[None])[0, -1])
         frames: list[np.ndarray] = []
@@ -153,15 +163,16 @@ def planning_success(
                 success = True
                 break
             need = context * tb
-            ctx_frames = np.stack(frames[-need:])
+            n_clip = max(need, clip_len)
+            ctx_frames = np.stack(frames[-n_clip:])
             hist = acts[-(need - 1) :] if need > 1 else []  # actions between the context frames
             ctx_acts = np.stack(hist) if hist else np.zeros((0, 2), np.float32)
-            if ctx_frames.shape[0] < need:  # not enough history yet: pad with the first view at rest
-                pad = need - ctx_frames.shape[0]
-                ctx_frames = np.concatenate([np.repeat(ctx_frames[:1], pad, 0), ctx_frames])
-                ctx_acts = np.concatenate([np.zeros((pad, 2), np.float32), ctx_acts])
+            if len(acts) < need - 1:  # not enough history yet: the first view at rest fills in
+                ctx_acts = np.concatenate([np.zeros((need - 1 - len(acts), 2), np.float32), ctx_acts])
+            if ctx_frames.shape[0] < n_clip:
+                ctx_frames = np.concatenate([np.repeat(ctx_frames[:1], n_clip - ctx_frames.shape[0], 0), ctx_frames])
             assert ctx_acts.shape[0] == need - 1, (ctx_acts.shape, need)
-            z_ctx = _norm(encoder.encode(frames_to_tensor(ctx_frames)[None])[0])
+            z_ctx = _norm(encoder.encode(frames_to_tensor(ctx_frames)[None])[0][-context:])
             trace.append(round(float((z_ctx[-1] - z_goal).pow(2).mean()), 4))
             # per-step action of the context transitions = mean over each tubelet (as in features.py)
             past = (
@@ -234,5 +245,6 @@ def planning_success(
         "mean_start_dist": float(np.mean([r["start_dist"] for r in results])) if n else float("nan"),
         "context": context,
         "goal_clip": goal_clip,
+        "clip_len": clip_len,
         "per_goal": results,
     }

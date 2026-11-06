@@ -13,3 +13,4 @@ yaw_noise: 0.8          # start heading offset (rad) from the goal direction; 0 
 coverage_mask: true     # starts and goals on captured floor only (same mask as rollouts)
 context: auto           # latent steps of history fed to the planner (auto = the predictor's training context)
 goal_clip: true         # goal latent from a short clip approaching the goal (false: the goal view repeated)
+clip_len: 16            # frames per encoder clip for the context and the goal (= jepa_features clip_len)
