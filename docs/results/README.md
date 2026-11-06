@@ -1,7 +1,7 @@
 # Results
 
 - **Status:** living (updated as Kaggle stages complete)
-- **Last updated:** 2026-11-05
+- **Last updated:** 2026-11-06
 - **Related:** `docs/03-eval-plan.md` (gates and tables), `docs/runbooks/kaggle-run.md`, `memory/SESSION_LOG.md`
 
 Filled from pulled Kaggle outputs (`out/kaggle/`, not in git). `make report SCENE=<scene>` regenerates
@@ -19,6 +19,11 @@ produced.
 | jepa_train | `world2-jepa-train-mipnerf360-room` v1 (T4) | 3482 s (stage 3420 s) | predictor d_model 256 × 4 layers, 20 000 steps × batch 32 on 6 900 windows (context 4 + horizon 4), loss 1.03 → 0.56; held-out latent L1 0.37 / 0.44 at h = 1 / 4 vs copy-last 0.70 / 0.85 (**−47 % / −48 %**, gate −30 %) |
 | jepa_plan_eval | `world2-jepa-plan-eval-mipnerf360-room` v1 (T4) | 1015 s (stage 946 s, gsplat JIT 393 s) | predictor on all windows −48 % … −50 % at h = 1 … 4; critic AUROC **0.93** (shuffle 1.00, reverse 1.00, wrong actions 0.80); closed-loop CEM navigation **0 / 20** goals (first-person 128 × 96 renders, 40 planner steps = 6.7 s; the robot drove 1.0–3.2 m per goal but its closest approach ≈ the start distance) |
 | jepa_plan_eval (tuned) | `world2-jepa-plan-eval-mipnerf360-room-tuned` v1 (T4) | 1447 s (stage 1385 s, gsplat JIT 301 s) | start facing the goal (`yaw_noise 0`), forward-only speed, CEM horizon 6 × 128 samples × 5 iterations: **2 / 20** (goals 4 and 12 reached in 27 and 9 steps; mean closest approach 1.09 m from a 1.59 m mean start distance, 0.2–2.0 m driven per goal, 47 s per goal); critic unchanged (0.93) |
+| rollouts **v5** (diverse actions) | `world2-rollouts-mipnerf360-room-v5` v1 (2 × T4, fbf9407) | stage 1127 s | 300 rollouts (94 A* from random headings + 206 random walks): angular action non-zero in **55 %** of frames (v4: 4 %), stopped 10 %, reversing 3.5 %, full speed 15 % (v4: 61 %), mean |ω| 0.37; deterministic, settles (0.1 mm, 2.7 mm/s) |
+| jepa_features v5 | `world2-jepa-features-mipnerf360-room-v5` v1 (2 × T4) | 444 s (stage 338 s) | 300/300 rollouts → (30, 16, 1024) fp16 latents, 1.07 s per rollout per GPU, finite |
+| jepa_train v5 | `world2-jepa-train-mipnerf360-room-v5` v1 (T4) | 3296 s (stage 3238 s) | same config (20 000 × 32, context 4 + horizon 4, 6 900 windows), loss 1.06 → 0.61 (tf 0.40, rollout 0.43); held-out L1 0.40 / 0.49 at h = 1 / 4 vs copy-last 0.71 / 0.91 → **−44 % / −46 %** (gate −30 %) |
+| jepa_plan_eval v5 | `world2-jepa-plan-eval-mipnerf360-room-v5` v1 (T4) | 990 s (stage 933 s) | predictor on all windows −45 % … −49 %; critic AUROC **0.87** (shuffle 1.00, reverse 1.00, wrong actions 0.60); planning with the moving goal clip and a 4-step context + known past actions: **1 / 20** (goal 7 in 28 steps), mean closest 1.26 m from 1.59 m, 1.8–3.9 m driven per goal, 24 s per goal; latent distance to the goal fell along every trajectory (≈ 2.5 → 1.0–1.4) while the robot stayed 0.7–2.0 m away |
+| jepa_plan_eval v5 tuned | `world2-jepa-plan-eval-mipnerf360-room-v5-tuned` v1 (T4) | pending | pending (kernel running) |
 | eval | `world2-eval-mipnerf360-room` v1 (CPU) | 61 s | `report.json` / `report.md` over every stage above; `docs/results/mipnerf360_room.md` is the same report regenerated locally (`make report SCENE=mipnerf360_room`) |
 
 ### JEPA (M4)
@@ -38,6 +43,29 @@ the planner either crept (0.2–0.5 m in 6.7 s) or drove into the inflated obsta
 start (30–69 blocked moves out of 80). Next: rollouts with random start headings and turning
 segments, then retrain (≈ 2 GPU-h); the goal latent (a static 2-frame clip) may also deserve a
 short moving clip so it lives in the same part of latent space as the context.
+
+**2026-11-06, rollouts v5 and the JEPA chain again.** The rollout policy now mixes A* navigation
+from a uniform random heading with random walks (forward runs at 0.2–1.0 of full speed, arcs, turns
+in place up to the maximum rate, stops, occasional reversals), pre-simulated on the robot's grid so
+nothing collides: angular action non-zero in 55 % of frames (was 4 %), full speed 15 % (was 61 %).
+Two frame strips (first / last of six frames across 5 s):
+
+| follow camera, r00000 (215° of heading sweep) | first person, r00001 (186°) |
+|---|---|
+| ![v5 r00000](mipnerf360_room/v5_r00000_follow_turn_strip.png) | ![v5 r00001](mipnerf360_room/v5_r00001_first_turn_strip.png) |
+
+Retraining on these latents keeps the prediction gate (−46 % at h = 4) and the critic gate (0.87;
+wrong-action negatives got harder, 0.60) but planning reached only **1 / 20** with the default
+protocol although the eval now observes every frame, feeds the predictor its 4-step training context
+with the executed actions, and encodes the goal from a clip approaching the goal. The per-goal
+traces show the objective being minimised (latent distance to the goal ≈ 2.5 → 1.0) without the
+distance to the goal shrinking. Over 5 220 pairs of first-person latents from the same rollout the
+normalised token MSE is 1.1 at the same pose and heading, 1.6 for 1 rad of heading or 1.2 m of
+travel, 1.9 two metres away: the latent carries position, but weakly, under a high floor, and 1 rad
+of heading is worth 1.2 m. The eval's distances (2.3–3.3 at the start, minima ≈ 0.9) sit on a
+different scale, consistent with V-JEPA's clip-level attention: training latents are encoded from
+16-frame clips, the eval encoded an 8-frame context and a 2-frame goal clip. The tuned run encodes
+both from 16-frame clips (now the default) with CEM horizon 6 × 96 samples: pending.
 
 ### Rollouts (M3)
 

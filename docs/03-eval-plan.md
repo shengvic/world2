@@ -1,7 +1,7 @@
 # 03 — Evaluation plan and results
 
-- **Status:** accepted (gates); results filled as Kaggle stages complete (M1 recon, M2 proxy, M3 rollouts, M4 JEPA on mipnerf360_room: prediction and critic gates pass, planning gate missed)
-- **Last updated:** 2026-11-05
+- **Status:** accepted (gates); results filled as Kaggle stages complete (M1 recon, M2 proxy, M3 rollouts, M4 JEPA on mipnerf360_room, twice: prediction and critic gates pass, planning gate missed)
+- **Last updated:** 2026-11-06
 - **Related:** `docs/04-roadmap-and-risks.md`, `docs/02-kaggle-orchestration.md`, `src/world2/eval/`
 
 ## 1. Principles
@@ -85,6 +85,7 @@
 | Scene | Rollouts | Deterministic | Max penetration (mm) | Depth diff (cm) | Frames/s |
 |---|---|---|---|---|---|
 | simroom | — | — | — | — | — |
+| mipnerf360_room (rollouts **v5**, 2026-11-06) | 300 × 60 frames as v4, policy mix 94 A* (random start heading) + 206 random walks: turning in 55 % of frames (v4: 4 %), stopped 10 %, reversing 3.5 %, full speed 15 % (v4: 61 %) | yes (replayed open-loop segments; pre-simulated on the robot grid, 0 blocked steps in walks) | 0.1 (2 s settle, 2.7 mm/s) | n/a | ≈ 8 per T4 (stage 1127 s on 2 × T4) |
 | mipnerf360_room (rollouts v4, 2026-11-05) | 300 × 60 frames (5 s at 12 fps, 256 × 192, follow / first / orbit) on 2 × T4 | yes (pulled `rollout.npz` = local CPU re-sim bit-exactly) | 0.1 (2 s settle, 2.7 mm/s) | n/a (no GT; robot-pixel depth 0.1–0.2 m in front of the robot centre, as its box front face) | ≈ 8 per T4 (rgb+depth, seg, proxy; 0.12 s/frame) |
 
 ### 4.5 JEPA predictor and planning (M4)
@@ -92,6 +93,7 @@
 | Scene | Latent error h=1 / h=4 (vs copy-last) | Planning success (CEM / A*) | Critic AUROC |
 |---|---|---|---|
 | simroom | — | — | — |
+| mipnerf360_room (jepa **v5** on rollouts v5, 2026-11-06) | 0.40 / 0.49 vs copy-last 0.71 / 0.91 → **−44 % / −46 %** (held-out split; all windows −45 % / −49 %) | **1 / 20** (default protocol with the moving goal clip, 4-step context + past actions; mean closest 1.26 m from 1.59 m) vs A* 20 / 20; tuned run (16-frame clips for goal and context, CEM horizon 6 × 96): pending | **0.87** (shuffle 1.00, reverse 1.00, wrong actions 0.60; 200 clips) |
 | mipnerf360_room (jepa v1, 2026-11-05) | 0.36 / 0.42 vs copy-last 0.70 / 0.84 → **−48 % / −50 %** (all 6 900 windows; val split during training: −47 % / −48 %) | **0 / 20** (CEM, default: start heading ±0.8 rad off the goal) vs A* 20 / 20; tuned run (facing the goal, forward-only, CEM horizon 6 × 128 samples): **2 / 20** (mean closest approach 1.09 m from 1.59 m; gate ≥ 10 / 20 missed) | **0.93** (shuffle 1.00, reverse 1.00, wrong actions 0.80; 200 clips) |
 
 ### 4.6 Refiner (M5, only if the probe passes)
