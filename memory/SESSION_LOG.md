@@ -32,7 +32,7 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   | jepa_features v1 (2 × T4) | 326 s (248 s) | 200/200 latents (30, 16, 1024), finite |
   | jepa_train v1 (T4, v6 config) | 4127 s (4053 s) | held-out **−42 / −44 %** at h = 1 / 4 (gate −30 % ✓); pose head **0.028 m / 1.4°** at h = 6 ✓ |
   | jepa_plan_eval v1 (T4) | 1087 s (1010 s) | critic **0.92** ✓ (wrong actions 0.75); pose gate PASS; **planning 16/20** ✓ (mean closest 0.64 m from 2.31 m) |
-  | eval v1 (CPU) | — | report → `docs/results/mipnerf360_garden.md` |
+  | eval v1 (CPU) | 50 s (3 s) | report over all six stages → `docs/results/mipnerf360_garden.md` |
 - **Gates, garden vs room:** M1 PSNR 25.1 / SSIM 0.80 (room 31.9 / 0.94 — outdoor, 185 views, more
   floaters); M2 IoU 0.58 (room 0.53), settles; M3 deterministic, 0.01 mm; M4 prediction −44 % (room
   −44 %), critic 0.92 (0.91), pose 0.028 m (0.020 m), planning **16/20 (15/20)**. All gates pass.

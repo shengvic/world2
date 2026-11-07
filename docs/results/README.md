@@ -111,7 +111,7 @@ GPU-h). The lawn is the floor, there are no walls and no ceiling (ADR-009); the 
 | jepa_features | `world2-jepa-features-mipnerf360-garden` v1 (2 × T4) | 326 s (stage 248 s) | 200/200 → (30, 16, 1024) fp16 latents, finite |
 | jepa_train | `world2-jepa-train-mipnerf360-garden` v1 (T4) | 4127 s (stage 4053 s) | 16 000 × 32 on 4 200 windows (context 4 + horizon 6, pose head): held-out **−42 % / −44 %** vs copy-last at h = 1 / 4; pose head **0.028 m / 1.4°** at h = 6 |
 | jepa_plan_eval | `world2-jepa-plan-eval-mipnerf360-garden` v1 (T4) | 1087 s (stage 1010 s) | critic AUROC **0.92** (wrong actions 0.75); pose gate PASS; **planning 16 / 20** (mean closest 0.64 m from 2.31 m; the 4 misses pressed into the table / hedge band with 50–73 blocked moves) |
-| eval | `world2-eval-mipnerf360-garden` v1 (CPU) | — | `report.json` / `report.md` → `mipnerf360_garden.md` |
+| eval | `world2-eval-mipnerf360-garden` v1 (CPU) | 50 s | `report.json` / `report.md` → `mipnerf360_garden.md` |
 
 ### Recon and proxy
 
