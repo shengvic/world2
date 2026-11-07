@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design); unverified Kaggle limits are marked `[verify]`
-- **Last updated:** 2026-11-05
+- **Last updated:** 2026-11-07
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -175,6 +175,24 @@ mounted next to the latents.
 | `eval` **-v6** v1 (4da65c9, CPU) | 63 s stage: `report.json` over recon, proxy, rollouts v5, jepa_features v5, jepa_train v6, jepa_plan_eval v6 → `docs/results/mipnerf360_room.md` |
 
 GPU: train 1.17 h + plan eval 0.33 h ≈ **1.5 GPU-h** for the round (no tuned re-run needed).
+
+### Garden chain: the second Mip-NeRF 360 scene, open-ground layout (2026-11-07)
+
+`mipnerf360_garden` (185 images at `images_4` = 1297 × 840, outdoor: lawn, round table with a vase,
+hedges, no walls) through the whole chain on the plain kernel ids `world2-<stage>-mipnerf360-garden`
+(code c0f8310 → 2eaad49). `fetch_data` → `make kaggle-promote-data SCENE=mipnerf360_garden` (now
+`--merge`: the new `world2-data` version keeps `room`; v4 of the dataset holds both under
+`artifacts/fetch_data/`) → `capture` → the GPU stages. The proxy runs with `layout: open` (ADR-009).
+
+| Kernel | Outcome |
+|---|---|
+| `fetch_data` v1 (CPU) | 726 s wall (stage 498 s): 360_v2.zip again, `garden` 185 frames at images_4, 185 registered, 138 766 points → `world2-data` v4 (339 MB, room + garden) |
+| `capture` v1 (CPU) | 38 s: 185 frames / 185 cameras copied from the dataset |
+| `recon` v1 (T4, cu130) | 1086 s wall (stage 1036 s, 320 s of it the gsplat JIT rebuild): 161 train / 24 val views at **1024 × 663** (`max_image_side`, downscale 0.79), MCMC 7 000 steps, 138 766 → 800 000 Gaussians (cap), 0.1 s/step; **PSNR 25.08 / SSIM 0.802** on 8 held-out views (21.0–27.7 dB) — gate ≥ 24 / ≥ 0.80 ✓ (just); splats.pt 195 MB |
+| `proxy` v1 (T4) | 801 s wall (stage 740 s: SAM 2 229 s at 1.9 s/view × 120, lift 42 s, refine 131 s): floor plane 244 912 inliers (tilt 0.4°, the lawn — the table top at 0.6–0.7 m is the second height peak and was not chosen), metric scale 0.499, **open layout**: 16-vertex hull of the dense lawn, 67 m², 0 walls, no ceiling; 36 boxes, median mask IoU 0.58, settles — but a SAM segment of the lawn/patio lifted to a 5.8 × 5.6 × 0.35 m static slab that left the robot **2.6 m²** of free floor |
+| `proxy` **v2** (T4, 2eaad49) | 837 s wall (stage 775 s): `is_architecture` now also treats a box covering ≥ 30 % of the floor and thinner than a tenth of its narrower side as ground; **39 boxes** (5 dynamic), median mask IoU **0.58** (26/39 ≥ 0.5, mean 0.34 → 0.55), settles (0.01 mm, deterministic); robot grid **27.7 m²** free in one connected patch, camera grid 36 m² |
+| `rollouts` v1 (2 × T4) | 863 s wall (stage 805 s, 0.08 s/frame per GPU): **200/200** × 60 frames (256 × 192, follow / first / orbit), 65 A* + 135 walks, turning 42 % of frames, stopped 3 %, reverse 3.6 %, full speed 23 %; coverage mask blocks 39 % of the grid; pulled r00000–r00005 replay on the local CPU with identical actions and robot poses (object poses within 1e-11) |
+| `jepa_features` v1 (2 × T4) | 326 s wall (stage 248 s): 200/200 rollouts → (30, 16, 1024) fp16 latents, finite |
 
 ## 6. Driving it from the dev environment
 

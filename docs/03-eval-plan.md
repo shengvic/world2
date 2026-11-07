@@ -92,6 +92,7 @@
 |---|---|---|---|---|---|
 | simroom | — | — | — | — | — |
 | mipnerf360_room (rollouts **v5**, 2026-11-06) | 300 × 60 frames as v4, policy mix 94 A* (random start heading) + 206 random walks: turning in 55 % of frames (v4: 4 %), stopped 10 %, reversing 3.5 %, full speed 15 % (v4: 61 %) | yes (replayed open-loop segments; pre-simulated on the robot grid, 0 blocked steps in walks) | 0.1 (2 s settle, 2.7 mm/s) | n/a | ≈ 8 per T4 (stage 1127 s on 2 × T4) |
+| mipnerf360_garden (rollouts v1, 2026-11-07, open layout) | 200 × 60 frames (5 s at 12 fps, 256 × 192, follow / first / orbit) on 2 × T4: 65 A* + 135 random walks, turning 42 % of frames, stopped 3 %, reversing 3.6 %, full speed 23 %; robot and cameras on the covered lawn (coverage mask blocks 39 % of the grid) | yes (pulled r00000–r00005 replay locally with identical actions and robot poses; object poses within 1e-11) | 0.01 (2 s settle, deterministic) | n/a | ≈ 12 per T4 (0.08 s/frame; stage 805 s on 2 × T4) |
 | mipnerf360_room (rollouts v4, 2026-11-05) | 300 × 60 frames (5 s at 12 fps, 256 × 192, follow / first / orbit) on 2 × T4 | yes (pulled `rollout.npz` = local CPU re-sim bit-exactly) | 0.1 (2 s settle, 2.7 mm/s) | n/a (no GT; robot-pixel depth 0.1–0.2 m in front of the robot centre, as its box front face) | ≈ 8 per T4 (rgb+depth, seg, proxy; 0.12 s/frame) |
 
 ### 4.5 JEPA predictor and planning (M4)
