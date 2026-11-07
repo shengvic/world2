@@ -35,6 +35,14 @@
 | n_views_used | 120 |
 | per_object_iou.0 | 0.24 |
 | per_object_iou.1 | 0.295 |
+| per_object_iou.2 | 0.48 |
+| per_object_iou.3 | 0.196 |
+| per_object_iou.4 | 0.508 |
+| per_object_iou.5 | 0.544 |
+| per_object_iou.6 | 0.499 |
+| per_object_iou.7 | 0.325 |
+| per_object_iou.8 | 0.202 |
+| per_object_iou.9 | 0.649 |
 | per_object_iou.10 | 0.258 |
 | per_object_iou.11 | 0.681 |
 | per_object_iou.12 | 0.546 |
@@ -45,7 +53,6 @@
 | per_object_iou.17 | 0.632 |
 | per_object_iou.18 | 0.616 |
 | per_object_iou.19 | 0.642 |
-| per_object_iou.2 | 0.48 |
 | per_object_iou.20 | 0.456 |
 | per_object_iou.21 | 0.661 |
 | per_object_iou.22 | 0.571 |
@@ -56,7 +63,6 @@
 | per_object_iou.27 | 0.241 |
 | per_object_iou.28 | 0.289 |
 | per_object_iou.29 | 0.706 |
-| per_object_iou.3 | 0.196 |
 | per_object_iou.30 | 0.505 |
 | per_object_iou.31 | 0.619 |
 | per_object_iou.32 | 0.726 |
@@ -67,7 +73,6 @@
 | per_object_iou.37 | 0.649 |
 | per_object_iou.38 | 0.505 |
 | per_object_iou.39 | 0.848 |
-| per_object_iou.4 | 0.508 |
 | per_object_iou.40 | 0.253 |
 | per_object_iou.41 | 0.529 |
 | per_object_iou.42 | 0.618 |
@@ -78,7 +83,6 @@
 | per_object_iou.47 | 0.405 |
 | per_object_iou.48 | 0.284 |
 | per_object_iou.49 | 0.417 |
-| per_object_iou.5 | 0.544 |
 | per_object_iou.50 | 0.556 |
 | per_object_iou.51 | 0.578 |
 | per_object_iou.52 | 0.46 |
@@ -89,7 +93,6 @@
 | per_object_iou.57 | 0.738 |
 | per_object_iou.58 | 0.857 |
 | per_object_iou.59 | 0.814 |
-| per_object_iou.6 | 0.499 |
 | per_object_iou.60 | 0.383 |
 | per_object_iou.61 | 0.546 |
 | per_object_iou.62 | 0.699 |
@@ -97,9 +100,6 @@
 | per_object_iou.64 | 0.442 |
 | per_object_iou.65 | 0.596 |
 | per_object_iou.66 | 0.461 |
-| per_object_iou.7 | 0.325 |
-| per_object_iou.8 | 0.202 |
-| per_object_iou.9 | 0.649 |
 | pruned.absorbed | 19 |
 | pruned.architecture | 0 |
 | pruned.outside | 0 |
@@ -202,39 +202,68 @@
 | metric | value |
 |---|---|
 | complete | True |
-| horizon.copy_last | [0.7101, 0.8165, 0.8715, 0.9055] |
-| horizon.improvement_at_h | [0.4401, 0.4521, 0.4635, 0.4635] |
-| horizon.predictor | [0.3976, 0.4473, 0.4675, 0.4858] |
-| improvement_at_h4 | 0.4635 |
-| n_windows | 6900 |
-| seconds | 3238 |
-| steps | 20000 |
+| horizon.copy_last | [0.712, 0.8196, 0.8824, 0.91, 0.8885, 0.886] |
+| horizon.improvement_at_h | [0.3954, 0.4203, 0.4399, 0.4424, 0.4184, 0.4031] |
+| horizon.predictor | [0.4305, 0.4751, 0.4942, 0.5074, 0.5168, 0.5289] |
+| improvement_at_h4 | 0.4424 |
+| n_val_windows | 630 |
+| n_windows | 6300 |
+| pose.available | True |
+| pose.moved_m | [0.1421, 0.1729, 0.2028, 0.2313, 0.2583, 0.2832] |
+| pose.pos_m | [0.00857, 0.01017, 0.01213, 0.01459, 0.01704, 0.01961] |
+| pose.pos_m_at_horizon | 0.01961 |
+| pose.yaw_deg | [0.9852, 1.182, 1.4, 1.566, 1.673, 1.796] |
+| pose.yaw_deg_at_horizon | 1.796 |
+| pose_err_deg | 1.796 |
+| pose_err_m | 0.01961 |
+| seconds | 4135 |
+| steps | 16000 |
 
 ## jepa_plan_eval
 
 | metric | value |
 |---|---|
-| auroc_mean | 0.8665 |
-| critic.auroc_mean | 0.8665 |
+| auroc_mean | 0.9071 |
+| critic.auroc_mean | 0.9071 |
 | critic.auroc_reverse | 1 |
 | critic.auroc_shuffle | 1 |
-| critic.auroc_wrong_actions | 0.5994 |
-| critic.energy_real | 0.4469 |
-| critic.energy_reverse | 0.7319 |
-| critic.energy_shuffle | 0.8313 |
-| critic.energy_wrong_actions | 0.4599 |
+| critic.auroc_wrong_actions | 0.7214 |
+| critic.energy_real | 0.4832 |
+| critic.energy_reverse | 0.7097 |
+| critic.energy_shuffle | 0.8207 |
+| critic.energy_wrong_actions | 0.5233 |
 | critic.n_clips | 200 |
 | planning.astar_success_rate | 1 |
+| planning.cem.heading_weight | 0.3 |
+| planning.cem.horizon | 6 |
+| planning.cem.n_samples | 96 |
+| planning.cem.pose_weight | 2 |
+| planning.clip_len | 16 |
 | planning.context | 4 |
 | planning.goal_clip | True |
-| planning.mean_closest | 1.264 |
-| planning.mean_final_dist | 1.438 |
+| planning.mean_closest | 0.6411 |
+| planning.mean_final_dist | 0.6418 |
+| planning.mean_pose_err_1step_m | 0.114 |
 | planning.mean_start_dist | 1.588 |
+| planning.metric_goal | True |
 | planning.n_goals | 20 |
-| planning.success_rate | 0.05 |
-| predictor.copy_last | [0.7118, 0.8155, 0.8703, 0.904] |
-| predictor.improvement_at_h | [0.4542, 0.4716, 0.4865, 0.4906] |
-| predictor.n_windows | 6900 |
-| predictor.predictor | [0.3885, 0.4309, 0.4469, 0.4605] |
-| seconds | 933 |
-| success_rate | 0.05 |
+| planning.success_rate | 0.75 |
+| pose.available | True |
+| pose.gate_m | 0.3 |
+| pose.gate_ok | True |
+| pose.horizon | 6 |
+| pose.moved_m | [0.1421, 0.1729, 0.2028, 0.2313, 0.2583, 0.2832] |
+| pose.n_val_windows | 630 |
+| pose.pos_m | [0.00857, 0.01017, 0.01213, 0.01459, 0.01704, 0.01961] |
+| pose.pos_m_at_horizon | 0.01961 |
+| pose.yaw_deg | [0.9852, 1.182, 1.4, 1.566, 1.673, 1.796] |
+| pose.yaw_deg_at_horizon | 1.796 |
+| pose_err_deg | 1.796 |
+| pose_err_m | 0.01961 |
+| pose_gate_ok | True |
+| predictor.copy_last | [0.7152, 0.8178, 0.8751, 0.9039, 0.8964, 0.8926] |
+| predictor.improvement_at_h | [0.404, 0.4319, 0.4499, 0.4542, 0.4381, 0.4233] |
+| predictor.n_windows | 6300 |
+| predictor.predictor | [0.4263, 0.4646, 0.4813, 0.4933, 0.5037, 0.5148] |
+| seconds | 1048 |
+| success_rate | 0.75 |

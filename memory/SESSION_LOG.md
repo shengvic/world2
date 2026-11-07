@@ -2,6 +2,53 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-06 (night) → 2026-11-07 — Pose head + metric planning objective: M4 planning gate passed (15/20) on mipnerf360_room
+- **Done:** implemented the approved plan (ADR-008). `ActionConditionedPredictor` carries an auxiliary **pose
+  head** (mean over a step's tokens → MLP → `(dx, dy, sin Δyaw, cos Δyaw)` of step s+1 relative to the
+  sequence's first step, in that step's robot frame); `forward_with_pose` / `rollout_with_pose` return it,
+  `PredictorConfig.pose_head` (default on), `load_predictor` builds old checkpoints without one. Labels come
+  from `rollout.npz` `robot_base`: `jepa_features` writes a `pose` array (x, y, yaw at the first frame of each
+  tubelet) next to the latents and `LatentWindowDataset` derives it from `<rollouts>/<id>/rollout.npz` when a
+  features artifact lacks it (features v5 reused; `has_pose`). `train.losses` adds `pose_weight ×` (teacher-
+  forced + rollout-mode L1); `pose_curve` reports metres / degrees per horizon step on the held-out split next to
+  how far the robot moved. `cem_plan` returns a `Plan(actions, cost, pose, parts)` and takes `goal_pose` (the goal
+  relative to the first context step, whose pose `planning_success` now tracks per frame): cost = `latent_weight ·`
+  latent distance `+ pose_weight ·` metres at the horizon (+ ¼ mean path distance) `+ heading_weight · (1 − cos
+  Δyaw)`; the eval records the planner's predicted goal distance per step and the head's one-step error.
+  `jepa_plan_eval` runs `pose_metrics` before planning and gates on `pose_gate_m` 0.3 m (logs FAIL, still plans).
+  Configs: train horizon 6 / 16 k steps / `pose_weight 1.0`; CEM horizon 6 × 96, `pose_weight 2.0`,
+  `heading_weight 0.3`; `jepa_train` and `jepa_plan_eval` kernels mount `rollouts`. 4 new CPU tests (55,
+  `make check` green; one asserts the metric term drives the planner toward a goal ahead and away from one behind).
+  Docs 01 / 03 updated with the contract and the new M4 gate row; all kernels re-rendered. Kaggle (features v5 and
+  rollouts v5 as upstream):
+  | kernel | wall (stage) | result |
+  |---|---|---|
+  | jepa_train `-v6` v1 (e8cdd73, T4) | 4215 s (4134 s) | 16 000 × 32 on 6 300 windows (ctx 4 + h 6), 0.26 s/step; loss 1.06 → 0.67 (tf 0.41, ro 0.47, pose 0.009 / 0.011); held-out vs copy-last **−40 / −42 / −44 / −44 / −42 / −40 %** at h = 1–6; **pose head 0.020 m / 1.8° at h = 6** (robot moved 0.28 m) |
+  | jepa_plan_eval `-v6` v1 (3dfa788, T4) | ≈ 1200 s (1127 s) | predictor −40 … −45 %; critic AUROC **0.91** (shuffle 1.00, reverse 1.00, wrong actions 0.72, up from 0.60); pose gate **PASS**; **planning 15/20** (mean closest 0.64 m from 1.59 m, 7–44 s per goal) |
+  | eval `-v6` v1 (4da65c9, CPU) | 63 s stage | `report.json` over the v6 chain → `docs/results/mipnerf360_room.md` regenerated |
+- **Gate (docs/03 M4):** prediction ✓ (−44 % at h = 4, gate −30 %), critic ✓ (0.91), pose head ✓ (0.02 m < 0.3 m),
+  **planning ✓ 15/20** (gate ≥ 10/20; the docs/03 target of ≥ 50 % also met). Before → after on the same features:
+  1/20 default, 2/20 tuned → **15/20 default**, no tuned re-run needed. **M4 passed.**
+- **What the traces say:** on the 15 hits the planner's predicted goal distance falls monotonically (e.g. 1.5 →
+  0.02 m) and the robot drives 0.8–2.0 m in 7–39 steps with ≤ 14 blocked moves (0 on eleven of them); the latent
+  distance still ends at 0.7–1.6 (it was never the limiting term). On the 5 misses (goals 0, 3, 6, 7, 18) the robot
+  drove only 0.2–1.2 m and spent 61–69 of its 80 moves blocked: the metric term pulls straight toward the goal,
+  the robot presses into the inflated obstacle band, and the pose head (trained on rollouts whose blocked steps
+  were pre-simulated away) keeps predicting progress (one-step error 0.15–0.22 m there vs 0.05–0.10 m on free
+  goals), so the planner never looks for a way around.
+- **GPU:** train 1.17 h + plan eval 0.33 h ≈ **1.5 GPU-h** (≈ 8.9 h cumulative; budget for this step was 3 h).
+- **Next:** (1) obstacle awareness for the metric planner: either a learned "blocked" / progress head on the same
+  embedding (labels: the executor's blocked steps are in `meta.json`), or A*-on-the-proxy waypoints as intermediate
+  goal poses (the scene program already carries the geometry — planning over it is the point of an explicit
+  world); (2) garden (`fetch_data` → `capture` → `recon` → …); (3) the critic's wrong-action AUROC (0.72) still
+  the weakest negative; (4) refiner probe (M5) now that M1–M4 pass.
+- **Open threads:** `[run] upstream input: … False` lines in the kernel log are the naive `/kaggle/input/<slug>`
+  check (kernel outputs mount under `notebooks/<user>/`), the manifest confirms every upstream was found;
+  `jepa_train` paid a 5-min gsplat JIT rebuild on the cu130 image although it never renders (the bootstrap
+  installs the whole GPU stack per kernel); the train kernel's `history` list is empty in `metrics.json`
+  because the stage pops it (the per-step losses are only in the log); the v5 `-tuned` protocol (horizon 6 × 96,
+  16-frame clips) is now the default, so later rows compare with the v6 row, not the v5 default.
+
 ## 2026-11-06 — Rollouts v5 (diverse actions) + JEPA chain v5 on mipnerf360_room: prediction and critic gates pass again, planning 1/20 → 2/20 tuned (M4 still partial)
 - **Done:** the rollout policy no longer drives straight at full speed. `sim/actions.Drive` open-loop
   segments; a grid-checked `Executor` (blocked steps keep the position, apply the rotation);

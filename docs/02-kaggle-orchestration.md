@@ -162,6 +162,20 @@ Pass criteria for later GPU kernels (with `world2-wheels` mounted): `gsplat: ok(
 | `smoke` v11 (T4) | 730 s, all green: gsplat 7.7 ms per 640×480 forward (91 604 Gaussians), first render 304 s because the promoted cache had no `.o` objects (now saved: 29 `.o`, 48 MB, re-promoted); vjepa2 1.43 s/clip; sam2 5.7 s/image; pycolmap 20/20. `pip --no-index … SAM-2` found the wheel but not its `hydra-core` dependency → PyPI stays enabled for that step |
 | `recon` v1 (T4) | 984 s wall, 832 s stage: gsplat MCMC 7 000 steps, 112 627 → 600 000 Gaussians (cap), ≈ 0.07 s/step at 779×519; **PSNR 31.87 / SSIM 0.937** on 8 held-out views (per view 28.7–33.7 dB); splats.pt 140 MB. 309 s of the stage were the gsplat JIT rebuild (cache fix above), sam2 rebuilt from git because the wheel was requested as `sam2` instead of `SAM-2`. |
 
+### JEPA chain v6 on mipnerf360_room: pose head + metric planning objective (2026-11-06/07)
+
+Features v5 and rollouts v5 are reused as upstream (`--upstream-suffix rollouts=-v5,jepa_features=-v5`);
+`jepa_train` and `jepa_plan_eval` now list `rollouts` in `upstream` so `rollout.npz` poses are
+mounted next to the latents.
+
+| Kernel | Outcome |
+|---|---|
+| `jepa_train` **-v6** v1 (e8cdd73, T4) | 4215 s wall (4134 s stage): 16 000 × 32 on 6 300 windows (context 4 + horizon 6), 0.26 s/step; loss 1.06 → 0.67 (tf 0.41, ro 0.47, pose 0.009 / 0.011); held-out improvement over copy-last 40 / 42 / 44 / 44 / 42 / 40 % at h = 1–6; **pose head 0.020 m / 1.8° at h = 6** (robot moved 0.28 m); cu130 image, gsplat JIT rebuilt (the stage does not render) |
+| `jepa_plan_eval` **-v6** v1 (3dfa788, T4) | 1127 s stage: predictor −40 … −45 %; critic AUROC **0.91** (shuffle 1.00, reverse 1.00, wrong actions 0.72); pose gate PASS; **planning 15 / 20** (mean closest 0.64 m from 1.59 m; hits in 7–39 steps, 7–44 s per goal; the 5 misses pressed into obstacles with 61–69 blocked moves) |
+| `eval` **-v6** v1 (4da65c9, CPU) | 63 s stage: `report.json` over recon, proxy, rollouts v5, jepa_features v5, jepa_train v6, jepa_plan_eval v6 → `docs/results/mipnerf360_room.md` |
+
+GPU: train 1.17 h + plan eval 0.33 h ≈ **1.5 GPU-h** for the round (no tuned re-run needed).
+
 ## 6. Driving it from the dev environment
 
 Make targets (see `Makefile`): `kaggle-src`, `kaggle-smoke`, `kaggle-push STAGE=… SCENE=…
