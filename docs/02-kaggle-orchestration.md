@@ -193,6 +193,7 @@ hedges, no walls) through the whole chain on the plain kernel ids `world2-<stage
 | `proxy` **v2** (T4, 2eaad49) | 837 s wall (stage 775 s): `is_architecture` now also treats a box covering ≥ 30 % of the floor and thinner than a tenth of its narrower side as ground; **39 boxes** (5 dynamic), median mask IoU **0.58** (26/39 ≥ 0.5, mean 0.34 → 0.55), settles (0.01 mm, deterministic); robot grid **27.7 m²** free in one connected patch, camera grid 36 m² |
 | `rollouts` v1 (2 × T4) | 863 s wall (stage 805 s, 0.08 s/frame per GPU): **200/200** × 60 frames (256 × 192, follow / first / orbit), 65 A* + 135 walks, turning 42 % of frames, stopped 3 %, reverse 3.6 %, full speed 23 %; coverage mask blocks 39 % of the grid; pulled r00000–r00005 replay on the local CPU with identical actions and robot poses (object poses within 1e-11) |
 | `jepa_features` v1 (2 × T4) | 326 s wall (stage 248 s): 200/200 rollouts → (30, 16, 1024) fp16 latents, finite |
+| `jepa_train` v1 (T4, v6 config) | 4127 s wall (stage 4053 s): 16 000 × 32 on 4 200 windows (context 4 + horizon 6, 420 held out), 0.25 s/step; loss 1.33 → 0.66 (tf 0.41, ro 0.46, pose 0.009 / 0.012); held-out improvement over copy-last **42 / 43 / 44 / 44 / 43 / 41 %** at h = 1–6 (gate ≥ 30 % at h = 4 ✓); **pose head 0.028 m / 1.4° at h = 6** (robot moved 0.58 m; 0.014 m / 0.9° at h = 1) — gate < 0.3 m ✓ |
 
 ## 6. Driving it from the dev environment
 
