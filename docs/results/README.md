@@ -1,7 +1,7 @@
 # Results
 
 - **Status:** living (updated as Kaggle stages complete)
-- **Last updated:** 2026-11-06
+- **Last updated:** 2026-11-07
 - **Related:** `docs/03-eval-plan.md` (gates and tables), `docs/runbooks/kaggle-run.md`, `memory/SESSION_LOG.md`
 
 Filled from pulled Kaggle outputs (`out/kaggle/`, not in git). `make report SCENE=<scene>` regenerates
@@ -96,3 +96,53 @@ mesh); pushed dynamic objects move in rgb, proxy and seg together; depth on robo
 fragments give noisy, over-segmented ids; views the capture never covered (looking down at the
 floor near the room centre, the hallway behind the doorway) show splat floaters — rollouts v4 keep
 robot and cameras out of low-density regions (`coverage_mask`).
+
+## mipnerf360_garden (Mip-NeRF 360 `garden`, 185 images at `images_4`, outdoor, `layout: open`)
+
+The second real scene, run through the whole chain on 2026-11-07 (one chain, one proxy re-run; ≈ 2.5
+GPU-h). The lawn is the floor, there are no walls and no ceiling (ADR-009); the full eval report is
+`mipnerf360_garden.md`.
+
+| Stage | Kernel | Wall | Result |
+|---|---|---|---|
+| recon | `world2-recon-mipnerf360-garden` v1 (T4) | 1086 s (stage 1036 s) | 1024 × 663 (`max_image_side`), MCMC 7 000 steps, 800 000 Gaussians, **PSNR 25.08 / SSIM 0.802** on 8 held-out views (gate 24 / 0.80) |
+| proxy | `world2-proxy-mipnerf360-garden` v2 (T4) | 837 s (stage 775 s) | open layout: 16-vertex hull of the dense lawn (67 m²), 0 walls; **39 boxes** (5 dynamic), median mask IoU **0.58**, settles; v1 had lifted the lawn into a 5.8 × 5.6 m slab (fixed: room-sized thin boxes are ground) |
+| rollouts | `world2-rollouts-mipnerf360-garden` v1 (2 × T4) | 863 s (stage 805 s) | **200 × 60 frames**, 65 A* + 135 walks, turning 42 % of frames; pulled rollouts replay locally with identical actions and robot poses |
+| jepa_features | `world2-jepa-features-mipnerf360-garden` v1 (2 × T4) | 326 s (stage 248 s) | 200/200 → (30, 16, 1024) fp16 latents, finite |
+| jepa_train | `world2-jepa-train-mipnerf360-garden` v1 (T4) | 4127 s (stage 4053 s) | 16 000 × 32 on 4 200 windows (context 4 + horizon 6, pose head): held-out **−42 % / −44 %** vs copy-last at h = 1 / 4; pose head **0.028 m / 1.4°** at h = 6 |
+| jepa_plan_eval | `world2-jepa-plan-eval-mipnerf360-garden` v1 (T4) | 1087 s (stage 1010 s) | critic AUROC **0.92** (wrong actions 0.75); pose gate PASS; **planning 16 / 20** (mean closest 0.64 m from 2.31 m; the 4 misses pressed into the table / hedge band with 50–73 blocked moves) |
+| eval | `world2-eval-mipnerf360-garden` v1 (CPU) | — | `report.json` / `report.md` → `mipnerf360_garden.md` |
+
+### Recon and proxy
+
+Held-out views (target | render) and two proxy views (photo | flat-colour boxes; the table is the red
+box, the ball under it green, hedges and the ivy wall are tall boxes):
+
+| DSC07956 (24.2 dB) | DSC07988 (21.0 dB, the worst held-out view) |
+|---|---|
+| ![DSC07956](mipnerf360_garden/recon_DSC07956_target_render.png) | ![DSC07988](mipnerf360_garden/recon_DSC07988_target_render.png) |
+
+![proxy v2](mipnerf360_garden/proxy_photo_proxy_v2.png)
+
+### Rollouts (M3)
+
+rgb | proxy | seg at four frames of a rollout (first to last), as for room:
+
+| | |
+|---|---|
+| ![r00000 follow](mipnerf360_garden/r00000_follow_rgb_proxy_seg.png) | ![r00001 first](mipnerf360_garden/r00001_first_rgb_proxy_seg.png) |
+| ![r00002 orbit](mipnerf360_garden/r00002_orbit_rgb_proxy_seg.png) | ![r00004 first](mipnerf360_garden/r00004_first_rgb_proxy_seg.png) |
+
+What to look for: the robot drives on the lawn around the table, the follow camera stays on covered
+ground (the coverage mask blocks 39 % of the grid: the hedges and everything beyond them), the splat
+shows the usual floaters where the capture looked up at the sky. The seg layer is noisier than room's
+(SAM 2 fragments of grass and leaves lifted to small boxes) — the proxy's 39 objects have no names.
+
+### JEPA (M4)
+
+Same protocol as room v6 (pose head, metric planning objective): prediction −44 % at h = 4, critic
+0.92, pose head 0.028 m, planning **16 / 20** with 2.3 m mean start distance (room: 15 / 20 at
+1.6 m). The hits drive straight to the goal with no blocked moves in 8–27 steps; the four misses are
+the room failure mode again — the metric term pulls through the table / hedge band, the robot
+presses against the inflated obstacle, and the pose head (trained on collision-free rollouts) keeps
+predicting progress (one-step error 0.27–0.38 m on those goals vs 0.05–0.12 m elsewhere).

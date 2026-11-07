@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** draft (2026-11-04: smoke, fetch_models, fetch_data, capture and recon exercised with Kaggle CLI 2.2.5; `world2-wheels`, `world2-models`, `world2-data` exist)
-- **Last updated:** 2026-11-06
+- **Last updated:** 2026-11-07
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -40,6 +40,7 @@ Then the CPU kernels that build the model and data caches (no GPU quota used):
 ```bash
 make kaggle-push STAGE=fetch_models SCENE=simroom TIMEOUT=7200 && make kaggle-promote-models
 make kaggle-push STAGE=fetch_data SCENE=mipnerf360_room TIMEOUT=10800 && make kaggle-promote-data SCENE=mipnerf360_room
+make kaggle-push STAGE=fetch_data SCENE=mipnerf360_garden TIMEOUT=10800 && make kaggle-promote-data SCENE=mipnerf360_garden   # --merge: keeps room
 ```
 
 `fetch_data` downloads the Mip-NeRF 360 archive inside Kaggle and keeps only `room` and `garden`
@@ -116,6 +117,7 @@ Commit the updated `docs/03-eval-plan.md` and add a `memory/SESSION_LOG.md` entr
 | `429 too many concurrent transfers` / `Too Many Requests` on push or output | the CLI's per-repo concurrency cap and a rate limit on `kernels output` after a few calls in a row; wait ≥ 60 s and retry once, do not loop. Pull selectively: `kaggle kernels output <slug> -p <dest> -o --file-pattern '.*\.(json\|log)$'` (a **regex**, not a glob: `*.json` is rejected) |
 | a stage must be re-run under a new id and the chain below it re-run on top | `--suffix -v5` on the first stage, then `--suffix -v5 --upstream-suffix rollouts=-v5` (comma-separated `stage=suffix` pairs; upstream stages not named keep their plain ids, e.g. `proxy`) on each following stage; a bare `--upstream-suffix -v5` suffixes every upstream |
 | a tuned re-run must not overwrite a kernel's result | push under another id: `uv run world2 kaggle push --stage jepa_plan_eval --scene <scene> --suffix -tuned -o key.sub=value …` (overrides are YAML values, lists included; `--suffix` goes on the status/output commands too) |
+| a `kaggle datasets version` must keep files of the previous version | a version replaces the whole file set; `world2 kaggle promote --merge` (used by `make kaggle-promote-data`) downloads the current version first and overlays the new output (Kaggle extracts the uploaded `artifacts.zip` at the dataset root, so the download comes back as `<stage>/<scene>/…` and is put back under `artifacts/`) |
 | `make report` prints `0 stages` | the per-stage kernel outputs are not under `out/kaggle/<stage>/<scene>` on this machine (fresh container, or pulls under suffixed folders); the eval kernel's own `artifacts/eval/<scene>/report.md` is the same page — pull it (`make kaggle-output STAGE=eval …` with the `-v…` suffix) and copy it to `docs/results/<scene>.md` |
 | kernel log says `no world2 source found under /kaggle/input` | the kernel started before the new `world2-src` version was ready, or the dataset is not in `dataset_sources`; `make kaggle-src` waits for `ready` now — re-run it, then push again |
 | `git clone … could not read Username` in the log | the source dataset was not found and no `GH_TOKEN` secret exists (fixed: the kernel now exits with the message above instead) |
