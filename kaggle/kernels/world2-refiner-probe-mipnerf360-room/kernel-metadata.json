@@ -10,7 +10,9 @@
   "enable_internet": "true",
   "id": "shengruan/world2-refiner-probe-mipnerf360-room",
   "is_private": "true",
-  "kernel_sources": [],
+  "kernel_sources": [
+    "shengruan/world2-rollouts-mipnerf360-room"
+  ],
   "kernel_type": "script",
   "language": "python",
   "machine_shape": "NvidiaTeslaT4",
