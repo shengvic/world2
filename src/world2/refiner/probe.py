@@ -318,6 +318,16 @@ def run_probe(
         return {"complete": True, **result}
     t0 = time.time()
     try:
+        from world2.common.paths import kaggle_mounts, models_dir
+
+        root = models_dir()
+        snaps = (
+            sorted(str(p.relative_to(root)) for p in (root / "hf").glob("*/*"))
+            if root and (root / "hf").is_dir()
+            else []
+        )
+        log.info("models dir %s: %s; kaggle mounts: %s", root, snaps, [str(m) for m in kaggle_mounts()][:12])
+        result["models_dir"], result["snapshots"] = str(root), snaps
         backend = get_backend(backend_kind, cfg, device)
         if backend is None:
             result["status"] = "skipped: diffusers not available"
