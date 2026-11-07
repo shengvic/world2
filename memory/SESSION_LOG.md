@@ -30,7 +30,20 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   every pulled rollout** (walks are pre-simulated collision-free, A* follows free cells) — no positive labels. New rollouts
   with deliberate blocked segments + features + train + eval ≈ 2 GPU-h, outside this session's budget; recorded as next.
 - **Gate (docs/03 M4):** planning ✓ either way (gate ≥ 10/20); the session's ≥ 17/20 dead-reckoned target missed (13/20).
-- **GPU:** plan eval v1 0.45 h + v2 0.39 h = **0.84 GPU-h** on room (+ garden below).
+  | jepa_plan_eval `-v7` garden v1 (ebf88db, T4) | 2142 s (2063 s) | garden v1 predictor, same planner config: **dead-reckoned 17/20** (v1 protocol 16/20; misses 3, 16, 19 with 5 / 27 / 50 blocked moves, drift 0.78 / 0.59 / 2.44 m), **gt pose 20/20 with 0 blocked moves** (goal 19 follows a 3-corner A* path around the table); one-step pose error 0.032 / 0.029 m |
+  | eval `-v7` v1 (ebf88db, CPU) | 61 s (5 s) | `report.json` over recon, proxy, rollouts v5, features v5, train v6, plan_eval v7 (both protocols flattened as `planning.*` / `planning_gt.*`) → `docs/results/mipnerf360_room.md` |
+- **GPU:** room plan eval v1 0.45 h + v2 0.39 h + garden 0.59 h = **1.43 GPU-h** (budget 2 h; ≈ 12.8 h cumulative).
+- **Next:** (1) **rollouts with deliberate blocked segments** (a `press` policy that drives into the band for a few steps, so
+  `meta.json` / `rollout.npz` carry blocked steps) → features → a `jepa_train -v8` whose pose head sees "forward action,
+  no motion" (optionally a blocked-step head on the same embedding, labels then available) → the v7 planner dead-reckoned
+  again (≈ 2 GPU-h); (2) alternatively re-localise against the splat (render the estimate's view, compare with the
+  observation) every few steps — the explicit world again; (3) names for real-scene objects; (4) refiner probe (M5).
+- **Open threads:** the dead-reckoned misses end with the planner *believing* it has arrived — a success criterion read
+  from the estimate would call them hits, the eval scores the true pose; `planning_gt` is an ablation, not a protocol a
+  robot has; the collision term fired on only 0–4 steps per episode (the margin grid keeps most samples clear), so the
+  carrot heading and the margin do most of the work; `pose_err_1step_m` changed meaning twice (target frame, anchor frame)
+  and is comparable only within v7; the `-v7` kernel id carries two versions (v1: native frame, v2: current-step anchor),
+  pulled locally as `mipnerf360_room-v7.1` / `-v7`; kernels still pay the 310 s gsplat JIT on cu130 images.
 
 ## 2026-11-07 — Garden (second Mip-NeRF 360 scene) through the whole chain: open-ground layout, M1–M4 gates all pass on the first chain (planning 16/20)
 - **Code first (CPU, 63 tests, `make check` green):** (1) `recon.max_image_side` is now applied —
