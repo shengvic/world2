@@ -213,6 +213,13 @@ kernel is ≈ 2 × 8–9 min of planning plus metrics and the gsplat JIT.
 
 GPU: room plan eval v1 0.45 h + v2 0.39 h + garden 0.59 h ≈ **1.43 GPU-h** for the round (budget 2 h; the eval kernel is CPU, 61 s). No retrain: the v5 rollouts hold no blocked steps (`n_blocked_steps: 0` in every pulled `meta.json`), so a blocked-step head has nothing to learn from — see the session log.
 
+### Refiner probe, M5 (2026-11-07)
+
+| Kernel | Outcome |
+|---|---|
+| `fetch_models` v4 (CPU) | 131 s: SAM 2 / V-JEPA 2 / menagerie found on the mounted `world2-models` and skipped; the Wan snapshot landed (transformer re-saved fp16) but the umT5 download ran out of disk — the scratch sat inside `/kaggle/working` (≈ 20 GB allowance; 5 shards download concurrently as `.incomplete` files) |
+| `fetch_models` v5 (CPU) | 829 s: Wan2.1-T2V-1.3B-Diffusers snapshot 12 s, transformer fp16 5.68 → 2.84 GB, umT5-XXL (bf16, CPU) encoded the fixed prompt in 744 s → `prompt_embeds.pt` (1, 512, 4096) fp16, 41 real tokens; scratch under `/kaggle/tmp`, deleted; output 3.38 GB → `world2-models` (merged over the 1.6 GB current version with `make kaggle-promote-models`) |
+
 ## 6. Driving it from the dev environment
 
 Make targets (see `Makefile`): `kaggle-src`, `kaggle-smoke`, `kaggle-push STAGE=… SCENE=…
