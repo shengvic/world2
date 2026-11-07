@@ -156,3 +156,34 @@ which the drift column measures; a re-localisation against the splat is future w
 one-step pose error now compares the head's prediction with the pose at the *first* frame of the
 executed step (the frame it predicts), not the step's last frame as the v6 eval did (one frame late,
 ≈ 0.07 m at full speed) — v6 and v7 `pose_err_1step_m` are therefore not directly comparable.
+
+## ADR-011 — Refiner probe recipe: fixed prompt embedding, channel-concat conditioning, LoRA with fp32 masters (accepted, 2026-11-07)
+**Context.** ADR-002 gates the optional diffusion refiner on a T4 probe (< 14 GB, < 8 s/step at
+16×256×256 fp16). The probe must measure what a real LoRA fine-tune of Wan2.1-T2V-1.3B on
+(proxy video, context view) → photoreal video pairs costs, without the pieces a T4 cannot hold
+(the ≈ 11 GB umT5-XXL text encoder, bf16, flash attention) and without a ControlNet copy of the DiT.
+**Decision.** (1) *Fixed prompt, encoded once.* The refiner is proxy-conditioned, so the text prompt is
+a constant. The CPU `fetch_models` kernel downloads the umT5 encoder to scratch, encodes one generic
+prompt (and the empty negative prompt) exactly as `WanPipeline._get_t5_prompt_embeds` does
+(512 tokens, zero-padded), stores `prompt_embeds.pt` next to the snapshot in `world2-models`, and
+deletes the encoder; GPU kernels load transformer + VAE only. The transformer is stored in fp16
+(≈ 2.8 GB). (2) *Conditioning by channel concatenation.* The VAE-encoded proxy video (16 ch) and the
+VAE latent of one real context view broadcast over the latent frames (16 ch) are concatenated to the
+noisy latents; the DiT's `patch_embedding` Conv3d is widened from 16 to 48 input channels with the
+pretrained weights on the first 16 and zeros on the rest, so step 0 is exactly the pretrained model and
+the conditioning path (≈ 0.3 M parameters) is learned with the LoRA — the same mechanism Wan I2V uses
+for its image latents, no ControlNet. (3) *LoRA on the attention projections* (`to_q/k/v/out`, self- and
+cross-attention, rank 16) with fp32 master weights for every trainable tensor, fp16 autocast, GradScaler,
+gradient checkpointing, the VAE moved off the GPU during training; a 30-line `LoRALinear` wrapper instead
+of peft so the whole path runs in CPU tests on a tiny stand-in DiT (same math as peft's `LoraConfig`).
+(4) *Rectified-flow objective* with the pipeline's shifted schedule (`σ' = sσ / (1 + (s − 1)σ)`, s = 3 for
+480p), velocity target `ε − x₀`, Euler sampling without classifier-free guidance (one DiT pass per
+step). (5) *Clip length 17.* The Wan VAE takes `4k + 1` frames; the gate's 16 frames are measured at 17
+(5 latent frames, 5 120 tokens at 256×256), the valid length nearest and not easier than 16. The probe
+runs on real pairs from the rollouts stage (proxy.mp4 → rgb.mp4, the context view a later rgb frame of
+the same rollout), records ≥ 20 steps, one 20-step inference and a proxy | refined | target grid, and tries
+ONE fallback configuration (9 frames) after an OOM.
+**Outcome.** _(filled after the probe kernel: see docs/03 §4.6 and the session log of 2026-11-07.)_
+**Consequences.** No training-time dependence on the text encoder or on bf16; the prompt cannot vary per
+scene (it never needed to). The widened patch embedding is a full new parameter block, saved with the
+LoRA. Any refiner trainer inherits this recipe; if the gate fails, M5 is abandoned as ADR-002 provides.

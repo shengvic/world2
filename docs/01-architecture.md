@@ -2,7 +2,7 @@
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
 - **Last updated:** 2026-11-07
-- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..009), `CLAUDE.md`
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..011), `CLAUDE.md`
 
 ## 1. One-paragraph summary
 
@@ -263,3 +263,16 @@ The refiner (Wan2.1-T2V-1.3B or LTX-Video 2B with a LoRA and proxy-video conditi
 trained if the probe kernel reports **< 14 GB peak memory and < 8 s/step at 16×256×256 fp16**, and
 only kept if LPIPS(refined, splat target) < LPIPS(proxy, target) on held-out paths. Otherwise it
 stays a roadmap item and the splat compositor is the renderer.
+
+Probe recipe (`world2.refiner`, ADR-011): `fetch_models` stores the Wan 2.1 diffusers snapshot
+(transformer in fp16, VAE, scheduler, tokenizer) and **`prompt_embeds.pt`** — the fixed prompt encoded
+once on CPU with the umT5-XXL encoder, which no GPU kernel ever loads. `WanBackend` loads transformer +
+VAE only; `TinyBackend` is the CPU stand-in with the same interface. Conditioning = the VAE latents of
+the proxy video and one context view (broadcast over time) concatenated to the noisy latents, fed
+through the DiT's `patch_embedding` widened to 3 × 16 input channels with zero-initialised new weights
+(`conditioning.expand_patch_embedding`). `lora.inject_lora` wraps the attention projections (fp32
+master weights, fp16 autocast + GradScaler, gradient checkpointing). `flow.py` is the shifted
+rectified-flow schedule for both the training loss (velocity `ε − x₀`) and Euler sampling. The probe
+(`probe.run_probe`) trains on real `(proxy.mp4, rgb.mp4)` clips of the rollouts stage at 17 × 256 × 256
+(the VAE's `4k + 1` length nearest the 16-frame gate), records peak memory / s per step / loss trend /
+inference time and a proxy | refined | target grid, and tries one fallback (9 frames) after an OOM.
