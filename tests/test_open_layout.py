@@ -204,3 +204,19 @@ def test_image_side_cap_in_dataset_and_proxy_images(capture_dir: Path) -> None:
     assert (cam2.w, cam2.h) == (48, 36) and img2.shape[:2] == (36, 48) and cam2.cx == pytest.approx(cams[0].cx * 0.75)
     cam3, img3 = cap_image_to_camera(cams[0], img, 64)
     assert cam3 is cams[0] and img3 is img
+
+
+def test_ground_cover_slab_is_architecture() -> None:
+    """A SAM segment of the lawn / patio lifts to a wide, low box on the floor (garden proxy v1:
+    5.8 × 5.6 × 0.35 m); it is ground, not an object. Furniture and thin rugs behave as before."""
+    from world2.proxy.objects import is_architecture
+
+    garden = (-6.2, 4.6, -3.0, 5.0)  # 10.8 × 8 m floor bounding box
+    assert is_architecture(np.array([5.78, 5.59, 0.35]), garden, 2.8)
+    assert not is_architecture(np.array([1.15, 1.19, 0.2]), garden, 2.8)  # the table
+    assert not is_architecture(np.array([1.5, 0.61, 0.38]), garden, 2.8)  # a bench
+    room = (-3.0, 3.0, -2.5, 2.5)
+    assert not is_architecture(np.array([2.0, 1.6, 0.5]), room, 2.8)  # bed
+    assert is_architecture(np.array([5.0, 4.0, 0.1]), room, 2.8)  # rug / floor segment (old rule)
+    assert not is_architecture(np.array([5.0, 4.0, 0.6]), room, 2.8)  # a room-sized low platform is kept
+    assert is_architecture(np.array([7.7, 0.29, 2.57]), room, 2.8)  # a wall

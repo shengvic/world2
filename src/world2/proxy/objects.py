@@ -76,12 +76,15 @@ def oriented_box(
 
 
 def is_architecture(size: np.ndarray, room_bounds: tuple[float, float, float, float], room_height: float) -> bool:
-    """Wall-like (tall and thin) or floor-like (flat and room-sized) boxes are not objects."""
+    """Wall-like (tall and thin) or floor-like (flat and room-sized) boxes are not objects. A box
+    covering ≥ 30 % of the floor's bounding box counts as floor when it is thinner than 12 cm or than
+    a tenth of its narrower side: ground cover such as a lawn or patio segment (garden proxy v1 had a
+    5.8 × 5.6 × 0.35 m "object" on the ground that left the robot 2.6 m² of free floor)."""
     xmin, xmax, ymin, ymax = room_bounds
     rw, rd = xmax - xmin, ymax - ymin
     thin = min(size[0], size[1])
     thin_tall = (size[2] > 0.7 * room_height and thin < 0.3) or (size[2] > 0.9 * room_height and thin < 0.6)
-    flat_big = size[2] < 0.12 and size[0] * size[1] > 0.3 * rw * rd
+    flat_big = size[0] * size[1] > 0.3 * rw * rd and size[2] < max(0.12, 0.1 * thin)
     return bool(thin_tall or flat_big)
 
 
