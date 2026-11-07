@@ -2,6 +2,36 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-07 (later) — Obstacle-aware metric planning over the explicit world (ADR-010): room 20/20 with the true pose, 13/20 dead-reckoned; no retrain
+- **Done (CPU first, 67 tests, `make check` green, two code commits):** (1) **A*-on-the-proxy waypoints** — at every
+  planning step the eval aims the metric + heading terms at the point `lookahead_m` (0.9 m) ahead along the A* path from
+  the planner's *estimated* pose to the goal on the robot's inflated grid (`occupancy_from_program`; `carrot`), re-planned
+  after a blocked move or when the estimate leaves the path; the latent goal stays the final goal view. (2) **CEM
+  collision term** — `cem_plan(…, collision=…)` adds `collision_weight ×` the fraction of a sample's predicted poses in
+  occupied cells (`grid_collision`, on the grid inflated by a further `collision_margin_m` 0.1 m). (3) **Localisation is
+  part of the protocol** — `localization: deadreckon` (headline: start pose + the pose head's one-step prediction of each
+  executed step, `compose_pose`; the planner never reads the simulator's pose) and `gt` as the ablation; one kernel runs
+  both (`localization_ablations`, `planning_gt`). (4) After kernel v1: **`pose_anchor: current`** — the head's poses are
+  native to the first context step and after blocked steps it imagines context motion that never happened, so the goal
+  pose, the collision term and the dead-reckoning step are now expressed in the frame of the *last* context step
+  (`context_pose`, `rebase_pose`). Per goal: drift at the end (m, °) and per step, re-plans, waypoint steps, path corners,
+  goal-pose and collision traces; the one-step pose error now compares with the frame the head predicts (v6 compared one
+  frame late). `goals=` fixes start/goal pairs for tests. Docs 01, ADR-010, docs/02 + 03 rows.
+  | kernel | wall (stage) | result |
+  |---|---|---|
+  | jepa_plan_eval `-v7` v1 (34c007b, T4) | 1604 s (1522 s) | waypoints + collision 2.0, native pose frame: **13/20 dead-reckoned**, **15/20 gt**; on the stuck goals the chosen sequence's collision term is 0 and the predicted goal distance ≈ 0 while the robot drove 0.4–0.6 m in 40 steps (imagined context motion) |
+  | jepa_plan_eval `-v7` v2 (b8a672e, T4) | 1395 s (1307 s) | current-step anchor, collision 4.0, margin 0.1 m: **dead-reckoned 13/20** (misses 0, 2, 6, 7, 10, 17, 18: 14–43 blocked moves, drift 0.43–1.54 m; every miss ends with the planner believing it is at the goal, predicted goal distance 0.01–0.06 m, robot 0.7–1.6 m away; hits drift 0.011 m per step), **gt pose 20/20** (4 blocked moves in 20 episodes, mean closest 0.45 m, 14 s per goal); one-step pose error 0.037 / 0.030 m |
+- **Finding:** with the pose known, the explicit world solves the misses outright (v6 15/20 → **20/20**, blocked moves 449 →
+  4): the planner's objective was never the problem, the pose head's blindness to blocked steps was. Dead-reckoned, the
+  same planner stays at 13/20 because the first blocked move (steps 2–7 of the misses) starts a vicious circle — the head
+  predicts ≈ 0.07 m of motion per blocked frame, the estimate runs ahead, the planner acts on a pose that is not the
+  robot's, more moves are blocked, and the estimate reaches the goal radius while the robot is a metre short. **The
+  prescribed retrain with a blocked-step head is not possible on the v5 rollouts: `meta.json` has `n_blocked_steps: 0` in
+  every pulled rollout** (walks are pre-simulated collision-free, A* follows free cells) — no positive labels. New rollouts
+  with deliberate blocked segments + features + train + eval ≈ 2 GPU-h, outside this session's budget; recorded as next.
+- **Gate (docs/03 M4):** planning ✓ either way (gate ≥ 10/20); the session's ≥ 17/20 dead-reckoned target missed (13/20).
+- **GPU:** plan eval v1 0.45 h + v2 0.39 h = **0.84 GPU-h** on room (+ garden below).
+
 ## 2026-11-07 — Garden (second Mip-NeRF 360 scene) through the whole chain: open-ground layout, M1–M4 gates all pass on the first chain (planning 16/20)
 - **Code first (CPU, 63 tests, `make check` green):** (1) `recon.max_image_side` is now applied —
   `ColmapDataset` derives the downscale when `downscale` is 1.0 (garden 1297 × 840 → 1024 × 663) and the
