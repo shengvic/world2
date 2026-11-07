@@ -59,6 +59,13 @@ def test_lora_and_widened_patch_embedding_start_at_base_model() -> None:
     assert tr.blocks[0].attn1.to_q.base.weight.grad is None
 
 
+def test_lora_params_follow_the_base_device() -> None:
+    """Kernel v2 of the probe failed with the adapters on the CPU next to a CUDA base layer."""
+    base = torch.nn.Linear(8, 4).to("meta")
+    lin = LoRALinear(base, r=2)
+    assert lin.lora_A.device.type == "meta" and lin.lora_B.device.type == "meta"
+
+
 def test_flow_schedule_and_condition_shapes() -> None:
     s = sample_sigmas(1000, shift=3.0, generator=torch.Generator().manual_seed(0))
     assert s.min() > 0 and s.max() < 1 and s.mean() > 0.5  # shifted towards high noise
