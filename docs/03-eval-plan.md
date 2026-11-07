@@ -75,7 +75,7 @@
 | Scene | Views | Steps | PSNR | SSIM | LPIPS | #Gaussians | T4 minutes |
 |---|---|---|---|---|---|---|---|
 | mipnerf360_room (recon v1, 2026-11-04) | 311 at 779 × 519 (every 8th held out; 8 of the 39 held-out views scored, `max_val_views`) | 7 000 (gsplat MCMC) | 31.87 | 0.937 | — (LPIPS weights not cached) | 600 000 (cap) | 14 (stage 832 s, kernel 984 s) |
-| mipnerf360_garden | — | — | — | — | — | — | — |
+| mipnerf360_garden (recon v1, 2026-11-07) | 185 at 1297 × 840 → **1024 × 663** (`max_image_side`; every 8th held out, 8 of 24 scored) | 7 000 (gsplat MCMC) | **25.08** (per view 21.0–27.7) | **0.802** | — | 800 000 (cap) | 17 (stage 1036 s incl. a 320 s gsplat JIT build on the cu130 image, kernel 1086 s) |
 | simroom (pose error) | — | — | — | — | — | — | — |
 
 ### 4.3 Proxy (M2)
@@ -84,6 +84,7 @@
 |---|---|---|---|---|
 | simroom | — | — | — | — |
 | mipnerf360_room (proxy v2, 2026-11-04) | 67 boxes (9 dynamic; no GT) | n/a (no GT) | 0.53 (37/67 ≥ 0.5; mean 0.29 → 0.51 by refinement) | yes (2 s settle: 0.1 mm penetration, 3 mm/s) |
+| mipnerf360_garden (proxy v2, 2026-11-07, `layout: open`) | 39 boxes (5 dynamic; no GT; no names — SAM 2 gives none): table top, hedges / ivy wall as tall boxes, bench, planters, the vase and ball; v1 had lifted the lawn/patio into a 5.8 × 5.6 × 0.35 m slab (fixed: room-sized thin boxes are ground) | n/a (no GT) | **0.58** (26/39 ≥ 0.5; mean 0.34 → 0.55 by refinement) | yes (2 s settle: 0.01 mm penetration, deterministic); floor polygon 67 m² (16-vertex hull of the dense lawn), 0 walls, no ceiling; robot grid 27.7 m² free in one patch |
 
 ### 4.4 Simulation and rendering (M3)
 
