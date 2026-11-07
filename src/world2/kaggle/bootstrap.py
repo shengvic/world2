@@ -445,9 +445,10 @@ def snapshot_wan(
         if fp16:
             notes.append(_convert_transformer_fp16(local))
         # the text encoder: scratch space outside the kernel output
-        scratch = scratch or (
-            Path("/kaggle/tmp/wan_text") if Path("/kaggle/tmp").is_dir() else out_dir.parent / "wan_text"
-        )
+        # /kaggle/tmp sits on the kernel's root disk, not under the ≈ 20 GB /kaggle/working allowance
+        # (fetch_models v4 ran out of space with the scratch inside the output folder)
+        scratch = scratch or (Path("/kaggle/tmp/wan_text") if KAGGLE_WORKING.exists() else out_dir.parent / "wan_text")
+        scratch.mkdir(parents=True, exist_ok=True)
         t1 = time.time()
         snapshot_download(model_id, local_dir=str(scratch), allow_patterns=list(WAN_TEXT))
         emb = encode_prompts_umt5(scratch, [prompt, negative_prompt], max_sequence_length)
