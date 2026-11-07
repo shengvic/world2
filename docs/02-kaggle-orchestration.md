@@ -199,6 +199,16 @@ hedges, no walls) through the whole chain on the plain kernel ids `world2-<stage
 
 GPU: recon 0.30 h + proxy 0.22 + 0.23 h + rollouts 0.24 h (2 × T4) + features 0.09 h (2 × T4) + train 1.15 h + plan eval 0.30 h ≈ **2.5 h of T4 session time** (2.9 h counting both cards of the dual-T4 kernels; budget 4 h).
 
+### JEPA plan-eval v7 on mipnerf360_room: obstacle-aware metric planning, no retrain (2026-11-07)
+
+The v6 predictor is reused as upstream (`--suffix -v7 --upstream-suffix rollouts=-v5,jepa_features=-v5,jepa_train=-v6`);
+one kernel runs both localisation protocols (`localization: deadreckon`, `localization_ablations: [gt]`), so a plan-eval
+kernel is ≈ 2 × 8–9 min of planning plus metrics and the gsplat JIT.
+
+| Kernel | Outcome |
+|---|---|
+| `jepa_plan_eval` **-v7** v1 (34c007b, T4, cu130, gsplat JIT 313 s) | 1604 s wall (stage 1522 s): A*-on-the-proxy waypoints (lookahead 0.9 m), collision term 2.0, poses in the head's native frame (first context step). **Dead-reckoned 13 / 20** (goals 0, 2, 3, 6, 7, 10, 17 missed; drift at the end 0.00–0.21 m on hits, 0.57–1.52 m on misses; 248 blocked moves, 138 re-plans), **gt pose 15 / 20** (6, 7, 10, 17, 18 missed; 364 blocked). Diagnosis from the traces: on the stuck goals the chosen sequence's collision term is 0 and the planner's predicted goal distance reaches ≈ 0 while the robot drove 0.4–0.6 m in 40 steps — after blocked steps the pose head imagines context motion that never happened, so with the first-context-step frame every predicted horizon pose already lies past the obstacle |
+
 ## 6. Driving it from the dev environment
 
 Make targets (see `Makefile`): `kaggle-src`, `kaggle-smoke`, `kaggle-push STAGE=… SCENE=…
