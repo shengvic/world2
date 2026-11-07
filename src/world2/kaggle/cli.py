@@ -256,6 +256,12 @@ def promote(
             for z in folder.glob("*.zip"):
                 z.unlink()
             (folder / "dataset-metadata.json").unlink(missing_ok=True)
+            if not (flat or subdir):
+                # Kaggle extracts the uploaded artifacts.zip at the dataset root, so a download comes
+                # back as <stage>/<scene>/… — put it back under artifacts/ next to the new output
+                for d in [d for d in folder.iterdir() if d.is_dir() and d.name not in ("artifacts",)]:
+                    shutil.copytree(d, folder / "artifacts" / d.name, dirs_exist_ok=True)
+                    shutil.rmtree(d)
             print(f"[kaggle] merged the current {ref} ({sum(1 for _ in folder.rglob('*'))} entries)", flush=True)
     if subdir:
         src = dest / subdir
