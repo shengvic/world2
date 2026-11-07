@@ -219,6 +219,9 @@ GPU: room plan eval v1 0.45 h + v2 0.39 h + garden 0.59 h ≈ **1.43 GPU-h** for
 |---|---|
 | `fetch_models` v4 (CPU) | 131 s: SAM 2 / V-JEPA 2 / menagerie found on the mounted `world2-models` and skipped; the Wan snapshot landed (transformer re-saved fp16) but the umT5 download ran out of disk — the scratch sat inside `/kaggle/working` (≈ 20 GB allowance; 5 shards download concurrently as `.incomplete` files) |
 | `fetch_models` v5 (CPU) | 829 s: Wan2.1-T2V-1.3B-Diffusers snapshot 12 s, transformer fp16 5.68 → 2.84 GB, umT5-XXL (bf16, CPU) encoded the fixed prompt in 744 s → `prompt_embeds.pt` (1, 512, 4096) fp16, 41 real tokens; scratch under `/kaggle/tmp`, deleted; output 3.38 GB → `world2-models` (merged over the 1.6 GB current version with `make kaggle-promote-models`) |
+| `refiner_probe` v1 (50ab95f, T4) | 100 s: `no local snapshot for Wan-AI/…` — pushed one minute after the new `world2-models` version reported `ready`, the kernel mounted the previous version (the dataset's file list already showed the Wan files); the stage now logs the models dir, its snapshots and the mounts |
+| `refiner_probe` v2 (1643063, T4) | ≈ 300 s: snapshot found (`/kaggle/input/datasets/shengruan/world2-models`), transformer fp16 loaded in 152 s (3.38 GB with the VAE), 240 LoRA layers / 12.1 M trainable; failed in the first step — the LoRA adapters were created on the CPU next to the CUDA base layers (CPU tests never see a device mismatch) |
+| `refiner_probe` v3 (523a0eb, T4) | 312 s wall, stage 260 s (load 143 s, VAE encode of 8 × 3 clips 57 s): **40 LoRA steps at 17 × 256 × 256, peak 3.30 GB, 1.07 s/step** (first 1.95 s), loss 0.29 → 0.22, 20-step inference 6.2 s + decode 5.3 s, `sample_grid.png` (proxy \| refined \| target) → `docs/results/mipnerf360_room/refiner_probe_v3_proxy_refined_target.png`; **gate: go**, fallback unused |
 
 ## 6. Driving it from the dev environment
 

@@ -2,6 +2,46 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-07 (refiner) — M5 refiner probe on mipnerf360_room: Wan2.1-1.3B LoRA fits a T4 with room to spare (3.3 GB, 1.07 s/step) → **go** on the cost gate; no LoRA training yet
+- **Done (ADR-011; 75 CPU tests, `make check` green):** `world2.refiner` rewritten against diffusers 0.40–0.42:
+  `WanBackend` (`WanTransformer3DModel` + `AutoencoderKLWan` from the `world2-models` snapshot, fp16, latents normalised
+  with the VAE's `latents_mean/std`, `prompt_embeds.pt` instead of a text encoder) and `TinyBackend` (2-block DiT with
+  Wan's module names + an 8× / 4k+1 pooling codec) behind one interface; `lora.py` (own `LoRALinear`, peft's maths,
+  fp32 masters, 30 lines so CPU tests cover the path); `conditioning.py` (proxy latents + broadcast context-view latent
+  concatenated to the noisy latents, `patch_embedding` widened 16 → 48 input channels with zero-initialised new
+  weights: step 0 ≡ the pretrained model); `flow.py` (shifted rectified-flow schedule, s = 3, velocity loss, Euler);
+  `probe.py` (real `proxy.mp4 → rgb.mp4` clips from the rollouts stage + a later rgb frame as the context view, ≥ 20
+  timed LoRA steps with peak memory, loss trend, 20-step inference, proxy | refined | target grid, ONE fallback after an
+  OOM). `fetch_models` now adds the Wan snapshot (transformer re-saved fp16 5.68 → 2.84 GB, VAE, scheduler, tokenizer)
+  and computes the fixed prompt embedding once on CPU with umT5-XXL (bf16, 744 s, then deleted); models already mounted
+  are skipped and `make kaggle-promote-models --merge` keeps them (`--flat --merge` no longer wipes the merged folder).
+  Kaggle configs gained `extra_pip` and `gpu_stack` per stage (the probe installs diffusers only, no gsplat/SAM 2).
+  | kernel | wall (stage) | result |
+  |---|---|---|
+  | fetch_models v4 (CPU) | 131 s | Wan snapshot ok, umT5 download hit `No space left on device`: scratch sat under `/kaggle/working` (≈ 20 GB allowance, 5 shards concurrently as `.incomplete`) |
+  | fetch_models v5 (CPU) | 829 s (800 s) | scratch under `/kaggle/tmp`: snapshot 12 s, fp16 conversion 3 s, prompt embeds (1, 512, 4096) fp16 (41 real tokens) in 744 s; 3.38 GB → **`world2-models` new version 4.8 GB** (SAM 2 + V-JEPA 2 + menagerie kept via `--merge`) |
+  | refiner_probe v1 (50ab95f, T4) | 100 s | no Wan snapshot on the mount: pushed 1 min after the dataset version reported `ready`, the kernel attached the previous version |
+  | refiner_probe v2 (1643063, T4) | ≈ 300 s | snapshot found, model loaded (152 s, 3.38 GB), 240 LoRA layers / 12.1 M trainable; first step failed: LoRA adapters allocated on the CPU next to the CUDA base layers (fixed + a `meta`-device test) |
+  | refiner_probe v3 (523a0eb, T4) | 312 s (260 s) | **40 steps at 17 × 256 × 256 (5 × 32 × 32 latents = 1 280 tokens), batch 1: peak 3.30 GB (reserved 3.70, 4.74 incl. VAE), 1.07 s/step (first 1.95 s), loss 0.29 → 0.22 (noisy, 0.12–0.66), inference 20 Euler steps 6.2 s + decode 5.3 s, VAE encode 2.4 s per clip; no OOM, fallback unused; grid in `docs/results/mipnerf360_room/`** |
+- **Gate (docs/03 M5 probe):** **go** — 3.30 GB < 14 GB and 1.07 s < 8 s at the gate configuration (17 frames is the
+  VAE-valid length nearest 16). The margin comes from Wan's 1 × 2 × 2 patching: 1 280 tokens at 256 px, so batch 2–4,
+  33 frames or 384 px would still fit a T4. The quality gate (LPIPS refined < proxy) stays open: 40 steps leave the
+  zero-initialised conditioning path untrained and the refined clip is an unconditioned Wan sample (wood-floor hues,
+  no proxy layout), MAE/255 to the target 49 vs 77 for the flat proxy — a statistic of natural-image colours, not a
+  result. No LoRA training in this phase, as planned.
+- **GPU:** probe v1 0.03 h + v2 0.08 h + v3 0.09 h ≈ **0.2 GPU-h** (budget 1 h; ≈ 13.0 h cumulative); fetch_models on CPU.
+- **Next:** (1) decide whether to spend the M5 budget: a `refiner_train` stage (resumable, the probe's recipe, batch 2,
+  ≈ 2 000–5 000 steps ≈ 1–2 GPU-h at 1.1 s/step, held-out camera paths from rollouts v5) and a `refiner_eval` with LPIPS
+  (AlexNet weights to be cached in `world2-models`) against the docs/03 quality gate; (2) alternatively keep M5 cut
+  and put the hours into the blocked-step rollouts for dead-reckoned planning (previous entry); (3) garden pairs would
+  need the same probe only if the refiner is trained per scene.
+- **Open threads:** a kernel pushed within a minute of a new dataset version can attach the previous version (probe v1)
+  — wait longer or pin the version; `peak_gb` is measured after the VAE is moved to the CPU (the full-run peak 4.74 GB is
+  also recorded); the probe's context view comes from the same rollout 10 frames after the clip (a held-out view of the
+  same scene, not a different scene); the transformer snapshot is diffusers 0.42's `save_pretrained` output (mixed
+  F16/F32 tensors: diffusers keeps some modules in fp32) and loads in 0.40; the Euler sampler with s = 3 and no CFG is the
+  probe's, the model card uses UniPC + CFG 5; the LoRA wrapper is not peft (same maths, no `PeftModel` save format).
+
 ## 2026-11-07 (later) — Obstacle-aware metric planning over the explicit world (ADR-010): room 20/20 with the true pose, 13/20 dead-reckoned; no retrain
 - **Done (CPU first, 67 tests, `make check` green, two code commits):** (1) **A*-on-the-proxy waypoints** — at every
   planning step the eval aims the metric + heading terms at the point `lookahead_m` (0.9 m) ahead along the A* path from

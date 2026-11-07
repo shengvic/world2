@@ -183,7 +183,11 @@ step). (5) *Clip length 17.* The Wan VAE takes `4k + 1` frames; the gate's 16 fr
 runs on real pairs from the rollouts stage (proxy.mp4 → rgb.mp4, the context view a later rgb frame of
 the same rollout), records ≥ 20 steps, one 20-step inference and a proxy | refined | target grid, and tries
 ONE fallback configuration (9 frames) after an OOM.
-**Outcome.** _(filled after the probe kernel: see docs/03 §4.6 and the session log of 2026-11-07.)_
+**Outcome (probe kernel v3, 2026-11-07).** **Go** on the cost gate: peak 3.30 GB and 1.07 s per LoRA step at
+17 × 256 × 256 on a T4 (batch 1, 8 real pairs, 40 steps; 20-step inference 6.2 s + 5.3 s decode). The
+margin is large because Wan's 1 × 2 × 2 patching leaves 1 280 tokens at this size; batch 2–4, 33 frames or
+384 px all fit. The loss fell 0.29 → 0.22 but 40 steps leave the conditioning path untrained — the refined
+clip is an unconditioned Wan sample — so the quality gate (LPIPS) is open until a `refiner-train` run.
 **Consequences.** No training-time dependence on the text encoder or on bf16; the prompt cannot vary per
 scene (it never needed to). The widened patch embedding is a full new parameter block, saved with the
 LoRA. Any refiner trainer inherits this recipe; if the gate fails, M5 is abandoned as ADR-002 provides.

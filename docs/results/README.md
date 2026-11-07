@@ -77,6 +77,15 @@ circle at 0.7–2 m. Open: a goal representation with more positional signal (e.
 less aggressively than 4 × 4, a learned goal-distance head on the predictor's own latents, or a
 depth/pose-aware goal), and a planning horizon longer than 0.5 m of travel.
 
+### Refiner probe (M5, cost gate only)
+
+Kernel `refiner_probe` v3 (523a0eb): Wan2.1-T2V-1.3B fp16 + LoRA, 40 steps on 8 real clips at 17 × 256 × 256 —
+peak 3.30 GB, 1.07 s/step, 20-step inference 6.2 s (**go**; ADR-011, docs/03 §4.6). Rows = frames 0, 5, 11, 16 of
+rollout r00000; columns = proxy | refined | target. After 40 steps the refined clip is still an unconditioned Wan
+sample (wood-floor hues, no layout from the proxy): the grid shows the plumbing works, not refiner quality.
+
+![refiner probe grid](mipnerf360_room/refiner_probe_v3_proxy_refined_target.png)
+
 ### Rollouts (M3)
 
 Each tile below is one rollout at its first and last frame: **rgb** (splat compositor: real room,

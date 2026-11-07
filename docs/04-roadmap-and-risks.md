@@ -1,7 +1,7 @@
 # 04 — Roadmap, milestones and risks
 
 - **Status:** accepted (M0–M6 plan); GPU-hour figures are `[estimate]`
-- **Last updated:** 2026-11-02
+- **Last updated:** 2026-11-07
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `memory/DECISIONS.md`, `memory/SESSION_LOG.md`
 
 ## 1. Milestones
@@ -13,7 +13,7 @@
 | M2 | SAM 2 masks → Gaussian ids → planes → OBBs → `scene_program.json` (+ Mundo geometry export) → MJCF; GeometricRefiner | `proxy` · 3 | SimRoom ≥ 80 % objects at 3D IoU ≥ 0.5; room ≥ 6 named objects, median proxy-vs-mask IoU ≥ 0.5; MJCF loads and settles |
 | M3 | MuJoCo World, robots, occupancy + A*, action DSL, rollouts, one-call compositor, rollout dataset | `rollouts` (300–1000 × 64 frames @ 256 px; sharded over both T4s) · 4 | determinism; no penetration > 5 mm after settle; depth/seg aligned with RGB |
 | M4 | V-JEPA features, action-conditioned predictor, CEM planner, critic, eval | `jepa-features`, `jepa-train`, `jepa-plan-eval` · 8 | latent error at h=4 beats copy-last by ≥ 30 %; planning success ≥ 50 % on 20 goals; critic AUROC ≥ 0.8 |
-| M5 | optional refiner: probe (Wan2.1-1.3B LoRA at 16×256×256 fp16, fixed prompt embedding precomputed so the ≈ 11 GB T5 is dropped) → go/no-go → LoRA train (resumable) | `refiner-probe` 1 h, `refiner-train` ≤ 9 h · 12 (cut first) | probe < 14 GB and < 8 s/step else abandon; LPIPS(refined, target) < LPIPS(proxy, target) |
+| M5 | optional refiner: probe (Wan2.1-1.3B LoRA at 16×256×256 fp16, fixed prompt embedding precomputed so the ≈ 11 GB T5 is dropped) → go/no-go → LoRA train (resumable) | `refiner-probe` 1 h, `refiner-train` ≤ 9 h · 12 (cut first) | probe < 14 GB and < 8 s/step else abandon — **probe passed 2026-11-07 (3.30 GB, 1.07 s/step, 1 280 tokens at 17×256×256; ADR-011, docs/03 §4.6); `refiner-train` not started** | LPIPS(refined, target) < LPIPS(proxy, target) still open |
 | M6 | eval kernel → `eval/report.md`, docs results, runbook, session log | `eval` · 2 | all metrics reproducible from one `make kaggle-push STAGE=eval` |
 
 ≈ 35 GPU-hours in total over 3–4 weeks (≤ 30 h in any week; weekly ≈ 5 / 7 / 10 / 14 h).
@@ -38,7 +38,7 @@
 | Mask → Gaussian lifting is noisy (floaters, under-segmentation) | vote across ≥ 3 views with visibility tests, strip outliers before the OBB, merge labels by 3D IoU, carry `confidence`; GeometricRefiner corrects pose/size |
 | Mesh collisions unstable | boxes by default (as Mundo); CoACD convex pieces only for dynamic objects that need them; `settle()` asserts penetration and velocities |
 | Kaggle quota is wall time; sessions end | `-t` on every push, in-stage `--max-minutes`, `TimeBudget` checkpoints, ping-pong kernels, fp16 / mp4 outputs under 20 GB |
-| Refiner memory on 16 GB | fixed prompt embedding precomputed and the text encoder dropped; fp32 master weights + GradScaler; gradient checkpointing; strict go/no-go from the probe |
+| Refiner memory on 16 GB | fixed prompt embedding precomputed and the text encoder dropped; fp32 master weights + GradScaler; gradient checkpointing; strict go/no-go from the probe — measured 3.3 GB at 17×256×256 (headroom for batch > 1, 33 frames or 384 px); the open risk is now quality: 40 probe steps leave the conditioning path untrained, and a LoRA run of several GPU-hours is needed before LPIPS can be judged |
 | Model downloads blocked in the dev environment | all downloads happen inside Kaggle into `world2-models`; tests use random-weight stand-ins |
 | Mundo code lands and differs from our reading | `docs/00-mundo-analysis.md` §7 lists what to re-check; the proxy export keeps formats comparable |
 

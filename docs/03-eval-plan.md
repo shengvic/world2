@@ -32,7 +32,7 @@
 | M4 | pose head | held-out position error of the predictor's pose head at the planning horizon < 0.3 m (prerequisite for the metric planning objective; planning still runs when it fails) | `jepa/plan_eval.json` |
 | M4 | planning | success ≥ 50 % on 20 navigation goals (reach within 0.5 m); A* baseline reported alongside | `jepa/plan_eval.json` |
 | M4 | critic | AUROC ≥ 0.8 separating real rollouts from corrupted ones (shuffled frames, teleported objects) | `jepa/metrics.json` |
-| M5 | refiner probe | peak memory < 14 GB and < 8 s/step at 16×256×256 fp16, else abandon | `refiner/probe.json` |
+| M5 | refiner probe | peak memory < 14 GB and < 8 s/step at 16×256×256 fp16, else abandon — **passed on mipnerf360_room (3.30 GB, 1.07 s/step at 17×256×256; §4.6)** | `refiner_probe/probe.json` |
 | M5 | refiner quality | LPIPS(refined, splat target) < LPIPS(proxy, target) on held-out camera paths | `refiner/metrics.json` |
 | M6 | reproducibility | `eval/report.md` regenerated from scratch by one `make kaggle-push STAGE=eval` | kernel log |
 
@@ -109,6 +109,6 @@
 
 ### 4.6 Refiner (M5, only if the probe passes)
 
-| Probe peak GB | s/step | LPIPS proxy→target | LPIPS refined→target | Decision |
-|---|---|---|---|---|
-| — | — | — | — | — |
+| Scene / kernel | Probe peak GB | s/step | LPIPS proxy→target | LPIPS refined→target | Decision |
+|---|---|---|---|---|---|
+| mipnerf360_room, `refiner_probe` v3 (523a0eb, T4, 2026-11-07): Wan2.1-T2V-1.3B fp16 + LoRA r16 on 240 attention projections + widened patch embedding (12.1 M trainable), 17 × 256 × 256 (5 × 32 × 32 latents = 1 280 DiT tokens), batch 1, 8 real (proxy, rgb, context) clips from rollouts v5, gradient checkpointing, VAE off the GPU while training | **3.30** (reserved 3.70; 4.74 incl. VAE encode/decode; weights 3.38 with the VAE) | **1.07** (first step 1.95); 20-step Euler inference 6.2 s + decode 5.3 s per 17 frames | not measured (MAE/255: proxy 77, refined 49 — the refined clip after 40 steps is an unconditioned Wan sample, see the grid) | — | **go** on the cost gate (3.3 GB < 14, 1.07 s < 8); loss 0.29 → 0.22 (mean of first / last 5 of 40 steps, noisy: 0.12–0.66); no OOM, fallback unused; the quality gate (LPIPS) needs the `refiner-train` kernel (not run: no LoRA training in this phase) |
