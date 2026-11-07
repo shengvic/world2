@@ -2,6 +2,53 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-07 — Garden (second Mip-NeRF 360 scene) through the whole chain: open-ground layout, M1–M4 gates all pass on the first chain (planning 16/20)
+- **Code first (CPU, 63 tests, `make check` green):** (1) `recon.max_image_side` is now applied —
+  `ColmapDataset` derives the downscale when `downscale` is 1.0 (garden 1297 × 840 → 1024 × 663) and the
+  proxy stage caps its images / cameras the same way (`proxy.max_image_side`) so masks match the trained
+  splat; (2) **open-ground layout** (ADR-009): `proxy.layout: room | open`; `planes.estimate_open_layout`
+  keeps `fit_floor` and outlines the **dense floor cells** (convex hull, `floor_outline: rect` for a
+  rectangle) — `walls = []`, `ceiling_height = None`, `Room.layout`; schema stays v1 (every consumer already
+  treats no walls / no ceiling as nothing there: MJCF floor plane only, Mundo floor surface only,
+  architecture mask = floor band, occupancy = polygon ∩ coverage). `dense_floor_cells` is shared with the
+  room layout and grows its cell for sparse clouds / relaxes the absolute per-cell minimum when the
+  typical cell cannot meet it (SimRoom at 0.25 m spacing). `SimRoomSpec(layout="open")` variant; tests:
+  open MJCF loads and settles, occupancy free area = floor patch − footprints, rollouts / cameras /
+  planning goals stay on the lawn, the estimator on a synthetic lawn + far scatter + table + trees, the
+  image cap, and the proxy stage e2e in open mode. (3) `kaggle promote --merge` keeps a dataset's current
+  files (`world2-data` v4 holds room + garden under `artifacts/fetch_data/`). (4) After proxy v1:
+  `is_architecture` treats a box covering ≥ 30 % of the floor and thinner than a tenth of its narrower
+  side as ground (the lawn / patio SAM segment had become a 5.8 × 5.6 × 0.35 m slab leaving the robot
+  2.6 m²). Docs 01 (layout + image cap), ADR-009.
+- **Kaggle chain** (`world2-<stage>-mipnerf360-garden`, code c0f8310 → 2eaad49):
+  | kernel | wall (stage) | result vs gate |
+  |---|---|---|
+  | fetch_data v1 (CPU) | 726 s (498 s) | 185 frames, 185 registered, 138 766 points → world2-data v4 |
+  | capture v1 (CPU) | 38 s (14 s) | 185 cameras |
+  | recon v1 (T4) | 1086 s (1036 s) | 1024 × 663, 800k Gaussians, **PSNR 25.08 / SSIM 0.802** (gate 24 / 0.80 ✓, SSIM just) |
+  | proxy v1 (T4) | 801 s (740 s) | open layout OK (floor = lawn, 244 912 inliers, table top not chosen; 16-vertex hull 67 m², 0 walls), 36 boxes, IoU 0.58 — but the ground slab left 2.6 m² of free floor |
+  | proxy **v2** (T4) | 837 s (775 s) | **39 boxes** (5 dynamic), median mask IoU **0.58** ✓, settles ✓, robot grid 27.7 m² free in one patch; "≥ 6 named objects" is a room gate: 39 objects, none named |
+  | rollouts v1 (2 × T4) | 863 s (805 s) | **200/200** × 60 frames, 65 A* + 135 walks, turning 42 %; replay locally with identical actions / robot poses ✓ |
+  | jepa_features v1 (2 × T4) | 326 s (248 s) | 200/200 latents (30, 16, 1024), finite |
+  | jepa_train v1 (T4, v6 config) | 4127 s (4053 s) | held-out **−42 / −44 %** at h = 1 / 4 (gate −30 % ✓); pose head **0.028 m / 1.4°** at h = 6 ✓ |
+  | jepa_plan_eval v1 (T4) | 1087 s (1010 s) | critic **0.92** ✓ (wrong actions 0.75); pose gate PASS; **planning 16/20** ✓ (mean closest 0.64 m from 2.31 m) |
+  | eval v1 (CPU) | — | report → `docs/results/mipnerf360_garden.md` |
+- **Gates, garden vs room:** M1 PSNR 25.1 / SSIM 0.80 (room 31.9 / 0.94 — outdoor, 185 views, more
+  floaters); M2 IoU 0.58 (room 0.53), settles; M3 deterministic, 0.01 mm; M4 prediction −44 % (room
+  −44 %), critic 0.92 (0.91), pose 0.028 m (0.020 m), planning **16/20 (15/20)**. All gates pass.
+- **GPU:** ≈ 2.5 h of T4 session time (2.9 h counting both cards of the two dual-T4 kernels); budget 4 h.
+  ≈ 11.4 h cumulative.
+- **Next:** (1) obstacle awareness for the metric planner (both scenes miss only by pressing into the
+  inflated obstacle band: a blocked-move head or A*-on-the-proxy waypoints); (2) names for real-scene
+  objects (a VLM / CLIP label per lifted box) so the M2 "named objects" gate means something; (3) refiner
+  probe (M5); (4) garden's SSIM sits on the gate — more steps or a higher cap if a better splat is wanted.
+- **Open threads:** the seg layer on garden is noisy (grass / leaf fragments as small boxes; 32 boxes
+  pruned as "outside" the lawn's bounding box); the ground-cover rule is heuristic (≥ 30 % of the floor
+  bbox, thinner than a tenth of the narrower side) — a smaller lawn segment would still become a box;
+  `kaggle datasets download` of `world2-data` returns the extracted layout, handled by `--merge`;
+  jepa_train / plan_eval on the cu130 image still rebuild gsplat (321 s) although train never renders;
+  the container restarted once mid-chain (pollers lost, nothing else).
+
 ## 2026-11-06 (night) → 2026-11-07 — Pose head + metric planning objective: M4 planning gate passed (15/20) on mipnerf360_room
 - **Done:** implemented the approved plan (ADR-008). `ActionConditionedPredictor` carries an auxiliary **pose
   head** (mean over a step's tokens → MLP → `(dx, dy, sin Δyaw, cos Δyaw)` of step s+1 relative to the
