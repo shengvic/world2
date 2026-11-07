@@ -9,6 +9,7 @@ import sys
 import time
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from world2.common.paths import KAGGLE_WORKING, kaggle_mount
 
@@ -355,15 +356,29 @@ def _install_gsplat() -> str:
     return "ok(git,jit)" if rc == 0 else f"failed({rc})"
 
 
+def _snapshot_present(present: Path | None, model_id: str, marker: str | None = None) -> bool:
+    """Is ``hf/<model_id>`` (with weights, and ``marker`` if given) already in the mounted dataset?"""
+    if present is None:
+        return False
+    d = present / "hf" / model_id
+    if not d.is_dir() or not any(p.suffix in (".pt", ".safetensors", ".json") for p in d.rglob("*")):
+        return False
+    return marker is None or (d / marker).exists()
+
+
 def snapshot_models(
-    out_dir: Path, hf_models: tuple[str, ...] = ("facebook/vjepa2-vitl-fpc64-256", "facebook/sam2.1-hiera-small")
+    out_dir: Path,
+    hf_models: tuple[str, ...] = ("facebook/vjepa2-vitl-fpc64-256", "facebook/sam2.1-hiera-small"),
+    present: Path | None = None,
 ) -> dict[str, str]:
     """Download model weights into a folder that can be promoted to the world2-models dataset.
 
     Each repo lands as plain files under ``<out_dir>/hf/<org>/<name>/`` (``local_dir`` mode): the
     Hub cache layout (``hub/models--org--name/blobs`` → shared ``hub/blobs``) uses links that a
     Kaggle kernel-output download drops, which left the 2026-11-04 snapshot without its weights.
-    ``original/*`` (the 4.8 GB V-JEPA 2 research checkpoint) and notebooks are skipped.
+    ``original/*`` (the 4.8 GB V-JEPA 2 research checkpoint) and notebooks are skipped. Models
+    already under ``present`` (the mounted ``world2-models``) are not downloaded again — the
+    promote step merges this output over the dataset's current version.
     """
     status: dict[str, str] = {}
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -371,6 +386,9 @@ def snapshot_models(
         from huggingface_hub import snapshot_download  # type: ignore[import-not-found]
 
         for m in hf_models:
+            if _snapshot_present(present, m):
+                status[m] = f"present in {present}"
+                continue
             try:
                 snapshot_download(
                     m,
@@ -386,3 +404,122 @@ def snapshot_models(
     except Exception as e:  # pragma: no cover
         status["huggingface_hub"] = f"failed: {e!r}"[:200]
     return status
+
+
+WAN_MODEL_ID = "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"
+WAN_PROMPT = (
+    "A photorealistic video of a real indoor room filmed by a camera moving slowly through it: furniture, "
+    "walls and floor with natural lighting, fine textures and sharp detail, consistent across frames."
+)
+WAN_KEEP = ("model_index.json", "transformer/*", "vae/*", "scheduler/*", "tokenizer/*")
+WAN_TEXT = ("text_encoder/*", "tokenizer/*")
+
+
+def snapshot_wan(
+    out_dir: Path,
+    model_id: str = WAN_MODEL_ID,
+    prompt: str = WAN_PROMPT,
+    negative_prompt: str = "",
+    fp16: bool = True,
+    max_sequence_length: int = 512,
+    present: Path | None = None,
+    scratch: Path | None = None,
+) -> str:
+    """The refiner's Wan 2.1 snapshot for ``world2-models`` (ADR-011): transformer (converted to fp16
+    when ``fp16``: ≈ 2.8 GB instead of 5.7), VAE, scheduler config, tokenizer, and
+    ``prompt_embeds.pt`` — the fixed prompt (and the empty negative prompt) encoded ONCE here on
+    CPU with the ≈ 11 GB umT5-XXL encoder, which is downloaded to ``scratch`` and deleted again,
+    so no GPU kernel ever loads a text encoder. Returns a one-line status."""
+    prompt = prompt or WAN_PROMPT
+    local = out_dir / "hf" / model_id
+    if _snapshot_present(present, model_id, "prompt_embeds.pt"):
+        return f"present in {present}"
+    try:
+        import torch
+        from huggingface_hub import snapshot_download  # type: ignore[import-not-found]
+
+        t0 = time.time()
+        snapshot_download(model_id, local_dir=str(local), allow_patterns=list(WAN_KEEP))
+        shutil.rmtree(local / ".cache", ignore_errors=True)
+        notes = [f"snapshot {time.time() - t0:.0f} s"]
+        if fp16:
+            notes.append(_convert_transformer_fp16(local))
+        # the text encoder: scratch space outside the kernel output
+        scratch = scratch or (
+            Path("/kaggle/tmp/wan_text") if Path("/kaggle/tmp").is_dir() else out_dir.parent / "wan_text"
+        )
+        t1 = time.time()
+        snapshot_download(model_id, local_dir=str(scratch), allow_patterns=list(WAN_TEXT))
+        emb = encode_prompts_umt5(scratch, [prompt, negative_prompt], max_sequence_length)
+        payload = {
+            "model": model_id,
+            "prompt": prompt,
+            "negative_prompt": negative_prompt,
+            "max_sequence_length": max_sequence_length,
+            "prompt_embeds": emb[0:1].to(torch.float16),
+            "negative_prompt_embeds": emb[1:2].to(torch.float16),
+            "text_encoder_dtype": "bfloat16",
+        }
+        torch.save(payload, local / "prompt_embeds.pt")
+        shutil.rmtree(scratch, ignore_errors=True)
+        notes.append(f"prompt_embeds {tuple(emb.shape[1:])} in {time.time() - t1:.0f} s (text encoder deleted)")
+        n = sum(p.stat().st_size for p in local.rglob("*") if p.is_file())
+        return f"ok ({n / 1e9:.2f} GB; {'; '.join(notes)})"
+    except Exception as e:  # pragma: no cover - network / heavy
+        return f"failed: {e!r}"[:400]
+
+
+def _convert_transformer_fp16(local: Path) -> str:
+    """Re-save ``transformer/`` in fp16 (the Hub copy is fp32 or bf16; the T4 runs fp16 anyway)."""
+    import torch
+    from diffusers import WanTransformer3DModel  # type: ignore[import-not-found]
+
+    t0 = time.time()
+    folder = local / "transformer"
+    before = sum(p.stat().st_size for p in folder.glob("*.safetensors"))
+    tr = WanTransformer3DModel.from_pretrained(str(local), subfolder="transformer", torch_dtype=torch.float16)
+    tmp = local / "transformer_fp16"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tr.save_pretrained(str(tmp), max_shard_size="20GB")
+    del tr
+    shutil.rmtree(folder)
+    tmp.rename(folder)
+    after = sum(p.stat().st_size for p in folder.glob("*.safetensors"))
+    return f"transformer fp16 {before / 1e9:.2f} → {after / 1e9:.2f} GB in {time.time() - t0:.0f} s"
+
+
+def encode_prompts_umt5(model_dir: Path, prompts: list[str], max_sequence_length: int = 512) -> Any:
+    """What ``WanPipeline._get_t5_prompt_embeds`` does, on CPU: tokenize to ``max_sequence_length``,
+    run the umT5 encoder, keep each prompt's real tokens and zero-pad to the full length.
+    Returns ``(len(prompts), max_sequence_length, 4096)`` float32."""
+    import torch
+    from transformers import AutoTokenizer, UMT5EncoderModel  # type: ignore[import-not-found]
+
+    tok = AutoTokenizer.from_pretrained(str(model_dir / "tokenizer"))
+    enc = None
+    for kw in ({"dtype": torch.bfloat16}, {"torch_dtype": torch.bfloat16}, {}):  # transformers 5 / 4 / fp32
+        try:
+            enc = UMT5EncoderModel.from_pretrained(str(model_dir / "text_encoder"), **kw)
+            break
+        except TypeError:  # pragma: no cover
+            continue
+    assert enc is not None
+    enc.eval()
+    clean = [" ".join(p.split()) for p in prompts]
+    inputs = tok(
+        clean,
+        padding="max_length",
+        max_length=max_sequence_length,
+        truncation=True,
+        add_special_tokens=True,
+        return_attention_mask=True,
+        return_tensors="pt",
+    )
+    with torch.no_grad():
+        hidden = enc(inputs.input_ids, inputs.attention_mask).last_hidden_state.float()
+    seq_lens = inputs.attention_mask.gt(0).sum(dim=1).long()
+    out = torch.zeros_like(hidden)
+    for i, n in enumerate(seq_lens.tolist()):
+        out[i, :n] = hidden[i, :n]
+    del enc
+    return out

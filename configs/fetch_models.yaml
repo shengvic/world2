@@ -1,2 +1,14 @@
 hf_models: [facebook/vjepa2-vitl-fpc64-256, facebook/sam2.1-hiera-small]
 menagerie: [unitree_go2]
+skip_present: true     # models already in the mounted world2-models are kept by `promote --merge`
+# M5 refiner (ADR-011): transformer (fp16) + VAE + scheduler + tokenizer, and the fixed prompt
+# embedding computed here on CPU with the umT5-XXL encoder (downloaded to scratch, then deleted)
+wan:
+  model: Wan-AI/Wan2.1-T2V-1.3B-Diffusers
+  fp16: true
+  max_sequence_length: 512
+  prompt: >-
+    A photorealistic video of a real indoor room filmed by a camera moving slowly through it:
+    furniture, walls and floor with natural lighting, fine textures and sharp detail, consistent
+    across frames.
+  negative_prompt: ""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -100,7 +101,8 @@ def render_kernel(
         commit=git_commit(),
         source=source,
         git_url=kcfg.get("git_url", "https://github.com/shengvic/world2"),
-        needs_gpu_stack=stage in GPU_STAGES,
+        needs_gpu_stack=bool(kcfg.get("gpu_stack", stage in GPU_STAGES)),
+        extra_pip_json=json.dumps([str(p) for p in kcfg.get("extra_pip", [])]),
         upstream=[upstream_slug(u, scene, upstream_suffix) for u in kcfg.get("upstream", [])],
         configs_subdir="configs",
     )
@@ -270,9 +272,13 @@ def promote(
     else:
         src = dest
     target = folder if (flat or subdir) else folder / "artifacts" / stage / scene
-    if target.exists():
-        shutil.rmtree(target)
-    shutil.copytree(src, target)
+    if target == folder:
+        # flat: overlay the new output on the merged current version (never delete the folder)
+        shutil.copytree(src, target, dirs_exist_ok=True)
+    else:
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(src, target)
     dataset_version(folder, name, f"world2 {name}", f"{stage}/{scene} {git_commit()[:12]}", user)
 
 

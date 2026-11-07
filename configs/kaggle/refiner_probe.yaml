@@ -1,4 +1,7 @@
 accelerator: NvidiaTeslaT4
 timeout_s: 3600
+margin_s: 600
 dataset_sources: [world2-src, world2-wheels, world2-models]
-upstream: []
+upstream: [rollouts]        # push with --upstream-suffix rollouts=-v5 for the v5 rollouts on room
+gpu_stack: false            # no gsplat / SAM 2 here: diffusers only
+extra_pip: ["diffusers>=0.33", "accelerate>=1.2", "transformers>=4.53"]

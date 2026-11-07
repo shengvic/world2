@@ -69,6 +69,9 @@ else:
     sys.exit(2)
 sh(f"pip install --quiet --disable-pip-version-check {repo}")
 os.environ["WORLD2_COMMIT"] = COMMIT
+EXTRA_PIP = {{ extra_pip_json }}
+if EXTRA_PIP:
+    sh("pip install --quiet --disable-pip-version-check " + " ".join(f"'{p}'" for p in EXTRA_PIP), check=False)
 
 # 2. GPU stack ----------------------------------------------------------------------------------
 from world2.kaggle.bootstrap import install_gpu_stack, kaggle_env  # noqa: E402

@@ -1,7 +1,22 @@
+# M5 refiner probe (docs/03 gate, ADR-011): LoRA steps of Wan2.1-T2V-1.3B on real (proxy, rgb)
+# clips from the rollouts stage. Gate: peak_gb < max_gb and s_per_step < max_s_per_step at the
+# primary configuration. frames must be 4k+1 (Wan VAE): 17 is the valid length nearest 16.
 model: Wan-AI/Wan2.1-T2V-1.3B-Diffusers
-frames: 16
+backend: auto          # wan (CUDA + diffusers) | tiny (CPU stand-in for tests) | auto
+frames: 17
 size: 256
 rank: 16
-steps: 3
+alpha: 16
+lora_targets: [to_q, to_k, to_v, to_out.0]
+steps: 40              # LoRA steps timed (≥ min_steps even when the budget runs out)
+min_steps: 20
+lr: 1.0e-4
+n_pairs: 8             # rollouts sampled for the pairs (first `frames` frames of proxy.mp4 → rgb.mp4)
+context_offset: 10     # context view = rgb frame this many frames after the clip
+infer_steps: 20        # timed Euler sampling of pair 0 (no classifier-free guidance)
+grid_frames: [0, 5, 11, 16]
+fallback: {frames: 9, size: 256}   # ONE fallback if the primary configuration runs out of memory
+require_rollouts: false
+seed: 0
 max_gb: 14.0
 max_s_per_step: 8.0

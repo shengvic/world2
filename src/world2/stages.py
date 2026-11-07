@@ -934,21 +934,47 @@ def stage_smoke(ctx: StageContext) -> dict[str, Any]:
 
 @stage("refiner_probe")
 def stage_refiner_probe(ctx: StageContext) -> dict[str, Any]:
+    """M5 go/no-go (docs/03): LoRA steps of the Wan 2.1 refiner on real (proxy, rgb) clips of the
+    rollouts stage when its output is mounted, synthetic clips otherwise."""
     from world2.refiner.probe import run_probe
 
-    return run_probe(ctx.out, ctx.cfg, ctx.budget)
+    ro = ctx.input("rollouts", required=bool(ctx.cfg.get("require_rollouts", False)))
+    out = run_probe(ctx.out, ctx.cfg, ctx.budget, rollouts_dir=ro)
+    out.pop("loss", None)
+    return out
 
 
 @stage("fetch_models")
 def stage_fetch_models(ctx: StageContext) -> dict[str, Any]:
     """Snapshot model weights (HF + menagerie) into artifacts/fetch_models/<scene>/models for the
     world2-models dataset (CPU kernel; no GPU quota)."""
-    from world2.kaggle.bootstrap import snapshot_models
+    from world2.common.paths import models_dir
+    from world2.kaggle.bootstrap import snapshot_models, snapshot_wan
 
     models = ctx.out / "models"
+    # models already in the mounted world2-models dataset are not downloaded again: `make
+    # kaggle-promote-models` merges this output over the dataset's current version (`--merge`)
+    present = models_dir() if ctx.cfg.get("skip_present", True) else None
     status = snapshot_models(
-        models, tuple(ctx.cfg.get("hf_models", ["facebook/vjepa2-vitl-fpc64-256", "facebook/sam2.1-hiera-small"]))
+        models,
+        tuple(ctx.cfg.get("hf_models", ["facebook/vjepa2-vitl-fpc64-256", "facebook/sam2.1-hiera-small"])),
+        present=present,
     )
+    wan = ctx.cfg.get("wan")
+    if wan:
+        status[str(wan.get("model", "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"))] = snapshot_wan(
+            models,
+            model_id=str(wan.get("model", "Wan-AI/Wan2.1-T2V-1.3B-Diffusers")),
+            prompt=str(wan.get("prompt", "")),
+            negative_prompt=str(wan.get("negative_prompt", "")),
+            fp16=bool(wan.get("fp16", True)),
+            max_sequence_length=int(wan.get("max_sequence_length", 512)),
+            present=present,
+            scratch=Path(wan["scratch"]) if wan.get("scratch") else None,
+        )
+    if present is not None and (present / "menagerie").is_dir():
+        status["menagerie"] = f"present in {present}"
+        return {"models": status, "complete": True}
     try:
         import mujoco_menagerie as mm  # type: ignore[import-not-found]
 
