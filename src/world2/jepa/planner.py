@@ -26,6 +26,11 @@ class CemConfig:
     pose_weight: float = 0.0  # cost per metre between the predicted pose at the horizon and the goal pose
     heading_weight: float = 0.0  # cost of (1 - cos Δyaw) between the predicted heading and the goal heading
     collision_weight: float = 0.0  # cost × fraction of predicted poses inside occupied cells (needs ``collision``)
+    # frame of the returned / scored poses: "context0" = the first context step (the head's native
+    # output); "current" = the last context step, i.e. the head's horizon poses minus its own estimate
+    # of the context motion (after blocked steps the head imagines motion that never happened — the
+    # imagined context motion then puts every predicted pose past the obstacle; ADR-010)
+    pose_anchor: str = "context0"
     seed: int = 0
 
 
@@ -57,6 +62,31 @@ def pose_distance(pose: torch.Tensor, goal_pose: torch.Tensor) -> tuple[torch.Te
     return metric, heading
 
 
+def rebase_pose(pose: torch.Tensor, anchor: torch.Tensor) -> torch.Tensor:
+    """Relative poses ``pose`` (..., 4) = (dx, dy, sin, cos) and ``anchor`` (4,), both in the same
+    reference frame → the poses expressed in the anchor's frame (so that
+    ``rebase_pose(relative_pose(seq)[k], relative_pose(seq)[j]) == relative_pose(seq, ref=seq[j])[k]``)."""
+    yaw_a = torch.atan2(anchor[2], anchor[3])
+    c, s = torch.cos(yaw_a), torch.sin(yaw_a)
+    dx, dy = pose[..., 0] - anchor[0], pose[..., 1] - anchor[1]
+    yaw = torch.atan2(pose[..., 2], pose[..., 3]) - yaw_a
+    return torch.stack([c * dx + s * dy, -s * dx + c * dy, torch.sin(yaw), torch.cos(yaw)], dim=-1)
+
+
+def context_pose(model: ActionConditionedPredictor, z_ctx: torch.Tensor, past_actions: torch.Tensor) -> torch.Tensor:
+    """The pose head's estimate (4,) of the last context step relative to the first, from the context
+    latents ``z_ctx`` (C, N, D) and the C−1 actions between them (identity for a single step)."""
+    c = z_ctx.shape[0]
+    if model.pose_head is None or c < 2:
+        return torch.tensor([0.0, 0.0, 0.0, 1.0])
+    a_dim = model.cfg.action_dim
+    acts = torch.cat([past_actions.float(), torch.zeros(1, a_dim)], 0)[None].to(z_ctx.device)
+    with torch.no_grad():
+        _, pose = model.forward_with_pose(z_ctx[None], acts)
+    assert pose is not None
+    return pose[0, c - 2].float().cpu()  # output s = c-2 is the pose of step c-1
+
+
 def cem_plan(
     model: ActionConditionedPredictor,
     z_ctx: torch.Tensor,
@@ -75,7 +105,9 @@ def cem_plan(
     the predicted relative poses (S, H, 4) to a per-sample penalty in [0, 1] (the fraction of the
     predicted path inside occupied cells of the world's occupancy grid, see
     ``eval.planning_eval.grid_collision``), weighted by ``cfg.collision_weight``: the pose head keeps
-    predicting progress through an obstacle, so the explicit world has to say no. Returns the best
+    predicting progress through an obstacle, so the explicit world has to say no. With
+    ``cfg.pose_anchor == "current"`` the goal pose, the collision term and the returned poses are all
+    in the frame of the *last* context step (``rebase_pose`` by ``context_pose``). Returns the best
     action sequence, its cost, its predicted poses and the cost terms."""
     a_dim = model.cfg.action_dim
     g = torch.Generator(device="cpu").manual_seed(cfg.seed)
@@ -88,12 +120,17 @@ def cem_plan(
     device = z_ctx.device
     use_pose = goal_pose is not None and model.pose_head is not None and (cfg.pose_weight > 0 or cfg.heading_weight > 0)
     use_coll = collision is not None and model.pose_head is not None and cfg.collision_weight > 0
+    if cfg.pose_anchor not in ("context0", "current"):
+        raise ValueError(f"pose_anchor must be 'context0' or 'current', got {cfg.pose_anchor!r}")
     best = Plan(mean.clone(), float("inf"))
     c = z_ctx.shape[0]
     past_one = torch.zeros(c - 1, a_dim)
     if past_actions is not None and c > 1:
         pa = past_actions.detach().cpu().float()[-(c - 1) :]
         past_one[c - 1 - pa.shape[0] :] = pa
+    anchor = None
+    if cfg.pose_anchor == "current" and model.pose_head is not None:
+        anchor = context_pose(model, z_ctx, past_one)
     for _ in range(cfg.n_iter):
         samples = torch.minimum(
             torch.maximum(mean[None] + std[None] * torch.randn(cfg.n_samples, cfg.horizon, a_dim, generator=g), low),
@@ -103,6 +140,8 @@ def cem_plan(
         past = past_one[None].expand(cfg.n_samples, -1, -1)
         acts = torch.cat([past, samples], 1).to(device)
         pred, pose = model.rollout_with_pose(ctx, acts)
+        if pose is not None and anchor is not None:
+            pose = rebase_pose(pose.float(), anchor.to(pose.device))
         lat = cfg.latent_weight * latent_distance(pred, z_goal.to(device)).cpu()
         act = cfg.action_cost * samples.pow(2).mean(dim=(1, 2))
         cost = lat + act

@@ -896,6 +896,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             waypoints=bool(ctx.cfg.get("waypoints", True)),
             lookahead_m=float(ctx.cfg.get("lookahead_m", 0.9)),
             localization=localization,
+            collision_margin_m=float(ctx.cfg.get("collision_margin_m", 0.1)),
         )
 
     # headline: the planner localises itself by dead reckoning on the pose head (ADR-010); the

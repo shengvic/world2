@@ -170,6 +170,7 @@ def planning_success(
     waypoints: bool = True,
     lookahead_m: float = 0.9,
     localization: str = "deadreckon",
+    collision_margin_m: float = 0.1,
     goals: Sequence[tuple[np.ndarray, np.ndarray]] | None = None,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
@@ -207,6 +208,8 @@ def planning_success(
     grid = occupancy_from_program(
         program, 0.1, inflate=(program.robots[0].radius if program.robots else 0.3) + 0.05, blocked=blocked
     )
+    coll_grid = grid.inflated(collision_margin_m) if collision_margin_m > 0 else grid
+    anchor_current = cem.pose_anchor == "current"
     mean = torch.tensor(norm["mean"]) if norm and norm.get("mean") else None
     std = torch.tensor(norm["std"]) if norm and norm.get("std") else None
     ctrl = DiffDriveController()
@@ -272,7 +275,10 @@ def planning_success(
         n_replans = 0
         n_waypoint_steps = 0
         last_step_blocked = 0
-        wp_path: list[np.ndarray] | None = pts if waypoints else None
+        wp_path: list[np.ndarray] | None = None
+        if waypoints:  # the carrot path keeps the safety margin when the margin grid still connects them
+            margin_path = plan_path(coll_grid, start, goal) if coll_grid is not grid else None
+            wp_path = [np.asarray(q, dtype=np.float64) for q in margin_path] if margin_path is not None else pts
         trace: list[float] = []  # latent distance of the current observation to the goal per step
         plan_trace: list[float] = []  # planner's predicted distance to the goal pose at its horizon per step
         pose_err: list[float] = []  # pose head: predicted vs executed relative pose after one step
@@ -312,16 +318,21 @@ def planning_success(
             )
             # the pose head's reference: the first context step = the first frame of its tubelet
             ref_idx = max(0, len(frames) - context * tb)
-            ref_true = poses[ref_idx]
-            ref = est[ref_idx]  # what the planner believes that frame's pose was
             cur = est[last_est_frame]  # the latest estimate (the first frame of the last executed step)
+            # the frame the planner's poses live in: the first context step (the head's native output)
+            # or the last one (``pose_anchor: current``) — the planner's own estimate of that pose
+            anchor_idx = last_est_frame if anchor_current else ref_idx
+            ref_true = poses[anchor_idx]
+            ref = est[anchor_idx]
             # intermediate goal pose from the explicit world: A* on the robot's grid from the estimate
             target_xy, target_yaw, is_final = goal, heading, True
             if wp_path is not None:
                 off_path = carrot(wp_path, cur[:2], 0.0)[0]
                 lost = float(np.linalg.norm(off_path - cur[:2])) > lookahead_m
                 if step > 0 and (last_step_blocked > 0 or lost):
-                    new_path = plan_path(grid, cur[:2], goal)
+                    new_path = plan_path(coll_grid, cur[:2], goal) if coll_grid is not grid else None
+                    if new_path is None:
+                        new_path = plan_path(grid, cur[:2], goal)
                     n_replans += 1
                     if new_path is not None:
                         wp_path = [np.asarray(q, dtype=np.float64) for q in new_path]
@@ -332,7 +343,7 @@ def planning_success(
                     n_waypoint_steps += 1
             target_trace.append([round(float(target_xy[0]), 3), round(float(target_xy[1]), 3)])
             goal_pose = torch.from_numpy(relative_goal(ref, target_xy, target_yaw)) if use_pose else None
-            collision = grid_collision(grid, ref) if use_coll else None
+            collision = grid_collision(coll_grid, ref) if use_coll else None
             plan = cem_plan(model, z_ctx, z_goal, cem, prev, past, goal_pose=goal_pose, collision=collision)
             seq = plan.actions
             if goal_pose is not None and plan.pose is not None:
@@ -451,6 +462,7 @@ def planning_success(
         "metric_goal": use_pose,
         "waypoints": waypoints,
         "lookahead_m": lookahead_m,
+        "collision_margin_m": collision_margin_m,
         "localization": localization,
         "cem": {
             "horizon": cem.horizon,
@@ -458,6 +470,7 @@ def planning_success(
             "pose_weight": cem.pose_weight,
             "heading_weight": cem.heading_weight,
             "collision_weight": cem.collision_weight,
+            "pose_anchor": cem.pose_anchor,
         },
         "mean_pose_err_1step_m": (
             float(np.mean([r["pose_err_1step_m"] for r in results if r["pose_err_1step_m"] is not None]))

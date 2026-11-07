@@ -146,7 +146,7 @@ integrated with the pose head's one-step prediction of each executed step (`comp
 planner never reads the simulator's pose during the episode; success is still scored on the true
 pose and the eval reports the drift. `localization: gt` (the simulator's pose) runs as the ablation
 (`localization_ablations`, reported as `planning_gt`) so the localisation error is a separate
-column. No retrain: the predictor and its pose head are unchanged (v6 upstream).
+column. (4) *Poses anchored at the current step.* The head's poses are native to the first context step, up to four steps back; after blocked steps it imagines context motion that never happened, so with that frame every predicted horizon pose lay past the obstacle and the collision term stayed 0 while the robot was blocked (room v7 kernel v1: 13/20 dead-reckoned, 15/20 gt). `pose_anchor: current` rebases the horizon poses by the head's own estimate of the last context step (`context_pose`, `rebase_pose`) so the goal pose, the collision term and the dead-reckoning step start from the planner's current pose; the collision grid carries an extra `collision_margin_m` (0.1 m) beyond the executor's 5 cm. No retrain: the predictor and its pose head are unchanged (v6 upstream).
 **Consequences.** The planner is a hybrid — latent + metric CEM over the learned predictor for the
 next 0.5 s, A* over the explicit world for the route — which is the point of a customized world
 model (Mundo plans over its program too). The waypoint planner depends on the proxy's correctness

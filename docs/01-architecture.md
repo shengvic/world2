@@ -239,8 +239,14 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   left the path (`waypoints`, default on); the latent goal stays the final goal view and the final
   goal pose takes over once it is within the lookahead. `cem_plan(…, collision=…)` adds
   `collision_weight ·` the fraction of the sequence's predicted poses that fall into occupied cells
-  (`grid_collision`), because the pose head, trained on rollouts whose blocked steps were
-  pre-simulated away, predicts progress through obstacles. **Localisation** (`localization`):
+  (`grid_collision`, on the grid inflated by a further `collision_margin_m` = 0.1 m, which the carrot
+  path also uses when it still connects start and goal), because the pose head, trained on rollouts
+  whose blocked steps were pre-simulated away, predicts progress through obstacles. With
+  `pose_anchor: current` the goal pose, the collision term, the returned poses and the dead-reckoning
+  step are expressed in the frame of the *last* context step — the head's horizon poses rebased by
+  its own estimate of the context motion (`context_pose`, `rebase_pose`) — because after blocked
+  steps the head imagines context motion that never happened, which with the native first-context-
+  step frame placed every predicted pose past the obstacle (v7 kernel v1). **Localisation** (`localization`):
   `deadreckon` (headline) — the planner's pose is the known start pose integrated with the pose
   head's one-step prediction of every executed step (`compose_pose`); it never reads the simulator's
   pose during the episode, the eval scores success on the true pose and reports the drift

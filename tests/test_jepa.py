@@ -196,6 +196,30 @@ def test_planning_success_runs_closed_loop_with_training_context() -> None:
     )
     assert gt["localization"] == "gt" and gt["per_goal"][0]["drift_m"] == 0.0 and gt["mean_drift_m"] == 0.0
     assert all(d == 0.0 for d in gt["per_goal"][0]["drift_trace"]) and gt["per_goal"][0]["goal_xy"] == g["goal_xy"]
+    # anchoring at the current step with a collision margin: same bookkeeping, margin reported
+    cur = planning_success(
+        room.program,
+        assets,
+        CpuSplatRenderer(),
+        enc,
+        m,
+        None,
+        max_steps=3,
+        fps=4,
+        image=(32, 24),
+        cem=CemConfig(
+            horizon=2, n_samples=4, n_elite=2, n_iter=1, pose_weight=2.0, collision_weight=4.0, pose_anchor="current"
+        ),
+        context=3,
+        clip_len=8,
+        collision_margin_m=0.1,
+        goals=[(np.array(g["start"]), np.array(g["goal_xy"]))],
+    )
+    c0 = cur["per_goal"][0]
+    assert cur["cem"]["pose_anchor"] == "current" and cur["collision_margin_m"] == 0.1
+    assert (
+        len(c0["drift_trace"]) == c0["steps"] and c0["pose_err_1step_m"] is not None and len(c0["collision_trace"]) == 3
+    )
     import pytest
 
     with pytest.raises(ValueError):
@@ -410,3 +434,53 @@ def test_metric_goal_cost_steers_the_planner(tmp_path) -> None:  # type: ignore[
     assert "collision" in walled.parts and walled.pose is not None
     assert float(walled.pose[-1, 0]) < float(ahead.pose[-1, 0]) and float(walled.pose[-1, 0]) < 0.45
     assert walled.parts["collision"] <= ahead.parts.get("collision", 0.0) + 5.0 / 3 + 1e-6
+    # anchoring at the last context step: the returned poses are the native ones rebased by the head's
+    # own estimate of the context motion, and the planner still drives at a goal ahead of *that* frame
+    from world2.jepa.planner import context_pose, rebase_pose
+
+    cur_cfg = CemConfig(
+        horizon=3,
+        n_samples=64,
+        n_elite=8,
+        n_iter=3,
+        latent_weight=0.0,
+        pose_weight=2.0,
+        action_cost=0.0,
+        pose_anchor="current",
+    )
+    past = _a[:1]
+    anchored = cem_plan(model, z[:2], z[-1], cur_cfg, past_actions=past, goal_pose=torch.tensor([0.6, 0.0, 0.0]))
+    native = cem_plan(
+        model,
+        z[:2],
+        z[-1],
+        cfg,
+        past_actions=past,
+        prev_actions=anchored.actions,
+        goal_pose=torch.tensor([0.6, 0.0, 0.0]),
+    )
+    ctx_pose = context_pose(model, z[:2], past)
+    assert ctx_pose.shape == (4,) and float(anchored.actions[:, 0].mean()) > 0.3
+    assert torch.allclose(context_pose(model, z[:1], past[:0]), torch.tensor([0.0, 0.0, 0.0, 1.0]))
+    # the same action sequence under both anchors gives poses that differ exactly by the context pose
+    _pred, raw = model.rollout_with_pose(z[None, :2], torch.cat([past, anchored.actions], 0)[None])
+    assert raw is not None
+    assert torch.allclose(rebase_pose(raw[0].float(), ctx_pose), anchored.pose, atol=1e-5)
+    assert native.pose is not None and not torch.allclose(native.pose, anchored.pose)
+    import pytest
+
+    with pytest.raises(ValueError):
+        cem_plan(model, z[:2], z[-1], CemConfig(horizon=2, n_samples=4, n_elite=2, n_iter=1, pose_anchor="start"))
+
+
+def test_rebase_pose_matches_relative_pose_with_another_reference() -> None:
+    from world2.jepa.planner import rebase_pose
+    from world2.jepa.predictor import relative_pose
+
+    seq = torch.tensor([[1.0, 2.0, 0.3], [1.5, 2.4, 0.9], [1.2, 3.0, -2.0], [0.4, 2.2, 2.5]], dtype=torch.float64)
+    rel0 = relative_pose(seq)  # relative to the first pose
+    for j in range(4):
+        want = relative_pose(seq, ref=seq[j])
+        got = rebase_pose(rel0, rel0[j])
+        assert torch.allclose(got, want, atol=1e-9), (j, got, want)
+    assert torch.allclose(rebase_pose(rel0, torch.tensor([0.0, 0.0, 0.0, 1.0], dtype=torch.float64)), rel0)
