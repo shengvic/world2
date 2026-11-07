@@ -124,3 +124,35 @@ typical cell cannot meet it, so synthetic SimRoom clouds at 0.25 m spacing outli
 ground; objects outside the lawn's bounding box are pruned as before ("outside"), so trees beyond it
 stay background. The "≥ 6 named objects" M2 gate is a room gate and is reported, not enforced, on
 open scenes. Non-convex ground (an L-shaped yard) is approximated by its hull in v1.
+
+## ADR-010 — Obstacle-aware metric planning over the explicit world; dead-reckoned localisation (accepted, 2026-11-07)
+**Context.** With the pose head and the metric goal term (ADR-008) closed-loop planning reaches
+15/20 goals on mipnerf360_room and 16/20 on garden. Every miss has the same shape: the metric term
+pulls straight at the goal, the robot presses into the inflated obstacle band (50–73 of 80 moves
+blocked) and the pose head — trained on rollouts whose blocked steps were pre-simulated away — keeps
+predicting progress, so the planner never looks for a way around. The scene program already carries
+the geometry; the planner just was not asking it. The eval also handed the planner the simulator's
+pose for the goal-pose frame, which a real deployment does not have.
+**Decision.** (1) *Waypoints from the proxy.* At every planning step the eval runs A* on the robot's
+inflated occupancy grid (`occupancy_from_program` — the grid is the scene program) from the robot's
+estimated pose to the goal and aims the metric + heading terms at the point `lookahead_m` (0.9 m)
+ahead along that path (`carrot`); the latent goal stays the final goal view; the path is re-planned
+after a blocked move or when the estimate has left it; within the lookahead the final goal pose
+takes over. (2) *Collision penalty in CEM.* `cem_plan` takes a `collision` callable; the cost adds
+`collision_weight ×` the fraction of a sample's predicted poses (the pose head's, already computed
+per horizon step) that fall into occupied cells (`grid_collision`). (3) *Localisation is part of the
+protocol.* `localization: deadreckon` is the headline: the planner's pose is the known start pose
+integrated with the pose head's one-step prediction of each executed step (`compose_pose`); the
+planner never reads the simulator's pose during the episode; success is still scored on the true
+pose and the eval reports the drift. `localization: gt` (the simulator's pose) runs as the ablation
+(`localization_ablations`, reported as `planning_gt`) so the localisation error is a separate
+column. No retrain: the predictor and its pose head are unchanged (v6 upstream).
+**Consequences.** The planner is a hybrid — latent + metric CEM over the learned predictor for the
+next 0.5 s, A* over the explicit world for the route — which is the point of a customized world
+model (Mundo plans over its program too). The waypoint planner depends on the proxy's correctness
+(an unmodelled obstacle still blocks the robot; a phantom box makes it detour), so proxy IoU now
+bears on planning. Dead reckoning accumulates the pose head's error (≈ 0.02 m per step held-out),
+which the drift column measures; a re-localisation against the splat is future work. The eval's
+one-step pose error now compares the head's prediction with the pose at the *first* frame of the
+executed step (the frame it predicts), not the step's last frame as the v6 eval did (one frame late,
+≈ 0.07 m at full speed) — v6 and v7 `pose_err_1step_m` are therefore not directly comparable.

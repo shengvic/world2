@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable, Sequence
 from itertools import pairwise
 from typing import Any
 
@@ -26,6 +27,8 @@ from world2.sim.rollout import random_free_point
 from world2.sim.world import World
 
 log = get_logger("world2.eval")
+
+LOCALIZATIONS = ("deadreckon", "gt")
 
 
 def _observe(world: World, assets: SceneAssets, renderer: SplatRenderer, w: int, h: int) -> np.ndarray:
@@ -64,6 +67,85 @@ def goal_frames(
     return np.stack(out)
 
 
+def relative_goal(ref: np.ndarray, goal_xy: np.ndarray, goal_yaw: float) -> np.ndarray:
+    """(dx, dy, Δyaw) of a goal pose in the frame of ``ref`` = (x, y, yaw): the pose head's output
+    convention (its sin/cos pair replaced by the angle), float32."""
+    c, s = np.cos(ref[2]), np.sin(ref[2])
+    dx, dy = goal_xy[0] - ref[0], goal_xy[1] - ref[1]
+    dyaw = (goal_yaw - ref[2] + np.pi) % (2 * np.pi) - np.pi
+    return np.array([c * dx + s * dy, -s * dx + c * dy, dyaw], np.float32)
+
+
+def compose_pose(ref: np.ndarray, rel: np.ndarray) -> np.ndarray:
+    """World pose (x, y, yaw) of a pose given relative to ``ref`` = (x, y, yaw) in the pose head's
+    convention ``rel`` = (dx, dy, sin Δyaw, cos Δyaw) (the inverse of ``relative_goal`` /
+    ``predictor.relative_pose``): dead reckoning integrates the head's one-step predictions with it."""
+    c, s = np.cos(ref[2]), np.sin(ref[2])
+    dx, dy = float(rel[0]), float(rel[1])
+    yaw = (ref[2] + np.arctan2(float(rel[2]), float(rel[3])) + np.pi) % (2 * np.pi) - np.pi
+    return np.array([ref[0] + c * dx - s * dy, ref[1] + s * dx + c * dy, yaw], np.float64)
+
+
+def grid_collision(grid: OccupancyGrid, ref: np.ndarray) -> Callable[[torch.Tensor], torch.Tensor]:
+    """CEM collision term: predicted relative poses (S, H, 4) in the frame of ``ref`` = (x, y, yaw) →
+    fraction of the H predicted positions that fall into occupied (or out-of-bounds) cells of ``grid``
+    (the robot's inflated grid, built from the scene program — the explicit world says where the pose
+    head's "progress" would be through an obstacle)."""
+    c, s = float(np.cos(ref[2])), float(np.sin(ref[2]))
+    occ = torch.from_numpy(grid.occupied)
+    rows, cols = grid.shape
+    ox, oy, res = float(grid.origin[0]), float(grid.origin[1]), float(grid.resolution)
+
+    def _coll(pose: torch.Tensor) -> torch.Tensor:
+        dx, dy = pose[..., 0], pose[..., 1]
+        x = ref[0] + c * dx - s * dy
+        y = ref[1] + s * dx + c * dy
+        cc = torch.floor((x - ox) / res).long()
+        rr = torch.floor((y - oy) / res).long()
+        inside = (rr >= 0) & (rr < rows) & (cc >= 0) & (cc < cols)
+        hit = ~inside
+        if inside.any():
+            hit = hit | (occ[rr.clamp(0, rows - 1), cc.clamp(0, cols - 1)] & inside)
+        return hit.float().mean(dim=1)
+
+    return _coll
+
+
+def carrot(path: Sequence[np.ndarray], xy: np.ndarray, lookahead_m: float) -> tuple[np.ndarray, float, bool]:
+    """The point ``lookahead_m`` ahead of ``xy``'s projection onto the polyline ``path`` (a simplified
+    A* path ending at the goal). Returns ``(target_xy, heading, is_final)``: the heading is the path
+    direction at the target (the goal's own heading is the caller's business when ``is_final``), and
+    ``is_final`` says the goal itself is within reach so the target *is* the goal."""
+    pts = [np.asarray(p, dtype=np.float64)[:2] for p in path]
+    if len(pts) == 1:
+        return pts[0], 0.0, True
+    xy = np.asarray(xy, dtype=np.float64)[:2]
+    # closest point on the polyline: segment index and parameter
+    best = (float("inf"), 0, 0.0)
+    for i, (a, b) in enumerate(pairwise(pts)):
+        d = b - a
+        ll = float(d @ d)
+        t = float(np.clip((xy - a) @ d / ll, 0.0, 1.0)) if ll > 1e-12 else 0.0
+        dist = float(np.linalg.norm(a + t * d - xy))
+        if dist < best[0]:
+            best = (dist, i, t)
+    _, i, t = best
+    remaining = lookahead_m
+    cur = pts[i] + t * (pts[i + 1] - pts[i])
+    while i < len(pts) - 1:
+        seg = pts[i + 1] - cur
+        length = float(np.linalg.norm(seg))
+        if remaining <= length:
+            target = cur + seg * (remaining / length) if length > 1e-12 else cur
+            heading = float(np.arctan2(seg[1], seg[0])) if length > 1e-12 else 0.0
+            return target, heading, bool(np.linalg.norm(target - pts[-1]) < 1e-6)
+        remaining -= length
+        cur = pts[i + 1]
+        i += 1
+    last = pts[-1] - pts[-2]
+    return pts[-1], float(np.arctan2(last[1], last[0])), True
+
+
 def planning_success(
     program: SceneProgram,
     assets: SceneAssets,
@@ -85,22 +167,42 @@ def planning_success(
     context: int = 2,
     goal_clip: bool = True,
     clip_len: int = 16,
+    waypoints: bool = True,
+    lookahead_m: float = 0.9,
+    localization: str = "deadreckon",
+    goals: Sequence[tuple[np.ndarray, np.ndarray]] | None = None,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
-    ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``). Success: the robot base
-    comes within ``goal_radius`` of the goal within ``max_steps`` planner steps (docs/03 M4). The A*
-    baseline is the shortest path length on the same grid, reported per goal. The robot starts facing
-    the goal up to ``yaw_noise`` radians off (0 = facing it). Every executed frame is observed; the
-    planner's context is the last ``context`` latent steps (the predictor's training context) with the
-    actions that produced them, and the goal latent comes from a short clip approaching the goal at
-    full speed (``goal_clip``) rather than a repeated static view. Both are encoded from
-    ``clip_len``-frame clips (the ``jepa_features`` clip length: V-JEPA attends over the whole clip,
-    so latents of shorter clips live on another scale than the training latents). With a pose head
-    and ``cem.pose_weight`` / ``cem.heading_weight`` > 0 the CEM cost adds the metric distance between
-    the head's predicted pose at the horizon and the goal pose (known from the goal view's camera
-    pose) expressed relative to the first context step's pose, which the eval tracks."""
+    ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
+    pairs instead). Success: the robot base comes within ``goal_radius`` of the goal within
+    ``max_steps`` planner steps (docs/03 M4). The A* baseline is the shortest path length on the same
+    grid, reported per goal. The robot starts facing the goal up to ``yaw_noise`` radians off (0 =
+    facing it). Every executed frame is observed; the planner's context is the last ``context`` latent
+    steps (the predictor's training context) with the actions that produced them, and the goal latent
+    comes from a short clip approaching the goal at full speed (``goal_clip``) rather than a repeated
+    static view. Both are encoded from ``clip_len``-frame clips (the ``jepa_features`` clip length:
+    V-JEPA attends over the whole clip, so latents of shorter clips live on another scale than the
+    training latents). With a pose head and ``cem.pose_weight`` / ``cem.heading_weight`` > 0 the CEM
+    cost adds the metric distance between the head's predicted pose at the horizon and the goal pose,
+    expressed relative to the first context step's pose.
+
+    **Obstacle-aware metric planning (ADR-010).** With ``waypoints`` the metric + heading terms aim at
+    an intermediate goal pose: the point ``lookahead_m`` ahead along the A* path from the robot's
+    estimated pose to the goal on the robot's inflated occupancy grid (``occupancy_from_program`` —
+    the grid *is* the scene program, so this is the explicit world doing what it is for). The latent
+    goal stays the final goal view. The path is re-planned after a step with a blocked move or when
+    the estimate has left the path. With ``cem.collision_weight`` > 0 samples whose predicted poses
+    cross occupied cells pay ``grid_collision``. ``localization`` says which pose the planner works
+    from: ``"deadreckon"`` (the known start pose integrated with the pose head's one-step predictions
+    of the executed steps — the planner never reads the simulator's pose during the episode; the
+    eval still scores success on the true pose and reports the drift) or ``"gt"`` (the ablation:
+    the simulator's pose, so the effect of localisation error is a separate column)."""
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
+    if localization not in LOCALIZATIONS:
+        raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")
+    deadreckon = localization == "deadreckon"
     use_pose = model.pose_head is not None and (cem.pose_weight > 0 or cem.heading_weight > 0)
+    use_coll = model.pose_head is not None and cem.collision_weight > 0
     rng = np.random.default_rng(seed)
     grid = occupancy_from_program(
         program, 0.1, inflate=(program.robots[0].radius if program.robots else 0.3) + 0.05, blocked=blocked
@@ -111,26 +213,36 @@ def planning_success(
     tb = encoder.tubelet
     context = max(1, int(context))
     clip_len = max(tb, (int(clip_len) // tb) * tb)
-    results = []
+    results: list[dict[str, Any]] = []
 
     def _norm(z: torch.Tensor) -> torch.Tensor:
         return (z - mean.to(z.device)) / std.to(z.device) if mean is not None and std is not None else z
 
-    for g in range(n_goals):
+    n_episodes = len(goals) if goals is not None else n_goals
+    for g in range(n_episodes):
         world = World.from_program(program)
         path = None
-        for _ in range(50):
-            start, goal = random_free_point(grid, rng), random_free_point(grid, rng)
+        if goals is not None:
+            start, goal = np.asarray(goals[g][0], np.float64)[:2], np.asarray(goals[g][1], np.float64)[:2]
             dist = float(np.linalg.norm(goal - start))
-            if min_dist <= dist <= max_dist:
-                path = plan_path(grid, start, goal)
-                if path is not None:
-                    break
+            path = plan_path(grid, start, goal)
+            if path is None:
+                log.warning("goal %d: no A* path from %s to %s, skipped", g, start, goal)
+                continue
         else:
-            continue
+            for _ in range(50):
+                start, goal = random_free_point(grid, rng), random_free_point(grid, rng)
+                dist = float(np.linalg.norm(goal - start))
+                if min_dist <= dist <= max_dist:
+                    path = plan_path(grid, start, goal)
+                    if path is not None:
+                        break
+            else:
+                continue
         assert path is not None
         pts = [np.asarray(q, dtype=np.float64) for q in path]
         astar_m = float(sum(np.linalg.norm(b - a) for a, b in pairwise(pts)))
+        path_corners = max(0, len(pts) - 2)  # vertices of the simplified A* path besides start and goal
         heading = float(np.arctan2(goal[1] - start[1], goal[0] - start[0]))
         yaw0 = heading + float(rng.uniform(-yaw_noise, yaw_noise))
         world.set_robot_pose(np.array([start[0], start[1], 0.0]), yaw0)
@@ -148,7 +260,8 @@ def planning_success(
         )
         z_goal = _norm(encoder.encode(frames_to_tensor(gframes)[None])[0, -1])
         frames: list[np.ndarray] = []
-        poses: list[np.ndarray] = []  # robot (x, y, yaw) at each observed frame
+        poses: list[np.ndarray] = []  # robot (x, y, yaw) at each observed frame (simulator truth)
+        est: list[np.ndarray] = []  # the planner's pose estimate per frame (= poses under ``gt``)
         acts: list[np.ndarray] = []  # normalised action executed after each observed frame
         success = False
         prev: torch.Tensor | None = None
@@ -156,9 +269,17 @@ def planning_success(
         travelled = 0.0
         closest = dist
         n_blocked = 0
+        n_replans = 0
+        n_waypoint_steps = 0
+        last_step_blocked = 0
+        wp_path: list[np.ndarray] | None = pts if waypoints else None
         trace: list[float] = []  # latent distance of the current observation to the goal per step
-        plan_trace: list[float] = []  # planner's predicted distance to the goal at its horizon per step
+        plan_trace: list[float] = []  # planner's predicted distance to the goal pose at its horizon per step
         pose_err: list[float] = []  # pose head: predicted vs executed relative pose after one step
+        drift_trace: list[float] = []  # |estimate − truth| of the latest estimated frame per step
+        target_trace: list[list[float]] = []  # world xy of the goal pose the metric terms aimed at per step
+        coll_trace: list[float] = []  # collision term of the chosen sequence per step
+        last_est_frame = 0
         t_goal = time.time()
         pos, yaw = world.robot_pose()
         for step in range(max_steps):
@@ -166,6 +287,7 @@ def planning_success(
             if not frames:
                 frames.append(_observe(world, assets, renderer, *image))
                 poses.append(np.array([pos[0], pos[1], yaw], np.float64))
+                est.append(poses[0].copy())  # the start pose is known
             closest = min(closest, float(np.linalg.norm(pos[:2] - goal)))
             if np.linalg.norm(pos[:2] - goal) < goal_radius:
                 success = True
@@ -189,17 +311,39 @@ def planning_success(
                 else None
             )
             # the pose head's reference: the first context step = the first frame of its tubelet
-            ref = poses[max(0, len(frames) - context * tb)]
-            goal_pose = None
-            if use_pose:
-                goal_pose = torch.from_numpy(relative_goal(ref, goal, heading))
-            plan = cem_plan(model, z_ctx, z_goal, cem, prev, past, goal_pose=goal_pose)
+            ref_idx = max(0, len(frames) - context * tb)
+            ref_true = poses[ref_idx]
+            ref = est[ref_idx]  # what the planner believes that frame's pose was
+            cur = est[last_est_frame]  # the latest estimate (the first frame of the last executed step)
+            # intermediate goal pose from the explicit world: A* on the robot's grid from the estimate
+            target_xy, target_yaw, is_final = goal, heading, True
+            if wp_path is not None:
+                off_path = carrot(wp_path, cur[:2], 0.0)[0]
+                lost = float(np.linalg.norm(off_path - cur[:2])) > lookahead_m
+                if step > 0 and (last_step_blocked > 0 or lost):
+                    new_path = plan_path(grid, cur[:2], goal)
+                    n_replans += 1
+                    if new_path is not None:
+                        wp_path = [np.asarray(q, dtype=np.float64) for q in new_path]
+                target_xy, target_yaw, is_final = carrot(wp_path, cur[:2], lookahead_m)
+                if is_final:
+                    target_xy, target_yaw = goal, heading
+                else:
+                    n_waypoint_steps += 1
+            target_trace.append([round(float(target_xy[0]), 3), round(float(target_xy[1]), 3)])
+            goal_pose = torch.from_numpy(relative_goal(ref, target_xy, target_yaw)) if use_pose else None
+            collision = grid_collision(grid, ref) if use_coll else None
+            plan = cem_plan(model, z_ctx, z_goal, cem, prev, past, goal_pose=goal_pose, collision=collision)
             seq = plan.actions
             if goal_pose is not None and plan.pose is not None:
                 plan_trace.append(round(float((plan.pose[-1, :2] - goal_pose[:2]).norm()), 3))
+            coll_trace.append(round(plan.parts.get("collision", 0.0), 3))
             a = seq[0]
             prev = torch.cat([seq[1:], seq[-1:]], 0)
             v, w = float(a[0]) * ctrl.max_v, float(a[1]) * ctrl.max_w
+            first_new = len(frames)  # index of the predicted step's first frame = the one we arrive at next
+            last_step_blocked = 0
+            kin = cur.copy()  # kinematic fallback for the estimate when the model has no pose head
             for _ in range(tb):
                 p2, y2 = DiffDriveController.integrate(pos, yaw, v, w, 1.0 / fps)
                 if grid.is_free(p2[:2]):
@@ -207,19 +351,36 @@ def planning_success(
                     pos = p2
                 else:
                     n_blocked += 1  # blocked: only the rotation is applied (as the rollout executor does)
+                    last_step_blocked += 1
                 yaw = y2
                 world.set_robot_pose(pos, yaw)
                 world.advance(1.0 / fps)
                 acts.append(np.array([float(a[0]), float(a[1])], np.float32))
                 frames.append(_observe(world, assets, renderer, *image))
                 poses.append(np.array([pos[0], pos[1], yaw], np.float64))
+                k2, ky = DiffDriveController.integrate(kin, float(kin[2]), v, w, 1.0 / fps)
+                kin = np.array([k2[0], k2[1], ky], np.float64)
             pos, yaw = world.robot_pose()
+            if deadreckon:
+                # the head's prediction for the first frame of the executed step, relative to ``ref``
+                # (its estimate), composed into the world: that is all the planner knows of its motion
+                est_first = compose_pose(ref, plan.pose[0].numpy()) if plan.pose is not None else kin
+                est.extend([est_first.copy() for _ in range(tb)])
+            else:
+                est.extend(p.copy() for p in poses[first_new:])
+            last_est_frame = first_new
+            drift_trace.append(round(float(np.linalg.norm(est[first_new][:2] - poses[first_new][:2])), 3))
             if plan.pose is not None:
                 # the head's one-step prediction against the pose the step actually produced (the
-                # predicted step's first frame = the frame we just arrived at, both relative to ``ref``)
-                actual = relative_goal(ref, poses[-1][:2], float(poses[-1][2]))
+                # predicted step's first frame = the frame we arrived at first, both relative to the
+                # true reference pose)
+                actual = relative_goal(ref_true, poses[first_new][:2], float(poses[first_new][2]))
                 pose_err.append(float(np.linalg.norm(plan.pose[0, :2].numpy() - actual[:2])))
         final = float(np.linalg.norm(world.robot_pose()[0][:2] - goal))
+        drift_m = float(np.linalg.norm(est[last_est_frame][:2] - poses[last_est_frame][:2]))
+        drift_deg = float(
+            np.degrees(abs((est[last_est_frame][2] - poses[last_est_frame][2] + np.pi) % (2 * np.pi) - np.pi))
+        )
         results.append(
             {
                 "goal": g,
@@ -229,8 +390,16 @@ def planning_success(
                 "start_dist": dist,
                 "closest": closest,
                 "astar_path_m": astar_m,
+                "path_corners": path_corners,
                 "travelled_m": travelled,
                 "n_blocked_moves": n_blocked,
+                "n_replans": n_replans,
+                "n_waypoint_steps": n_waypoint_steps,
+                "drift_m": drift_m,
+                "drift_deg": drift_deg,
+                "drift_trace": drift_trace,
+                "goal_pose_trace": target_trace,
+                "collision_trace": coll_trace,
                 "start": [round(float(start[0]), 3), round(float(start[1]), 3)],
                 "goal_xy": [round(float(goal[0]), 3), round(float(goal[1]), 3)],
                 "yaw_off": round(yaw0 - heading, 3),
@@ -244,8 +413,9 @@ def planning_success(
             }
         )
         log.info(
-            "goal %d: %s in %d steps, start→goal %.2f m, final %.2f m, closest %.2f m, A* %.2f m, drove %.2f m, "
-            "latent dist %.3f→%.3f (min %.3f) (%.0fs)",
+            "goal %d: %s in %d steps, start→goal %.2f m, final %.2f m, closest %.2f m, A* %.2f m (%d corners), "
+            "drove %.2f m, %d blocked, %d re-plans, %d waypoint steps, drift %.2f m, latent dist %.3f→%.3f "
+            "(min %.3f) (%.0fs)",
             g,
             "success" if success else "miss",
             steps_used,
@@ -253,7 +423,12 @@ def planning_success(
             final,
             closest,
             astar_m,
+            path_corners,
             travelled,
+            n_blocked,
+            n_replans,
+            n_waypoint_steps,
+            drift_m,
             trace[0] if trace else float("nan"),
             trace[-1] if trace else float("nan"),
             min(trace) if trace else float("nan"),
@@ -267,15 +442,22 @@ def planning_success(
         "mean_final_dist": float(np.mean([r["final_dist"] for r in results])) if n else float("nan"),
         "mean_closest": float(np.mean([r["closest"] for r in results])) if n else float("nan"),
         "mean_start_dist": float(np.mean([r["start_dist"] for r in results])) if n else float("nan"),
+        "mean_drift_m": float(np.mean([r["drift_m"] for r in results])) if n else float("nan"),
+        "total_blocked_moves": int(sum(int(r["n_blocked_moves"]) for r in results)),
+        "total_replans": int(sum(int(r["n_replans"]) for r in results)),
         "context": context,
         "goal_clip": goal_clip,
         "clip_len": clip_len,
         "metric_goal": use_pose,
+        "waypoints": waypoints,
+        "lookahead_m": lookahead_m,
+        "localization": localization,
         "cem": {
             "horizon": cem.horizon,
             "n_samples": cem.n_samples,
             "pose_weight": cem.pose_weight,
             "heading_weight": cem.heading_weight,
+            "collision_weight": cem.collision_weight,
         },
         "mean_pose_err_1step_m": (
             float(np.mean([r["pose_err_1step_m"] for r in results if r["pose_err_1step_m"] is not None]))
@@ -284,12 +466,3 @@ def planning_success(
         ),
         "per_goal": results,
     }
-
-
-def relative_goal(ref: np.ndarray, goal_xy: np.ndarray, goal_yaw: float) -> np.ndarray:
-    """(dx, dy, Δyaw) of a goal pose in the frame of ``ref`` = (x, y, yaw): the pose head's output
-    convention (its sin/cos pair replaced by the angle), float32."""
-    c, s = np.cos(ref[2]), np.sin(ref[2])
-    dx, dy = goal_xy[0] - ref[0], goal_xy[1] - ref[1]
-    dyaw = (goal_yaw - ref[2] + np.pi) % (2 * np.pi) - np.pi
-    return np.array([c * dx + s * dy, -s * dx + c * dy, dyaw], np.float32)

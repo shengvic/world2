@@ -231,6 +231,23 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   speed (`goal_clip`, default on; a repeated static goal view is the fallback) so it lives where
   training clips do, and reports the pose head's held-out error before planning (gate
   `pose_gate_m`, docs/03).
+  **Obstacle-aware metric planning** (ADR-010): the metric and heading terms aim at an
+  *intermediate goal pose* — the point `lookahead_m` (0.9 m) ahead along the A* path from the
+  robot's estimated pose to the goal on the robot's inflated occupancy grid
+  (`sim.occupancy.occupancy_from_program`, i.e. the scene program; `sim.planner.plan_path`;
+  `eval.planning_eval.carrot`), re-planned after a step with a blocked move or when the estimate has
+  left the path (`waypoints`, default on); the latent goal stays the final goal view and the final
+  goal pose takes over once it is within the lookahead. `cem_plan(…, collision=…)` adds
+  `collision_weight ·` the fraction of the sequence's predicted poses that fall into occupied cells
+  (`grid_collision`), because the pose head, trained on rollouts whose blocked steps were
+  pre-simulated away, predicts progress through obstacles. **Localisation** (`localization`):
+  `deadreckon` (headline) — the planner's pose is the known start pose integrated with the pose
+  head's one-step prediction of every executed step (`compose_pose`); it never reads the simulator's
+  pose during the episode, the eval scores success on the true pose and reports the drift
+  (`drift_m`, `drift_deg`, per step `drift_trace`); `gt` — the simulator's pose (the ablation,
+  `localization_ablations`, written as `planning_gt` next to `planning`). Per goal the eval also
+  records `goal_pose_trace`, `n_replans`, `n_waypoint_steps`, `path_corners` and
+  `collision_trace`.
 - **Critic** `energy(video)`: mean one-step prediction error of a clip under the predictor; used to
   rank candidate renders and to flag refiner hallucinations (AUROC gate in `docs/03-eval-plan.md`).
 

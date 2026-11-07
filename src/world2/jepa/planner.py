@@ -1,8 +1,9 @@
 """Cross-entropy-method planning in latent space (V-JEPA 2-AC style) with an optional metric goal
-term from the predictor's pose head."""
+term from the predictor's pose head and an optional collision penalty on the predicted poses."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -24,6 +25,7 @@ class CemConfig:
     latent_weight: float = 1.0  # weight of the latent distance to the goal latent
     pose_weight: float = 0.0  # cost per metre between the predicted pose at the horizon and the goal pose
     heading_weight: float = 0.0  # cost of (1 - cos Δyaw) between the predicted heading and the goal heading
+    collision_weight: float = 0.0  # cost × fraction of predicted poses inside occupied cells (needs ``collision``)
     seed: int = 0
 
 
@@ -63,12 +65,17 @@ def cem_plan(
     prev_actions: torch.Tensor | None = None,
     past_actions: torch.Tensor | None = None,
     goal_pose: torch.Tensor | None = None,
+    collision: Callable[[torch.Tensor], torch.Tensor] | None = None,
 ) -> Plan:
     """z_ctx (C,N,D) normalised latents of the context frames; z_goal (N,D). ``prev_actions``
     (≤ H, A) warm-start the sampling mean; ``past_actions`` (C-1, A) are the actions that produced
     the context transitions (zeros when unknown). ``goal_pose`` (3,) = (dx, dy, yaw) of the goal
     relative to the first context step's pose (its frame) enables the metric terms
-    (``cfg.pose_weight``, ``cfg.heading_weight``) when the model has a pose head. Returns the best
+    (``cfg.pose_weight``, ``cfg.heading_weight``) when the model has a pose head. ``collision`` maps
+    the predicted relative poses (S, H, 4) to a per-sample penalty in [0, 1] (the fraction of the
+    predicted path inside occupied cells of the world's occupancy grid, see
+    ``eval.planning_eval.grid_collision``), weighted by ``cfg.collision_weight``: the pose head keeps
+    predicting progress through an obstacle, so the explicit world has to say no. Returns the best
     action sequence, its cost, its predicted poses and the cost terms."""
     a_dim = model.cfg.action_dim
     g = torch.Generator(device="cpu").manual_seed(cfg.seed)
@@ -80,6 +87,7 @@ def cem_plan(
         mean[: prev_actions.shape[0]] = prev_actions.cpu()
     device = z_ctx.device
     use_pose = goal_pose is not None and model.pose_head is not None and (cfg.pose_weight > 0 or cfg.heading_weight > 0)
+    use_coll = collision is not None and model.pose_head is not None and cfg.collision_weight > 0
     best = Plan(mean.clone(), float("inf"))
     c = z_ctx.shape[0]
     past_one = torch.zeros(c - 1, a_dim)
@@ -105,6 +113,11 @@ def cem_plan(
             m, h = pose_distance(pose.float(), goal_pose.to(pose.device).float())
             metric, heading = cfg.pose_weight * m.cpu(), cfg.heading_weight * h.cpu()
             cost = cost + metric + heading
+        coll = torch.zeros_like(cost)
+        if use_coll:
+            assert pose is not None and collision is not None
+            coll = cfg.collision_weight * collision(pose.float().cpu()).float()
+            cost = cost + coll
         elite_idx = torch.argsort(cost)[: cfg.n_elite]
         elite = samples[elite_idx]
         mean = elite.mean(0)
@@ -120,6 +133,7 @@ def cem_plan(
                     "action": float(act[i0]),
                     "metric": float(metric[i0]),
                     "heading": float(heading[i0]),
+                    "collision": float(coll[i0]),
                 },
             )
     return best

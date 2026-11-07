@@ -872,26 +872,46 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         blocked = coverage_grid(
             program, splats.means.cpu().numpy(), min_frac=float(ctx.cfg.get("coverage_min_frac", 0.1))
         )
-    out["planning"] = planning_success(
-        program,
-        assets,
-        ctx.renderer(),
-        _encoder(ctx),
-        model,
-        ck.get("norm"),
-        n_goals=int(ctx.cfg.get("n_goals", 5)),
-        max_steps=int(ctx.cfg.get("max_steps", 40)),
-        image=tuple(ctx.cfg.get("image", [64, 48])),
-        cem=cem,
-        seed=int(ctx.cfg.get("seed", 0)),
-        goal_radius=float(ctx.cfg.get("goal_radius", 0.5)),
-        blocked=blocked,
-        yaw_noise=float(ctx.cfg.get("yaw_noise", 0.8)),
-        context=context if ctx.cfg.get("context", "auto") in ("auto", None) else int(ctx.cfg["context"]),
-        goal_clip=bool(ctx.cfg.get("goal_clip", True)),
-        clip_len=int(ctx.cfg.get("clip_len", 16)),
-    )
+    renderer, encoder = ctx.renderer(), _encoder(ctx)
+
+    def _plan(localization: str) -> dict[str, Any]:
+        return planning_success(
+            program,
+            assets,
+            renderer,
+            encoder,
+            model,
+            ck.get("norm"),
+            n_goals=int(ctx.cfg.get("n_goals", 5)),
+            max_steps=int(ctx.cfg.get("max_steps", 40)),
+            image=tuple(ctx.cfg.get("image", [64, 48])),
+            cem=cem,
+            seed=int(ctx.cfg.get("seed", 0)),
+            goal_radius=float(ctx.cfg.get("goal_radius", 0.5)),
+            blocked=blocked,
+            yaw_noise=float(ctx.cfg.get("yaw_noise", 0.8)),
+            context=context if ctx.cfg.get("context", "auto") in ("auto", None) else int(ctx.cfg["context"]),
+            goal_clip=bool(ctx.cfg.get("goal_clip", True)),
+            clip_len=int(ctx.cfg.get("clip_len", 16)),
+            waypoints=bool(ctx.cfg.get("waypoints", True)),
+            lookahead_m=float(ctx.cfg.get("lookahead_m", 0.9)),
+            localization=localization,
+        )
+
+    # headline: the planner localises itself by dead reckoning on the pose head (ADR-010); the
+    # ground-truth-pose protocol is the ablation that isolates the localisation error
+    headline = str(ctx.cfg.get("localization", "deadreckon"))
+    out["planning"] = _plan(headline)
     out["success_rate"] = out["planning"]["success_rate"]
+    for abl in ctx.cfg.get("localization_ablations", []) or []:
+        if abl == headline:
+            continue
+        if ctx.budget.should_stop():
+            log.warning("budget spent before the %s ablation; skipped", abl)
+            break
+        log.info("planning ablation: localization=%s", abl)
+        out[f"planning_{abl}"] = _plan(str(abl))
+        out[f"success_rate_{abl}"] = out[f"planning_{abl}"]["success_rate"]
     out["auroc_mean"] = out["critic"]["auroc_mean"]
     return out
 

@@ -167,12 +167,138 @@ def test_planning_success_runs_closed_loop_with_training_context() -> None:
     )
     assert out["n_goals"] == 1 and out["context"] == 3 and out["goal_clip"] and out["clip_len"] == 8
     assert out["metric_goal"] and out["cem"]["pose_weight"] == 2.0
+    assert out["localization"] == "deadreckon" and out["waypoints"] and out["cem"]["collision_weight"] == 0.0
     g = out["per_goal"][0]
     assert g["steps"] == 3 and len(g["latent_dist_trace"]) == 3 and g["latent_dist_min"] <= g["latent_dist_first"]
     assert g["travelled_m"] + g["n_blocked_moves"] * 0.0 >= 0.0 and "yaw_off" in g
     assert (
         len(g["plan_goal_dist_trace"]) == 3 and g["pose_err_1step_m"] is not None and out["mean_pose_err_1step_m"] >= 0
     )
+    # dead reckoning on an untrained pose head drifts; the eval reports it per step and at the end
+    assert len(g["drift_trace"]) == 3 and g["drift_m"] >= 0 and g["drift_deg"] >= 0 and out["mean_drift_m"] >= 0
+    assert len(g["goal_pose_trace"]) == 3 and len(g["collision_trace"]) == 3 and g["n_replans"] >= 0
+    # the ground-truth-pose ablation on the same goal: no drift by construction
+    gt = planning_success(
+        room.program,
+        assets,
+        CpuSplatRenderer(),
+        enc,
+        m,
+        None,
+        max_steps=2,
+        fps=4,
+        image=(32, 24),
+        cem=CemConfig(horizon=2, n_samples=4, n_elite=2, n_iter=1, pose_weight=2.0, collision_weight=1.0),
+        context=3,
+        clip_len=8,
+        localization="gt",
+        goals=[(np.array(g["start"]), np.array(g["goal_xy"]))],
+    )
+    assert gt["localization"] == "gt" and gt["per_goal"][0]["drift_m"] == 0.0 and gt["mean_drift_m"] == 0.0
+    assert all(d == 0.0 for d in gt["per_goal"][0]["drift_trace"]) and gt["per_goal"][0]["goal_xy"] == g["goal_xy"]
+    import pytest
+
+    with pytest.raises(ValueError):
+        planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, n_goals=1, localization="odometry")
+
+
+def test_compose_pose_inverts_relative_pose_and_dead_reckoning_tracks_the_truth() -> None:
+    """Integrating the pose head's label convention step by step recovers the executed trajectory."""
+    from world2.eval.planning_eval import compose_pose, relative_goal
+    from world2.jepa.predictor import relative_pose
+    from world2.sim.robots import DiffDriveController
+
+    pos, yaw = np.array([1.0, -0.5, 0.0]), 0.7
+    truth = [np.array([pos[0], pos[1], yaw])]
+    for v, w in [(0.8, 0.0), (0.6, 1.2), (0.4, -1.8), (0.8, 0.5), (0.0, 1.0), (0.7, 0.0)]:
+        for _ in range(2):
+            pos, yaw = DiffDriveController.integrate(pos, yaw, v, w, 1 / 12)
+        truth.append(np.array([pos[0], pos[1], yaw]))
+    seq = torch.tensor(np.stack(truth), dtype=torch.float64)
+    rel = relative_pose(seq).numpy()  # every pose relative to the first, (dx, dy, sin, cos)
+    for k in range(len(truth)):
+        back = compose_pose(truth[0], rel[k])
+        assert np.allclose(back[:2], truth[k][:2], atol=1e-6)
+        assert abs((back[2] - truth[k][2] + np.pi) % (2 * np.pi) - np.pi) < 1e-6
+    # dead reckoning: compose each one-step relative pose onto the running estimate
+    est = truth[0].copy()
+    for k in range(1, len(truth)):
+        step = relative_pose(seq[k - 1 : k + 1]).numpy()[1]
+        est = compose_pose(est, step)
+        assert np.allclose(est[:2], truth[k][:2], atol=1e-6)
+    # relative_goal is the same transform with the angle instead of (sin, cos)
+    g = relative_goal(truth[0], truth[3][:2], float(truth[3][2]))
+    assert np.allclose(g[:2], rel[3][:2], atol=1e-5) and abs(np.sin(g[2]) - rel[3][2]) < 1e-5
+
+
+def test_grid_collision_and_carrot() -> None:
+    from world2.eval.planning_eval import carrot, grid_collision
+    from world2.sim.occupancy import OccupancyGrid
+
+    occ = np.zeros((20, 20), dtype=bool)
+    occ[0:2, 10:12] = True  # x ∈ [1.0, 1.2), y ∈ [0, 0.2)
+    grid = OccupancyGrid(np.array([0.0, 0.0]), 0.1, occ)
+    coll = grid_collision(grid, np.array([0.0, 0.0, 0.0]))
+    pose = torch.tensor(
+        [
+            [[0.5, 0.05, 0.0, 1.0], [1.05, 0.05, 0.0, 1.0]],  # second step inside the block → 1/2
+            [[0.5, 0.05, 0.0, 1.0], [0.6, 0.05, 0.0, 1.0]],  # free → 0
+            [[-1.0, 0.05, 0.0, 1.0], [-1.1, 0.05, 0.0, 1.0]],  # out of bounds counts as occupied → 1
+        ]
+    )
+    assert torch.allclose(coll(pose), torch.tensor([0.5, 0.0, 1.0]))
+    # the reference frame rotates the predicted poses: facing −y from (1.05, 0.5), 0.45 m ahead is the block
+    turned = grid_collision(grid, np.array([1.05, 0.5, -np.pi / 2]))
+    ahead = torch.tensor([[[0.45, 0.0, 0.0, 1.0]], [[0.2, 0.0, 0.0, 1.0]]])
+    assert torch.allclose(turned(ahead), torch.tensor([1.0, 0.0]))
+    path = [np.array([0.0, 0.0]), np.array([2.0, 0.0]), np.array([2.0, 2.0])]
+    t, h, final = carrot(path, np.array([0.5, 0.1]), 1.0)
+    assert np.allclose(t, [1.5, 0.0]) and abs(h) < 1e-9 and not final
+    t, h, final = carrot(path, np.array([1.9, 0.0]), 1.0)  # around the corner: 0.1 m on, 0.9 m up
+    assert np.allclose(t, [2.0, 0.9]) and abs(h - np.pi / 2) < 1e-9 and not final
+    t, _h, final = carrot(path, np.array([2.0, 1.5]), 1.0)  # within reach: the goal itself
+    assert np.allclose(t, [2.0, 2.0]) and final
+    assert np.allclose(carrot(path, np.array([0.5, 0.3]), 0.0)[0], [0.5, 0.0])  # lookahead 0 = the projection
+
+
+def test_waypoints_route_the_goal_pose_around_a_box() -> None:
+    """A goal straight behind the table: with waypoints the metric target leaves the straight line and
+    stays on free cells; without, the planner is pointed straight through the obstacle."""
+    from world2.capture.synthetic import SimRoomSpec, make_simroom
+    from world2.eval.planning_eval import planning_success
+    from world2.render.backend import CpuSplatRenderer
+    from world2.render.compositor import SceneAssets
+    from world2.sim.occupancy import occupancy_from_program
+    from world2.sim.planner import line_free
+
+    room = make_simroom(SimRoomSpec(spacing=0.25, image_w=32, image_h=24, n_ring=4, n_corner=0, objects=["table"]))
+    assets = SceneAssets.from_program(room.program, room.gaussians, spacing=0.25)
+    enc = TinyEncoder(latent_dim=8, size=16, tubelet=2, grid=(2, 2))
+    m = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=4, d_model=32, n_layers=1, n_heads=4))
+    start, goal = np.array([-1.6, -0.4]), np.array([1.6, -0.4])  # the table (1 × 1 m) sits at (0, −0.4)
+    grid = occupancy_from_program(room.program, 0.1, inflate=0.35)
+    assert not line_free(grid, grid.world_to_cell(start), grid.world_to_cell(goal))  # straight through the table
+    common: dict = dict(
+        max_steps=2,
+        fps=4,
+        image=(32, 24),
+        cem=CemConfig(horizon=2, n_samples=4, n_elite=2, n_iter=1, pose_weight=2.0, heading_weight=0.3),
+        context=2,
+        clip_len=4,
+        yaw_noise=0.0,
+        localization="gt",
+        goals=[(start, goal)],
+    )
+    with_wp = planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, waypoints=True, **common)
+    g = with_wp["per_goal"][0]
+    assert g["path_corners"] >= 1 and g["n_waypoint_steps"] == 2 and with_wp["waypoints"]
+    for t in g["goal_pose_trace"]:
+        assert grid.is_free(np.array(t))  # every intermediate goal pose is a free cell of the robot's grid
+        assert abs(t[1] + 0.4) > 0.3  # off the straight line through the table
+        assert np.linalg.norm(np.array(t) - start) < 1.5  # a carrot ≈ lookahead_m ahead, not the far goal
+    without = planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, waypoints=False, **common)
+    g0 = without["per_goal"][0]
+    assert g0["n_waypoint_steps"] == 0 and all(np.allclose(t, goal, atol=1e-3) for t in g0["goal_pose_trace"])
 
 
 def test_relative_pose_and_errors() -> None:
@@ -261,3 +387,26 @@ def test_metric_goal_cost_steers_the_planner(tmp_path) -> None:  # type: ignore[
     assert float(turn.actions[:, 1].mean()) > 0.0
     metric, heading = pose_distance(torch.tensor([[[0.5, 0.0, 0.0, 1.0]]]), torch.tensor([0.5, 0.0, np.pi]))
     assert abs(float(metric[0]) - 0.0) < 1e-6 and abs(float(heading[0]) - 2.0) < 1e-6
+    # collision penalty: a wall 0.3 m ahead (predicted dx > 0.3 is "occupied") holds the planner short of
+    # the goal it would otherwise drive straight at
+    wall_cfg = CemConfig(
+        horizon=3,
+        n_samples=64,
+        n_elite=8,
+        n_iter=3,
+        latent_weight=0.0,
+        pose_weight=2.0,
+        action_cost=0.0,
+        collision_weight=5.0,
+    )
+    walled = cem_plan(
+        model,
+        z[:2],
+        z[-1],
+        wall_cfg,
+        goal_pose=torch.tensor([0.6, 0.0, 0.0]),
+        collision=lambda pose: (pose[..., 0] > 0.3).float().mean(dim=1),
+    )
+    assert "collision" in walled.parts and walled.pose is not None
+    assert float(walled.pose[-1, 0]) < float(ahead.pose[-1, 0]) and float(walled.pose[-1, 0]) < 0.45
+    assert walled.parts["collision"] <= ahead.parts.get("collision", 0.0) + 5.0 / 3 + 1e-6
