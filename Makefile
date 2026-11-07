@@ -56,8 +56,8 @@ kaggle-promote-wheels:   ## wheels built by the smoke kernel → <user>/world2-w
 kaggle-promote-models:   ## model snapshots from the fetch_models kernel → <user>/world2-models
 	$(UV) run world2 kaggle promote --stage fetch_models --scene simroom --subdir artifacts/fetch_models/simroom/models --dataset world2-models --flat
 
-kaggle-promote-data:     ## fetched scene (fetch_data kernel) → <user>/world2-data (make kaggle-promote-data SCENE=mipnerf360_room)
-	$(UV) run world2 kaggle promote --stage fetch_data --scene $(SCENE) --dataset world2-data
+kaggle-promote-data:     ## fetched scene (fetch_data kernel) → <user>/world2-data, keeping the scenes already there (make kaggle-promote-data SCENE=mipnerf360_garden)
+	$(UV) run world2 kaggle promote --stage fetch_data --scene $(SCENE) --dataset world2-data --merge
 
 kaggle-render-all:       ## regenerate kaggle/kernels/* (committed for reference)
 	$(UV) run world2 kaggle render-all

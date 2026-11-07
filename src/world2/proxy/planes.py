@@ -225,6 +225,97 @@ def _peak(
     return float((e[i] + e[i + 1]) / 2)
 
 
+def dense_floor_cells(
+    floor_xy: np.ndarray, cell: float = 0.2, min_cell_points: int = 5, min_cell_frac: float = 0.1
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Rasterise floor points into ``cell`` cells and return ``(origin, cells, cell)``: the ``(i, j)``
+    indices of the largest connected patch of *dense* cells and the cell size actually used (grown
+    for sparse clouds). A cell counts as floor when it holds at
+    least ``min_cell_points`` and ``min_cell_frac`` of the typical (median) occupied cell: the sparse
+    strip of floor seen through a doorway would otherwise connect a hallway patch to the room, and
+    on open ground the thin scatter of floor Gaussians beyond the captured lawn would stretch the
+    polygon to the horizon. Cell ``(i, j)`` spans ``origin + (i, j) · cell`` to ``+ cell``."""
+    from scipy.ndimage import label
+    from scipy.spatial import cKDTree
+
+    fxy = np.asarray(floor_xy, dtype=np.float64)
+    # a cloud sparser than the cell (synthetic splats sampled at 0.25 m; a thin real floor) would
+    # leave every cell nearly empty and the patch fragmented: grow the cell to a few point spacings
+    sample = fxy if fxy.shape[0] <= 20_000 else fxy[np.random.default_rng(0).choice(fxy.shape[0], 20_000, False)]
+    if sample.shape[0] >= 2:
+        nn = cKDTree(sample).query(sample, k=2)[0][:, 1]
+        cell = max(cell, 2.5 * float(np.median(nn)))
+    origin = fxy.min(0) - cell
+    ij = np.floor((fxy - origin) / cell).astype(int)
+    grid = np.zeros(ij.max(0) + 2, dtype=np.int32)
+    np.add.at(grid, (ij[:, 0], ij[:, 1]), 1)
+    typical = float(np.median(grid[grid >= min_cell_points])) if (grid >= min_cell_points).any() else 0.0
+    # a sparse cloud (typical occupied cell below 2 × min_cell_points) cannot meet the absolute
+    # minimum: the threshold then follows the typical cell so the patch is not reduced to the few
+    # cells under object bottoms (SimRoom at 0.25 m spacing); dense real floors keep the old rule
+    nonzero = float(np.median(grid[grid > 0])) if (grid > 0).any() else 0.0
+    min_abs = min(min_cell_points, max(1.0, 0.5 * nonzero))
+    occ = grid >= max(min_abs, min_cell_frac * typical)
+    labels, n_lab = label(occ, structure=np.ones((3, 3), dtype=int))
+    if n_lab == 0:
+        occ = grid > 0
+        labels, n_lab = label(occ, structure=np.ones((3, 3), dtype=int))
+    main = int(np.argmax(np.bincount(labels[labels > 0]))) if n_lab > 0 else 0
+    cells = np.argwhere(labels == main) if main > 0 else np.argwhere(occ)
+    return origin, cells, cell
+
+
+def estimate_open_layout(
+    aligned_xyz: np.ndarray,
+    *,
+    floor_tol: float = 0.05,
+    cell: float = 0.2,
+    min_cell_points: int = 5,
+    min_cell_frac: float = 0.1,
+    outline: str = "hull",
+) -> tuple[Room, float]:
+    """Open-ground layout (ADR-009) for a floor-aligned, metric cloud: no walls, no ceiling, and a
+    floor polygon that outlines the *dense* floor cells (the captured lawn), not the extent of every
+    Gaussian (trees and the horizon). ``outline`` is the convex hull of the main dense patch
+    (``hull``) or its minimum-area rectangle (``rect``). The yaw is the floor's minimum-area
+    rectangle like ``estimate_room_layout``, so the polygon lives in the frame rotated by ``-yaw``.
+    Falls back to the floor points' own rectangle when fewer than 200 floor points exist."""
+    pts = np.asarray(aligned_xyz, dtype=np.float64)
+    floor = pts[np.abs(pts[:, 2]) <= floor_tol]
+    if floor.shape[0] < 3:
+        floor = pts[pts[:, 2] <= np.quantile(pts[:, 2], 0.1)]
+    if floor.shape[0] >= 200:
+        # the yaw comes from the dense patch, not from the scatter of far-away floor Gaussians
+        origin0, cells0, cell0 = dense_floor_cells(floor[:, :2], cell, min_cell_points, min_cell_frac)
+        yaw, centre, size = min_area_rectangle(origin0 + (cells0 + 0.5) * cell0, lo=0.0, hi=100.0)
+    else:
+        yaw, centre, size = min_area_rectangle(floor[:, :2], lo=0.5, hi=99.5)
+    c, s = np.cos(yaw), np.sin(yaw)
+    rot = np.array([[c, s], [-s, c]])
+    fxy = floor[:, :2] @ rot.T
+    if floor.shape[0] < 200:
+        cr = centre @ rot.T
+        poly = [
+            [cr[0] - size[0] / 2, cr[1] - size[1] / 2],
+            [cr[0] + size[0] / 2, cr[1] - size[1] / 2],
+            [cr[0] + size[0] / 2, cr[1] + size[1] / 2],
+            [cr[0] - size[0] / 2, cr[1] + size[1] / 2],
+        ]
+        return Room(floor_polygon=poly, walls=[], ceiling_height=None, layout="open"), float(yaw)
+    origin, cells, cell = dense_floor_cells(fxy, cell, min_cell_points, min_cell_frac)
+    # the four corners of every dense cell, so the outline encloses the cells themselves
+    corners = np.concatenate([origin + (cells + np.array(d)) * cell for d in ((0, 0), (1, 0), (1, 1), (0, 1))])
+    if outline == "rect" or cells.shape[0] < 3:
+        lo, hi = corners.min(0), corners.max(0)
+        poly_arr = np.array([[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]])
+    else:
+        from scipy.spatial import ConvexHull
+
+        hull = ConvexHull(corners)
+        poly_arr = corners[hull.vertices]  # scipy returns 2-D hull vertices in counter-clockwise order
+    return Room(floor_polygon=poly_arr.tolist(), walls=[], ceiling_height=None, layout="open"), float(yaw)
+
+
 def estimate_room_layout(
     aligned_xyz: np.ndarray,
     *,
@@ -254,8 +345,6 @@ def estimate_room_layout(
     3. Ceiling = the strongest horizontal plane between ``min_height`` and ``max_height`` inside the
        rectangle, else ``default_height`` (hand-held captures rarely see the ceiling).
     Returns (room, yaw) in the frame rotated by ``-yaw``, like ``estimate_room``."""
-    from scipy.ndimage import label
-
     pts = np.asarray(aligned_xyz, dtype=np.float64)
     n = pts.shape[0]
     floor = pts[np.abs(pts[:, 2]) <= floor_tol]
@@ -268,20 +357,7 @@ def estimate_room_layout(
     xy = pts[:, :2] @ rot.T
     fxy = floor[:, :2] @ rot.T
     # 1. main floor patch
-    origin = fxy.min(0) - cell
-    ij = np.floor((fxy - origin) / cell).astype(int)
-    grid = np.zeros(ij.max(0) + 2, dtype=np.int32)
-    np.add.at(grid, (ij[:, 0], ij[:, 1]), 1)
-    # a cell counts as floor when it holds a fair share of the typical floor cell: the sparse strip of
-    # floor seen through a doorway would otherwise connect the hallway patch to the room
-    typical = float(np.median(grid[grid >= min_cell_points])) if (grid >= min_cell_points).any() else 0.0
-    occ = grid >= max(min_cell_points, min_cell_frac * typical)
-    labels, n_lab = label(occ, structure=np.ones((3, 3), dtype=int))
-    if n_lab == 0:
-        occ = grid > 0
-        labels, n_lab = label(occ, structure=np.ones((3, 3), dtype=int))
-    main = int(np.argmax(np.bincount(labels[labels > 0]))) if n_lab > 0 else 0
-    cells = np.argwhere(labels == main) if main > 0 else np.argwhere(occ)
+    origin, cells, cell = dense_floor_cells(fxy, cell, min_cell_points, min_cell_frac)
     lo_f = origin + cells.min(0) * cell
     hi_f = origin + (cells.max(0) + 1) * cell
     # 2. walls
@@ -315,7 +391,8 @@ def yaw_matrix(yaw: float) -> np.ndarray:
 
 
 def architecture_mask(points: np.ndarray, room: Room, spacing: float = 0.1, floor_z: float = 0.0) -> np.ndarray:
-    """True for points lying on the floor or on a wall (within ~spacing), i.e. never object Gaussians."""
+    """True for points lying on the floor or on a wall (within ~spacing), i.e. never object Gaussians.
+    An open layout (no walls, no ceiling) excludes only the floor band."""
     pts = np.asarray(points, dtype=np.float64)
     tol = 0.5 * spacing + 0.02
     on_floor = pts[:, 2] <= floor_z + tol

@@ -261,11 +261,14 @@ def kaggle_promote(
     ] = None,
     subdir: Annotated[str | None, typer.Option("--subdir", help="sub-folder of the kernel output to publish")] = None,
     flat: bool = False,
+    merge: Annotated[
+        bool, typer.Option("--merge", help="keep the dataset's current files (download + overlay)")
+    ] = False,
 ) -> None:
     """Copy a kernel output into a versioned private dataset (artifacts layout unless --flat/--subdir)."""
     from world2.kaggle.cli import promote
 
-    promote(stage, scene, user, suffix, dataset, subdir, flat)
+    promote(stage, scene, user, suffix, dataset, subdir, flat, merge)
 
 
 @kaggle_app.command("src")

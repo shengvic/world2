@@ -1,6 +1,8 @@
 segmenter: auto          # auto | synthetic | sam2
 sam2_model: facebook/sam2.1-hiera-small
 max_views: 120           # SAM 2 + lifting on at most this many views (evenly spaced over the capture; ≈ 2 s/view on T4)
+max_image_side: 1024     # same cap as recon (configs/recon.yaml): masks and lifting cameras match the trained splat
+layout: room             # room: floor + four walls + ceiling (planes.estimate_room_layout); open: floor polygon only (outdoor scenes)
 depth_tol: 0.2
 min_views: 2
 min_points: 50           # Gaussians per lifted group (real scenes: ~600k Gaussians at 3-5 cm)

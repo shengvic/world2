@@ -1,4 +1,5 @@
-# Mip-NeRF 360 "garden" (outdoor table scene, images_4).
+# Mip-NeRF 360 "garden" (outdoor table scene: lawn, table with a vase, trees; 185 images at images_4 =
+# 1297 × 840, trained at 1024 × 663 by max_image_side). Fetched by the fetch_data stage.
 capture:
   source: {kind: fetched}
 recon:
@@ -7,6 +8,6 @@ recon:
 proxy:
   segmenter: sam2
   align: floor
-  room_height: 3.0
+  layout: open          # no walls, no ceiling: the floor polygon outlines the dense lawn (ADR-009)
 rollouts:
   n_rollouts: 200

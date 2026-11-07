@@ -153,8 +153,22 @@ def stage_recon(ctx: StageContext) -> dict[str, Any]:
     assert cap is not None
     cfg = ReconConfig(**{k: v for k, v in ctx.cfg.items() if k in ReconConfig.model_fields})
     images = cap / "frames" / "images"
-    ds = ColmapDataset(cap / "cameras.json", images, "train", downscale=cfg.downscale)
-    ds_val = ColmapDataset(cap / "cameras.json", images, "val", downscale=cfg.downscale)
+    ds = ColmapDataset(
+        cap / "cameras.json", images, "train", downscale=cfg.downscale, max_image_side=cfg.max_image_side
+    )
+    ds_val = ColmapDataset(
+        cap / "cameras.json", images, "val", downscale=cfg.downscale, max_image_side=cfg.max_image_side
+    )
+    if ds.cameras:
+        log.info(
+            "recon: %d train / %d val views at %d × %d (downscale %.3f, max_image_side %s)",
+            len(ds),
+            len(ds_val),
+            ds.cameras[0].w,
+            ds.cameras[0].h,
+            ds.downscale,
+            cfg.max_image_side,
+        )
     pts = cap / "points.npz"
     gt_splats = cap / "gt" / "splats.pt"
     if ctx.cfg.get("init", "auto") == "gt" and gt_splats.exists():
@@ -198,6 +212,7 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     from world2.proxy.objects import objects_from_lift, prune_objects, settle_mobility
     from world2.proxy.planes import (
         architecture_mask,
+        estimate_open_layout,
         estimate_room,
         estimate_room_layout,
         fit_floor,
@@ -223,7 +238,20 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         keep = np.unique(np.linspace(0, len(cams) - 1, int(max_views)).round().astype(int))
         cams = [cams[int(i)] for i in keep]
     log.info("proxy: %d Gaussians, %d/%d views", len(gs), len(cams), n_views_total)
-    images = {c.name: read_image(next((cap / "frames" / "images").glob(f"{c.name}.*"))) for c in cams}
+    # the same side cap as recon (ColmapDataset), so SAM 2 masks and the lifting cameras match the
+    # cameras the splat was trained with (garden: 1297 × 840 → 1024 × 663)
+    from world2.recon.dataset import cap_image_to_camera
+
+    max_side = ctx.cfg.get("max_image_side")
+    images: dict[str, np.ndarray] = {}
+    capped: list[Any] = []
+    for c in cams:
+        c2, img = cap_image_to_camera(c, read_image(next((cap / "frames" / "images").glob(f"{c.name}.*"))), max_side)
+        images[c.name] = img
+        capped.append(c2)
+    if capped and capped[0].w != cams[0].w:
+        log.info("proxy: images capped to %d × %d (max_image_side %s)", capped[0].w, capped[0].h, max_side)
+    cams = capped
     timings: dict[str, float] = {}
     t_phase = time.time()
     # 1. gravity / room alignment -----------------------------------------------------------
@@ -250,20 +278,30 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
                 scale = float(ctx.cfg.get("camera_height_m", 1.5)) / cam_h
                 T = np.diag([scale, scale, scale, 1.0]) @ T
                 means = means * scale
-        room, yaw = estimate_room_layout(
-            means, height=ctx.cfg.get("room_height"), default_height=float(ctx.cfg.get("default_room_height", 2.6))
-        )
+        layout = str(ctx.cfg.get("layout", "room"))
+        if layout == "open":  # outdoor ground (ADR-009): floor polygon of the dense floor cells, no walls
+            room, yaw = estimate_open_layout(means, outline=str(ctx.cfg.get("floor_outline", "hull")))
+        elif layout == "room":
+            room, yaw = estimate_room_layout(
+                means, height=ctx.cfg.get("room_height"), default_height=float(ctx.cfg.get("default_room_height", 2.6))
+            )
+        else:
+            raise ValueError(f"proxy.layout must be 'room' or 'open', got {layout!r}")
         Ty = yaw_matrix(-yaw)
         T = Ty @ T
         means = means @ Ty[:3, :3].T + Ty[:3, 3]
         log.info(
-            "proxy: floor plane %d inliers, tilt %.1f deg, scale %.3f, room yaw %.1f deg, bounds %s, height %.2f",
+            "proxy: floor plane %d inliers, tilt %.1f deg, scale %.3f, %s layout yaw %.1f deg, bounds %s, "
+            "height %s, %d walls, floor polygon %d vertices",
             plane.inliers,
             float(np.degrees(np.arccos(np.clip(plane.normal @ up_hint / np.linalg.norm(up_hint), -1, 1)))),
             scale,
+            room.layout,
             float(np.degrees(yaw)),
             [round(float(v), 2) for v in room.bounds()],
-            float(room.ceiling_height or 0.0),
+            None if room.ceiling_height is None else round(float(room.ceiling_height), 2),
+            len(room.walls),
+            len(room.floor_polygon),
         )
     timings["align_s"] = round(time.time() - t_phase, 1)
     gs_w = gs.transformed(T) if not np.allclose(T, np.eye(4)) else gs
@@ -429,6 +467,9 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         "n_dynamic": sum(o.mobility == "dynamic" for o in program.objects),
         "room_bounds": [round(float(v), 2) for v in room.bounds()],
         "room_height": room.ceiling_height,
+        "layout": room.layout,
+        "n_walls": len(room.walls),
+        "floor_area_m2": round(float(_polygon_area(room.floor_polygon)), 2),
         "metric_scale": float(abs(np.linalg.det(T[:3, :3])) ** (1.0 / 3.0)),
         "timings": timings,
     }
@@ -442,6 +483,15 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     metrics["sim_sanity"] = sim_sanity(program, settle_s=2.0)
     _ = seg_from_channels  # (kept for symmetry with synthetic masks)
     return metrics
+
+
+def _polygon_area(poly: list[list[float]]) -> float:
+    """Shoelace area of a simple polygon (0 for fewer than 3 vertices)."""
+    if len(poly) < 3:
+        return 0.0
+    p = np.asarray(poly, dtype=np.float64)
+    x, y = p[:, 0], p[:, 1]
+    return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2)
 
 
 def _rollout_finished(rdir: Path) -> bool:

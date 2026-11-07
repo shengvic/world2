@@ -48,6 +48,7 @@ class SimRoomSpec:
     textured: bool = True
     seed: int = 0
     objects: list[str] | None = None  # subset of SIMROOM_OBJECTS names
+    layout: str = "room"  # room: four walls + ceiling; open: the floor patch only (outdoor ground, ADR-009)
 
 
 @dataclass
@@ -62,6 +63,8 @@ class SimRoom:
 def simroom_program(spec: SimRoomSpec | None = None) -> SceneProgram:
     spec = spec or SimRoomSpec()
     room = Room.rectangle(-spec.width / 2, spec.width / 2, -spec.depth / 2, spec.depth / 2, spec.height)
+    if spec.layout == "open":
+        room = Room.open_ground(room.floor_polygon)
     objects: list[SceneObject] = []
     for i, (name, cls, size, xy, yaw, mobility, color, mass) in enumerate(SIMROOM_OBJECTS):
         if spec.objects is not None and name not in spec.objects:

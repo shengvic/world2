@@ -1,8 +1,8 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-06
-- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..007), `CLAUDE.md`
+- **Last updated:** 2026-11-07
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..009), `CLAUDE.md`
 
 ## 1. One-paragraph summary
 
@@ -124,6 +124,19 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   outward to the strongest vertical plane within 2.5 m (the wall behind the sofa), else by 0.3 m;
   the ceiling is the strongest horizontal plane between 2.2 and 4.5 m, else `default_room_height`
   (2.6 m; hand-held captures rarely see the ceiling).
+- Open-ground layout (`proxy.layout: open`, ADR-009, outdoor scenes such as `mipnerf360_garden`):
+  `planes.estimate_open_layout` keeps the floor plane (lowest well-supported plane with every camera
+  above it) and outlines the **dense** floor cells — the same density-relative patch logic as the room
+  layout, so the sparse scatter of floor Gaussians under the trees and towards the horizon does not
+  count — as a convex hull (`floor_outline: rect` for a rectangle). `walls` is empty, `ceiling_height`
+  is `None` and `Room.layout` records the mode. The schema stays v1: `ceiling_height` was already
+  optional and every consumer treats an empty wall list / missing ceiling as "nothing there" (the
+  architecture mask excludes only the floor band, `scene.xml` has the floor plane only, `geometry.json`
+  the floor surface only, the occupancy grid is the floor polygon ∩ the coverage mask).
+- Image size: `recon.max_image_side` (1024) caps the longer side of the training images when
+  `downscale` is 1.0 (`ColmapDataset` derives the downscale; garden's 1297 × 840 frames train at
+  1024 × 663) and the proxy stage applies the same cap (`proxy.max_image_side`) to the images it
+  segments, so SAM 2 masks and the lifting cameras match the cameras the splat was trained with.
 - Post-processing (`objects.prune_objects` before refinement, `objects.settle_mobility` after):
   boxes outside the room, tiny boxes (< 0.15 m / < 1 L), wall-like and wall-hugging tall boxes are
   dropped, boxes ≥ 70 % inside a bigger box are absorbed (their masks join it); then every object
@@ -135,7 +148,7 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
 - **`proxy/scene_program.json`** (schema v1):
 ```json
 {"version": 1, "units": "m", "up": "z", "world_T_recon": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],
- "room": {"floor_polygon": [[0,0],[5,0],[5,4],[0,4]],
+ "room": {"layout": "room", "floor_polygon": [[0,0],[5,0],[5,4],[0,4]], "ceiling_height": 2.7,
           "walls": [{"p0": [0,0], "p1": [5,0], "height": 2.7, "thickness": 0.12}]},
  "objects": [{"id": 1, "name": "desk", "cls": "desk",
               "shape": {"type": "box", "size": [1.4, 0.7, 0.75]},
@@ -144,6 +157,7 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
               "mobility": "static", "color": [0.94, 0.58, 0.43], "confidence": 0.8, "source": "lift+refine"}],
  "robots": [{"name": "go2", "model": "menagerie:unitree_go2", "pose": {"pos": [1, 1, 0.3], "quat": [1, 0, 0, 0]}}]}
 ```
+  `room.layout ∈ {room, open}`; `ceiling_height` is optional and `walls` may be empty (open ground);
   `shape.type ∈ {box, mesh}` (`mesh` carries `visual` and `collision[]` paths);
   `mobility ∈ {static, dynamic, articulated}` (`articulated` adds `joint {type: slide|hinge, axis, range}`);
   `robots[].model ∈ {menagerie:unitree_go2, menagerie:unitree_g1, builtin:diffdrive}`.

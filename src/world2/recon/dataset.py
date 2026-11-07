@@ -18,9 +18,31 @@ class PosedImage:
     image: torch.Tensor  # (H, W, 3) float32 in [0, 1]
 
 
+def side_cap_scale(w: int, h: int, max_side: int | None) -> float:
+    """Scale (≤ 1) that brings the longer image side down to ``max_side``; 1 when no cap applies.
+    ``Camera.resized`` rounds the size, so callers resize images to the resized camera's ``w × h``."""
+    if not max_side or max_side <= 0:
+        return 1.0
+    return float(min(1.0, max_side / max(int(w), int(h))))
+
+
+def cap_image_to_camera(cam: Camera, image: np.ndarray, max_side: int | None) -> tuple[Camera, np.ndarray]:
+    """``(camera, image)`` with the longer side capped at ``max_side`` (intrinsics rescaled, image
+    resized with ``cv2.INTER_AREA`` to the camera's exact size); unchanged when already within it."""
+    scale = side_cap_scale(cam.w, cam.h, max_side)
+    if scale >= 1.0:
+        return cam, image
+    cam2 = cam.resized(scale)
+    import cv2
+
+    return cam2, cv2.resize(image, (cam2.w, cam2.h), interpolation=cv2.INTER_AREA)
+
+
 class ColmapDataset:
     """Images named after cameras (``<name>.png|jpg``) under ``images_dir``; every ``val_every``-th
-    camera is held out. ``downscale`` resizes both images and intrinsics."""
+    camera is held out. ``downscale`` resizes both images and intrinsics; when it is 1.0 and
+    ``max_image_side`` is set, the downscale is derived so the longest camera side fits it
+    (garden's 1297 × 840 frames train at 1024 × 663; room's 779 × 519 are left alone)."""
 
     def __init__(
         self,
@@ -30,9 +52,13 @@ class ColmapDataset:
         val_every: int = 8,
         downscale: float = 1.0,
         cameras: list[Camera] | None = None,
+        max_image_side: int | None = None,
     ) -> None:
         self.images_dir = Path(images_dir)
         cams = cameras if cameras is not None else load_cameras(cameras_json)
+        if downscale == 1.0 and max_image_side and cams:
+            side = max(max(c.w, c.h) for c in cams)
+            downscale = side_cap_scale(side, side, max_image_side)
         idx = (
             [i for i in range(len(cams)) if (i % val_every == 0) == (split == "val")]
             if val_every > 0

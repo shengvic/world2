@@ -232,18 +232,31 @@ def promote(
     dataset: str | None = None,
     subdir: str | None = None,
     flat: bool = False,
+    merge: bool = False,
 ) -> None:
     """Pull a kernel's output and version it as a dataset.
 
     Default: ``artifacts/<stage>/<scene>`` → ``<user>/world2-artifacts-<stage>`` keeping the artifacts
     layout (so later kernels find it through ``find_input``). With ``--dataset`` and ``--subdir`` an
     arbitrary output folder (e.g. ``wheels``) becomes its own dataset; ``--flat`` drops the layout.
+    A dataset version replaces the whole file set, so ``merge`` first downloads the dataset's current
+    version into the folder and overlays the new output (``world2-data`` keeps ``room`` when ``garden``
+    is promoted).
     """
     dest = output(stage, scene, user, suffix)
     name = dataset or f"world2-artifacts-{stage.replace('_', '-')}"
     folder = Path("out") / "kaggle" / "promote" / name
     if folder.exists():
         shutil.rmtree(folder)
+    if merge:
+        folder.mkdir(parents=True)
+        ref = f"{kaggle_user(user)}/{name}"
+        if _kaggle("datasets", "status", ref, check=False, capture=True).returncode == 0:
+            _kaggle("datasets", "download", "-d", ref, "-p", str(folder), "--unzip")
+            for z in folder.glob("*.zip"):
+                z.unlink()
+            (folder / "dataset-metadata.json").unlink(missing_ok=True)
+            print(f"[kaggle] merged the current {ref} ({sum(1 for _ in folder.rglob('*'))} entries)", flush=True)
     if subdir:
         src = dest / subdir
     elif (dest / "artifacts" / stage / scene).exists():
@@ -251,6 +264,8 @@ def promote(
     else:
         src = dest
     target = folder if (flat or subdir) else folder / "artifacts" / stage / scene
+    if target.exists():
+        shutil.rmtree(target)
     shutil.copytree(src, target)
     dataset_version(folder, name, f"world2 {name}", f"{stage}/{scene} {git_commit()[:12]}", user)
 

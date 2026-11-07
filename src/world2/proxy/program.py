@@ -122,10 +122,20 @@ class Wall(BaseModel):
 
 
 class Room(BaseModel):
-    floor_polygon: list[list[float]] = Field(default_factory=list)  # (x, y) ccw
+    """Architecture. ``room``: floor polygon, walls and a ceiling (indoor). ``open``: floor polygon
+    only — ``walls`` is empty and ``ceiling_height`` ``None`` (outdoor ground, ADR-009); every
+    consumer (MJCF, occupancy, Mundo export, proxy Gaussians) treats an empty wall list and a
+    missing ceiling as "nothing there", so the schema stays version 1."""
+
+    floor_polygon: list[list[float]] = Field(default_factory=list)  # (x, y) ccw, convex
     walls: list[Wall] = Field(default_factory=list)
     ceiling_height: float | None = None
     floor_thickness: float = 0.12
+    layout: Literal["room", "open"] = "room"
+
+    @classmethod
+    def open_ground(cls, floor_polygon: list[list[float]]) -> Room:
+        return cls(floor_polygon=floor_polygon, walls=[], ceiling_height=None, layout="open")
 
     @classmethod
     def rectangle(

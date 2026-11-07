@@ -98,3 +98,29 @@ own ground truth (robot pose), which only exists for self-generated rollouts; th
 measurable prerequisite that the eval prints before the planning number. Planning context and goal
 remain latent, so the objective still carries the visual match; the metric term is what the latent one
 lacked.
+
+## ADR-009 — Open-ground layout for outdoor scenes (accepted, 2026-11-07)
+**Context.** The proxy stage always fitted a Mundo-style room: `planes.estimate_room_layout` →
+`Room.rectangle` with four walls pushed to the strongest vertical planes and a ceiling, the
+architecture mask dropped near-wall and above-ceiling Gaussians, `compile_mjcf` wrote wall boxes and
+the Mundo export wrote wall surfaces. On Mip-NeRF 360 `garden` (lawn, table, trees, no walls) that
+produces a huge "room" bounded by trees, walls where there are none and a ceiling over the sky.
+**Decision.** A scene setting `proxy.layout: room | open` (default `room`; `open` in
+`configs/scene/mipnerf360_garden.yaml`). In `open` mode `fit_floor` still picks the lowest
+well-supported plane with every camera above it (the lawn, not the table top), and
+`planes.estimate_open_layout` outlines the **dense floor cells** — the largest connected patch of
+cells holding a fair share of the typical floor cell, the same density-relative rule the room layout
+uses (sparse floor Gaussians far away and under the trees do not count) — as a convex hull (or a
+minimum-area rectangle, `floor_outline: rect`); `walls = []`, `ceiling_height = None`,
+`Room.layout = "open"`. The schema stays **v1**: `ceiling_height` was already optional and every
+consumer already treats an empty wall list and a missing ceiling as "nothing there" — the
+architecture mask excludes only the floor band, `compile_mjcf` writes the floor plane only, the Mundo
+export writes the floor surface only, the occupancy grid is the floor polygon ∩ the coverage mask
+(uncovered cells stay blocked) inflated by the robot radius, and `Room.bounds()`, the free-floor
+centroid for cameras and the planning eval's goal sampler work unchanged. The dense-cell rasteriser
+grows its cell for clouds sparser than the cell and relaxes the absolute per-cell minimum when the
+typical cell cannot meet it, so synthetic SimRoom clouds at 0.25 m spacing outline correctly too.
+**Consequences.** Outdoor scenes get a floor-only world whose free space is exactly the captured
+ground; objects outside the lawn's bounding box are pruned as before ("outside"), so trees beyond it
+stay background. The "≥ 6 named objects" M2 gate is a room gate and is reported, not enforced, on
+open scenes. Non-convex ground (an L-shaped yard) is approximated by its hull in v1.

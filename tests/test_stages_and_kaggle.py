@@ -163,6 +163,35 @@ def test_capture_and_proxy_stages_end_to_end(tmp_path: Path, monkeypatch: pytest
     masks = load_npz(ws.artifacts / "proxy" / "simroom" / "masks.npz")
     assert prox5["n_views_used"] == 5 and len(masks) == 5 and prox5["n_views_total"] == 8
     assert prox5["mask_agreement_median"] is not None and len(prox5["per_object_iou"]) == prox5["n_objects"]
+    assert prox5["layout"] == "room" and prox5["n_walls"] == 4 and prox5["floor_area_m2"] == 30.0
+    # the open layout on the same capture: floor polygon from the dense floor Gaussians, no walls
+    ws_open = Workspace(tmp_path / "open")
+    for st in ("capture", "recon"):
+        import shutil
+
+        shutil.copytree(ws.artifacts / st / "simroom", ws_open.artifacts / st / "simroom")
+    prox_open = stages.run(
+        "proxy",
+        "simroom",
+        {
+            "segmenter": "synthetic",
+            "refine": False,
+            "n_render_views": 1,
+            "renderer": "cpu",
+            "align": "floor",
+            "layout": "open",
+            "metric_scale": "none",
+            "max_views": 5,
+        },
+        ws_open,
+        TimeBudget.unlimited(),
+    )
+    assert prox_open["layout"] == "open" and prox_open["n_walls"] == 0 and prox_open["room_height"] is None
+    assert 10.0 < prox_open["floor_area_m2"] <= 40.0 and prox_open["sim_sanity"]["ok"]
+    xml_open = (ws_open.artifacts / "proxy" / "simroom" / "scene.xml").read_text()
+    assert "wall_" not in xml_open and 'name="floor"' in xml_open
+    geo_open = load_json(ws_open.artifacts / "proxy" / "simroom" / "geometry.json")
+    assert {g["layer"] for g in geo_open} <= {"objects", "floor"}
     # rollouts sharded over two child processes (the dual-T4 kernel path), then a resumed run that
     # seeds the finished rollouts from the first workspace and renders only the missing one
     rcfg = {"fps": 2, "duration_s": 1.0, "image_w": 32, "image_h": 24, "renderer": "cpu", "modes": ["rgb", "seg"]}
