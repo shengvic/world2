@@ -179,13 +179,15 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   policy counts) in `rollouts/metrics.json`. Motivation: the first 300 A*-only rollouts on
   mipnerf360_room had a non-zero angular action in 4 % of steps, so the predictor's heading
   conditioning was untrained and planning failed (docs/03 M4). **Deliberate blocked segments**
-  (ADR-013, 2026-11-08): with probability `blocked_frac` (0.4) the rollout is a *press* walk whose
+  (ADR-013, 2026-11-08): with probability `blocked_frac` (0.45) the rollout is a *press* walk whose
   `press_prob` (0.6) share of segments turns toward an obstacle (`obstacle_heading`), drives at it and keeps
-  the forward command for `press_frames` (6–18) frames once the grid refuses the move, so the rollout
+  the forward command for `press_frames` (8–20) frames once the grid refuses the move, so the rollout
   records blocked steps — a forward action with the robot standing still (the renderer reads
   `robot_base`, so the frames show it). The pre-simulation mirrors the executor, the replay stays
   bit-exact, and `blocked_frac` 0 reproduces the v5 mix. The stage logs `blocked_frac` (target 10–20 %
-  of frames) and `n_blocked_rollouts` in `actions`.
+  of frames) and `n_blocked_rollouts` in `actions`. A* rollouts no longer stand blocked: the robot turns in
+  place onto the path first, the executor re-plans a `FollowPath` whose step was blocked (`n_replans` in
+  `meta.json`), and path shortcuts need half a cell of clearance (`planner.segment_free`).
 - `rollouts/<id>/rollout.npz`: `t[T]`, `obj_pose[T,n_obj,7]` (pos + wxyz), `robot_base[T,7]`,
   `robot_qpos[T,nq]`, `action[T,A]` (normalised `v, ω, …`), **`blocked[T]`** (bool: frame k's move
   was refused by the grid, the pose stayed and only the rotation applied; absent before 2026-11-08 →

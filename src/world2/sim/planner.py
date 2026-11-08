@@ -96,6 +96,27 @@ def line_free(grid: OccupancyGrid, a: tuple[int, int], b: tuple[int, int]) -> bo
             c += sc
 
 
+def segment_free(grid: OccupancyGrid, a: tuple[int, int], b: tuple[int, int], half_width: float = 0.5) -> bool:
+    """Whether the straight segment between the centres of cells ``a`` and ``b`` stays on free cells
+    with ``half_width`` cells of clearance on either side (points sampled every quarter cell along
+    the segment and on both offsets). Bresenham's one-cell line (``line_free``) let a shortcut pass
+    diagonally between two occupied cells; a robot following it from anywhere inside its cell
+    clipped the corner and stood blocked (mipnerf360_room v5: 42 of 94 A* rollouts)."""
+    pa, pb = grid.cell_to_world(a), grid.cell_to_world(b)
+    d = pb - pa
+    length = float(np.linalg.norm(d))
+    if length < 1e-9:
+        return grid.is_free(pa)
+    u = d / length
+    n = np.array([-u[1], u[0]]) * half_width * grid.resolution
+    steps = max(1, int(np.ceil(length / (0.25 * grid.resolution))))
+    for k in range(steps + 1):
+        q = pa + d * (k / steps)
+        if not (grid.is_free(q) and grid.is_free(q + n) and grid.is_free(q - n)):
+            return False
+    return True
+
+
 def shortcut(grid: OccupancyGrid, path: list[tuple[int, int]]) -> list[tuple[int, int]]:
     if len(path) <= 2:
         return path
@@ -103,7 +124,7 @@ def shortcut(grid: OccupancyGrid, path: list[tuple[int, int]]) -> list[tuple[int
     i = 0
     while i < len(path) - 1:
         j = len(path) - 1
-        while j > i + 1 and not line_free(grid, path[i], path[j]):
+        while j > i + 1 and not segment_free(grid, path[i], path[j]):
             j -= 1
         out.append(path[j])
         i = j

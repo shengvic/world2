@@ -221,13 +221,13 @@ miss starts with a blocked move: the pose head, trained on rollouts that contain
 runs ahead of the robot, the planner acts on a pose that is not the robot's, more moves are blocked, and
 the estimate reaches the goal radius while the robot is 0.7–1.6 m short. The predictor has never seen
 "forward action, no motion", so it cannot know it.
-**Decision.** (1) *Rollouts with deliberate blocked segments.* `RolloutConfig.blocked_frac` (0.4 in
+**Decision.** (1) *Rollouts with deliberate blocked segments.* `RolloutConfig.blocked_frac` (0.45 in
 `configs/rollouts.yaml`) makes that share of the rollouts a **press** walk (`sample_timeline` →
 `random_walk_timeline(press=True)`): `press_prob` (0.6) of its segments — at least one per rollout, forced by a quarter of the frames — turn
 toward an obstacle (`obstacle_heading`: of eight ray-marched random headings that meet an occupied cell of
 the robot's grid within the drive's reach, the one cheapest in frames of turning plus driving, at least
 0.3 m away; else the nearest occupied cell), drive at it at 0.4–1.0 of full speed and keep
-the forward command for `press_frames` (6–18) more frames once the grid refuses the move, sometimes while
+the forward command for `press_frames` (8–20) more frames once the grid refuses the move, sometimes while
 turning slowly against it; a forced turn-away follows. The pre-simulation mirrors the grid-checked
 `Executor` exactly (blocked = position kept, rotation applied, same quaternion round trip), so the replay
 stays bit-exact and the expected count is known (`info.blocked_expected`). The other policies are
@@ -236,8 +236,13 @@ executor exposes `last_blocked`; `rollout.npz` gains a per-frame `blocked` flag 
 (`Rollout.blocked`; zeros for rollouts before this date), `meta.json` keeps `n_blocked_steps`, and the
 stage logs `blocked_frac` / `n_blocked_rollouts` in `actions`. The rendered frames of blocked steps show
 the robot standing still under a forward command (the renderer reads `robot_base`), which is the visual
-signal. Target: 10–20 % of all frames blocked (SimRoom calibration: a press rollout is ≈ 29 % blocked, so 0.4 of
-the rollouts ≈ 12 % of the frames). (2) *Blocked-step head.* Next to the pose head the
+signal. Target: 10–20 % of all frames blocked (local re-simulation of the mipnerf360_room config: a press rollout is
+≈ 26 % blocked, so 0.45 of the rollouts ≈ 12 % of the frames). The A* policy is fixed alongside: the robot
+turns in place onto the path before following it, the executor re-plans a `FollowPath` whose step was blocked,
+and A* shortcuts need half a cell of clearance (`planner.segment_free`) — in v5, 42 of the 94 A* rollouts
+had drifted off the path while turning and stood blocked for 40–59 of 60 frames (1 603 blocked frames, 8.9 %
+of the dataset, all degenerate: a static context, not the approach-then-block transition the planner meets),
+which the v7 diagnosis had missed because the few pulled rollouts had none. (2) *Blocked-step head.* Next to the pose head the
 predictor carries `blocked_head` (MLP on the step embedding → one logit per step: "the action of step s is
 blocked"), trained with BCE (`blocked_weight` 1.0, teacher-forced and on the predictor's own rollout)
 on the per-latent-step label = the share of the tubelet's frames the executor refused

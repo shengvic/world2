@@ -251,6 +251,7 @@ def run_rollout(
             "camera": cfg.camera,
             "program_sha": world.program.sha(),
             "n_blocked_steps": ex.n_blocked,
+            "n_replans": ex.n_replans,
             **(meta or {}),
         },
         blocked,
@@ -327,16 +328,29 @@ def random_navigation_timeline(
             break
     if best is not None:
         length, start, goal, pts = best
-        yaw0 = float(np.arctan2(*(pts[1] - pts[0])[::-1]))
+        path_yaw = float(np.arctan2(*(pts[1] - pts[0])[::-1]))
+        yaw0 = path_yaw
+        t_follow = 0.0
         if cfg.random_heading:
             yaw0 = float(rng.uniform(-np.pi, np.pi))
+            # turn in place onto the path first (at the maximum rate, frame-aligned): the controller
+            # otherwise drives while turning and drifts off the path, after which the straight line
+            # to the next waypoint can cross an obstacle and the robot stands blocked (v5: 42 of 94
+            # A* rollouts on mipnerf360_room); the executor also re-plans when a step is blocked
+            ctrl = DiffDriveController()
+            dyaw = (path_yaw - yaw0 + np.pi) % (2 * np.pi) - np.pi
+            turn_frames = int(round(abs(dyaw) * cfg.fps / ctrl.max_w))
+            if turn_frames > 0:
+                t_follow = turn_frames / cfg.fps
+                tl.add(0.0, Drive(0.0, float(np.sign(dyaw)), t_follow))
         world.set_robot_pose(np.array([start[0], start[1], 0.0]), yaw0)
-        tl.add(0.0, FollowPath(pts))
+        tl.add(t_follow, FollowPath(pts))
         info.update(
             {
                 "start": start.tolist(),
                 "goal": goal.tolist(),
                 "yaw0": round(yaw0, 4),
+                "turn_s": round(t_follow, 3),
                 "path_len": len(pts),
                 "path_m": round(length, 3),
             }

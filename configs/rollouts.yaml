@@ -27,7 +27,7 @@ reverse_prob: 0.1
 # press_frames frames once the grid refuses the move, so rollout.npz carries `blocked` steps (the
 # robot stands still under a forward action): the labels of the predictor's blocked-step head.
 # Target 10–20 % of all frames blocked (v5 had none: walks were pre-simulated collision-free);
-# on SimRoom a press rollout is ≈ 29 % blocked, so 0.4 of the rollouts give ≈ 12 % of the frames.
-blocked_frac: 0.4
+# on mipnerf360_room (local re-sim) a press rollout is ≈ 26 % blocked, so 0.45 of the rollouts give ≈ 12 % of the frames.
+blocked_frac: 0.45
 press_prob: 0.6
-press_frames: [6, 18]
+press_frames: [8, 20]

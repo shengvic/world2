@@ -8,6 +8,7 @@ from typing import Union
 import numpy as np
 
 from world2.sim.occupancy import OccupancyGrid
+from world2.sim.planner import plan_path
 from world2.sim.robots import DiffDriveController
 from world2.sim.world import World
 
@@ -93,7 +94,10 @@ class Executor:
 
     ``grid`` (the robot's inflated occupancy grid) makes the base collision-checked: a step whose
     new position is not on a free cell keeps the position and applies only the rotation, so a
-    controller facing a wall can still turn away. The recorded action stays the commanded one."""
+    controller facing a wall can still turn away. The recorded action stays the commanded one.
+    A ``FollowPath`` whose step was blocked re-plans its remaining path from the current position
+    on ``grid`` (``n_replans``): the controller cuts corners while turning, and on mipnerf360_room
+    42 of the 94 v5 A* rollouts stood against an obstacle for 40–59 of their 60 frames."""
 
     ACTION_DIM = 2
 
@@ -116,6 +120,7 @@ class Executor:
         self.frozen_until = -1.0
         self.frame_idx = 0
         self.n_blocked = 0
+        self.n_replans = 0
         self.last_blocked = False  # the latest ``frame()`` kept the position because its move was blocked
         self.log: list[dict[str, object]] = []
 
@@ -158,6 +163,16 @@ class Executor:
                 return 0.0, 0.0
             return self.ctrl.command(pos, yaw, self.task.target)
         if isinstance(self.task, FollowPath):
+            if self.last_blocked and self.grid is not None and self.task.waypoints:
+                # the straight line to the next waypoint crosses an obstacle (the controller drifted
+                # off the A* path while turning): plan again from where the robot actually is
+                goal = np.asarray(self.task.waypoints[-1])[:2]
+                new = plan_path(self.grid, pos[:2], goal)
+                self.n_replans += 1
+                if new is None or len(new) < 2:
+                    self.task = None
+                    return 0.0, 0.0
+                self.task.waypoints = [np.asarray(p, dtype=np.float64) for p in new[1:]]
             while (
                 self.task.waypoints
                 and np.linalg.norm(np.asarray(self.task.waypoints[0])[:2] - pos[:2]) < self.task.tolerance
