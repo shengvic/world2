@@ -33,6 +33,37 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   torchvision at kernel time (not cached in `world2-models`); the refiner is trained on the same splat it is
   evaluated against (held out by rollout, not by scene) — a cross-scene number needs garden.
 
+## 2026-11-08 (later) — ADR-014: commanded heading as the headline, rollout-level split, back-off, critic window, 256 × 192 observations — room 18/20 dead-reckoned (19/20 true pose), garden 19/20 (20/20)
+- **Code (CPU, 84 tests, `make check` green; 016d21b + renders):** `split_dataset(split="rollout" | "window")` and
+  `TrainConfig.split` (rollout; plan-eval metrics read it from `train_cfg`, window for older checkpoints);
+  `planner.evaluate_sequence`; eval **back-off** (`backoff_after` 3 / `backoff_steps` 2 / `backoff_speed` −0.5, `n_backoffs`,
+  forced re-plan after); `critic_metrics(window=…)` + `critic_window: train`; `yaw_source: command` as the headline;
+  `image: [256, 192]`. ADR-014, docs/01, docs/03 gate row.
+  | kernel | wall (stage) | result |
+  |---|---|---|
+  | jepa_plan_eval `-v9` room v1 (8157aa2, T4) | 1326 s (1256 s) | **dead-reckoned 18/20** (misses 6 wedged: 40 blocked, 6 back-offs; 7: 1.10 m translation drift), heading drift 0°, mean drift 0.18 m, 85 blocked / 50 re-plans / 10 back-offs; **true pose 19/20** (6 wedged: 75 blocked, 12 back-offs); blocked head closed-loop **0.000 at 256 × 192** (AUROC 0.49); critic 0.88 on the training window (wrong actions 0.63) |
+  | jepa_plan_eval `-v8` garden v1 (8157aa2, T4) | 1653 s (1561 s) | **dead-reckoned 19/20** (v7 17/20; miss 2 wedged, 40 blocked, 6 back-offs), mean drift 0.16 m; **true pose 20/20**, 0 blocked; critic 0.90 (wrong actions 0.71) |
+  | eval `-v9` room / `-v8` garden (CPU) | ≈ 1 min each | reports → `docs/results/mipnerf360_room.md`, `docs/results/mipnerf360_garden.md` |
+- **Findings:** the commanded heading holds on both scenes (room 13 → 18, garden 17 → 19); what is left are **wedged
+  states** — the back-off frees the robot for two steps and the carrot path pulls it straight back into the same spot
+  (room 6 even under the true pose: 75 blocked moves, 12 back-offs) — and one translation-drift miss. The blocked head's
+  closed-loop blindness is **not** the render resolution; the two remaining candidates are the stop-segment ambiguity
+  (static context + forward action is free in walks, blocked in presses) and selection (CEM asks the head only about
+  actions the head judged free). The critic window did not change the wrong-action AUROC.
+- **Gate (docs/03 M4):** planning ✓ on both scenes under the headline dead-reckoned protocol (18/20, 19/20); the
+  ≥ 17/20 target met on room.
+- **GPU:** 0.37 h + 0.46 h ≈ **0.83 GPU-h** (≈ 16.5 h cumulative). Deferred: the 16 000-step retrain (1.2 GPU-h).
+- **Next:** (1) a wedge escape that actually moves the goal pose: after a back-off, aim the carrot at the point on
+  the A* path *past* the blocked spot (or re-plan on a grid with the wedged cell and its neighbours marked occupied for
+  the episode); (2) test the stop-segment hypothesis offline: encode a static-then-forward window from a walk rollout and
+  a press rollout and compare the head's output — if both read ≈ 0, drop stop segments from press rollouts or add a
+  "was moving before" feature; (3) make the CEM ask the head about *all* samples' probabilities in the trace (not only
+  the chosen one) to separate selection from blindness; (4) a 16 k-step v8 retrain when GPU budget allows;
+  (5) translation drift on long episodes (room 7: 1.1 m over 3.2 m) — re-localise against the splat every N steps.
+- **Open threads:** v8 and earlier train rows are window-split (held-out numbers optimistic); room goal 6 is a miss
+  under the true pose now (19/20 vs 20/20 in v8) — the back-off costs two steps per trigger and the episode cap (40
+  steps) bites; `kernels output` rate limits still lose logs on the second pull.
+
 ## 2026-11-08 — Blocked-step supervision (ADR-013): press rollouts v6, blocked-step head, blocked-aware dead reckoning — train gates pass, planning stays 13/20 dead-reckoned (20/20 true pose); the misses are heading drift
 - **Code first (CPU, 82 tests, `make check` green, commits 62ec37f, c9e568d, f93a15d + kernel renders):** (1) **press
   rollouts** — `RolloutConfig.blocked_frac` (0.45) makes that share of the rollouts a random walk whose `press_prob` (0.6)

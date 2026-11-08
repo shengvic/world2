@@ -261,6 +261,20 @@ GPU: rollouts v1 0.40 h + v2 0.33 h + features 0.11 h + train 0.88 h + plan eval
 session time (budget 2.5 h; the eval kernel is CPU). Planning on room: v6 15 / 20 → v7 13 / 20 dead-reckoned (20 / 20
 true pose) → v8 13 / 20 dead-reckoned with the head's heading, **18 / 20 with the commanded heading**, 20 / 20 true pose.
 
+### ADR-014 planner on room (-v9) and garden (-v8): commanded heading, back-off, rollout split, 256 × 192 observations (2026-11-08, later)
+
+Same predictors as before (room train -v8, garden train v1); only the eval protocol changed: `yaw_source: command`
+(headline), `backoff_after 3 / backoff_steps 2 / backoff_speed −0.5`, `image: [256, 192]`, `critic_window: train`.
+
+| Kernel | Outcome |
+|---|---|
+| `jepa_plan_eval` **-v9** room v1 (8157aa2, T4) | 1326 s wall (stage 1256 s): critic 0.88 on the training window (wrong actions **0.63** — the window did not help); **dead-reckoned 18 / 20** (misses 6: wedged, 40 blocked moves, 6 back-offs, 0.76 m at the end; 7: 1.10 m of translation drift over 3.24 m driven, 11 blocked moves), heading drift 0° everywhere, mean position drift 0.18 m, mean closest 0.47 m, 85 blocked moves / 50 re-plans / 10 back-offs in all, 20 s per goal; **true pose 19 / 20** (goal 6 wedged: 75 blocked moves, 12 back-offs, travelled 0.10 m — the back-off reverses and the carrot pulls straight back in). **Blocked head at 256 × 192: still 0.000** on the 36 refused steps (closed-loop AUROC 0.49) — the resolution hypothesis is refuted |
+| `jepa_plan_eval` **-v8** garden v1 (8157aa2, T4) | 1653 s wall (stage 1561 s): the garden v1 predictor (no blocked head); critic 0.90 (wrong actions 0.71); **dead-reckoned 19 / 20** (v7: 17 / 20; miss 2: wedged against the table band, 40 blocked moves, 6 back-offs), heading drift 0°, mean drift 0.16 m, mean closest 0.54 m from 2.31 m, 40 blocked moves in all; **true pose 20 / 20** with 0 blocked moves |
+| `eval` **-v9** room v1 / **-v8** garden v1 (CPU) | reports over the six stages of each chain → `docs/results/mipnerf360_room.md`, `docs/results/mipnerf360_garden.md` |
+
+GPU: room 0.37 h + garden 0.46 h ≈ **0.83 GPU-h** (≈ 16.5 h cumulative). Room dead-reckoned: v6 15 / 20 → v7 13 / 20 → v8 13 / 20
+(18 / 20 tuned) → **v9 18 / 20 headline**; garden: v7 17 / 20 → **v8 19 / 20**.
+
 ## 6. Driving it from the dev environment
 
 Make targets (see `Makefile`): `kaggle-src`, `kaggle-smoke`, `kaggle-push STAGE=… SCENE=…

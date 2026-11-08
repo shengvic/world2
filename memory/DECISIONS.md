@@ -303,6 +303,13 @@ with the predictor still asked for the executed motion (`planner.evaluate_sequen
 from the estimate. (4) `critic_window: train` scores each clip's first context + horizon steps. (5) The eval renders
 its first-person observations at the rollouts' frame size (`image: [256, 192]`, was 128 × 96) so the predictor's heads
 see the resolution they were trained on — the first test of why the blocked head is blind in the loop.
+**Outcome (room `-v9`, garden `-v8`, same day).** Room **18/20 dead-reckoned** (headline now) and 19/20 with the true
+pose; garden **19/20 dead-reckoned** (17/20 under v7) and 20/20 true pose. Heading drift is 0° everywhere; the remaining
+misses are wedged states (room 6, garden 2: 40–75 blocked moves) where the back-off reverses and the carrot path pulls
+the robot straight back into the band, plus one room goal with 1.1 m of translation drift. The blocked head is **still
+0.000 on every refused step at 256 × 192**, so the observation-resolution hypothesis is refuted; the static-context /
+stop-segment ambiguity (or the CEM's own selection: the head is only ever asked about actions it already judged free)
+remains. The critic's wrong-action AUROC did not move with the training window (0.63 / 0.71).
 **Consequences.** Dead reckoning no longer depends on the head for the one quantity the actuators know; its
 remaining error is the head's translation (≈ 0.02 m per step). Rollout-level held-out numbers are lower and honest;
 v8 and earlier rows were window-split. The back-off is a hand-written recovery rule inside the eval protocol, not a
