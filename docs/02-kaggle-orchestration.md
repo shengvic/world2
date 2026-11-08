@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design); unverified Kaggle limits are marked `[verify]`
-- **Last updated:** 2026-11-07
+- **Last updated:** 2026-11-08
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -243,7 +243,9 @@ re-run as v2; v1's output is no longer reachable from the CLI (`kernels output` 
 | `rollouts` **-v6** v2 (4fb12bb, 2 × T4) | stage 1118 s (wall ≈ 20 min `[verify]`, log pull rate-limited): **300/300**, 135 A* + 108 press + 57 walks (`blocked_frac` 0.45 / `astar_frac` 0.4), **2 073 blocked frames = 11.5 %** of 18 000, in exactly the 108 press rollouts (A* and walks 0 — the fix holds on the real room); turning 45 %, stopped 10 %, reverse 1.2 %, full speed 16 %, mean \|ω\| 0.32; sim_sanity ok; the 30 pulled rollouts (r00000–r00029) re-simulate **bit-exactly** (max \|Δpose\| = 0, same actions and blocked flags, `blocked_expected` = `n_blocked_steps` on every press rollout: 14–24 of 60); r00003 (follow camera): mean \|Δrgb\| between consecutive frames 14.4 on free forward steps, **0.01 on blocked steps without rotation** (identical frames), 18.5 on blocked steps with rotation — the visual signal is there |
 | `jepa_features` **-v6** v1 (544f108, 2 × T4) | ≈ 380 s wall (stage 295 s): **300/300** rollouts encoded with V-JEPA 2 ViT-L fp16, 150 per GPU at 1.05 s per rollout, latents (30, 16, 1024) finite; every latents file carries `pose` (30, 3) and the new **`blocked`** (30,) label (r00002: 12 of 30 steps, r00003: 10.5 — the half comes from a tubelet with one blocked frame) |
 | `jepa_train` **-v8** v1 (5ba11ac, T4, `train.steps=12000`) | stage 3088 s: 12 000 × 32 on 6 300 windows (context 4 + horizon 6, 630 held out), 0.26 s/step; loss → 0.77 (tf 0.47, ro 0.52, pose 0.013 / 0.015, blocked BCE 0.007 / 0.011); held-out improvement over copy-last **33 / 36 / 38 / 38 / 36 / 34 %** at h = 1–6 (gate ≥ 30 % at h = 4 ✓; v6 had 40–44 % on the v5 data — 11 % of the frames now carry no motion); **pose head 0.025 m / 2.4° at h = 6** (robot moved 0.43 m; 0.011 m at h = 1; gate < 0.3 m ✓); **blocked head AUROC 1.000** in rollout mode on 3 780 held-out steps (precision 0.91, recall 0.99 at 0.5, positive rate 11.2 %; 1.000 / 0.998 per horizon step; teacher-forced 1.000) — gate ≥ 0.8 ✓, with the caveat that held-out *windows* come from the same rollouts as the training windows (the split protocol since v5), so the closed-loop score in plan eval is the honest one |
-ROWS_PLACEHOLDER
+| `jepa_plan_eval` **-v8** v1 (3b8f944, T4, cu130) | 1397 s wall (stage 1318 s): predictor −33 … −39 % (h = 1–6); critic AUROC **0.88** (shuffle 1.00, reverse 1.00, wrong actions 0.65); pose gate PASS (0.025 m); blocked-head gate PASS (held-out AUROC 1.000). **Dead-reckoned 13 / 20** (misses 0, 1, 2, 6, 7, 10, 17: 10–67 blocked moves of 80, drift 0.48–1.26 m **and 38–98° of heading** at the end, vs 1–19° on the 13 hits; 249 blocked moves and 133 re-plans in all, mean closest 0.69 m from 1.59 m, 24 s per goal), **true pose 20 / 20** (6 blocked moves, mean closest 0.44 m, 14 s per goal). The blocked head fired on **2** executed steps: closed-loop its probability on the 111 steps the grid refused is 0.011 on average (median 0.000, one above 0.5; AUROC 0.50 against the executor) although it is 1.000 on held-out windows; the position drift per step is the same on free and blocked steps (0.019 vs 0.013 m) — the misses are a heading-drift problem, not a blocked-translation one (ADR-013 outcome) |
+| `eval` **-v8** v1 (f93a15d, CPU) | 51 s wall (stage 3.3 s): `report.json` over recon, proxy, rollouts v6, features v6, train v8, plan eval v8 (all six found on the mounted kernel outputs) → `docs/results/mipnerf360_room.md` |
+TUNED_PLACEHOLDER
 
 GPU_PLACEHOLDER
 
