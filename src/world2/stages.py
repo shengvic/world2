@@ -820,8 +820,15 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
 
 @stage("jepa_plan_eval")
 def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
-    from world2.eval.jepa_metrics import blocked_metrics, critic_metrics, pose_metrics, predictor_metrics
+    from world2.eval.jepa_metrics import (
+        blocked_metrics,
+        critic_metrics,
+        heldout_metrics,
+        pose_metrics,
+        predictor_metrics,
+    )
     from world2.eval.planning_eval import planning_success
+    from world2.eval.relocalize import RelocConfig
     from world2.jepa.planner import CemConfig
     from world2.jepa.train import load_predictor
     from world2.proxy.program import SceneProgram
@@ -836,6 +843,8 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     model, ck = load_predictor(trained / "predictor.pt", ctx.device())
     tcfg = ck.get("train_cfg", {})
     context, horizon = int(tcfg.get("context", 4)), int(tcfg.get("horizon", 4))
+    # the predictor's own held-out protocol: checkpoints from before ADR-014 carry no `split` (by window)
+    trained_split = str(tcfg.get("split", "window"))
     out: dict[str, Any] = {"predictor": predictor_metrics(model, feats / "latents", context, horizon, ctx.device())}
     out["critic"] = critic_metrics(
         model,
@@ -843,7 +852,36 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         context=max(1, context // 2),
         window=(context + horizon) if ctx.cfg.get("critic_window", "train") == "train" else None,
     )
-    split = str(tcfg.get("split", "window"))  # checkpoints before 2026-11-08 were split by window
+    # held-out metrics under both split protocols (ADR-014): by window (v1–v8, neighbours of the
+    # held-out windows were trained on) and by rollout (whole trajectories held out)
+    out["held_out"] = {
+        by: heldout_metrics(
+            model,
+            feats / "latents",
+            context,
+            horizon,
+            ctx.device(),
+            rollout_dir=(ro / "rollouts") if ro else None,
+            val_frac=float(tcfg.get("val_frac", 0.1)),
+            seed=int(tcfg.get("seed", 0)),
+            split=by,
+            trained_split=trained_split,
+        )
+        for by in ("window", "rollout")
+    }
+    out["held_out"]["trained_split"] = trained_split
+    for by in ("window", "rollout"):
+        h = out["held_out"][by]
+        log.info(
+            "held-out by %s (%d windows of %d rollouts%s): improvement at h=4 %.1f%%, pose %s m, blocked AUROC %s",
+            by,
+            h["n_val_windows"],
+            h["n_val_rollouts"],
+            ", seen in training" if h["seen_in_training"] else "",
+            100 * h["improvement_at_h4"],
+            f"{h['pose']['pos_m_at_horizon']:.3f}" if h["pose"].get("available") else "n/a",
+            f"{h['blocked']['auroc']:.3f}" if h["blocked"].get("available") else "n/a",
+        )
     cem = CemConfig(**{k: v for k, v in ctx.cfg.get("cem", {}).items() if k in CemConfig.__dataclass_fields__})
     # pose head: held-out error before planning; the metric objective is gated on it (docs/03 M4)
     gate_m = float(ctx.cfg.get("pose_gate_m", 0.3))
@@ -856,8 +894,8 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         rollout_dir=(ro / "rollouts") if ro else None,
         val_frac=float(tcfg.get("val_frac", 0.1)),
         seed=int(tcfg.get("seed", 0)),
-        split=split,
         gate_m=gate_m,
+        split=trained_split,
     )
     out["pose_err_m"] = out["pose"].get("pos_m_at_horizon")
     out["pose_err_deg"] = out["pose"].get("yaw_deg_at_horizon")
@@ -885,8 +923,8 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         rollout_dir=(ro / "rollouts") if ro else None,
         val_frac=float(tcfg.get("val_frac", 0.1)),
         seed=int(tcfg.get("seed", 0)),
-        split=split,
         gate_auroc=gate_auroc,
+        split=trained_split,
     )
     out["blocked_auroc"] = out["blocked"].get("auroc")
     out["blocked_gate_ok"] = bool(out["blocked"]["gate_ok"])
@@ -913,8 +951,18 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             program, splats.means.cpu().numpy(), min_frac=float(ctx.cfg.get("coverage_min_frac", 0.1))
         )
     renderer, encoder = ctx.renderer(), _encoder(ctx)
+    # the protocol: every planning_success argument a protocol ablation may override (ADR-014)
+    reloc_cfg = {k: v for k, v in (ctx.cfg.get("reloc", {}) or {}).items() if k in RelocConfig.__dataclass_fields__}
+    protocol: dict[str, Any] = {
+        "localization": str(ctx.cfg.get("localization", "deadreckon")),
+        "yaw_source": str(ctx.cfg.get("yaw_source", "command")),
+        "reloc_every": int(ctx.cfg.get("reloc_every", 5)),
+        "backoff_after": int(ctx.cfg.get("backoff_after", 0)),
+        "image": [int(v) for v in ctx.cfg.get("image", [64, 48])],
+    }
 
-    def _plan(localization: str) -> dict[str, Any]:
+    def _plan(**over: Any) -> dict[str, Any]:
+        p = {**protocol, **over}
         return planning_success(
             program,
             assets,
@@ -924,7 +972,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             ck.get("norm"),
             n_goals=int(ctx.cfg.get("n_goals", 5)),
             max_steps=int(ctx.cfg.get("max_steps", 40)),
-            image=tuple(ctx.cfg.get("image", [64, 48])),
+            image=(int(p["image"][0]), int(p["image"][1])),
             cem=cem,
             seed=int(ctx.cfg.get("seed", 0)),
             goal_radius=float(ctx.cfg.get("goal_radius", 0.5)),
@@ -935,28 +983,39 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             clip_len=int(ctx.cfg.get("clip_len", 16)),
             waypoints=bool(ctx.cfg.get("waypoints", True)),
             lookahead_m=float(ctx.cfg.get("lookahead_m", 0.9)),
-            localization=localization,
+            localization=str(p["localization"]),
             collision_margin_m=float(ctx.cfg.get("collision_margin_m", 0.1)),
-            yaw_source=str(ctx.cfg.get("yaw_source", "head")),
-            backoff_after=int(ctx.cfg.get("backoff_after", 0)),
+            yaw_source=str(p["yaw_source"]),
+            backoff_after=int(p["backoff_after"]),
             backoff_steps=int(ctx.cfg.get("backoff_steps", 2)),
             backoff_speed=float(ctx.cfg.get("backoff_speed", -0.5)),
+            reloc=RelocConfig(**{**reloc_cfg, "every": int(p["reloc_every"])}),
         )
 
-    # headline: the planner localises itself by dead reckoning on the pose head (ADR-010); the
-    # ground-truth-pose protocol is the ablation that isolates the localisation error
-    headline = str(ctx.cfg.get("localization", "deadreckon"))
-    out["planning"] = _plan(headline)
+    # headline: the planner localises itself by dead reckoning — translation from the pose head,
+    # heading from the commanded rotation, re-localised against the explicit world every
+    # `reloc_every` steps (ADR-010, ADR-013, ADR-014); the ablations each change one thing
+    # (`protocol_ablations`: name → overrides, written as planning_<name>; the ground-truth-pose
+    # protocol isolates the localisation error and may still be listed as `localization_ablations`)
+    out["planning"] = _plan()
     out["success_rate"] = out["planning"]["success_rate"]
+    out["protocol"] = dict(protocol)
+    ablations: dict[str, dict[str, Any]] = {}
     for abl in ctx.cfg.get("localization_ablations", []) or []:
-        if abl == headline:
+        if str(abl) != protocol["localization"]:
+            ablations[str(abl)] = {"localization": str(abl)}
+    for name, over in (ctx.cfg.get("protocol_ablations", {}) or {}).items():
+        ablations[str(name)] = dict(over or {})
+    for name, over in ablations.items():
+        if {**protocol, **over} == protocol:
             continue
         if ctx.budget.should_stop():
-            log.warning("budget spent before the %s ablation; skipped", abl)
-            break
-        log.info("planning ablation: localization=%s", abl)
-        out[f"planning_{abl}"] = _plan(str(abl))
-        out[f"success_rate_{abl}"] = out[f"planning_{abl}"]["success_rate"]
+            log.warning("budget spent before the %s ablation; skipped", name)
+            out[f"skipped_{name}"] = True
+            continue
+        log.info("planning ablation %s: %s", name, over)
+        out[f"planning_{name}"] = _plan(**over)
+        out[f"success_rate_{name}"] = out[f"planning_{name}"]["success_rate"]
     out["auroc_mean"] = out["critic"]["auroc_mean"]
     return out
 

@@ -799,3 +799,118 @@ def test_backoff_reverses_after_consecutive_blocked_steps() -> None:
     assert g1["n_backoffs"] >= 1 and backed["total_backoffs"] == g1["n_backoffs"] and backed["backoff_after"] == 3
     assert g1["n_blocked_moves"] < g0["n_blocked_moves"]  # the reversing steps are not blocked
     assert g1["n_replans"] >= 0 and len(g1["blocked_pred_trace"]) == g1["steps"]
+
+
+def test_relocalize_pulls_a_perturbed_estimate_back_on_simroom() -> None:
+    """ADR-014: an estimate 0.2 m / 10° off the true pose is pulled back to within the fine grid step
+    (0.1 m / 5°) by matching renders of the explicit world at candidate poses to the observed frame;
+    an estimate already at the truth is not moved."""
+    from world2.capture.synthetic import SimRoomSpec, make_simroom
+    from world2.eval.planning_eval import _observe_at
+    from world2.eval.relocalize import RelocConfig, candidate_grid, downsample, relocalize
+    from world2.render.backend import CpuSplatRenderer
+    from world2.render.compositor import SceneAssets
+    from world2.sim.occupancy import occupancy_from_program
+    from world2.sim.rollout import random_free_point
+
+    room = make_simroom(SimRoomSpec(spacing=0.2, image_w=64, image_h=48, n_ring=4, n_corner=0))
+    assets = SceneAssets.from_program(room.program, room.gaussians, spacing=0.2)
+    renderer = CpuSplatRenderer()
+    obj = {o.id: (np.asarray(o.pose.pos), np.asarray(o.pose.quat)) for o in room.program.objects}
+
+    def render(p: np.ndarray) -> np.ndarray:
+        return _observe_at(assets, renderer, obj, np.array([p[0], p[1], 0.0]), float(p[2]), 64, 48)
+
+    grid = occupancy_from_program(room.program, 0.1, inflate=0.5)
+    rng = np.random.default_rng(3)
+    xy = random_free_point(grid, rng)
+    truth = np.array([xy[0], xy[1], 0.4])
+    observed = render(truth)
+    assert downsample(observed, 2).shape == (24, 32, 3) and len(candidate_grid(truth, 0.3, 0.1, 3)) == 27
+    cfg = RelocConfig(every=5, xy_m=0.3, yaw_deg=15.0, steps=3, refine=True, downsample=2)
+    est = truth + np.array([0.2 * np.cos(1.1), 0.2 * np.sin(1.1), np.radians(10.0)])
+    fixed, rec = relocalize(observed, est, render, cfg)
+    assert rec["moved"] and rec["n_renders"] <= 1 + 26 + 27 and rec["score_best"] < rec["score_est"]
+    assert np.linalg.norm(fixed[:2] - truth[:2]) < 0.1 + 1e-6, (fixed, truth)
+    assert abs((fixed[2] - truth[2] + np.pi) % (2 * np.pi) - np.pi) < np.radians(5.0) + 1e-6
+    assert np.linalg.norm(fixed[:2] - truth[:2]) < np.linalg.norm(est[:2] - truth[:2])
+    same, rec0 = relocalize(observed, truth, render, cfg)
+    assert not rec0["moved"] and rec0["shift_m"] == 0.0 and np.allclose(same, truth)
+
+
+def test_planning_success_relocalises_the_dead_reckoned_estimate() -> None:
+    """With a pose head that over-estimates the translation (0.3 m per step straight ahead), the
+    dead-reckoned estimate drifts; re-localising every step against the observed frame pulls it back
+    (drift after < drift before), is reported per goal, and is off under the true-pose protocol."""
+    from world2.capture.synthetic import SimRoomSpec, make_simroom
+    from world2.eval.planning_eval import planning_success
+    from world2.eval.relocalize import RelocConfig
+    from world2.render.backend import CpuSplatRenderer
+    from world2.render.compositor import SceneAssets
+
+    room = make_simroom(SimRoomSpec(spacing=0.25, image_w=48, image_h=36, n_ring=4, n_corner=0))
+    assets = SceneAssets.from_program(room.program, room.gaussians, spacing=0.25)
+    enc = TinyEncoder(latent_dim=8, size=16, tubelet=2, grid=(2, 2))
+    m = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=4, d_model=32, n_layers=1, n_heads=4))
+
+    def _rollout_heads(z_ctx: torch.Tensor, actions: torch.Tensor):  # type: ignore[no-untyped-def]
+        b, c, _n, _d = z_ctx.shape
+        h = actions.shape[1] + 1 - c
+        pose = torch.zeros(b, h, 4)
+        pose[..., 0] = 0.3 * torch.arange(1, h + 1)
+        pose[..., 3] = 1.0
+        return z_ctx[:, -1:].expand(-1, h, -1, -1), pose, torch.full((b, h), -6.0)
+
+    m.rollout_heads = _rollout_heads  # type: ignore[method-assign]
+    common: dict = dict(
+        max_steps=3, fps=4, image=(48, 36), context=2, clip_len=4, yaw_noise=0.0, n_goals=1, yaw_source="command"
+    )
+    cem = CemConfig(horizon=2, n_samples=4, n_elite=2, n_iter=1, pose_weight=2.0)
+    reloc = RelocConfig(every=1, xy_m=0.3, yaw_deg=15.0, steps=3, refine=True, downsample=1)
+    plain = planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, cem=cem, **common)
+    g0 = plain["per_goal"][0]
+    common["goals"] = [(np.array(g0["start"]), np.array(g0["goal_xy"]))]
+    common.pop("n_goals")
+    assert g0["n_reloc"] == 0 and plain["total_relocs"] == 0 and plain["reloc"] == {"every": 0}
+    assert plain["image"] == [48, 36] and plain["mean_drift_deg"] >= 0
+    fixed = planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, cem=cem, reloc=reloc, **common)
+    g = fixed["per_goal"][0]
+    assert g["n_reloc"] == g["steps"] == 3 and fixed["total_relocs"] == 3 and fixed["reloc"]["every"] == 1
+    assert len(g["reloc_trace"]) == 3 and all(t["n_renders"] >= 27 for t in g["reloc_trace"])
+    assert fixed["mean_drift_after_reloc_m"] < fixed["mean_drift_before_reloc_m"]
+    assert g["drift_after_reloc_m"] < g["drift_before_reloc_m"] and fixed["mean_reloc_shift_m"] > 0
+    assert g["drift_m"] < g0["drift_m"]  # the corrected estimate ends closer to the truth than dead reckoning alone
+    gt = planning_success(
+        room.program, assets, CpuSplatRenderer(), enc, m, None, cem=cem, reloc=reloc, localization="gt", **common
+    )
+    assert gt["per_goal"][0]["n_reloc"] == 0 and gt["reloc"] == {"every": 0}
+
+
+def test_heldout_metrics_report_both_split_protocols(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """ADR-014: the plan eval reports held-out numbers by window (the v1–v8 protocol) and by rollout,
+    and says whether the predictor's own training split let it see the held-out rollouts."""
+    from world2.eval.jepa_metrics import heldout_metrics
+
+    lat = tmp_path / "latents"
+    _fake_latents(lat, n_clips=10, t=14, blocked=True)
+    m = train_predictor(
+        TrainConfig(steps=10, batch_size=8, context=2, horizon=3, log_every=5, checkpoint_every=5, split="rollout"),
+        PredictorConfig(d_model=16, n_layers=1, n_heads=2),
+        lat,
+        tmp_path / "pred",
+    )
+    assert m["split"] == "rollout"
+    model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
+    by_rollout = heldout_metrics(model, lat, 2, 3, split="rollout", trained_split=ck["train_cfg"]["split"])
+    by_window = heldout_metrics(model, lat, 2, 3, split="window", trained_split=ck["train_cfg"]["split"])
+    assert by_rollout["n_val_rollouts"] == 1 and by_rollout["n_rollouts"] == 10 and not by_rollout["seen_in_training"]
+    assert by_window["seen_in_training"] and by_window["n_val_rollouts"] >= 1 and by_window["split"] == "window"
+    for h in (by_rollout, by_window):
+        assert len(h["horizon"]["improvement_at_h"]) == 3 and np.isfinite(h["improvement_at_h4"])
+        assert h["pose"]["available"] and h["blocked"]["available"] and "auroc" in h["blocked"]
+    # a checkpoint trained by window (pre-ADR-014) saw windows of every rollout: both protocols say so
+    old = heldout_metrics(model, lat, 2, 3, split="rollout", trained_split=None)
+    assert (
+        old["seen_in_training"]
+        and heldout_metrics(model, lat, 2, 3, split="rollout", trained_split="window")["seen_in_training"]
+    )

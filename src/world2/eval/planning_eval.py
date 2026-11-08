@@ -12,6 +12,7 @@ import torch
 
 from world2.common.io import to_uint8
 from world2.common.log import get_logger
+from world2.eval.relocalize import RelocConfig, relocalize
 from world2.jepa.encoder import VideoEncoder
 from world2.jepa.features import frames_to_tensor
 from world2.jepa.planner import CemConfig, cem_plan, evaluate_sequence
@@ -32,13 +33,27 @@ log = get_logger("world2.eval")
 LOCALIZATIONS = ("deadreckon", "gt")
 
 
-def _observe(world: World, assets: SceneAssets, renderer: SplatRenderer, w: int, h: int) -> np.ndarray:
-    pos, yaw = world.robot_pose()
+def _observe_at(
+    assets: SceneAssets,
+    renderer: SplatRenderer,
+    obj: dict[int, tuple[np.ndarray, np.ndarray]],
+    pos: np.ndarray,
+    yaw: float,
+    w: int,
+    h: int,
+) -> np.ndarray:
+    """The first-person rgb frame the sensor sees with the robot at ``pos`` / ``yaw`` and the objects at
+    ``obj`` — the eval's observation and, at a hypothetical pose, a re-localisation candidate."""
     cam = first_person_camera(pos, yaw, w, h)
-    obj = {o.id: world.object_pose(o.id) for o in world.program.objects}
     fr = compose(assets, obj, (pos, np.array([np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])), cam, renderer, modes=("rgb",))
     assert fr.rgb is not None
     return to_uint8(fr.rgb)  # the renderer returns floats in [0, 1]; the encoder expects uint8 frames
+
+
+def _observe(world: World, assets: SceneAssets, renderer: SplatRenderer, w: int, h: int) -> np.ndarray:
+    pos, yaw = world.robot_pose()
+    obj = {o.id: world.object_pose(o.id) for o in world.program.objects}
+    return _observe_at(assets, renderer, obj, pos, yaw, w, h)
 
 
 def goal_frames(
@@ -177,6 +192,7 @@ def planning_success(
     backoff_after: int = 0,
     backoff_steps: int = 2,
     backoff_speed: float = -0.5,
+    reloc: RelocConfig | None = None,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
@@ -212,24 +228,35 @@ def planning_success(
     Per goal the eval records the head's probability for every executed step next to the truth
     (``blocked_pred_trace`` / ``blocked_true_trace``) and scores it (``blocked_head``).
 
-    ``yaw_source`` (dead reckoning only): ``"head"`` integrates the pose head's heading change;
-    ``"command"`` integrates the commanded rotation of the executed frames (ω · max_w · dt, which
-    the executor applies in full whether or not the move is blocked — the robot's own odometry
-    knows it), keeping the head for the translation. The v8 dead-reckoned misses carried 38–98° of
-    heading drift against 1–19° on the hits (ADR-013).
+    ``yaw_source`` (dead reckoning only): ``"command"`` (the headline since ADR-014) integrates the
+    commanded rotation of the executed frames (ω · max_w · dt, which the executor applies in full
+    whether or not the move is blocked — the robot's own odometry knows it), keeping the head for
+    the translation; ``"head"`` integrates the pose head's heading change (the v7 / v8 protocol,
+    kept as an ablation: its misses carried 38–98° of heading drift against 1–19° on the hits).
 
     **Back-off** (``backoff_after`` > 0): after ``backoff_after`` consecutive planner steps that each
     had a blocked move, the robot reverses for ``backoff_steps`` steps at ``backoff_speed`` (a
     normalised speed, no rotation) instead of planning, then the carrot path is re-planned from the
     estimate; the head still predicts the executed motion for dead reckoning (``evaluate_sequence``).
     The wedged misses (room v8 goal 10: 67 blocked moves of 80) press into the band for the whole
-    episode because the carrot keeps pulling through it."""
+    episode because the carrot keeps pulling through it.
+
+    **Re-localisation against the explicit world (ADR-014).** With ``reloc`` (``RelocConfig``,
+    ``every`` > 0; dead reckoning only) the estimate is corrected after every ``every``-th planner
+    step: the scene is rendered at a coarse-to-fine grid of candidate poses around the estimate
+    (``±xy_m``, ``±yaw_deg``) with the same renderer and assets that produce the observations, and the
+    estimate moves to the candidate whose frame matches the observed one best (``eval.relocalize``).
+    Per goal ``reloc_trace`` records the drift before and after each correction; ``drift_m`` / the
+    drift trace are the corrected estimate's. The observation is itself a splat render here, so the
+    photometric match is at its best case: the number measures what re-localisation does to the
+    dead-reckoning drift, not camera-to-splat robustness."""
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     if localization not in LOCALIZATIONS:
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")
     if yaw_source not in ("head", "command"):
         raise ValueError(f"yaw_source must be 'head' or 'command', got {yaw_source!r}")
     deadreckon = localization == "deadreckon"
+    use_reloc = deadreckon and reloc is not None and reloc.every > 0
     use_pose = model.pose_head is not None and (cem.pose_weight > 0 or cem.heading_weight > 0)
     use_coll = model.pose_head is not None and cem.collision_weight > 0
     rng = np.random.default_rng(seed)
@@ -320,6 +347,7 @@ def planning_success(
         blk_pred_trace: list[float] = []  # blocked head: probability that the executed action is blocked
         blk_true_trace: list[float] = []  # fraction of the executed step's frames the grid refused
         n_est_blocked = 0  # dead-reckoning steps integrated as rotation-only on the head's say-so
+        reloc_trace: list[dict[str, float]] = []  # re-localisation: drift before / after, shift, renders
         last_est_frame = 0
         t_goal = time.time()
         pos, yaw = world.robot_pose()
@@ -446,6 +474,38 @@ def planning_success(
             else:
                 est.extend(p.copy() for p in poses[first_new:])
             last_est_frame = first_new
+            if use_reloc and (step + 1) % reloc.every == 0:  # type: ignore[union-attr]
+                # correct the estimate of the observed frame ``first_new`` against that observation
+                # by rendering the explicit world at candidate poses around it (ADR-014)
+                obj_now = {o.id: world.object_pose(o.id) for o in program.objects}
+                z_robot = float(pos[2])
+
+                def _render(p: np.ndarray, obj: Any = obj_now, z: float = z_robot) -> np.ndarray:
+                    return _observe_at(assets, renderer, obj, np.array([p[0], p[1], z]), float(p[2]), *image)
+
+                before_m = float(np.linalg.norm(est[first_new][:2] - poses[first_new][:2]))
+                before_deg = float(
+                    np.degrees(abs((est[first_new][2] - poses[first_new][2] + np.pi) % (2 * np.pi) - np.pi))
+                )
+                new_est, rec = relocalize(frames[first_new], est[first_new], _render, reloc)
+                for k in range(first_new, len(est)):
+                    est[k] = new_est.copy()
+                after_m = float(np.linalg.norm(new_est[:2] - poses[first_new][:2]))
+                after_deg = float(np.degrees(abs((new_est[2] - poses[first_new][2] + np.pi) % (2 * np.pi) - np.pi)))
+                reloc_trace.append(
+                    {
+                        "step": step,
+                        "drift_before_m": round(before_m, 3),
+                        "drift_after_m": round(after_m, 3),
+                        "drift_before_deg": round(before_deg, 2),
+                        "drift_after_deg": round(after_deg, 2),
+                        "shift_m": round(rec["shift_m"], 3),
+                        "shift_deg": round(rec["shift_deg"], 2),
+                        "score_est": round(rec["score_est"], 3),
+                        "score_best": round(rec["score_best"], 3),
+                        "n_renders": rec["n_renders"],
+                    }
+                )
             drift_trace.append(round(float(np.linalg.norm(est[first_new][:2] - poses[first_new][:2])), 3))
             if plan.pose is not None:
                 # the head's one-step prediction against the pose the step actually produced (the
@@ -495,6 +555,14 @@ def planning_success(
                     if blk_pred_trace
                     else None
                 ),
+                "n_reloc": len(reloc_trace),
+                "reloc_trace": reloc_trace,
+                "drift_before_reloc_m": (
+                    float(np.mean([r["drift_before_m"] for r in reloc_trace])) if reloc_trace else None
+                ),
+                "drift_after_reloc_m": (
+                    float(np.mean([r["drift_after_m"] for r in reloc_trace])) if reloc_trace else None
+                ),
                 "start": [round(float(start[0]), 3), round(float(start[1]), 3)],
                 "goal_xy": [round(float(goal[0]), 3), round(float(goal[1]), 3)],
                 "yaw_off": round(yaw0 - heading, 3),
@@ -510,7 +578,7 @@ def planning_success(
         log.info(
             "goal %d: %s in %d steps, start→goal %.2f m, final %.2f m, closest %.2f m, A* %.2f m (%d corners), "
             "drove %.2f m, %d blocked, %d re-plans, %d waypoint steps, %d steps held by the blocked head, "
-            "drift %.2f m, latent dist %.3f→%.3f (min %.3f) (%.0fs)",
+            "%d re-localisations, drift %.2f m, latent dist %.3f→%.3f (min %.3f) (%.0fs)",
             g,
             "success" if success else "miss",
             steps_used,
@@ -524,6 +592,7 @@ def planning_success(
             n_replans,
             n_waypoint_steps,
             n_est_blocked,
+            len(reloc_trace),
             drift_m,
             trace[0] if trace else float("nan"),
             trace[-1] if trace else float("nan"),
@@ -545,6 +614,31 @@ def planning_success(
         "backoff_after": backoff_after,
         "backoff_steps": backoff_steps,
         "total_est_blocked": int(sum(int(r["n_est_blocked"]) for r in results)),
+        "mean_drift_deg": float(np.mean([r["drift_deg"] for r in results])) if n else float("nan"),
+        # re-localisation (ADR-014): corrections made, how far they moved the estimate and the drift
+        # of the estimated frame just before / after them, over every correction of every goal
+        "total_relocs": int(sum(int(r["n_reloc"]) for r in results)),
+        "mean_reloc_shift_m": (
+            float(np.mean([t["shift_m"] for r in results for t in r["reloc_trace"]]))
+            if any(r["reloc_trace"] for r in results)
+            else None
+        ),
+        "mean_drift_before_reloc_m": (
+            float(np.mean([t["drift_before_m"] for r in results for t in r["reloc_trace"]]))
+            if any(r["reloc_trace"] for r in results)
+            else None
+        ),
+        "mean_drift_after_reloc_m": (
+            float(np.mean([t["drift_after_m"] for r in results for t in r["reloc_trace"]]))
+            if any(r["reloc_trace"] for r in results)
+            else None
+        ),
+        "reloc": (
+            {"every": reloc.every, "xy_m": reloc.xy_m, "yaw_deg": reloc.yaw_deg, "steps": reloc.steps}
+            if use_reloc and reloc is not None
+            else {"every": 0}
+        ),
+        "image": [int(image[0]), int(image[1])],
         # the blocked head against the executor over every executed step of every goal
         "blocked_head": (
             binary_scores(

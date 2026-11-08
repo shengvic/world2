@@ -23,7 +23,17 @@ backoff_after: 3               # after this many consecutive planner steps with 
 backoff_steps: 2
 backoff_speed: -0.5
 critic_window: train           # critic energies on the training window (context + horizon) of each clip; whole = the 29-step clips (pre-2026-11-08)
-localization_ablations: [gt]   # also run with the simulator's pose → planning_gt (isolates the localisation error)
+reloc_every: 5                 # re-localise the dead-reckoned estimate against the observed frame every N planner steps (0 = never; ADR-014)
+reloc:                         # candidate grid around the estimate: 3 × 3 × 3 at ±xy_m / ±yaw_deg, then a third of the step around the best (≈ 54 renders)
+  xy_m: 0.3
+  yaw_deg: 15.0
+  steps: 3
+  refine: true
+  downsample: 2                # frames compared after 2 × 2 area pooling
+protocol_ablations:            # each changes one thing against the headline → planning_<name> / success_rate_<name>
+  noreloc: {reloc_every: 0}    # dead reckoning alone (the v8 tuned protocol)
+  head: {yaw_source: head}     # heading from the pose head instead of the commands (the v7 / v8 headline), re-localised
+  gt: {localization: gt}       # the simulator's pose (isolates the localisation error)
 renderer: auto
 goal_radius: 0.5
 yaw_noise: 0.8          # start heading offset (rad) from the goal direction; 0 = facing the goal

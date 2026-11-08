@@ -59,6 +59,53 @@ def pose_metrics(
     }
 
 
+def heldout_metrics(
+    model: ActionConditionedPredictor,
+    latent_dir: Path,
+    context: int,
+    horizon: int,
+    device: str = "cpu",
+    rollout_dir: Path | None = None,
+    val_frac: float = 0.1,
+    seed: int = 0,
+    split: str = "rollout",
+    trained_split: str | None = None,
+) -> dict[str, Any]:
+    """Every held-out metric of the predictor — horizon curve vs copy-last, pose head, blocked head —
+    under one split protocol (``split`` = ``window`` | ``rollout``, ADR-014), so a plan-eval kernel can
+    report the training-time protocol and the by-rollout one side by side. ``seen_in_training`` says
+    whether the predictor's own training split (``trained_split``) let it train on windows of the
+    rollouts this split holds out: a by-rollout number for a predictor trained with a by-window split
+    holds out no rollout the predictor never saw, so only a retrain under ``split: rollout`` gives a
+    clean one (``trained_split`` None = the pre-ADR-014 checkpoints, by window)."""
+    ds = LatentWindowDataset(latent_dir, context, horizon, rollout_dir=rollout_dir)
+    _train, val = split_dataset(ds, val_frac, seed, split)
+    loader = DataLoader(val, batch_size=32)
+    val_clips = sorted({ds.index[i][0] for i in val.indices})
+    trained = trained_split or "window"
+    out: dict[str, Any] = {
+        "split": split,
+        "n_val_windows": len(val),
+        "n_val_rollouts": len(val_clips),
+        "n_windows": len(ds),
+        "n_rollouts": len(ds.clips),
+        "seen_in_training": trained == "window" or trained != split,
+        "horizon": horizon_curve(model, loader, context, horizon, device),
+    }
+    out["improvement_at_h4"] = out["horizon"]["improvement_at_h"][min(4, horizon) - 1]
+    out["pose"] = (
+        pose_curve(model, loader, context, horizon, device)
+        if model.pose_head is not None and ds.has_pose
+        else {"available": False}
+    )
+    out["blocked"] = (
+        blocked_curve(model, loader, context, horizon, device)
+        if model.blocked_head is not None and ds.has_blocked
+        else {"available": False}
+    )
+    return out
+
+
 def blocked_metrics(
     model: ActionConditionedPredictor,
     latent_dir: Path,

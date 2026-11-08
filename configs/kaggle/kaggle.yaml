@@ -1,3 +1,8 @@
 # Kaggle account defaults (override with WORLD2_KAGGLE_USER / KAGGLE_USERNAME)
 user: shengruan
 git_url: https://github.com/shengvic/world2
+# Pinned dataset versions for kernel-metadata `dataset_sources` (slug: version number, or `current` to
+# resolve the current version at render time). Unpinned datasets attach whatever version is latest when the
+# kernel starts — which can be the previous one within a minute of a promote (refiner_probe v1, 2026-11-07).
+# Override per stage in configs/kaggle/<stage>.yaml or per push with `world2 kaggle push --pin slug=N`.
+dataset_versions: {}

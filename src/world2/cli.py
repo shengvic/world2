@@ -190,6 +190,12 @@ User = Annotated[
 ]
 
 
+Pins = Annotated[
+    list[str] | None,
+    typer.Option("--pin", help="pin a dataset version in kernel-metadata: slug=N or slug=current (repeatable)"),
+]
+
+
 @kaggle_app.command("render")
 def kaggle_render(
     stage: Annotated[str, typer.Option("--stage")],
@@ -199,11 +205,15 @@ def kaggle_render(
     user: User = None,
     source: str = "dataset",
     suffix: str = "",
+    upstream_suffix: str = "",
+    pin: Pins = None,
 ) -> None:
     """Write kaggle/kernels/<slug>/{kernel-metadata.json,run.py} without pushing."""
-    from world2.kaggle.cli import render_kernel
+    from world2.kaggle.cli import parse_pins, render_kernel
 
-    typer.echo(str(render_kernel(stage, scene, timeout, override, user, source, suffix)))
+    typer.echo(
+        str(render_kernel(stage, scene, timeout, override, user, source, suffix, upstream_suffix, pins=parse_pins(pin)))
+    )
 
 
 @kaggle_app.command("push")
@@ -217,11 +227,12 @@ def kaggle_push(
     suffix: str = "",
     upstream_suffix: str = "",
     dry_run: bool = False,
+    pin: Pins = None,
 ) -> None:
-    """Render and push a stage kernel (``--dry-run`` only renders)."""
-    from world2.kaggle.cli import push
+    """Render and push a stage kernel (``--dry-run`` only renders; ``--pin slug=N`` pins dataset versions)."""
+    from world2.kaggle.cli import parse_pins, push
 
-    typer.echo(push(stage, scene, timeout, override, user, source, suffix, upstream_suffix, dry_run))
+    typer.echo(push(stage, scene, timeout, override, user, source, suffix, upstream_suffix, dry_run, parse_pins(pin)))
 
 
 @kaggle_app.command("status")

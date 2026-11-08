@@ -44,6 +44,9 @@ def kaggle_user(explicit: str | None = None) -> str:
 
 
 def stage_kaggle_config(stage: str) -> dict[str, Any]:
+    """``configs/kaggle/<stage>.yaml`` over the defaults. ``dataset_versions`` (slug → version number,
+    or ``current`` to resolve the dataset's current version at render time) comes from
+    ``configs/kaggle/kaggle.yaml`` first and the stage file second; ``world2 kaggle push --pin`` overrides both."""
     base = repo_root() / "configs" / "kaggle"
     cfg: dict[str, Any] = {
         "accelerator": "NvidiaTeslaT4" if stage in GPU_STAGES else None,
@@ -51,11 +54,56 @@ def stage_kaggle_config(stage: str) -> dict[str, Any]:
         "margin_s": 1200,  # TimeBudget margin before the kernel timeout (smoke uses a smaller one)
         "dataset_sources": ["world2-src", "world2-wheels", "world2-models", "world2-data"],
         "upstream": [],
+        "dataset_versions": {},
     }
+    account = base / "kaggle.yaml"
+    if account.exists():
+        cfg["dataset_versions"] = dict(load_yaml(account).get("dataset_versions", {}) or {})
     p = base / f"{stage}.yaml"
     if p.exists():
-        cfg.update(load_yaml(p))
+        stage_cfg = load_yaml(p)
+        pins = dict(cfg["dataset_versions"])
+        pins.update(stage_cfg.pop("dataset_versions", {}) or {})
+        cfg.update(stage_cfg)
+        cfg["dataset_versions"] = pins
     return cfg
+
+
+def parse_pins(pins: list[str] | None) -> dict[str, Any]:
+    """``["world2-wheels=8", "world2-models=current"]`` → ``{"world2-wheels": 8, "world2-models": "current"}``."""
+    out: dict[str, Any] = {}
+    for item in pins or []:
+        if "=" not in item:
+            raise SystemExit(f"--pin expects slug=version (a number or 'current'), got {item!r}")
+        slug, ver = item.split("=", 1)
+        out[slug.strip()] = ver.strip() if ver.strip() == "current" else int(ver)
+    return out
+
+
+def dataset_current_version(ref: str) -> int | None:
+    """The dataset's current version number from the Kaggle API (``None`` when it cannot be read)."""
+    try:
+        out = _kaggle(
+            "datasets", "status", ref, "--format", "json(status,current_version_number)", check=False, capture=True
+        ).stdout
+        return int(json.loads(out.strip().splitlines()[-1])["current_version_number"])
+    except Exception:
+        return None
+
+
+def dataset_source_refs(user: str, slugs: list[str], pins: dict[str, Any] | None) -> list[str]:
+    """``dataset_sources`` entries for kernel-metadata: ``<user>/<slug>`` (the latest version at kernel
+    start) or, when ``pins`` names the slug, ``<user>/<slug>/<version>`` (the Kaggle CLI's
+    ``{owner}/{dataset}/{version-number}`` form, validated by ``kernels push``), so a kernel pushed
+    right after a `promote` never attaches a stale version. ``current`` resolves to the version the API
+    reports now; a dataset whose version cannot be read stays unpinned."""
+    out = []
+    for slug in slugs:
+        ver = (pins or {}).get(slug)
+        if ver == "current":
+            ver = dataset_current_version(f"{user}/{slug}")
+        out.append(f"{user}/{slug}/{int(ver)}" if ver not in (None, "", 0) else f"{user}/{slug}")
+    return out
 
 
 def kernel_slug(stage: str, scene: str, suffix: str = "") -> str:
@@ -82,11 +130,14 @@ def render_kernel(
     suffix: str = "",
     upstream_suffix: str = "",
     out_root: Path | None = None,
+    pins: dict[str, Any] | None = None,
 ) -> Path:
-    """Write kaggle/kernels/<slug>/{kernel-metadata.json, run.py} and return the folder."""
+    """Write kaggle/kernels/<slug>/{kernel-metadata.json, run.py} and return the folder. ``pins``
+    (slug → version or ``current``) override the config's ``dataset_versions``."""
     root = repo_root()
     user = kaggle_user(user)
     kcfg = stage_kaggle_config(stage)
+    versions = {**kcfg.get("dataset_versions", {}), **(pins or {})}
     timeout = int(timeout_s or kcfg["timeout_s"])
     slug = kernel_slug(stage, scene, suffix)
     folder = (out_root or (root / "kaggle" / "kernels")) / slug
@@ -118,7 +169,7 @@ def render_kernel(
         "enable_gpu": "true" if kcfg.get("accelerator") else "false",
         "enable_internet": "true",
         "machine_shape": kcfg.get("accelerator") or "",
-        "dataset_sources": [f"{user}/{d}" for d in kcfg.get("dataset_sources", [])],
+        "dataset_sources": dataset_source_refs(user, list(kcfg.get("dataset_sources", [])), versions),
         "competition_sources": [],
         "kernel_sources": [f"{user}/{upstream_slug(u, scene, upstream_suffix)}" for u in kcfg.get("upstream", [])],
         "model_sources": [],
@@ -143,8 +194,9 @@ def push(
     suffix: str = "",
     upstream_suffix: str = "",
     dry_run: bool = False,
+    pins: dict[str, Any] | None = None,
 ) -> str:
-    folder = render_kernel(stage, scene, timeout_s, overrides, user, source, suffix, upstream_suffix)
+    folder = render_kernel(stage, scene, timeout_s, overrides, user, source, suffix, upstream_suffix, pins=pins)
     kcfg = stage_kaggle_config(stage)
     timeout = int(timeout_s or kcfg["timeout_s"])
     slug = f"{kaggle_user(user)}/{kernel_slug(stage, scene, suffix)}"
@@ -197,6 +249,9 @@ def wait_dataset_ready(ref: str, timeout_s: float = 600, poll_s: float = 15, set
         out = _kaggle("datasets", "status", ref, check=False, capture=True).stdout.strip()
         print(f"[kaggle] dataset {ref}: {out or '(no status)'}", flush=True)
         if out.lower().endswith("ready"):
+            ver = dataset_current_version(ref)
+            if ver is not None:
+                print(f"[kaggle] dataset {ref}: current version {ver} (pin it with --pin {ref.split('/')[-1]}={ver})")
             time.sleep(settle_s)
             return out
         if time.time() - t0 > timeout_s:

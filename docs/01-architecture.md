@@ -291,7 +291,20 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   `backoff_after` / `backoff_steps` / `backoff_speed`): after N consecutive planner steps with a blocked move the eval
   reverses straight for a few steps (`planner.evaluate_sequence` gives the predictor's poses for the imposed
   sequence) and re-plans the carrot path; `n_backoffs` per goal. The eval observes at the rollouts' frame size
-  (`image: [256, 192]`).
+  (`image: [256, 192]`). **Re-localisation against the explicit world** (ADR-014 amendment, `reloc_every` = 5,
+  `reloc: {xy_m, yaw_deg, steps, refine, downsample}`; `eval.relocalize`): after every `reloc_every`-th planner
+  step the dead-reckoned estimate of the observed frame is corrected by rendering the scene (same assets and
+  renderer as the observation) at a coarse-to-fine grid of candidate poses — 3 × 3 × 3 at ±0.3 m / ±15°, then at a
+  third of the step around the best, ≈ 54 renders — and moving to the candidate whose frame matches the observed
+  one best (mean absolute difference after 2 × 2 pooling). Per goal `reloc_trace` (drift before / after, shift,
+  renders), `n_reloc`, `drift_before_reloc_m` / `drift_after_reloc_m`; over all goals `total_relocs`,
+  `mean_reloc_shift_m`, `mean_drift_before_reloc_m` / `mean_drift_after_reloc_m`. The protocol is one dict
+  (`localization`, `yaw_source`, `reloc_every`, `backoff_after`, `image`) and `protocol_ablations` (name →
+  overrides, written as `planning_<name>`; `localization_ablations: [gt]` is the same thing for the true-pose
+  run) each change one entry against the headline — `noreloc`, `head`, `gt` in the default config. The plan-eval
+  stage also reports `held_out.window` and `held_out.rollout` (`eval.jepa_metrics.heldout_metrics`: horizon curve,
+  pose head, blocked head under each split protocol, with `seen_in_training` saying whether the checkpoint's own
+  split let it train on windows of the held-out rollouts — true for every by-window checkpoint, v8 included).
 - **Critic** `energy(video)`: mean one-step prediction error of a clip under the predictor; used to
   rank candidate renders and to flag refiner hallucinations (AUROC gate in `docs/03-eval-plan.md`).
 

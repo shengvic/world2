@@ -309,3 +309,30 @@ def test_resolve_model_prefers_local_snapshot(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setattr("world2.kaggle.bootstrap.kaggle_mount", lambda slug: tmp_path / "mount")
     env = kaggle_env()
     assert env["WORLD2_MODELS_DIR"] == str(tmp_path / "mount") and "HF_HOME" not in env and "TORCH_HOME" not in env
+
+
+def test_render_kernel_pins_dataset_versions(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A pinned dataset is listed as ``<user>/<slug>/<version>`` (the Kaggle CLI's form), the others as
+    ``<user>/<slug>``; ``--pin`` parses numbers and ``current``, and ``current`` falls back to unpinned
+    when the version cannot be read."""
+    from world2.kaggle import cli as kcli
+
+    monkeypatch.setenv("WORLD2_KAGGLE_USER", "tester")
+    folder = render_kernel("recon", "mipnerf360_room", out_root=tmp_path, pins={"world2-wheels": 8})
+    meta = json.loads((folder / "kernel-metadata.json").read_text())
+    assert "tester/world2-wheels/8" in meta["dataset_sources"] and "tester/world2-src" in meta["dataset_sources"]
+    assert not any(
+        s.startswith("tester/world2-wheels/") and s != "tester/world2-wheels/8" for s in meta["dataset_sources"]
+    )
+    assert kcli.parse_pins(["world2-wheels=8", "world2-models=current"]) == {
+        "world2-wheels": 8,
+        "world2-models": "current",
+    }
+    with pytest.raises(SystemExit):
+        kcli.parse_pins(["world2-wheels"])
+    monkeypatch.setattr(kcli, "dataset_current_version", lambda ref: 12 if ref.endswith("world2-models") else None)
+    refs = kcli.dataset_source_refs(
+        "tester", ["world2-src", "world2-models", "world2-data"], {"world2-models": "current", "world2-data": "current"}
+    )
+    assert refs == ["tester/world2-src", "tester/world2-models/12", "tester/world2-data"]
+    assert stage_kaggle_config("recon")["dataset_versions"] == {}  # nothing pinned by default

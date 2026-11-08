@@ -307,3 +307,22 @@ see the resolution they were trained on — the first test of why the blocked he
 remaining error is the head's translation (≈ 0.02 m per step). Rollout-level held-out numbers are lower and honest;
 v8 and earlier rows were window-split. The back-off is a hand-written recovery rule inside the eval protocol, not a
 learned behaviour, and is reported per goal (`n_backoffs`).
+**Amendment (same day) — re-localisation against the explicit world, protocol ablations, both held-out splits.**
+(6) *Re-localisation.* Dead reckoning drifts (0.02–0.41 m at the end of the `-v8-tuned` episodes) and nothing in the
+protocol ever looked back at the world. Every `reloc_every` (5) planner steps the eval now corrects the estimate of the
+observed frame against that observation using the explicit world as the map: the scene is rendered with the same
+assets and renderer that produce the observations at a coarse-to-fine grid of candidate poses around the estimate
+(3 × 3 × 3 at ±0.3 m / ±15°, then a third of the step around the best; ≈ 54 renders) and the estimate moves to the
+candidate whose frame matches best (mean absolute difference after 2 × 2 pooling; `eval.relocalize`). On SimRoom an
+estimate 0.2 m / 10° off is pulled back to within the fine step (0.1 m / 5°). The observation is itself a splat render,
+so the match is at its best case: the number says what re-localisation does to dead-reckoning drift, not how a camera
+image matches a splat (that gap is the proxy's or the refiner's problem, not the planner's). (7) *Protocol ablations.*
+The planner protocol is one dict (`localization`, `yaw_source`, `reloc_every`, `backoff_after`, `image`);
+`protocol_ablations` (name → overrides → `planning_<name>`) replace the single `localization_ablations` list, so a
+kernel reports the headline (command heading + re-localisation) next to `noreloc` (dead reckoning alone, the v8 tuned
+protocol), `head` (the pose head's heading, the v7 / v8 headline) and `gt`. (8) *Both held-out splits reported.* Because
+the v8 predictor was trained with the by-window split, a by-rollout number for it holds out no rollout it never saw;
+the plan-eval stage therefore reports `held_out.window` and `held_out.rollout` side by side with `seen_in_training`,
+and only a retrain under `split: rollout` gives a clean by-rollout number. (9) *Pinned dataset versions* for kernels
+(`world2 kaggle push --pin slug=N`, `dataset_versions` in the Kaggle configs; `<user>/<slug>/<N>` in
+`kernel-metadata.json`) so a kernel pushed right after a promote never attaches a stale version.

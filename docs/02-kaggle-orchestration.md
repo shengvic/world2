@@ -74,6 +74,15 @@ The commit SHA and the config are templated into `run.py`, so every kernel versi
 | `world2-models` | `hf/facebook/sam2.1-hiera-small/` and `hf/facebook/vjepa2-vitl-fpc64-256/` as plain files (`snapshot_download(local_dir=…)`, `original/*` skipped: the Hub cache layout's blob links do not survive a kernel-output download), menagerie `unitree_go2` under `menagerie/`; LPIPS weights not yet cached; since 2026-11-07 (ADR-011) `hf/Wan-AI/Wan2.1-T2V-1.3B-Diffusers/` with the transformer in fp16, VAE, scheduler, tokenizer and **`prompt_embeds.pt`** (the fixed prompt encoded once on CPU with umT5-XXL; the text encoder itself is not stored). Models already mounted are skipped by the kernel and kept by `make kaggle-promote-models` (`--merge`) | `fetch_models` CPU kernel (`make kaggle-push STAGE=fetch_models`) → `make kaggle-promote-models` |
 | `world2-data` | Mip-NeRF 360 `room` + `garden` at `images_4` with their COLMAP sparse models; SimRoom renders; later the phone capture; Deep Blending `playroom` as backup | `fetch_data` CPU kernel (`make kaggle-push STAGE=fetch_data SCENE=…`) → `make kaggle-promote-data SCENE=…` |
 
+**Dataset versions in kernel-metadata.** By default a `dataset_sources` entry is `<user>/<slug>` and the kernel
+attaches whatever version is current when it *starts* — within a minute of a promote that can still be the previous
+one (`refiner_probe` v1, 2026-11-07, mounted the old `world2-models` although the new version reported `ready`).
+`world2 kaggle push --pin <slug>=<N>` (or `=current`, resolved through the API at render time) writes the entry as
+`<user>/<slug>/<N>`, the Kaggle CLI's `{owner}/{dataset}/{version-number}` form, so the kernel mounts exactly that
+version; `dataset_versions: {slug: N}` in `configs/kaggle/kaggle.yaml` (every stage) or `configs/kaggle/<stage>.yaml`
+does the same from config. `wait_dataset_ready` prints the new version number after every `make kaggle-src` /
+promote, ready to paste into `--pin`.
+
 The source dataset keeps the repo **private without putting any token in a kernel**
 (ADR-005). `WORLD2_SOURCE=git` plus a `GH_TOKEN` Kaggle Secret (read with
 `kaggle_secrets.UserSecretsClient`) remains available as an alternative.
