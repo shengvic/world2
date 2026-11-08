@@ -225,6 +225,24 @@ GPU: room plan eval v1 0.45 h + v2 0.39 h + garden 0.59 h ≈ **1.43 GPU-h** for
 | `refiner_train` v1 (6659611, T4) | 6 256 s wall, stage 6 201 s: load 213 s, VAE encode of 16 val + 320 train clips (160 rollouts × 2, native 256 × 192, fp32 VAE) 1 668 s at 4.9 s per clip (3 encodes each), **3 000 LoRA steps at batch 2 in 1.41 s/step, peak 3.54 GB**, train loss 0.24 (first 100) → 0.16 (last 1 000), held-out velocity loss 0.354 → 0.123 (0.163 at 500, 0.153 at 1 000, 0.137 at 2 000; still falling), `lora.pt` 48 MB + `ckpt_latest.pt`, `complete` |
 | `refiner_eval` v1 (6659611, T4) | 373 s wall, stage 327 s: load 110 s, `lora.pt` (482 adapter tensors, step 3 000) from the mounted train kernel, 12 held-out clips sampled in 9.3 s each (20 Euler steps) + VAE decode, **LPIPS-AlexNet refined 0.313 vs proxy 0.787 (12 / 12 wins), PSNR 17.1 vs 7.7 dB, SSIM 0.48 vs 0.36, VAE round trip 0.038**, peak 4.42 GB; grids + `compare_*.mp4` (proxy \| refined \| target) for 4 clips, three grids in `docs/results/mipnerf360_room/refiner_eval_v1_*` |
 
+### Blocked-step chain v6 / v8 on mipnerf360_room: press rollouts, blocked-step head, blocked-aware dead reckoning (2026-11-08, ADR-013)
+
+New ids for the whole chain below the proxy (`--suffix -v6` for rollouts and features, `-v8` for train, plan eval and
+eval; `--upstream-suffix rollouts=-v6,jepa_features=-v6,jepa_train=-v8,…`), so the v5 / v6 / v7 outputs stay. The
+rollouts kernel first ran at 62ec37f (kernel v1): a local re-simulation of its config showed 8 of 25 A* rollouts
+blocked for 26–57 of 60 frames — the same stuck-after-the-turn behaviour as in v5, where `meta.json` of all 300 pulled
+rollouts gives **1 603 blocked frames in 42 of the 94 A* rollouts (8.9 % of the dataset)**, so the v7 diagnosis
+("zero blocked steps in v5") was wrong about the count and right about the kind: those frames are a static robot
+facing a wall for most of a rollout, never the approach-then-block transition the planner meets. The A* policy was
+fixed (turn in place first, re-plan a blocked `FollowPath`, half-cell clearance for path shortcuts) and the kernel
+re-run as v2; v1's output is no longer reachable from the CLI (`kernels output` serves the latest version).
+
+| Kernel | Outcome |
+|---|---|
+ROWS_PLACEHOLDER
+
+GPU_PLACEHOLDER
+
 ## 6. Driving it from the dev environment
 
 Make targets (see `Makefile`): `kaggle-src`, `kaggle-smoke`, `kaggle-push STAGE=… SCENE=…
