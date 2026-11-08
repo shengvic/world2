@@ -256,6 +256,8 @@ def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: i
         "tester/world2-jepa-train-simroom-v5",
     ]
     compile(script, "run.py", "exec")
+    # every GPU kernel builds a gsplat wheel its torch/CUDA tag lacks; the smoke kernel refreshes the cache
+    assert 'build_missing_wheel_to=None if STAGE == "smoke" else "/kaggle/working/wheels"' in script
     assert (
         stage_kaggle_config("fetch_data")["accelerator"] is None
         and kernel_slug("jepa_train", "simroom") == "world2-jepa-train-simroom"

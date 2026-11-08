@@ -46,12 +46,23 @@ def pip(*args: str, check: bool = True) -> int:
     return rc
 
 
-def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path | str | None = None) -> dict[str, str]:
+def install_gpu_stack(
+    wheel_dir: Path | str | None = None,
+    build_wheels_to: Path | str | None = None,
+    build_missing_wheel_to: Path | str | None = None,
+) -> dict[str, str]:
     """gsplat + sam2 (+ lpips, transformers): from cached wheels when present, else from PyPI/git,
-    saving the freshly built wheels for the next kernel."""
+    saving the freshly built wheels for the next kernel (``build_wheels_to``: the smoke kernel copies the
+    whole cache there and builds the missing gsplat wheel). ``build_missing_wheel_to`` is the same for
+    every other GPU kernel, limited to the one thing that matters: when the cache has no working gsplat
+    wheel for this torch/CUDA tag the kernel builds it there (``<dir>/<tag>/gsplat-*.whl``, ≈ 6 min — the
+    time the JIT build would have cost anyway) and installs it, so the stage runs with the compiled
+    extension and the wheel sits in the kernel output for ``make kaggle-promote-wheels-from`` (Kaggle's
+    image pool mixes cu128 and cu130 and three smoke runs in a row landed on cu128 on 2026-11-08)."""
     status: dict[str, str] = {}
     wheel_dir = Path(wheel_dir) if wheel_dir is not None else kaggle_mount("world2-wheels")
     build_wheels_to = Path(build_wheels_to) if build_wheels_to is not None else None
+    build_missing = Path(build_missing_wheel_to) if build_missing_wheel_to is not None else None
     pkgs = {"gsplat": "gsplat>=1.5", "lpips": "lpips", "transformers": "transformers>=4.53", "einops": "einops"}
     os.environ.setdefault("SAM2_BUILD_CUDA", "0")
     try:
@@ -91,6 +102,22 @@ def install_gpu_stack(wheel_dir: Path | str | None = None, build_wheels_to: Path
                 else:
                     status["gsplat"] = _install_gsplat()
                 pip("transformers>=4.53", check=False)
+                if build_missing is not None and build_wheels_to is None and (stale_wheel or wheel is None):
+                    # no working wheel for this tag: build one now and run on it (no JIT in this kernel
+                    # either), leaving it in the output for promotion
+                    status["gsplat_wheel"] = build_gsplat_wheel(build_missing / tag)
+                    built = sorted((build_missing / tag).glob("gsplat-*.whl"))
+                    if built:
+                        rc = pip(
+                            "--find-links",
+                            str(built[-1].parent),
+                            "--force-reinstall",
+                            "--no-deps",
+                            f"gsplat=={built[-1].name.split('-')[1]}",
+                            check=False,
+                        )
+                        ok, info = gsplat_csrc_status()
+                        status["gsplat"] += f" → built {tag}/{built[-1].name} (install exit {rc}, csrc={ok}, {info})"
                 if build_wheels_to is not None:  # the smoke kernel: keep the cache complete for promotion
                     build_wheels_to.mkdir(parents=True, exist_ok=True)
                     for whl in wheel_dir.glob("*.whl"):

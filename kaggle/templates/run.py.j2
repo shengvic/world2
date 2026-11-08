@@ -79,7 +79,12 @@ from world2.kaggle.bootstrap import install_gpu_stack, kaggle_env  # noqa: E402
 kaggle_env()
 if NEEDS_GPU_STACK:
     # the world2-wheels dataset is located by bootstrap (kaggle_mount) wherever Kaggle mounts it
-    status = install_gpu_stack(build_wheels_to="/kaggle/working/wheels" if STAGE == "smoke" else None)
+    # the smoke kernel refreshes the whole wheel cache; every other GPU kernel builds only a gsplat wheel
+    # its torch/CUDA tag lacks (into wheels/<tag>/, promoted with `make kaggle-promote-wheels-from`)
+    status = install_gpu_stack(
+        build_wheels_to="/kaggle/working/wheels" if STAGE == "smoke" else None,
+        build_missing_wheel_to=None if STAGE == "smoke" else "/kaggle/working/wheels",
+    )
     print("[run] gpu stack:", status, flush=True)
 
 # 3. the stage ------------------------------------------------------------------------------------

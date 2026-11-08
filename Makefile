@@ -1,9 +1,10 @@
-.PHONY: install lint fmt typecheck test check synth e2e-cpu report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-models kaggle-promote-data kaggle-render-all
+.PHONY: install lint fmt typecheck test check synth e2e-cpu report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-wheels-from kaggle-promote-models kaggle-promote-data kaggle-render-all
 
 UV ?= uv
 STAGE ?= smoke
 SCENE ?= simroom
 TIMEOUT ?= 7200
+SUFFIX ?=
 SMOKE_TIMEOUT ?= 1800
 
 install:            ## create the venv and install core + dev deps
@@ -52,6 +53,9 @@ kaggle-promote:     ## copy a kernel output into the versioned world2-artifacts-
 
 kaggle-promote-wheels:   ## wheels built by the smoke kernel → <user>/world2-wheels
 	$(UV) run world2 kaggle promote --stage smoke --scene simroom --subdir wheels --dataset world2-wheels
+
+kaggle-promote-wheels-from:   ## gsplat wheel built by another GPU kernel (wheels/<tag>/) → world2-wheels, keeping the wheels already there: make kaggle-promote-wheels-from STAGE=jepa_plan_eval SCENE=mipnerf360_room SUFFIX=-v9-reloc
+	$(UV) run world2 kaggle promote --stage $(STAGE) --scene $(SCENE) --suffix "$(SUFFIX)" --subdir wheels --dataset world2-wheels --merge
 
 kaggle-promote-models:   ## model snapshots from the fetch_models kernel → <user>/world2-models, keeping the models already there
 	$(UV) run world2 kaggle promote --stage fetch_models --scene simroom --subdir artifacts/fetch_models/simroom/models --dataset world2-models --flat --merge
