@@ -2,7 +2,7 @@
   "code_file": "run.py",
   "competition_sources": [],
   "dataset_sources": [
-    "shengruan/world2-src/48",
+    "shengruan/world2-src/50",
     "shengruan/world2-models/5"
   ],
   "enable_gpu": "false",
