@@ -103,6 +103,23 @@ where the proxy packs many small boxes.
 |---|---|
 | ![r00029](mipnerf360_room/refiner_eval_v1_r00029_proxy_refined_target.png) | ![r00009](mipnerf360_room/refiner_eval_v1_r00009_proxy_refined_target.png) |
 
+### Refiner recipe v2 (M5, Part F, 2026-11-08)
+
+`refiner_train -v2`: the clip's first rgb frame as the context view, conditioning dropout 0.1 (so guidance over the
+conditioning is defined), cosine lr, 270 train clips of the **v6** rollouts (one per rollout), 30 rollouts held out by
+id; 2 781 of 3 000 LoRA steps before the budget (1.69 s/step, peak 3.5 GB), held-out velocity loss 0.369 → 0.137.
+`refiner_eval -v2` on the 30 held-out clips with UniPC (20 steps) + CFG 3: **LPIPS 0.364 refined vs 0.792 proxy
+(30 / 30), PSNR 15.1 vs 7.8 dB, SSIM 0.42 vs 0.34**, VAE round trip 0.044; without CFG 0.365 / 15.6 dB / 0.42 — the
+guidance pass changes nothing measurable. 12.9 s per 17-frame clip (9.1 s sampling with CFG, 4.9 s without, 3.8 s
+decode). Rows = proxy | refined | target, columns = frames 0, 5, 11, 16. The given first frame comes back almost
+exactly and the later frames keep the proxy's layout with the room's appearance; the orbit clip r00059 (0.30) is
+typical of the good half, the follow-camera turns r00009 (0.39; 0.44 under v1) and r00159 (0.45) smear the mid-turn
+frames while the final frame recovers the right furniture.
+
+| r00059 (orbit, 0.30) | r00009 (follow camera, fast turn, 0.39) | r00159 (follow camera, 0.45) |
+|---|---|---|
+| ![r00059](mipnerf360_room/refiner_eval_v2_r00059_proxy_refined_target.png) | ![r00009](mipnerf360_room/refiner_eval_v2_r00009_proxy_refined_target.png) | ![r00159](mipnerf360_room/refiner_eval_v2_r00159_proxy_refined_target.png) |
+
 ### Object names (M2, ADR-015, 2026-11-08)
 
 `name_objects` v3 (CPU, 143 s): CLIP ViT-B/32 zero-shot over the five largest SAM 2 mask crops of each of the 67

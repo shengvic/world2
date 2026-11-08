@@ -191,6 +191,23 @@ clip is an unconditioned Wan sample — so the quality gate (LPIPS) is open unti
 **Consequences.** No training-time dependence on the text encoder or on bf16; the prompt cannot vary per
 scene (it never needed to). The widened patch embedding is a full new parameter block, saved with the
 LoRA. Any refiner trainer inherits this recipe; if the gate fails, M5 is abandoned as ADR-002 provides.
+**Outcome, recipe v2 (Part F, 2026-11-08; `refiner_train -v2` / `refiner_eval -v2`).** Four changes to the
+trainer, none to the model: the context view is the clip's own first rgb frame (`context_view: first_frame`,
+an image-to-video reading of the task; v1 used a frame outside the clip), the condition is dropped with
+probability 0.1 so classifier-free guidance *over the conditioning* is defined (guidance over the fixed
+prompt would be meaningless), cosine lr with warm-up, 30 of 300 rollouts held out by id with one clip per
+train rollout, and a signed latent cache so a resume never mixes recipes; inference switched to the model
+card's UniPC (diffusers, flow sigmas, shift 3) with CFG 3. Trained on the v6 rollouts (press segments,
+11.5 % blocked frames) for 2 781 of 3 000 steps (budget, 1.84 GPU-h): held-out velocity loss 0.369 → 0.137.
+**Go**: LPIPS 0.364 refined vs 0.792 proxy on all 30 held-out clips (30 / 30), PSNR 15.1 vs 7.8 dB, SSIM
+0.42 vs 0.34, VAE round trip 0.044; 12.9 s per 17-frame clip on a T4 (9.1 s sampling with the two CFG
+passes + 3.8 s decode). The no-CFG ablation on the same clips: 0.365 / 15.6 dB / 0.42 — guidance over the
+conditioning buys nothing at this adapter and costs a second DiT pass, so the recommended inference is
+UniPC without guidance (`cfg_scale: 1`); the dropout stays in training because it is free and keeps the
+option open. The adapter format stays the own wrapper (documented in docs/01 §9 and `model.py`), not peft.
+v1 (0.313 on 12 clips of the v4 rollouts) and v2 are not comparable: different rollouts, clip count and
+context rule. Open: finish the 219 steps by ping-pong, mask-only or longer training, 384 px, a temporal
+metric, garden.
 
 ## ADR-012 — The refiner is kept as an optional, per-scene post-process; the splat compositor stays the renderer (accepted, 2026-11-08)
 **Context.** ADR-002 made the diffusion refiner conditional on two gates. Both passed on mipnerf360_room:

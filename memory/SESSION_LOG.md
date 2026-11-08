@@ -2,6 +2,43 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-08 (Part F) — Refiner recipe v2 on 30 held-out rollouts (LPIPS 0.36 vs 0.79, 30 / 30, UniPC + CFG) and CLIP names for the proxy boxes (room 24 / 67, garden 28 / 39; ADR-015)
+- **Done (CPU first; 87 tests, `make check` green; commits a21608a, a5172bd, adda3ae, c085230, ff8c562 + docs / kernel renders):**
+  (1) **refiner v2** — `data.context_view` (`first_frame` | `outside_clip`), `cache_signature` + `LatentCache.meta.json`
+  (a resume seeds latents / `ckpt_latest.pt` only under the same signature: frames, size, context mode, split, model,
+  rollouts manifest commit), `train.lr_at` (cosine + warm-up), `accum`, `cond_dropout` (`model.drop_condition`),
+  `sample_latents(sampler=unipc|euler, cfg_scale)` (diffusers `UniPCMultistepScheduler` with flow sigmas; CFG over the
+  conditioning in one batch), `eval` with `ablations`, `grid_every` 3-row grids, `infer_s_per_clip`, the context rule
+  read from `lora.pt`; adapter format documented (own wrapper, docs/01 §9). (2) **fetch_models** caches
+  `torch/hub/checkpoints/alexnet-owt-7be5be79.pth` (lpips) and `hf/openai/clip-vit-base-patch32`. (3) **naming**
+  (`proxy/naming.py`, ADR-015): `object_crops` (Gaussians → segment per view → 5 largest mask crops, label-map scale
+  aware), `ClipScorer` / `ColourLookupScorer` stand-in, `name_objects` (mean class probability ≥ 0.35 and ≥ half the
+  views agree, never `other`), `naming.json` + `naming_sheet.png`, `name_objects` CPU stage (+ `proxy.naming.enabled`
+  hook), `SceneObject.cls_source` / `cls_confidence`, report / CLI lists.
+  | kernel | wall (stage) | result |
+  |---|---|---|
+  | fetch_models v6 / v7 (CPU) | 3 s / 17 s | v6: CLIP 0.00 GB (ignore list dropped `pytorch_model.bin`, the repo has no safetensors); v7: CLIP 0.61 GB + AlexNet 244 MB → **`world2-models` v5** (merge; the version number appeared ≈ 10 min after `ready`) |
+  | name_objects room v1 / v2, garden v1 / v2 (CPU) | — | failed: transformers 5 returns CLIP features as `pooler_output`; garden masks 1024 × 663 vs frames 1297 × 840; v2 pinned to a `world2-src` version the other session had uploaded in between |
+  | name_objects room v3 (ff8c562, CPU) | 143 s (116 s) | **24 / 67 named** (sofa 6, shelf 5, piano 4, monitor 3, armchair 2, plant, rug, window, backpack), spot check **9 / 10** of the first ten by id, ≈ 21 / 24 overall (footstool → rug, loudspeaker → monitor) |
+  | name_objects garden v3 (ff8c562, CPU) | 170 s (140 s) | **28 / 39 named** but ≈ 15 right (**5 / 10** of the first ten): the table fills the padded crops of vase pieces and of the hedge / wall / trunk boxes behind it (10 × `garden_table`), parasol → wheelbarrow |
+  | refiner_train -v2 v1 (a21608a, T4, rollouts -v6) | 6 618 s (6 574 s) | load 158 s, VAE encode 300 clips 1 614 s, **2 781 / 3 000 steps** at batch 2, 1.69 s/step, peak 3.52 GB, train loss 0.30 → 0.18, held-out velocity loss **0.369 → 0.137**, `partial`, `lora.pt` saved; both GPU slots were the other session's for the first 12 min |
+  | refiner_eval -v2 v1 (ff8c562, T4) | 1 159 s (1 095 s) | 30 held-out clips, UniPC 20 + CFG 3: **LPIPS 0.364 vs 0.792 (30 / 30), PSNR 15.1 vs 7.8, SSIM 0.42 vs 0.34**, VAE round trip 0.044; no-CFG ablation 0.365 / 15.6 / 0.42 (30 / 30); **12.9 s per clip** (9.1 s sampling with CFG, 4.9 s without, 3.8 s decode); peak 4.42 GB |
+- **Gates:** M5 quality **✓ again** (0.364 < 0.792 on 30 rollouts of the harder v6 chain; ADR-011 outcome appended — go,
+  recommended inference UniPC without guidance since CFG adds a pass and nothing measurable); M2 "≥ 6 named objects"
+  **✓ on room** (24, ≈ 21 right), garden named but with ≈ 55 % precision (docs/03 §4.3).
+- **GPU:** train 1.84 h + eval 0.32 h = **2.16 GPU-h** (budget 3; naming and fetch_models on CPU).
+- **Next:** (1) mask-only crops (background blanked or blurred) and a per-class size prior for the garden names, then
+  re-run `name_objects` (CPU, free); (2) use the names: proxy palette by category, a "move the sofa" edit demo through
+  the refiner; (3) finish the 219 training steps by ping-pong only if a longer-trained adapter is wanted — otherwise
+  the next refiner spend is garden train + eval (≈ 2 GPU-h) or 384 px; (4) a temporal metric for the refined clips;
+  (5) the critic on refined vs splat clips (ADR-003).
+- **Open threads:** the v2 adapter is 2 781 steps (budget: the kernel was 20 % slower per step than v1 at 1.69 vs
+  1.41 s, cause unknown — shared GPU node?); v1 (0.313, 12 clips, v4 rollouts, outside-clip context) and v2 are not
+  comparable; the refiner's proxy videos use the fallback palette while a named program would render category colours
+  (ADR-015 consequence); `kernels output` of `name_objects` v1 / v2 is gone (latest version only); the source dataset
+  is shared with the other session — always pin the version `kaggle src` prints; `world2-models` reports `ready` for the
+  old version while a new one processes — wait for the version number.
+
 ## 2026-11-08 (Part E, re-localisation) — Re-localisation against the splat: room 20/20 dead-reckoned (v9 18/20); cu130 gsplat wheel built in-kernel and promoted; pinned dataset versions; held-out metrics under both splits
 - **Context:** a second session ran the same Part E brief in parallel (commit 016d21b: commanded heading as the headline, rollout
   split, back-off, 256 × 192, kernels `-v9` room / `-v8` garden — see the entry below). This session rebased on it and did what
