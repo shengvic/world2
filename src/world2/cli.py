@@ -37,7 +37,7 @@ def stage(
     name: Annotated[
         str,
         typer.Argument(
-            help="capture|recon|proxy|rollouts|jepa_features|jepa_train|jepa_plan_eval|eval|smoke|refiner_probe|fetch_data"
+            help="capture|recon|proxy|rollouts|jepa_features|jepa_train|jepa_plan_eval|eval|smoke|refiner_probe|refiner_train|refiner_eval|fetch_data"
         ),
     ],
     scene: Scene = "simroom",
@@ -70,6 +70,8 @@ for _name, _help in [
     ("eval", "Collect metrics into report.json / report.md."),
     ("smoke", "GPU dependency probe (run inside Kaggle)."),
     ("refiner_probe", "T4 feasibility probe for the optional video refiner."),
+    ("refiner_train", "LoRA training of the proxy-conditioned video refiner (M5)."),
+    ("refiner_eval", "Refiner quality gate: LPIPS refined vs proxy on held-out rollouts."),
     ("fetch_data", "Download a public scene into the capture layout (Kaggle CPU kernel)."),
 ]:
     _make_shortcut(_name, _help)
@@ -296,6 +298,8 @@ def kaggle_render_all(user: User = None, source: str = "dataset") -> None:
         "jepa_train",
         "jepa_plan_eval",
         "refiner_probe",
+        "refiner_train",
+        "refiner_eval",
         "eval",
     ]
     for p in render_all(scenes, stages_, user, source):

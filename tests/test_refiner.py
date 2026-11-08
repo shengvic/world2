@@ -192,3 +192,95 @@ def test_refiner_kernel_render_has_pip_extras_and_no_gpu_stack(tmp_path: Path, m
     s2 = (f2 / "run.py").read_text()
     assert "NEEDS_GPU_STACK = False" in s2 and "sentencepiece" in s2
     assert "tester/world2-models" in json.loads((f2 / "kernel-metadata.json").read_text())["dataset_sources"]
+
+
+def test_train_resume_and_eval_stages(tmp_path: Path) -> None:
+    """refiner_train on tiny mp4 rollouts (latent cache, checkpoints, state.json), a second run
+    that resumes from the first through an input root, then refiner_eval with the stand-in
+    perceptual metric and its gate."""
+    from world2 import stages
+    from world2.refiner.data import clip_starts, split_rollouts
+
+    assert clip_starts(60, 17, 2) == [0, 43] and clip_starts(17, 17, 3) == [0] and clip_starts(10, 17, 2) == []
+    ws = Workspace(tmp_path)
+    ro = ws.stage_dir("rollouts", "simroom")
+    _write_rollouts(ro, 6, 30)
+    write_manifest(ro, "rollouts", "simroom", "done", {}, [])
+    train, val = split_rollouts(sorted((ro / "rollouts").iterdir()), val_every=3)
+    assert [d.name for d in val] == ["r00002", "r00005"] and len(train) == 4
+    cfg = {
+        "backend": "tiny",
+        "frames": 9,
+        "width": 32,
+        "height": 32,
+        "clips_per_rollout": 2,
+        "val_split_every": 3,
+        "steps": 3,
+        "batch": 2,
+        "rank": 4,
+        "val_every_steps": 2,
+        "ckpt_every": 2,
+        "log_every": 1,
+    }
+    m = stages.run("refiner_train", "simroom", cfg, ws, TimeBudget.from_timeout(600, 0))
+    out = ws.stage_dir("refiner_train", "simroom")
+    assert m["status"] == "ok" and m["step"] == 3 and m["data"]["n_train"] == 8 and m["data"]["n_val"] == 2
+    assert (out / "lora.pt").exists() and (out / "ckpt_latest.pt").exists()
+    assert load_json(out / "state.json")["step"] == 3 and len(list((out / "latents" / "train").glob("*.npz"))) == 8
+    assert [v["step"] for v in m["val"]] == [0, 2, 3] and "history" not in m
+    assert len(load_json(out / "history.json")["loss"]) == 3
+    # resume: a fresh workspace whose input roots see the first run → latents seeded, step continues
+    ws2 = Workspace(tmp_path / "ws2")
+    import os
+
+    os.environ["WORLD2_INPUT_ROOTS"] = str(ws.artifacts)
+    try:
+        m2 = stages.run("refiner_train", "simroom", {**cfg, "steps": 5}, ws2, TimeBudget.from_timeout(600, 0))
+    finally:
+        os.environ.pop("WORLD2_INPUT_ROOTS", None)
+    assert m2["step"] == 5 and m2["steps_this_run"] == 2 and m2["resumed_from"].endswith("(step 3)")
+    assert m2["data"]["seeded_train"] == 8 and m2["data"]["encode_train"]["n_new"] == 0
+    # eval against the first run's adapter
+    e = stages.run(
+        "refiner_eval",
+        "simroom",
+        {"backend": "tiny", "val_split_every": 3, "n_clips": 2, "infer_steps": 2, "n_media": 1, "grid_frames": [0, 8]},
+        ws,
+        TimeBudget.from_timeout(600, 0),
+    )
+    eo = ws.stage_dir("refiner_eval", "simroom")
+    assert e["status"] == "ok" and e["n_clips"] == 2 and e["metric"] == "mse" and e["train_step"] == 3
+    assert isinstance(e["gate_pass"], bool) and e["lpips_proxy"] > 0 and e["psnr_refined"] > 0
+    assert (eo / "grid_r00002_c0.png").exists() and (eo / "refined_r00002_c0.mp4").exists()
+    assert "clips" not in e and len(load_json(eo / "clips.json")) == 2
+
+
+def test_adapter_round_trip_and_sampler() -> None:
+    from world2.refiner.model import adapter_state_dict, load_adapter, prepare_model, sample_latents
+
+    be = TinyBackend(z_dim=4)
+    prepare_model(be, rank=2, alpha=2)
+    sd = adapter_state_dict(be.transformer)
+    assert all(("lora_" in k) or ("patch_embedding" in k) for k in sd) and sd
+    be2 = TinyBackend(z_dim=4, seed=1)
+    prepare_model(be2, rank=2, alpha=2)
+    assert load_adapter(be2.transformer, sd) == len(sd)
+    assert torch.equal(be2.transformer.patch_embedding.weight, be.transformer.patch_embedding.weight)
+    cond = torch.randn(1, 8, 3, 8, 8)
+    x = sample_latents(be.transformer, cond, be.prompt_embeds, 3.0, steps=2, generator=torch.Generator().manual_seed(0))
+    assert x.shape == (1, 4, 3, 8, 8) and torch.isfinite(x).all()
+
+
+def test_refiner_train_eval_kernels_render(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from world2.kaggle.cli import render_kernel
+
+    monkeypatch.setenv("WORLD2_KAGGLE_USER", "tester")
+    f = render_kernel("refiner_eval", "mipnerf360_room", upstream_suffix="rollouts=-v5", out_root=tmp_path)
+    meta = json.loads((f / "kernel-metadata.json").read_text())
+    assert meta["kernel_sources"] == [
+        "tester/world2-rollouts-mipnerf360-room-v5",
+        "tester/world2-refiner-train-mipnerf360-room",
+    ]
+    assert "lpips" in (f / "run.py").read_text() and meta["machine_shape"] == "NvidiaTeslaT4"
+    f2 = render_kernel("refiner_train", "mipnerf360_room", out_root=tmp_path)
+    assert "TIMEOUT_S = 7200" in (f2 / "run.py").read_text()

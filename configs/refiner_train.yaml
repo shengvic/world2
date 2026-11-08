@@ -1,0 +1,26 @@
+# M5 refiner LoRA training (ADR-011 recipe, docs/03 quality gate judged by refiner_eval).
+# Pairs: clips_per_rollout × frames frames of proxy.mp4 → rgb.mp4 per rollout at the rollouts'
+# native size (256 × 192 on room: 5 × 24 × 32 latents = 960 DiT tokens), the context view a real
+# rgb frame of the same rollout outside the clip. Split by rollout: every val_every-th is held out.
+model: Wan-AI/Wan2.1-T2V-1.3B-Diffusers
+backend: auto
+frames: 17
+width: null            # null = the rollouts' native size (multiples of 16)
+height: null
+clips_per_rollout: 2
+val_split_every: 10    # rollout split rule (shared with refiner_eval)
+max_train_rollouts: 160
+max_val_rollouts: 16
+rank: 16
+alpha: 16
+lora_targets: [to_q, to_k, to_v, to_out.0]
+steps: 3000
+batch: 2
+lr: 1.0e-4
+weight_decay: 0.0
+grad_clip: 1.0
+log_every: 25
+val_every_steps: 500
+ckpt_every: 250
+seed: 0
+require_rollouts: false

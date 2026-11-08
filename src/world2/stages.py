@@ -944,6 +944,35 @@ def stage_refiner_probe(ctx: StageContext) -> dict[str, Any]:
     return out
 
 
+@stage("refiner_train")
+def stage_refiner_train(ctx: StageContext) -> dict[str, Any]:
+    """M5 LoRA training of the proxy-conditioned refiner on the rollouts' (proxy, rgb) clips;
+    resumes from an earlier run of this stage found under any input root (latent cache +
+    ``ckpt_latest.pt``)."""
+    from world2.kaggle.artifacts import input_roots
+    from world2.refiner.train import train_refiner
+
+    ro = ctx.input("rollouts", required=bool(ctx.cfg.get("require_rollouts", False)))
+    prev = [r / ctx.stage / ctx.scene for r in input_roots(ctx.ws)]
+    out = train_refiner(ctx.out, ctx.cfg, ctx.budget, rollouts_dir=ro, resume_roots=prev)
+    out.pop("history", None)
+    out["complete"] = bool(out.get("complete", True))
+    return out
+
+
+@stage("refiner_eval")
+def stage_refiner_eval(ctx: StageContext) -> dict[str, Any]:
+    """M5 quality gate: LPIPS(refined, target) vs LPIPS(proxy, target) on held-out rollouts with
+    the adapter of ``refiner_train``."""
+    from world2.refiner.eval import evaluate_refiner
+
+    ro = ctx.input("rollouts", required=bool(ctx.cfg.get("require_rollouts", False)))
+    tr = ctx.input("refiner_train")
+    out = evaluate_refiner(ctx.out, ctx.cfg, ctx.budget, rollouts_dir=ro, train_dir=tr)
+    out.pop("clips", None)
+    return out
+
+
 @stage("fetch_models")
 def stage_fetch_models(ctx: StageContext) -> dict[str, Any]:
     """Snapshot model weights (HF + menagerie) into artifacts/fetch_models/<scene>/models for the

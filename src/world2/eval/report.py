@@ -7,7 +7,17 @@ from typing import Any
 
 from world2.common.io import load_json, save_json
 
-STAGES = ("recon", "proxy", "rollouts", "jepa_features", "jepa_train", "jepa_plan_eval", "refiner_probe")
+STAGES = (
+    "recon",
+    "proxy",
+    "rollouts",
+    "jepa_features",
+    "jepa_train",
+    "jepa_plan_eval",
+    "refiner_probe",
+    "refiner_train",
+    "refiner_eval",
+)
 
 
 def find_metrics(artifacts: Path, stage: str, scene: str) -> Path | None:

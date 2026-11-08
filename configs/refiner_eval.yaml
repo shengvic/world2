@@ -1,0 +1,13 @@
+# M5 quality gate (docs/03): LPIPS(refined, target) < LPIPS(proxy, target) on held-out rollouts,
+# with the adapter of refiner_train. The split rule must match refiner_train.
+model: Wan-AI/Wan2.1-T2V-1.3B-Diffusers
+backend: auto
+val_split_every: 10
+max_val_rollouts: 16
+n_clips: 12
+infer_steps: 20
+n_media: 4             # grids + mp4s for the first clips
+grid_frames: [0, 5, 11, 16]
+fps: 12
+seed: 0
+require_rollouts: false

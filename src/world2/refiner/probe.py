@@ -26,101 +26,20 @@ import numpy as np
 import torch
 
 from world2.common.budget import TimeBudget
-from world2.common.io import read_mp4, save_json, write_image
+from world2.common.io import save_json, write_image
 from world2.common.log import get_logger
 from world2.refiner.backends import RefinerBackend, get_backend
-from world2.refiner.conditioning import build_condition, expand_patch_embedding, with_condition
+from world2.refiner.conditioning import with_condition
+from world2.refiner.data import encode_pair, load_pairs, synthetic_pairs, to_u8
 from world2.refiner.flow import add_noise, euler_step, inference_sigmas, sample_sigmas, velocity_target
-from world2.refiner.lora import inject_lora, trainable_parameters
+from world2.refiner.lora import trainable_parameters
+from world2.refiner.model import prepare_model
 
 log = get_logger(__name__)
 
+__all__ = ["load_pairs", "prepare_model", "run_attempt", "run_probe", "synthetic_pairs"]
+
 DEFAULT_MODEL = "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"
-
-
-# ------------------------------------------------------------------------------------------------
-# data: (proxy clip, target clip, context view) from rendered rollouts
-
-
-def _resize_clip(frames_u8: np.ndarray, size: int) -> np.ndarray:
-    import cv2
-
-    if frames_u8.shape[1] == size and frames_u8.shape[2] == size:
-        return frames_u8
-    return np.stack([cv2.resize(f, (size, size), interpolation=cv2.INTER_AREA) for f in frames_u8])
-
-
-def _to_video_tensor(frames_u8: np.ndarray) -> torch.Tensor:
-    """uint8 (F, H, W, 3) → float (1, 3, F, H, W) in [−1, 1]."""
-    t = torch.from_numpy(np.ascontiguousarray(frames_u8)).float().div_(127.5).sub_(1.0)
-    return t.permute(3, 0, 1, 2).unsqueeze(0)
-
-
-def _to_u8(video: torch.Tensor) -> np.ndarray:
-    """(1, 3, F, H, W) in [−1, 1] → uint8 (F, H, W, 3)."""
-    v = ((video[0].detach().float().clamp(-1, 1) + 1.0) * 127.5).round().permute(1, 2, 3, 0).cpu().numpy()
-    return v.astype(np.uint8)
-
-
-def load_pairs(
-    rollouts_dir: Path, n_pairs: int, frames: int, size: int, context_offset: int = 10
-) -> list[dict[str, Any]]:
-    """The first ``frames`` frames of ``proxy.mp4`` / ``rgb.mp4`` of ``n_pairs`` rollouts spread over
-    the stage output, plus a context view: the rgb frame ``context_offset`` frames after the clip
-    (a real render of the same scene that is not one of the target frames)."""
-    root = rollouts_dir / "rollouts" if (rollouts_dir / "rollouts").is_dir() else rollouts_dir
-    dirs = sorted(d for d in root.iterdir() if d.is_dir() and (d / "proxy.mp4").exists() and (d / "rgb.mp4").exists())
-    if not dirs:
-        raise FileNotFoundError(f"no rollouts with proxy.mp4 + rgb.mp4 under {root}")
-    step = max(1, len(dirs) // max(n_pairs, 1))
-    pairs: list[dict[str, Any]] = []
-    for d in dirs[::step][:n_pairs]:
-        proxy = read_mp4(d / "proxy.mp4")
-        rgb = read_mp4(d / "rgb.mp4")
-        n = min(len(proxy), len(rgb))
-        if n < frames:
-            continue
-        ctx_idx = min(frames - 1 + context_offset, n - 1)
-        pairs.append(
-            {
-                "name": d.name,
-                "proxy": _resize_clip(proxy[:frames], size),
-                "target": _resize_clip(rgb[:frames], size),
-                "context": _resize_clip(rgb[ctx_idx : ctx_idx + 1], size),
-            }
-        )
-    if not pairs:
-        raise ValueError(f"no rollout under {root} has {frames} frames")
-    return pairs
-
-
-def synthetic_pairs(n_pairs: int, frames: int, size: int, seed: int = 0) -> list[dict[str, Any]]:
-    """Stand-in pairs (tests / no rollouts): flat-colour moving blocks as the proxy, a shaded,
-    textured version of the same frames as the target."""
-    rng = np.random.default_rng(seed)
-    out: list[dict[str, Any]] = []
-    yy, xx = np.mgrid[0:size, 0:size]
-    for _ in range(n_pairs):
-        colour = rng.integers(60, 220, size=3)
-        bg = rng.integers(20, 120, size=3)
-        proxy = np.zeros((frames + 20, size, size, 3), np.uint8)
-        target = np.zeros_like(proxy)
-        for f in range(frames + 20):
-            cx = size // 4 + (size // 2) * f / (frames + 20)
-            box = (np.abs(xx - cx) < size // 6) & (np.abs(yy - size // 2) < size // 5)
-            proxy[f] = np.where(box[..., None], colour, bg)
-            shade = (0.6 + 0.4 * (xx / size))[..., None]
-            tex = (10 * np.sin(xx / 3.0) * np.cos(yy / 5.0))[..., None]
-            target[f] = np.clip(proxy[f] * shade + tex, 0, 255)
-        out.append(
-            {
-                "name": f"synthetic{len(out)}",
-                "proxy": proxy[:frames],
-                "target": target[:frames],
-                "context": target[frames + 9 : frames + 10],
-            }
-        )
-    return out
 
 
 # ------------------------------------------------------------------------------------------------
@@ -137,28 +56,6 @@ def _is_oom(e: BaseException) -> bool:
 def _sync(device: torch.device) -> None:
     if device.type == "cuda":
         torch.cuda.synchronize(device)
-
-
-def prepare_model(backend: RefinerBackend, rank: int, alpha: float, targets: list[str]) -> dict[str, Any]:
-    """LoRA on the attention projections + the widened, zero-initialised patch embedding (2 z extra
-    channels). Everything else frozen."""
-    tr = backend.transformer
-    n_lora = inject_lora(tr, targets, r=rank, alpha=alpha)
-    expand_patch_embedding(tr, 2 * backend.z_dim)
-    n_train = sum(p.numel() for p in trainable_parameters(tr))
-    n_total = sum(p.numel() for p in tr.parameters())
-    return {"lora_layers": n_lora, "n_trainable": int(n_train), "n_params": int(n_total)}
-
-
-def _encode_pairs(backend: RefinerBackend, pairs: list[dict[str, Any]], device: torch.device) -> list[dict[str, Any]]:
-    enc = []
-    with torch.no_grad():
-        for p in pairs:
-            x0 = backend.encode(_to_video_tensor(p["target"]).to(device)).detach()
-            proxy = backend.encode(_to_video_tensor(p["proxy"]).to(device)).detach()
-            ctx = backend.encode(_to_video_tensor(p["context"]).to(device)).detach()
-            enc.append({"name": p["name"], "x0": x0, "cond": build_condition(proxy, ctx)})
-    return enc
 
 
 def run_attempt(
@@ -179,7 +76,7 @@ def run_attempt(
     gen = torch.Generator().manual_seed(int(cfg.get("seed", 0)))
     try:
         t0 = time.time()
-        enc = _encode_pairs(backend, pairs, device)
+        enc = [encode_pair(backend, p, device) for p in pairs]
         _sync(device)
         res["encode_s"] = time.time() - t0
         res["latent_shape"] = list(enc[0]["x0"].shape[1:])
@@ -262,7 +159,7 @@ def run_attempt(
         backend.codec_to(device)
         t3 = time.time()
         with torch.no_grad():
-            refined = _to_u8(backend.decode(x))
+            refined = to_u8(backend.decode(x))
         _sync(device)
         res["decode_s"] = time.time() - t3
         grid_path = out_dir / f"sample_grid{'' if tag == 'primary' else '_' + tag}.png"

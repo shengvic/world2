@@ -28,6 +28,7 @@ GPU_STAGES = {
     "jepa_plan_eval",
     "refiner_probe",
     "refiner_train",
+    "refiner_eval",
 }
 
 
