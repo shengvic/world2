@@ -33,6 +33,54 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   torchvision at kernel time (not cached in `world2-models`); the refiner is trained on the same splat it is
   evaluated against (held out by rollout, not by scene) — a cross-scene number needs garden.
 
+## 2026-11-08 — Blocked-step supervision (ADR-013): press rollouts v6, blocked-step head, blocked-aware dead reckoning — train gates pass, planning stays 13/20 dead-reckoned (20/20 true pose); the misses are heading drift
+- **Code first (CPU, 82 tests, `make check` green, commits 62ec37f, c9e568d, f93a15d + kernel renders):** (1) **press
+  rollouts** — `RolloutConfig.blocked_frac` (0.45) makes that share of the rollouts a random walk whose `press_prob` (0.6)
+  share of segments turns toward an obstacle (`obstacle_heading`: the frame-cheapest of eight ray-marched headings that
+  meet an occupied cell within the drive's reach), drives at it and keeps the forward command for `press_frames` (8–20)
+  frames once the grid refuses the move; the pre-simulation mirrors the executor (bit-exact replay, `blocked_expected` =
+  `n_blocked_steps`), `blocked_frac` 0 reproduces the v5 mix; `Executor.last_blocked`, a per-frame **`blocked`** flag in
+  `rollout.npz`, `blocked_frac` / `n_blocked_rollouts` in the stage's `actions`. (2) **blocked-step head** on the predictor
+  (`PredictorConfig.blocked_head`; `forward_heads` / `rollout_heads` return the logit), BCE `blocked_weight` 1.0
+  teacher-forced + rollout mode, labels per latent step = the share of the tubelet's frames refused (`blocked_from_frames`;
+  `jepa_features` stores `blocked` next to `pose`, `LatentWindowDataset` derives it from `rollout.npz`, `has_blocked`);
+  held-out AUROC / precision / recall (`blocked_curve`, `binary_scores`, `eval.jepa_metrics.blocked_metrics`, gate ≥ 0.8).
+  (3) **planner**: `cem.blocked_weight` (2.0) × mean predicted blocked probability in the CEM cost (`Plan.blocked`), dead
+  reckoning integrates a step as rotation only when p > `cem.blocked_threshold` (0.5); per goal `blocked_pred_trace` /
+  `blocked_true_trace`, `n_est_blocked`, `blocked_head_acc`, `est_final` / `pose_final`; closed-loop `blocked_head` scores.
+  (4) **A* rollouts fixed**: pulling all 300 v5 `meta.json` showed **1 603 blocked frames (8.9 %) in 42 of the 94 A*
+  rollouts** — the robot drifted off the path while turning onto it and stood against an obstacle for 40–59 frames — so
+  the v7 premise "zero blocked steps in v5" was wrong (the few pulled rollouts had none) and right about the kind (static,
+  never approach-then-block). Now: turn in place onto the path first, `Executor` re-plans a blocked `FollowPath`,
+  `planner.segment_free` gives path shortcuts half a cell of clearance. (5) After the v8 result: `yaw_source: head | command`
+  for dead reckoning (heading from the commanded rotation, applied in full by the executor). ADR-013, docs/01 contracts.
+  | kernel | wall (stage) | result |
+  |---|---|---|
+  | rollouts `-v6` v1 (62ec37f, 2 × T4) | ≈ 24 min | press policy on the old A* behaviour (local re-sim: 8 of 25 A* rollouts stuck 26–57 frames) — superseded by v2 before anything used it; output not reachable from the CLI any more |
+  | rollouts `-v6` v2 (4fb12bb, 2 × T4) | ≈ 20 min `[verify]` (1118 s) | **300/300**: 135 A* + 108 press + 57 walks, **2 073 blocked frames = 11.5 %**, all in the 108 press rollouts (A* and walks 0); turning 45 %, stopped 10 %, full speed 16 %; the 30 pulled rollouts re-simulate **bit-exactly**; r00003 (follow camera): \|Δrgb\| 0.01 between frames on blocked steps without rotation vs 14.4 on free forward steps |
+  | jepa_features `-v6` v1 (544f108, 2 × T4) | 380 s (295 s) | 300/300, 1.05 s per rollout per GPU, latents carry `pose` and `blocked` |
+  | jepa_train `-v8` v1 (5ba11ac, T4, `train.steps=12000`) | 3165 s (3088 s) | held-out vs copy-last **−33 / −36 / −38 / −38 / −36 / −34 %** at h = 1–6 (gate ✓; v6 −40 … −44 %); **pose head 0.025 m / 2.4°** at h = 6 ✓; **blocked head AUROC 1.000**, precision 0.91, recall 0.99 (positive rate 11.2 %, 3 780 steps) ✓ |
+  | jepa_plan_eval `-v8` v1 (3b8f944, T4) | 1397 s (1318 s) | critic 0.88 (wrong actions 0.65); **dead-reckoned 13/20** (misses 0, 1, 2, 6, 7, 10, 17: 10–67 blocked moves, drift 0.48–1.26 m and **38–98° of heading**; hits 1–19°), **true pose 20/20** (6 blocked moves); the blocked head held the estimate on 2 steps: closed-loop p = 0.011 on average on the 111 refused steps (AUROC 0.50) |
+  | eval `-v8` v1 (f93a15d, CPU) | 51 s (3 s) | report over all six stages → `docs/results/mipnerf360_room.md` |
+TUNED_ROW_PLACEHOLDER
+- **Finding:** the head is perfect in-distribution and blind in the loop; the dead-reckoned position drift per step is
+  the same on free and blocked steps (0.019 vs 0.013 m) and the pose head already predicts little translation on blocked
+  steps — the misses come from **heading drift** (38–98° at the end), which steers the robot into the band; the blocked
+  moves are the consequence. The premise of the session (blocked translation) was the v7 reading of a few rollouts.
+- **Gate (docs/03 M4):** prediction ✓ (−38 % at h = 4), pose ✓ (0.025 m), blocked AUROC ✓ (1.000 held-out), planning ✓
+  (13/20 ≥ 10/20; 20/20 true pose); the session's ≥ 17/20 dead-reckoned target: TUNED_GATE_PLACEHOLDER.
+- **GPU:** rollouts v1 0.40 h + v2 0.33 h + features 0.11 h + train 0.88 h + plan eval 0.39 h + tuned TUNED_GPU_PLACEHOLDER
+  (session time; budget 2.5 h; ≈ 15.4 h cumulative before the tuned run).
+- **Next:** TUNED_NEXT_PLACEHOLDER
+- **Open threads:** the v6 kernel v1 output (and its blocked statistics) is unreachable — `kernels output` serves only the
+  latest version, and `kernels output` rate-limits after 2–3 calls (logs of v6 v2 and the v1 stats were lost to it);
+  the held-out split is by window, not by rollout, so a held-out AUROC of 1.000 is partly memorised neighbours — the
+  closed-loop score is the honest one; the blocked head's closed-loop blindness is unexplained (observation shift from
+  128 × 96 eval renders vs 256 × 192 training frames, or the static-context ambiguity with stop segments, are the two
+  candidates — both testable offline with the pulled latents + the predictor, not done); the critic's wrong-action
+  AUROC fell to 0.65 (0.72 in v6); `train.steps` 12 000 (not 16 000) to stay inside the GPU budget after the rollouts
+  re-run; the `-v8` ids carry one version each, `-v8-tuned` the `yaw_source: command` run.
+
 ## 2026-11-07 (refiner) — M5 refiner probe on mipnerf360_room: Wan2.1-1.3B LoRA fits a T4 with room to spare (3.3 GB, 1.07 s/step) → **go** on the cost gate; no LoRA training yet
 - **Done (ADR-011; 75 CPU tests, `make check` green):** `world2.refiner` rewritten against diffusers 0.40–0.42:
   `WanBackend` (`WanTransformer3DModel` + `AutoencoderKLWan` from the `world2-models` snapshot, fp16, latents normalised
