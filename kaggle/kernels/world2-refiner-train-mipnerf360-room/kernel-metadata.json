@@ -11,7 +11,7 @@
   "id": "shengruan/world2-refiner-train-mipnerf360-room",
   "is_private": "true",
   "kernel_sources": [
-    "shengruan/world2-rollouts-mipnerf360-room-v5"
+    "shengruan/world2-rollouts-mipnerf360-room"
   ],
   "kernel_type": "script",
   "language": "python",
