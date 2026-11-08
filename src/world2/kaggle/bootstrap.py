@@ -393,16 +393,9 @@ def snapshot_models(
                 snapshot_download(
                     m,
                     local_dir=str(out_dir / "hf" / m),
-                    # one weight format is enough: transformers prefers model.safetensors (CLIP ships
-                    # safetensors, pytorch_model.bin, flax and tf copies of the same 0.6 GB)
-                    ignore_patterns=[
-                        "original/*",
-                        "*.ipynb",
-                        ".gitattributes",
-                        "*.msgpack",
-                        "*.h5",
-                        "pytorch_model.bin",
-                    ],
+                    # flax / tf copies of the weights are never loaded (CLIP ViT-B/32 ships
+                    # pytorch_model.bin, flax and tf copies of the same 0.6 GB and no safetensors)
+                    ignore_patterns=["original/*", "*.ipynb", ".gitattributes", "*.msgpack", "*.h5"],
                 )
                 local = out_dir / "hf" / m
                 shutil.rmtree(local / ".cache", ignore_errors=True)  # download metadata, not needed
