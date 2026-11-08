@@ -276,3 +276,14 @@ rectified-flow schedule for both the training loss (velocity `ε − x₀`) and 
 (`probe.run_probe`) trains on real `(proxy.mp4, rgb.mp4)` clips of the rollouts stage at 17 × 256 × 256
 (the VAE's `4k + 1` length nearest the 16-frame gate), records peak memory / s per step / loss trend /
 inference time and a proxy | refined | target grid, and tries one fallback (9 frames) after an OOM.
+
+Training and quality gate (`refiner_train`, `refiner_eval`): `data.extract_pairs` cuts `clips_per_rollout`
+clips of `frames` frames per rollout at the rollouts' native size (256 × 192 → 5 × 24 × 32 latents = 960
+tokens) with a real frame outside the clip as the context view; `split_rollouts` holds out every
+`val_split_every`-th rollout for both stages; `LatentCache` VAE-encodes every pair once into
+`latents/{train,val}/*.npz` (fp16; resumed from an earlier run under any input root). `train.py` runs
+batches of cached latents with the probe's recipe, a validation velocity loss at fixed noise levels, atomic
+`ckpt_latest.pt` (adapter + optimizer + scaler + step; the stage resumes from it) and `lora.pt` (adapter
+only). `eval.py` samples held-out clips with the adapter and reports LPIPS (AlexNet), PSNR and SSIM of
+refined → target next to proxy → target and the VAE round trip of the target (the latent ceiling); the
+M5 quality gate is `lpips_refined < lpips_proxy` (docs/03 §4.6).
