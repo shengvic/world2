@@ -377,3 +377,13 @@ the confidence threshold trades coverage for precision and is reported with ever
 proxy videos were rendered with the fallback palette; a future proxy render of a *named* program uses
 Mundo's category colours, so a refiner trained on unnamed proxies must not be applied to named ones (or
 be retrained on them).
+**Outcome of the amendment (kernel `-v9-reloc`, 2026-11-08).** Room **20 / 20 dead-reckoned** with the commanded heading and
+re-localisation every 5 steps (v9 without it: 18 / 20; true pose 19 / 20): 47 corrections, estimate drift 0.115 m before →
+0.051 m after each, drift at the end 0.07 m (0.18 m without), 52 blocked moves (85 without). The wedged goal 6 and the
+drifting goal 7 are both hits — goal 7's 0.41 m of drift was pulled to 0.04 m at its first correction. With the pose head's
+heading plus re-localisation the room is also 20 / 20 (13 / 20 without), but the corrections cancel on average: with a
+wrong heading the photometric grid trades heading for position, so the commanded heading stays the headline and
+re-localisation is its complement, not a substitute. The blocked head is blind in the loop at 256 × 192 as well (AUROC
+0.475); the held-out numbers of the v8 predictor are −38 % (window) and −40 % (rollout) at h = 4 with both splits marked
+`seen_in_training`. The kernel landed on a cu130 image, built the `cu130/` gsplat wheel in 346 s instead of paying the
+JIT, and that wheel is in `world2-wheels` v8 next to `cu128/` (three smoke runs in a row had landed on cu128).

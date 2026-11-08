@@ -2,6 +2,47 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-08 (Part E, re-localisation) — Re-localisation against the splat: room 20/20 dead-reckoned (v9 18/20); cu130 gsplat wheel built in-kernel and promoted; pinned dataset versions; held-out metrics under both splits
+- **Context:** a second session ran the same Part E brief in parallel (commit 016d21b: commanded heading as the headline, rollout
+  split, back-off, 256 × 192, kernels `-v9` room / `-v8` garden — see the entry below). This session rebased on it and did what
+  it left out: splat re-localisation, the cu130 wheel, dataset-version pinning, both held-out split protocols in the plan eval.
+- **Code (CPU, 88 tests, `make check` green; 6ce7589, efbb05a + renders):** `eval/relocalize.py` (coarse-to-fine grid of candidate
+  poses, 3 × 3 × 3 at ±0.3 m / ±15° then a third of the step, photometric match on 2 × 2-pooled renders; SimRoom test: an
+  estimate 0.2 m / 10° off is pulled back within 0.1 m / 5°); `planning_success(reloc=RelocConfig)` corrects the estimate of the
+  observed frame every `reloc_every` (5) steps with the same assets and renderer as the observation (`reloc_trace`, drift
+  before / after, `total_relocs`, `mean_reloc_shift_m`); the plan-eval protocol is one dict + `protocol_ablations` (name →
+  overrides → `planning_<name>`); `jepa_metrics.heldout_metrics` reports `held_out.window` / `held_out.rollout` with
+  `seen_in_training`; kernel renderer pins dataset versions (`world2 kaggle push --pin slug=N|current`, `dataset_versions` in
+  `configs/kaggle/*.yaml` → `<user>/<slug>/<N>`; `wait_dataset_ready` prints the new version and waits for it to register);
+  every GPU kernel builds the gsplat wheel its torch/CUDA tag lacks (`install_gpu_stack(build_missing_wheel_to=…)`, installed
+  in-kernel, `make kaggle-promote-wheels-from`). ADR-014 amendment, docs/01 contract, docs/02 + runbook notes.
+  | kernel | wall (stage) | result |
+  |---|---|---|
+  | smoke v16 / v17 / v18 | 126–135 s stage each | all three on **cu128** (wheel used, `ninja: no work to do`): no cu130 image in three tries, the wheel route moved into the GPU kernels |
+  | jepa_plan_eval `-v9-reloc` room v1 (efbb05a, T4, **cu130**, src pinned v48) | 1831 s (1407 s) | **no JIT**: built `cu130/gsplat-1.5.3-…whl` in 346 s and ran on it (→ `world2-wheels` v8 holds `cu128/` + `cu130/`); **dead-reckoned 20/20** (drift 0.07 m / 0.3°, 47 corrections 0.115 → 0.051 m, 52 blocked / 29 re-plans / 7 back-offs, 30 s per goal); **head heading + reloc 20/20** (drift 0.14 m / 4.3°, corrections cancel on average); blocked head closed-loop AUROC 0.475; held-out by window −38.1 % / by rollout −40.2 % at h = 4, pose 0.025 / 0.020 m, blocked 1.000 / 1.000 (both seen in training) |
+  | eval `-v9-reloc` room v1 (CPU) | 50 s | report over the six stages → `docs/results/mipnerf360_room.md` |
+- **Planning table (room, v8 predictor):** v8 head heading 13/20 · v8 tuned command 18/20 · v9 command + back-off 18/20 (misses 6
+  wedged, 7 drift 1.10 m; true pose 19/20) · **v9-reloc command + back-off + re-localisation 20/20** · v9-reloc head heading +
+  re-localisation 20/20 · A* 20/20.
+- **Findings:** re-localisation removes exactly the two v9 failure modes — the drifting goal (0.41 → 0.04 m at the first
+  correction) and, by keeping the estimate honest near the band, the wedged one (39 blocked moves, 6 back-offs, still a hit); it
+  does **not** fix a wrong heading (with the head's heading the corrections cancel on average: the photometric grid trades
+  heading for position), so the commanded heading stays the headline and re-localisation complements it. The blocked head's
+  closed-loop blindness is confirmed not to be resolution (0.475 at 256 × 192). For the v8 predictor the by-rollout held-out
+  numbers are no more honest than the by-window ones (every rollout contributed training windows); a clean by-rollout number
+  needs a `split: rollout` retrain. The observation is a splat render, so the photometric match is at its best case.
+- **Gate (docs/03 M4):** planning ✓ **20/20 dead-reckoned** on room under the headline protocol (target ≥ 18/20).
+- **GPU:** smoke ≈ 0.13 h + plan eval 0.51 h ≈ **0.64 GPU-h** this session; Part E in both sessions ≈ 1.47 GPU-h (budget 1.5 h) —
+  garden with re-localisation **not run** (would have exceeded it); ≈ 17.1 h cumulative.
+- **Next:** (1) garden `-v8-reloc` (≈ 0.5 GPU-h) to show the 19/20 → ? with re-localisation; (2) a `split: rollout` retrain of
+  v8 (1.2 GPU-h) for the first clean by-rollout held-out numbers; (3) re-localisation on the proxy render or the refiner output
+  instead of the splat (camera-to-model robustness); (4) the blocked head: test the stop-segment and selection hypotheses
+  offline (sibling entry); (5) verify in the next cu130 kernel that `gsplat: ok(wheel cu130/, csrc=True)` appears.
+- **Open threads:** the next cu130 kernel is the real verification of the promoted wheel (this kernel ran on the wheel it built
+  itself); `kaggle datasets status` reports `ready` for the previous version for about a minute after `datasets version`
+  (`wait_dataset_ready` now waits for the version number); `kernels output` still rate-limits on repeated pulls; Kaggle caps
+  batch GPU sessions at 2, so parallel sessions queue on each other (the smoke loop waited 10 min for a slot).
+
 ## 2026-11-08 — M5 refiner trained and evaluated on mipnerf360_room: LPIPS 0.31 vs 0.79 for the proxy (12 / 12) — quality gate passed, refiner kept as an optional per-scene post-process (ADR-012)
 - **Done (78 CPU tests, `make check` green):** `refiner_train` and `refiner_eval` stages on the probe's recipe.
   `data.py` (clips at native size, context view = a real frame outside the clip, held-out split by rollout index,

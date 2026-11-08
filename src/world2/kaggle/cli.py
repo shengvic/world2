@@ -234,26 +234,37 @@ def dataset_version(folder: Path, slug: str, title: str, message: str, user: str
     meta = {"title": title, "id": f"{u}/{slug}", "licenses": [{"name": "CC0-1.0"}]}
     save_json(folder / "dataset-metadata.json", meta)
     exists = _kaggle("datasets", "status", f"{u}/{slug}", check=False, capture=True).returncode == 0
+    before = dataset_current_version(f"{u}/{slug}") if exists else None
     if exists:
         _kaggle("datasets", "version", "-p", str(folder), "-m", message, "--dir-mode", "zip")
     else:
         _kaggle("datasets", "create", "-p", str(folder), "--dir-mode", "zip")
-    wait_dataset_ready(f"{u}/{slug}")
+    wait_dataset_ready(f"{u}/{slug}", min_version=(before + 1) if before else None)
 
 
-def wait_dataset_ready(ref: str, timeout_s: float = 600, poll_s: float = 15, settle_s: float = 30) -> str:
+def wait_dataset_ready(
+    ref: str, timeout_s: float = 600, poll_s: float = 15, settle_s: float = 30, min_version: int | None = None
+) -> str:
     """Block until Kaggle reports the dataset ``ready`` (a fresh version is processed asynchronously; a
-    kernel pushed before that mounts nothing or the previous version), then give the mount a moment."""
+    kernel pushed before that mounts nothing or the previous version), then give the mount a moment.
+    With ``min_version`` also wait until the current version number has reached it: right after a
+    `datasets version` the status endpoint still answers for the previous version (seen 2026-11-08,
+    world2-wheels: `ready` + version 7 printed, version 8 registered a minute later)."""
     t0 = time.time()
     while True:
         out = _kaggle("datasets", "status", ref, check=False, capture=True).stdout.strip()
         print(f"[kaggle] dataset {ref}: {out or '(no status)'}", flush=True)
         if out.lower().endswith("ready"):
             ver = dataset_current_version(ref)
-            if ver is not None:
-                print(f"[kaggle] dataset {ref}: current version {ver} (pin it with --pin {ref.split('/')[-1]}={ver})")
-            time.sleep(settle_s)
-            return out
+            if min_version is not None and (ver is None or ver < min_version):
+                print(f"[kaggle] dataset {ref}: version {ver} still current, waiting for {min_version}", flush=True)
+            else:
+                if ver is not None:
+                    print(
+                        f"[kaggle] dataset {ref}: current version {ver} (pin it with --pin {ref.split('/')[-1]}={ver})"
+                    )
+                time.sleep(settle_s)
+                return out
         if time.time() - t0 > timeout_s:
             raise SystemExit(f"dataset {ref} not ready after {timeout_s:.0f}s (status {out!r})")
         time.sleep(poll_s)
