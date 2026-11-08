@@ -191,3 +191,23 @@ clip is an unconditioned Wan sample — so the quality gate (LPIPS) is open unti
 **Consequences.** No training-time dependence on the text encoder or on bf16; the prompt cannot vary per
 scene (it never needed to). The widened patch embedding is a full new parameter block, saved with the
 LoRA. Any refiner trainer inherits this recipe; if the gate fails, M5 is abandoned as ADR-002 provides.
+
+## ADR-012 — The refiner is kept as an optional, per-scene post-process; the splat compositor stays the renderer (accepted, 2026-11-08)
+**Context.** ADR-002 made the diffusion refiner conditional on two gates. Both passed on mipnerf360_room:
+the probe (ADR-011: 3.30 GB, 1.07 s/step) and the quality gate — after 3 000 LoRA steps (batch 2, 1.7 GPU-h)
+on 320 clips of the scene's own rollouts, LPIPS(refined, splat target) is 0.313 against 0.787 for the proxy
+on 12 held-out clips (12 / 12), PSNR 17.1 vs 7.7 dB, with the VAE round trip at 0.038 as the ceiling. The
+refined clips follow the proxy's layout and reproduce the room's appearance from memory, and they fill the
+splat's floater streaks; small objects are approximated and fast first-person turns hallucinate.
+**Decision.** (1) The refiner is an *optional post-process per scene*: a LoRA trained on that scene's rollouts
+(the recipe of ADR-011, `refiner_train` / `refiner_eval`), applied to proxy videos when a photoreal rendering
+of *edited or unobserved* content is wanted (a moved object, a hole in the splat). (2) The splat compositor
+remains the renderer for everything the pipeline depends on — rollouts for JEPA training, planning
+observations, the eval's targets — because it is exact, deterministic and 0.1 s per frame, while the refiner
+is 9 s per 17-frame clip and a sample, not a measurement. (3) Refiner outputs are never used as training
+targets or as ground truth; the critic (ADR-003) is the tool to score them. (4) M5 is marked met on room; a
+second scene (garden) repeats train + eval before the recipe is called general.
+**Consequences.** world2 now has the Mundo-style photoreal path (proxy → video) end to end on a T4 with
+≈ 2 GPU-h per scene. The honest limits stand in the eval: PSNR 17 dB against the splat (the refiner
+re-imagines, it does not reconstruct), no temporal metric yet, 12 clips. Open: the critic's AUROC on refined
+clips, longer training / 384 px, a proxy-edit demo (move an object, refine, compare), and the garden scene.

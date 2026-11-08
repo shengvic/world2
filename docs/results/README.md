@@ -86,6 +86,21 @@ sample (wood-floor hues, no layout from the proxy): the grid shows the plumbing 
 
 ![refiner probe grid](mipnerf360_room/refiner_probe_v3_proxy_refined_target.png)
 
+### Refiner train + eval (M5 quality gate, 2026-11-08)
+
+`refiner_train` v1: 3 000 LoRA steps (batch 2, 1.41 s/step, peak 3.5 GB) on 320 clips of 160 rollouts at native
+256 × 192; held-out velocity loss 0.354 → 0.123. `refiner_eval` v1 on 12 held-out rollouts (every 10th): **LPIPS
+0.313 refined vs 0.787 proxy (12 / 12), PSNR 17.1 vs 7.7 dB, SSIM 0.48 vs 0.36**; the VAE round trip of the target
+scores 0.038 / 30.5 dB (the latent ceiling). Columns = proxy | refined | target, rows = frames 0, 5, 11, 16. The
+refiner has learned the room from its own rollouts: layout from the proxy, appearance (sofa, side table, floor,
+curtains) from memory, and it fills the splat's floater streaks; small objects are approximated. r00029 (orbit,
+LPIPS 0.25) is typical; r00009 (fast first-person turn, LPIPS 0.44, the worst clip) hallucinates plants and rug
+where the proxy packs many small boxes.
+
+| r00029 (orbit) | r00009 (first person, worst) |
+|---|---|
+| ![r00029](mipnerf360_room/refiner_eval_v1_r00029_proxy_refined_target.png) | ![r00009](mipnerf360_room/refiner_eval_v1_r00009_proxy_refined_target.png) |
+
 ### Rollouts (M3)
 
 Each tile below is one rollout at its first and last frame: **rgb** (splat compositor: real room,

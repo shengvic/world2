@@ -2,6 +2,37 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-08 — M5 refiner trained and evaluated on mipnerf360_room: LPIPS 0.31 vs 0.79 for the proxy (12 / 12) — quality gate passed, refiner kept as an optional per-scene post-process (ADR-012)
+- **Done (78 CPU tests, `make check` green):** `refiner_train` and `refiner_eval` stages on the probe's recipe.
+  `data.py` (clips at native size, context view = a real frame outside the clip, held-out split by rollout index,
+  fp16 `LatentCache` resumable from any input root), `model.py` (adapter save/load, flow loss, Euler sampler),
+  `train.py` (batch training, validation velocity loss at σ = 0.25 / 0.5 / 0.75, atomic `ckpt_latest.pt`, `lora.pt`,
+  `history.json`, partial on budget), `eval.py` (LPIPS-AlexNet / PSNR / SSIM of refined, proxy and the VAE round
+  trip against the target, grids + `compare_*.mp4`, `clips.json`); Kaggle configs (T4, diffusers + lpips extras,
+  `refiner_eval` mounts rollouts + refiner_train); CLI and report stage lists; the probe reuses the shared helpers.
+  | kernel | wall (stage) | result |
+  |---|---|---|
+  | refiner_train v1 (6659611, T4) | 6 256 s (6 201 s) | load 213 s; VAE encode of 336 clips 1 668 s (4.9 s per clip, fp32 VAE); **3 000 steps, batch 2, 1.41 s/step, peak 3.54 GB**; train loss 0.24 → 0.16; held-out velocity loss **0.354 → 0.123** (500: 0.163, 1 000: 0.153, 2 000: 0.137, still falling); `lora.pt` 48 MB; GradScaler skipped the first steps (grad norm inf while the scale settled) |
+  | refiner_eval v1 (6659611, T4) | 373 s (327 s) | 12 held-out clips (every 10th rollout, clip 0), 20 Euler steps, 9.3 s per clip: **LPIPS refined 0.313 vs proxy 0.787 (12 / 12 wins; per clip 0.25–0.44 vs 0.68–0.86), PSNR 17.1 vs 7.7 dB, SSIM 0.48 vs 0.36; VAE round trip 0.038 / 30.5 dB**; grids in `docs/results/mipnerf360_room/refiner_eval_v1_*` |
+- **What the clips show:** the refiner follows the proxy's layout and paints the room from memory — sofa, side table,
+  wooden floor, curtains, the plant — and fills the splat's black floater streaks; small objects are approximated
+  (the bowl on the table, the TV); the worst clip (r00009, a fast first-person turn with many small boxes) puts plants
+  and rug where the sofa is. PSNR 17 dB says it re-imagines rather than reconstructs; LPIPS says it looks like the room.
+- **Gate (docs/03 M5):** probe ✓ (previous entry) and **quality ✓** (0.313 < 0.787). ADR-012: refiner = optional
+  per-scene post-process for edited / unobserved content; the splat compositor stays the renderer for rollouts,
+  JEPA, planning and eval; refined clips are never targets.
+- **GPU:** train 1.74 h + eval 0.10 h = **1.84 GPU-h** (M5 total with the probe ≈ 2.0 h; ≈ 14.9 h cumulative).
+- **Next:** (1) the critic's AUROC on refined vs splat clips (ADR-003's promise; `jepa_plan_eval` critic over
+  `refiner_eval/refined_*.mp4`); (2) a proxy-edit demo: move an object in `scene_program.json`, re-render the proxy,
+  refine, compare with a splat re-render; (3) garden train + eval (≈ 2 GPU-h) before calling the recipe general;
+  (4) longer training / 384 px / temporal metrics if the refiner is used for anything beyond demos; (5) the
+  blocked-step rollouts for dead-reckoned planning (2026-11-07 entry) are still the M4 open item.
+- **Open threads:** the eval's 12 clips are all clip 0 of a held-out rollout (no mid-rollout clips); no temporal
+  consistency metric (the mp4s look stable, unmeasured); the VAE encode dominates the train kernel (27 min for 336
+  clips in fp32 — fp16 VAE or sharding across both T4s would halve it); `lpips` downloads AlexNet weights from
+  torchvision at kernel time (not cached in `world2-models`); the refiner is trained on the same splat it is
+  evaluated against (held out by rollout, not by scene) — a cross-scene number needs garden.
+
 ## 2026-11-07 (refiner) — M5 refiner probe on mipnerf360_room: Wan2.1-1.3B LoRA fits a T4 with room to spare (3.3 GB, 1.07 s/step) → **go** on the cost gate; no LoRA training yet
 - **Done (ADR-011; 75 CPU tests, `make check` green):** `world2.refiner` rewritten against diffusers 0.40–0.42:
   `WanBackend` (`WanTransformer3DModel` + `AutoencoderKLWan` from the `world2-models` snapshot, fp16, latents normalised
