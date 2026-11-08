@@ -84,6 +84,37 @@ def test_crops_and_colour_naming_on_simroom(rendered, tmp_path: Path) -> None:  
     assert all(o.cls == "object" for o in only_other.objects)
 
 
+def test_crops_follow_masks_at_another_image_size(rendered) -> None:  # type: ignore[no-untyped-def]
+    """Masks made at a smaller image cap than the frames (garden): projections are rescaled to
+    the label map and the boxes back to the image, so the crops land on the same pixels."""
+    import cv2
+
+    room = rendered.room
+    means, ids = room.gaussians.means.numpy(), room.gaussians.object_ids.numpy()
+    images = {c.name: rgb for c, rgb in zip(room.cameras, rendered.rgbs, strict=True)}
+    ref = object_crops(room.program, means, ids, rendered.views, room.cameras, images, n_views=2, margin=0.05)
+    small = [
+        type(v)(
+            v.name,
+            cv2.resize(v.labels, (v.labels.shape[1] // 2, v.labels.shape[0] // 2), interpolation=cv2.INTER_NEAREST),
+        )
+        for v in rendered.views
+    ]
+    got = object_crops(room.program, means, ids, small, room.cameras, images, n_views=2, margin=0.05)
+    for oid, oc in ref.items():
+        assert got[oid].views == oc.views or len(got[oid].crops) == len(oc.crops)
+        for a, b in zip(got[oid].crops, oc.crops, strict=True):
+            assert abs(a.shape[0] - b.shape[0]) <= 8 and abs(a.shape[1] - b.shape[1]) <= 8  # mask-edge quantisation at half size
+    from types import SimpleNamespace
+
+    import torch
+
+    from world2.proxy.naming import clip_features
+
+    t = torch.ones(2, 3)
+    assert clip_features(t) is t and clip_features(SimpleNamespace(pooler_output=t)) is t and clip_features((t,)) is t
+
+
 def test_class_probabilities_and_vocabulary() -> None:
     prompts, classes = prompts_for({"a": ["x", "y"], "b": ["z"]}, ("p {}", "q {}"))
     assert prompts == ["p x", "q x", "p y", "q y", "p z", "q z"] and classes == ["a"] * 4 + ["b"] * 2

@@ -1108,14 +1108,15 @@ def stage_name_objects(ctx: StageContext) -> dict[str, Any]:
     gs = GaussianSet.load_pt(prox / "splats.pt")
     views = load_masks(prox / "masks.npz")
     T = np.asarray(program.world_T_recon, dtype=np.float64)
-    man = read_manifest(prox) or {}
-    max_side = ctx.cfg.get("max_image_side", dict(man.get("config") or {}).get("max_image_side"))
     cams_by_name = {c.name: c for c in load_cameras(cap / "cameras.json")}
     cams, images = [], {}
     for vm in views:
         c = cams_by_name.get(vm.name)
         if c is None:
             continue
+        # the masks fix the image cap (garden's proxy ran at 1024 × 663 on 1297 × 840 frames; the old
+        # manifest does not record it), so the image is capped to the label map's longer side
+        max_side = ctx.cfg.get("max_image_side") or int(max(vm.labels.shape))
         c2, img = cap_image_to_camera(c, read_image(next((cap / "frames" / "images").glob(f"{c.name}.*"))), max_side)
         if (c2.w, c2.h) != (vm.labels.shape[1], vm.labels.shape[0]):
             log.warning("name_objects: view %s is %dx%d, its masks %dx%d", c.name, c2.w, c2.h, *vm.labels.shape[::-1])

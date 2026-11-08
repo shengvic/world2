@@ -104,6 +104,19 @@ class ImageTextScorer(Protocol):
     def scores(self, images: list[np.ndarray], prompts: list[str]) -> np.ndarray: ...  # (n_images, n_prompts) logits
 
 
+def clip_features(out: Any) -> Any:
+    """``get_text_features`` / ``get_image_features`` return the projected embeddings as a tensor
+    in transformers 4 and as ``BaseModelOutputWithPooling.pooler_output`` in transformers 5."""
+    import torch
+
+    if torch.is_tensor(out):
+        return out
+    pooled = getattr(out, "pooler_output", None)
+    if pooled is not None:
+        return pooled
+    return out[0]
+
+
 class ClipScorer:
     """HF CLIP (``openai/clip-vit-base-patch32`` from the ``world2-models`` snapshot via
     ``paths.resolve_model``), CPU or CUDA, fp32."""
@@ -129,7 +142,7 @@ class ClipScorer:
         if key not in self._text:
             with torch.no_grad():
                 tok = self.proc(text=prompts, return_tensors="pt", padding=True).to(self.device)
-                f = self.model.get_text_features(**tok)
+                f = clip_features(self.model.get_text_features(**tok))
                 self._text[key] = f / f.norm(dim=-1, keepdim=True)
         return self._text[key]
 
@@ -142,7 +155,7 @@ class ClipScorer:
             for i in range(0, len(images), 32):
                 batch = [np.ascontiguousarray(im) for im in images[i : i + 32]]
                 px = self.proc(images=batch, return_tensors="pt")["pixel_values"].to(self.device)
-                f = self.model.get_image_features(pixel_values=px)
+                f = clip_features(self.model.get_image_features(pixel_values=px))
                 f = f / f.norm(dim=-1, keepdim=True)
                 out.append((self.model.logit_scale.exp() * f @ text.T).float().cpu().numpy())
         return np.concatenate(out, 0) if out else np.zeros((0, len(prompts)), np.float32)
@@ -214,6 +227,7 @@ def object_crops(
     ``means`` / ``object_ids`` are the proxy stage's Gaussians in the world frame of ``cams``."""
     rng = np.random.default_rng(seed)
     cam_by_name = {c.name: c for c in cams}
+    label_shape = {vm.name: vm.labels.shape for vm in views}
     out: dict[int, ObjectCrops] = {}
     for obj in program.objects:
         sel = np.nonzero(object_ids == obj.id)[0]
@@ -229,8 +243,11 @@ def object_crops(
             ok = (z > 0.05) & cam.in_image(uv)
             if ok.sum() < max(8, 0.1 * pts.shape[0]):
                 continue
-            u = np.clip(uv[ok, 0].astype(int), 0, cam.w - 1)
-            v = np.clip(uv[ok, 1].astype(int), 0, cam.h - 1)
+            lh, lw = vm.labels.shape
+            if (lw, lh) != (cam.w, cam.h):  # masks made at another image cap: rescale the projection
+                uv = uv * np.array([lw / cam.w, lh / cam.h])
+            u = np.clip(uv[ok, 0].astype(int), 0, lw - 1)
+            v = np.clip(uv[ok, 1].astype(int), 0, lh - 1)
             labels = vm.labels[v, u]
             fg = labels[labels >= 0]
             if fg.size:
@@ -244,22 +261,25 @@ def object_crops(
                         int(vs.min()),
                         int(us.max()) + 1,
                         int(vs.max()) + 1,
-                        cam.w,
-                        cam.h,
+                        lw,
+                        lh,
                         margin,
                         min_side,
                     )
                     candidates.append((int(mask.sum()), vm.name, box, False))
                     continue
             # no mask: the projected points' box (ranked below every real mask)
-            box = _padded_box(
-                int(u.min()), int(v.min()), int(u.max()) + 1, int(v.max()) + 1, cam.w, cam.h, margin, min_side
-            )
+            box = _padded_box(int(u.min()), int(v.min()), int(u.max()) + 1, int(v.max()) + 1, lw, lh, margin, min_side)
             candidates.append((-int(ok.sum()), vm.name, box, True))
         candidates.sort(key=lambda c: -c[0])
         oc = ObjectCrops(obj.id)
         for area, name, box, fb in candidates[:n_views]:
             img = _to_u8(images[name])
+            lh, lw = label_shape[name]
+            ih, iw = img.shape[:2]
+            if (iw, ih) != (lw, lh):  # boxes are in label-map pixels; the image may be at another size
+                sx, sy = iw / lw, ih / lh
+                box = [int(box[0] * sx), int(box[1] * sy), int(np.ceil(box[2] * sx)), int(np.ceil(box[3] * sy))]
             oc.crops.append(img[box[1] : box[3], box[0] : box[2]])
             oc.views.append(name)
             oc.boxes.append(box)
