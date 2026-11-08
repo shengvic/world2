@@ -244,8 +244,10 @@ def object_crops(
             if ok.sum() < max(8, 0.1 * pts.shape[0]):
                 continue
             lh, lw = vm.labels.shape
+            side = min_side
             if (lw, lh) != (cam.w, cam.h):  # masks made at another image cap: rescale the projection
                 uv = uv * np.array([lw / cam.w, lh / cam.h])
+                side = max(1, int(round(min_side * lw / cam.w)))
             u = np.clip(uv[ok, 0].astype(int), 0, lw - 1)
             v = np.clip(uv[ok, 1].astype(int), 0, lh - 1)
             labels = vm.labels[v, u]
@@ -264,12 +266,12 @@ def object_crops(
                         lw,
                         lh,
                         margin,
-                        min_side,
+                        side,
                     )
                     candidates.append((int(mask.sum()), vm.name, box, False))
                     continue
             # no mask: the projected points' box (ranked below every real mask)
-            box = _padded_box(int(u.min()), int(v.min()), int(u.max()) + 1, int(v.max()) + 1, lw, lh, margin, min_side)
+            box = _padded_box(int(u.min()), int(v.min()), int(u.max()) + 1, int(v.max()) + 1, lw, lh, margin, side)
             candidates.append((-int(ok.sum()), vm.name, box, True))
         candidates.sort(key=lambda c: -c[0])
         oc = ObjectCrops(obj.id)

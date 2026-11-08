@@ -104,7 +104,8 @@ def test_crops_follow_masks_at_another_image_size(rendered) -> None:  # type: ig
     for oid, oc in ref.items():
         assert got[oid].views == oc.views or len(got[oid].crops) == len(oc.crops)
         for a, b in zip(got[oid].crops, oc.crops, strict=True):
-            assert abs(a.shape[0] - b.shape[0]) <= 8 and abs(a.shape[1] - b.shape[1]) <= 8  # mask-edge quantisation at half size
+            # mask-edge quantisation at half size moves a box edge by ≤ 2 label px = 4 image px per side
+            assert abs(a.shape[0] - b.shape[0]) <= 8 and abs(a.shape[1] - b.shape[1]) <= 8
     from types import SimpleNamespace
 
     import torch
