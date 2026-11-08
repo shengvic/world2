@@ -1,7 +1,7 @@
 # 04 — Roadmap, milestones and risks
 
 - **Status:** accepted (M0–M6 plan); GPU-hour figures are `[estimate]`
-- **Last updated:** 2026-11-07
+- **Last updated:** 2026-11-08
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `memory/DECISIONS.md`, `memory/SESSION_LOG.md`
 
 ## 1. Milestones
@@ -10,7 +10,7 @@
 |---|---|---|---|
 | M0 | scaffold, docs 00–04 + ADR-001..007, synthetic SimRoom, CPU splat renderer, Kaggle CLI wrapper, smoke kernel, `fetch_data` CPU kernel (Mip-NeRF 360 `room` + `garden` at `images_4`; `playroom` backup) | `smoke` 10 min ×2–3 · 0.5 | `make check` green locally and on CI (3.11/3.13); smoke report green; datasets `world2-src`, `world2-wheels`, `world2-models`, `world2-data` exist |
 | M1 | ingest + COLMAP + resumable gsplat trainer (MCMC cap 600k–1M, ≤ 1k px, 7k–15k it) + NVS metrics + PLY export | `recon` ×2 scenes · 4 | PSNR ≥ 24 / SSIM ≥ 0.80 on held-out views `[estimate]`; PLY opens in SuperSplat; SimRoom COLMAP pose error < 2 cm / 1° |
-| M2 | SAM 2 masks → Gaussian ids → planes → OBBs → `scene_program.json` (+ Mundo geometry export) → MJCF; GeometricRefiner | `proxy` · 3 | SimRoom ≥ 80 % objects at 3D IoU ≥ 0.5; room ≥ 6 named objects, median proxy-vs-mask IoU ≥ 0.5; MJCF loads and settles |
+| M2 | SAM 2 masks → Gaussian ids → planes → OBBs → `scene_program.json` (+ Mundo geometry export) → MJCF; GeometricRefiner | `proxy` · 3 | SimRoom ≥ 80 % objects at 3D IoU ≥ 0.5; room ≥ 6 named objects, median proxy-vs-mask IoU ≥ 0.5; MJCF loads and settles — **named objects: 24 / 67 on room (≈ 21 right on the spot check) and 28 / 39 on garden (≈ 15 right) by the CLIP pass of 2026-11-08 (ADR-015, docs/03 §4.3)** |
 | M3 | MuJoCo World, robots, occupancy + A*, action DSL, rollouts, one-call compositor, rollout dataset | `rollouts` (300–1000 × 64 frames @ 256 px; sharded over both T4s) · 4 | determinism; no penetration > 5 mm after settle; depth/seg aligned with RGB |
 | M4 | V-JEPA features, action-conditioned predictor, CEM planner, critic, eval | `jepa-features`, `jepa-train`, `jepa-plan-eval` · 8 | latent error at h=4 beats copy-last by ≥ 30 %; planning success ≥ 50 % on 20 goals; critic AUROC ≥ 0.8 |
 | M5 | optional refiner: probe (Wan2.1-1.3B LoRA at 16×256×256 fp16, fixed prompt embedding precomputed so the ≈ 11 GB T5 is dropped) → go/no-go → LoRA train (resumable) | `refiner-probe` 1 h, `refiner-train` ≤ 9 h · 12 (cut first) | probe < 14 GB and < 8 s/step else abandon — **probe passed 2026-11-07 (3.30 GB, 1.07 s/step; ADR-011)**; LPIPS(refined, target) < LPIPS(proxy, target) — **passed 2026-11-08: 0.313 vs 0.787 on 12 held-out clips after 3 000 LoRA steps (1.7 GPU-h; ADR-013, docs/03 §4.6)** |

@@ -362,6 +362,14 @@ scenes. The schema stays v1: `cls_source` and `cls_confidence` are new optional 
 (5) *Evaluation* is a manual spot check: the contact sheet (crops + label per object) is read by a person
 and 10 boxes per scene are judged right / wrong / undecidable; the M2 "≥ 6 named objects" gate counts
 accepted names.
+**Outcome (name_objects v3 on both scenes, 2026-11-08).** Room: 24 of 67 boxes named (sofa 6, shelf 5, piano 4,
+monitor 3, armchair 2, plant, rug, window, backpack), ≈ 21 of them right on the contact sheet (9 / 10 of the first
+ten by id; misses: the footstool as `rug`, a loudspeaker as `monitor`) — the M2 "≥ 6 named objects" gate passes.
+Garden: 28 of 39 named but ≈ 15 right (5 / 10 of the first ten): the round table fills the padded crops of the small
+vase pieces and of the tall hedge / wall / trunk boxes behind it, so 10 of them come out `garden_table`; a closed
+parasol is `wheelbarrow`. The decision rule holds on an indoor scene with distinct furniture and fails on crops whose
+background is one dominant object; mask-only crops (background blanked or blurred) and a size prior per class are
+the next two levers. 0 GPU-h (CPU kernels, 143 s and 170 s).
 **Consequences.** Semantic labels exist without a VLM and without touching any trained artifact. The
 vocabulary is closed (an object outside it lands on a near neighbour or stays unnamed) and crops carry
 background, so thin or small objects and SAM 2 fragments of one object are the expected failure modes;

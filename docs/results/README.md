@@ -1,7 +1,7 @@
 # Results
 
 - **Status:** living (updated as Kaggle stages complete)
-- **Last updated:** 2026-11-07
+- **Last updated:** 2026-11-08
 - **Related:** `docs/03-eval-plan.md` (gates and tables), `docs/runbooks/kaggle-run.md`, `memory/SESSION_LOG.md`
 
 Filled from pulled Kaggle outputs (`out/kaggle/`, not in git). `make report SCENE=<scene>` regenerates
@@ -101,6 +101,17 @@ where the proxy packs many small boxes.
 |---|---|
 | ![r00029](mipnerf360_room/refiner_eval_v1_r00029_proxy_refined_target.png) | ![r00009](mipnerf360_room/refiner_eval_v1_r00009_proxy_refined_target.png) |
 
+### Object names (M2, ADR-015, 2026-11-08)
+
+`name_objects` v3 (CPU, 143 s): CLIP ViT-B/32 zero-shot over the five largest SAM 2 mask crops of each of the 67
+proxy boxes, 44-class vocabulary, accepted at p ≥ 0.35 with ≥ 3 / 5 views agreeing. **24 named** (sofa 6, shelf 5,
+piano 4, monitor 3, armchair 2, plant, rug, window, backpack). The sheet below is the first ten named by id (label +
+the five crops): nine are right — the TV wall unit (id 1) is `monitor`, counted as right for a screen — and the blue
+footstool (id 12) is wrong (`rug`). The unnamed 43 are mostly sofa / ottoman fragments and clutter whose probability
+stayed under the threshold or whose views disagreed.
+
+![names room](mipnerf360_room/name_objects_v3_sheet_first10.png)
+
 ### Rollouts (M3)
 
 Each tile below is one rollout at its first and last frame: **rgb** (splat compositor: real room,
@@ -147,6 +158,18 @@ box, the ball under it green, hedges and the ivy wall are tall boxes):
 | ![DSC07956](mipnerf360_garden/recon_DSC07956_target_render.png) | ![DSC07988](mipnerf360_garden/recon_DSC07988_target_render.png) |
 
 ![proxy v2](mipnerf360_garden/proxy_photo_proxy_v2.png)
+
+### Object names (M2, ADR-015, 2026-11-08)
+
+`name_objects` v3 (CPU, 170 s) on the 39 garden boxes: **28 named** but only about 15 of them right. The first ten by
+id (sheet below) are 5 / 10: the table parts (0, 7, 10) and the bushes (8, the ivy wall 9) are right; the 7.7 m and
+4.0 m hedge / wall boxes behind the table (1, 2), a 2.2 m tree-trunk box (3), a shrub box (4) and the dried-flower
+arrangement in the vase (5) all come out `garden_table` because the round table fills their padded crops. Among the
+rest, the big vase and the planters are `flower_pot`, the steel sphere `ball`, four vase pieces `garden_table` and the
+closed parasol `wheelbarrow`. Outdoors the padded crop carries the view's dominant object: the pass needs mask-only
+crops (background blanked) or a size prior before its garden names can be used.
+
+![names garden](mipnerf360_garden/name_objects_v3_sheet_first10.png)
 
 ### Rollouts (M3)
 
