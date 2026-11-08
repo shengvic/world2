@@ -159,8 +159,12 @@ Pass = everything green in under 10 minutes.
 | v13 | 152 s wall: the gsplat wheel was mounted but `pip --no-index` failed on its `jaxtyping` dependency → gsplat from PyPI again (JIT cache accepted, first render 1.2 s) |
 | v14 | **146 s wall**: `gsplat: ok(wheel, csrc=True)` (installed from the cache with PyPI enabled for dependencies, pinned to the wheel's version), first render 1.2 s, no CUDA build; all six green |
 
+| v16 / v17 / v18 (2026-11-08) | three pushes in a row to catch a **cu130** image for the missing `cu130/` wheel: all three landed on **cu128** (126–135 s wall each, `gsplat: ok(wheel cu128/, csrc=True)`, `ninja: no work to do`), while both plan-eval kernels of the same hour landed on cu130 and paid a 300 s JIT each. The image is luck, so the wheel build moved out of the smoke kernel: **every GPU kernel now builds the gsplat wheel its own tag lacks** (`install_gpu_stack(build_missing_wheel_to="/kaggle/working/wheels")` → `wheels/<tag>/gsplat-*.whl`, built with `pip wheel --no-build-isolation` in ≈ 6 min — the time the JIT would have cost — then installed, so that kernel already runs on the compiled extension) and `make kaggle-promote-wheels-from STAGE=… SCENE=… SUFFIX=…` merges it into `world2-wheels` keeping the other tags |
+
 Pass criteria for later GPU kernels (with `world2-wheels` mounted): `gsplat: ok(wheel)` in the
-`[run] gpu stack` line and no `gsplat: CUDA extension has been set up` line in the log.
+`[run] gpu stack` line and no `gsplat: CUDA extension has been set up` line in the log. A kernel on a tag
+without a wheel shows `gsplat_wheel: gsplat==1.5.3 → ['gsplat-…whl'] in … s` instead and `→ built <tag>/…
+csrc=True` on its `gsplat` entry; promote that kernel's `wheels/` once.
 
 ### First real stages (2026-11-04)
 

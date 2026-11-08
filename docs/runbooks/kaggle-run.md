@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** draft (2026-11-04: smoke, fetch_models, fetch_data, capture and recon exercised with Kaggle CLI 2.2.5; `world2-wheels`, `world2-models`, `world2-data` exist)
-- **Last updated:** 2026-11-07
+- **Last updated:** 2026-11-08
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -134,7 +134,7 @@ Commit the updated `docs/03-eval-plan.md` and add a `memory/SESSION_LOG.md` entr
 | kernel log says `no world2 source found under /kaggle/input` | the kernel started before the new `world2-src` version was ready, or the dataset is not in `dataset_sources`; `make kaggle-src` waits for `ready` now — re-run it, then push again |
 | `git clone … could not read Username` in the log | the source dataset was not found and no `GH_TOKEN` secret exists (fixed: the kernel now exits with the message above instead) |
 | first smoke run takes > 15 min | gsplat/sam2 JIT build; promote the wheels (`make kaggle-promote-wheels`) so later kernels install from the cache |
-| kernel log says `gsplat: CUDA extension has been set up successfully in 330 seconds` although `gsplat: ok(wheel, …)` | the cached wheel was built for another torch/CUDA tag (Kaggle's image pool mixes torch 2.11+cu128 and +cu130 since 2026-11-05); the bootstrap import-tests the wheel (`stale wheel` in the log), JITs from PyPI for that kernel, and a `make kaggle-smoke && make kaggle-promote-wheels` that lands on the same image builds `wheels/<tag>/gsplat-*.whl` for it (wheels of other tags are kept) |
+| kernel log says `gsplat: CUDA extension has been set up successfully in 330 seconds` although `gsplat: ok(wheel, …)` | the cached wheel was built for another torch/CUDA tag (Kaggle's image pool mixes torch 2.11+cu128 and +cu130 since 2026-11-05); the bootstrap import-tests the wheel (`stale wheel` in the log). Since 2026-11-08 the kernel then **builds the wheel for its own tag** (`gsplat_wheel: … → ['gsplat-…whl']` in the `gpu stack` line, `wheels/<tag>/` in its output) and runs on it; promote it once with `make kaggle-promote-wheels-from STAGE=<stage> SCENE=<scene> SUFFIX=<-suffix>` (merges into `world2-wheels`, keeping the other tags). `make kaggle-smoke && make kaggle-promote-wheels` does the same only if the smoke run happens to land on that image (three in a row landed on cu128 on 2026-11-08) |
 | kernel ends with `status: partial` immediately | `TIMEOUT` too small for the stage; raise it (max 43200 s) or lower the stage's work in its config |
 | `kernels status` stays `running` long after the timeout | Kaggle queueing; GPU kernels can wait for a free T4; check the Kaggle UI |
 | weekly GPU quota exhausted | wait for the rolling reset `[verify]`; run CPU stages (`fetch-*`, `eval` on cached metrics) meanwhile |
