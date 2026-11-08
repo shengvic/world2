@@ -77,6 +77,17 @@ cat out/kaggle/refiner_probe/mipnerf360_room/probe.json   # go only if peak_gb <
 make kaggle-push STAGE=refiner_train SCENE=mipnerf360_room TIMEOUT=32400
 ```
 
+Recipe v2 (2026-11-08, Part F: 30 held-out rollouts, first-frame context, conditioning dropout,
+UniPC + CFG at eval; `world2-models` ≥ v6 carries the LPIPS AlexNet weights and CLIP) runs under
+its own kernel ids over the rollouts version it trains on, then the CPU naming pass:
+
+```bash
+uv run world2 kaggle push --stage refiner_train --scene mipnerf360_room --suffix -v2 --upstream-suffix rollouts=-v6 --pin world2-src=45
+uv run world2 kaggle push --stage refiner_eval  --scene mipnerf360_room --suffix -v2 --upstream-suffix rollouts=-v6,refiner_train=-v2
+uv run world2 kaggle push --stage name_objects  --scene mipnerf360_room      # CPU: proxy + capture kernels → named scene_program.json
+uv run world2 kaggle push --stage name_objects  --scene mipnerf360_garden
+```
+
 ## 3. Resuming a partial stage
 
 A stage that hits its `TimeBudget` writes `manifest.json` with `"status": "partial"` and exits

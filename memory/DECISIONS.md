@@ -326,3 +326,39 @@ the plan-eval stage therefore reports `held_out.window` and `held_out.rollout` s
 and only a retrain under `split: rollout` gives a clean by-rollout number. (9) *Pinned dataset versions* for kernels
 (`world2 kaggle push --pin slug=N`, `dataset_versions` in the Kaggle configs; `<user>/<slug>/<N>` in
 `kernel-metadata.json`) so a kernel pushed right after a promote never attaches a stale version.
+
+## ADR-015 — Object names from CLIP over mask crops; names never change the physics (accepted, 2026-11-08)
+**Context.** SAM 2 segments without labels, so every real-scene box has been `object_<id>` since the first
+proxy run (67 on room, 39 on garden) and the M2 gate "≥ 6 named objects" could not be evaluated. Names are
+what makes the program editable in words ("move the sofa"), what the Mundo export compares on (`category`),
+and what the proxy palette keys on. Mundo gets its names from a VLM in the loop; world2 has no VLM budget
+and the dev environment cannot reach model hosts, so the pass has to be a small cached model in a Kaggle
+kernel with a CPU stand-in for tests.
+**Decision.** (1) *Zero-shot CLIP over mask crops* (`proxy.naming`): for each object, its Gaussians are
+projected into every segmented view; the segment most of them land on (≥ 30 % of the visible projections)
+is its mask there; the 5 views with the largest such masks give crops (mask box padded by 15 %, from the
+capture images at the proxy's image cap). HF CLIP ViT-B/32 (`openai/clip-vit-base-patch32`, 0.6 GB in
+`world2-models`, fetched by `fetch_models`) scores the crops against three prompt templates over a fixed
+vocabulary of 44 classes: Mundo's indoor categories plus what the two Mip-NeRF 360 scenes hold (piano,
+plant, vase, bowl, …), garden objects (tree, bush, planter, bench, …) and `other`. (2) *Decision rule*: the
+class with the highest mean probability over the views is accepted when that probability is ≥ 0.35 (chance
+is ≈ 0.02) and at least half of the views pick it on their own; `other` is never written. Accepted objects
+get `cls`, `name = <cls>_<id>`, `cls_source: clip`, `cls_confidence`; the rest keep `object_<id>` with the
+probability recorded. (3) *Names never change the physics.* Mass, friction and mobility stay as the proxy
+stage set them (`apply_priors: false`): the settle decisions (ADR-007's post-processing) were made on the
+geometry, a class prior would override them blindly, and the rollouts / JEPA chain of a scene must stay
+replayable from the same dynamics; only the program hash changes. (4) *Where it runs*: a separate CPU stage
+`name_objects` over a finished proxy output (it mounts the proxy and capture kernels, no SAM 2 or lift
+re-run, ≈ 1 min on 4 cores) writes its own `scene_program.json` / `geometry.json` / `naming.json` /
+`naming_sheet.png`; the proxy stage can run the same pass in place (`naming.enabled: true`) for future
+scenes. The schema stays v1: `cls_source` and `cls_confidence` are new optional fields with defaults.
+(5) *Evaluation* is a manual spot check: the contact sheet (crops + label per object) is read by a person
+and 10 boxes per scene are judged right / wrong / undecidable; the M2 "≥ 6 named objects" gate counts
+accepted names.
+**Consequences.** Semantic labels exist without a VLM and without touching any trained artifact. The
+vocabulary is closed (an object outside it lands on a near neighbour or stays unnamed) and crops carry
+background, so thin or small objects and SAM 2 fragments of one object are the expected failure modes;
+the confidence threshold trades coverage for precision and is reported with every run. The refiner's
+proxy videos were rendered with the fallback palette; a future proxy render of a *named* program uses
+Mundo's category colours, so a refiner trained on unnamed proxies must not be applied to named ones (or
+be retrained on them).
