@@ -30,7 +30,7 @@
 | M3 | throughput | 1000 rollouts × 64 frames rendered within the 4 GPU-h budget | kernel log |
 | M4 | latent prediction | error at horizon 4 beats the copy-last baseline by ≥ 30 % | `jepa/metrics.json` |
 | M4 | pose head | held-out position error of the predictor's pose head at the planning horizon < 0.3 m (prerequisite for the metric planning objective; planning still runs when it fails) | `jepa/plan_eval.json` |
-| M4 | planning | success ≥ 50 % on 20 navigation goals (reach within 0.5 m); A* baseline reported alongside | `jepa/plan_eval.json` |
+| M4 | planning | success ≥ 50 % on 20 navigation goals (reach within 0.5 m) **dead-reckoned** (start pose + commanded heading + the pose head's translation, ADR-014; the true-pose run is the ablation); A* baseline reported alongside | `jepa/plan_eval.json` |
 | M4 | critic | AUROC ≥ 0.8 separating real rollouts from corrupted ones (shuffled frames, teleported objects) | `jepa/metrics.json` |
 | M5 | refiner probe | peak memory < 14 GB and < 8 s/step at 16×256×256 fp16, else abandon — **passed on mipnerf360_room (3.30 GB, 1.07 s/step at 17×256×256; §4.6)** | `refiner_probe/probe.json` |
 | M5 | refiner quality | LPIPS(refined, splat target) < LPIPS(proxy, target) on held-out camera paths — **passed on mipnerf360_room (0.313 vs 0.787, 12 / 12 clips; §4.6)** | `refiner_eval/metrics.json` |

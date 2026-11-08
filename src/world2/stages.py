@@ -837,7 +837,13 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     tcfg = ck.get("train_cfg", {})
     context, horizon = int(tcfg.get("context", 4)), int(tcfg.get("horizon", 4))
     out: dict[str, Any] = {"predictor": predictor_metrics(model, feats / "latents", context, horizon, ctx.device())}
-    out["critic"] = critic_metrics(model, feats / "latents", context=max(1, context // 2))
+    out["critic"] = critic_metrics(
+        model,
+        feats / "latents",
+        context=max(1, context // 2),
+        window=(context + horizon) if ctx.cfg.get("critic_window", "train") == "train" else None,
+    )
+    split = str(tcfg.get("split", "window"))  # checkpoints before 2026-11-08 were split by window
     cem = CemConfig(**{k: v for k, v in ctx.cfg.get("cem", {}).items() if k in CemConfig.__dataclass_fields__})
     # pose head: held-out error before planning; the metric objective is gated on it (docs/03 M4)
     gate_m = float(ctx.cfg.get("pose_gate_m", 0.3))
@@ -850,6 +856,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         rollout_dir=(ro / "rollouts") if ro else None,
         val_frac=float(tcfg.get("val_frac", 0.1)),
         seed=int(tcfg.get("seed", 0)),
+        split=split,
         gate_m=gate_m,
     )
     out["pose_err_m"] = out["pose"].get("pos_m_at_horizon")
@@ -878,6 +885,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         rollout_dir=(ro / "rollouts") if ro else None,
         val_frac=float(tcfg.get("val_frac", 0.1)),
         seed=int(tcfg.get("seed", 0)),
+        split=split,
         gate_auroc=gate_auroc,
     )
     out["blocked_auroc"] = out["blocked"].get("auroc")
@@ -930,6 +938,9 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             localization=localization,
             collision_margin_m=float(ctx.cfg.get("collision_margin_m", 0.1)),
             yaw_source=str(ctx.cfg.get("yaw_source", "head")),
+            backoff_after=int(ctx.cfg.get("backoff_after", 0)),
+            backoff_steps=int(ctx.cfg.get("backoff_steps", 2)),
+            backoff_speed=float(ctx.cfg.get("backoff_speed", -0.5)),
         )
 
     # headline: the planner localises itself by dead reckoning on the pose head (ADR-010); the

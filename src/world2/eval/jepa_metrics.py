@@ -35,9 +35,11 @@ def pose_metrics(
     val_frac: float = 0.1,
     seed: int = 0,
     gate_m: float = 0.3,
+    split: str = "window",
 ) -> dict[str, Any]:
     """Pose-head error (metres / degrees at the horizon, rollout mode) on the held-out windows of the
-    training split (same ``val_frac`` / ``seed`` as ``train_predictor``). ``gate_ok`` is whether the
+    training split (same ``val_frac`` / ``seed`` / ``split`` as ``train_predictor``; ``split`` defaults
+    to the pre-2026-11-08 window split for checkpoints whose ``train_cfg`` has none). ``gate_ok`` is whether the
     position error at the horizon is below ``gate_m`` (docs/03 M4: the metric planning objective is
     only meaningful when the head is accurate to a fraction of the goal radius)."""
     if model.pose_head is None:
@@ -45,7 +47,7 @@ def pose_metrics(
     ds = LatentWindowDataset(latent_dir, context, horizon, rollout_dir=rollout_dir)
     if not ds.has_pose:
         return {"available": False, "gate_ok": False, "reason": "no robot poses next to the latents"}
-    _train, val = split_dataset(ds, val_frac, seed)
+    _train, val = split_dataset(ds, val_frac, seed, split)
     curve = pose_curve(model, DataLoader(val, batch_size=32), context, horizon, device)
     err = float(curve["pos_m_at_horizon"])
     return {
@@ -67,6 +69,7 @@ def blocked_metrics(
     val_frac: float = 0.1,
     seed: int = 0,
     gate_auroc: float = 0.8,
+    split: str = "window",
 ) -> dict[str, Any]:
     """Blocked-step head (ADR-013) on the held-out windows of the training split: AUROC, precision
     and recall at 0.5 in rollout mode (plus teacher-forced). ``gate_ok`` is AUROC ≥ ``gate_auroc``
@@ -76,7 +79,7 @@ def blocked_metrics(
     ds = LatentWindowDataset(latent_dir, context, horizon, rollout_dir=rollout_dir)
     if not ds.has_blocked:
         return {"available": False, "gate_ok": False, "reason": "no blocked labels next to the latents"}
-    _train, val = split_dataset(ds, val_frac, seed)
+    _train, val = split_dataset(ds, val_frac, seed, split)
     curve = blocked_curve(model, DataLoader(val, batch_size=32), context, horizon, device)
     if not curve.get("available"):
         return {**curve, "gate_ok": False, "reason": "no held-out windows"}
@@ -97,12 +100,21 @@ def critic_metrics(
     seed: int = 0,
     context: int = 2,
     max_clips: int = 200,
+    window: int | None = None,
 ) -> dict[str, Any]:
+    """Critic AUROC: the predictor's energy on real clips vs corrupted ones. ``window`` scores the
+    first ``window`` latent steps of each clip (the predictor's training window, context + horizon)
+    instead of the whole 29-step clip the predictor never saw at training (its ``step_pos`` beyond
+    the window is untrained; the wrong-action AUROC fell to 0.65 on v8 with whole clips)."""
     ds = LatentWindowDataset(latent_dir, context, 4)
     rng = np.random.default_rng(seed)
     pos: list[float] = []
     negs: dict[str, list[float]] = {m: [] for m in modes}
     for z, a, _p, _b in ds.clips[:max_clips]:
+        if window is not None:
+            if z.shape[0] < window:
+                continue
+            z, a = z[:window], a[:window]
         zt = ds.normalize(torch.from_numpy(z.astype(np.float32)))
         at = torch.from_numpy(a.astype(np.float32))
         pos.append(energy(model, zt, at, context))

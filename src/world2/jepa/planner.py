@@ -194,5 +194,34 @@ def cem_plan(
     return best
 
 
+def evaluate_sequence(
+    model: ActionConditionedPredictor,
+    z_ctx: torch.Tensor,
+    actions: torch.Tensor,
+    cfg: CemConfig,
+    past_actions: torch.Tensor | None = None,
+) -> Plan:
+    """The predictor's poses and blocked probabilities for one given action sequence ``actions``
+    (H, A), in the frame ``cfg.pose_anchor`` selects — what ``cem_plan`` computes per sample, for a
+    sequence the caller imposes (the eval's back-off manoeuvre). The cost is not evaluated (NaN)."""
+    a_dim = model.cfg.action_dim
+    c = z_ctx.shape[0]
+    past_one = torch.zeros(c - 1, a_dim)
+    if past_actions is not None and c > 1:
+        pa = past_actions.detach().cpu().float()[-(c - 1) :]
+        past_one[c - 1 - pa.shape[0] :] = pa
+    acts = torch.cat([past_one, actions.detach().cpu().float()], 0)[None].to(z_ctx.device)
+    _pred, pose, blk_logit = model.rollout_heads(z_ctx[None], acts)
+    if pose is not None and cfg.pose_anchor == "current" and model.pose_head is not None:
+        pose = rebase_pose(pose.float(), context_pose(model, z_ctx, past_one).to(pose.device))
+    return Plan(
+        actions.detach().cpu().float().clone(),
+        float("nan"),
+        pose[0].float().cpu() if pose is not None else None,
+        {},
+        torch.sigmoid(blk_logit[0].float()).cpu() if blk_logit is not None else None,
+    )
+
+
 def to_numpy_actions(seq: torch.Tensor) -> np.ndarray:
     return seq.detach().cpu().numpy().astype(np.float32)

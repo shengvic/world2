@@ -33,18 +33,42 @@ class TrainConfig(BaseModel):
     pose_weight: float = 1.0  # weight of the pose head's L1 loss (teacher-forced + rollout); 0 disables it
     blocked_weight: float = 1.0  # weight of the blocked head's BCE (teacher-forced + rollout, ADR-013); 0 disables it
     val_frac: float = 0.1
+    split: str = (
+        "rollout"  # held-out split by whole rollouts (rollout) or by overlapping windows (window, pre-2026-11-08)
+    )
     checkpoint_every: int = 500
     log_every: int = 100
     seed: int = 0
     device: str = "cpu"
 
 
-def split_dataset(ds: LatentWindowDataset, val_frac: float, seed: int) -> tuple[Subset[Any], Subset[Any]]:
+SPLITS = ("rollout", "window")
+
+
+def split_dataset(
+    ds: LatentWindowDataset, val_frac: float, seed: int, split: str = "rollout"
+) -> tuple[Subset[Any], Subset[Any]]:
+    """Train / held-out subsets. ``split="rollout"`` holds out whole rollouts (every window of a
+    held-out rollout is held out), so held-out windows share no frames with training windows;
+    ``"window"`` is the protocol before 2026-11-08 (a random split of overlapping windows, in which
+    a held-out window's neighbours are in the training set — the blocked head scored 1.000 on it)."""
+    if split not in SPLITS:
+        raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
     rng = np.random.default_rng(seed)
-    n = len(ds)
-    perm = rng.permutation(n)
-    n_val = max(1, int(n * val_frac))
-    return Subset(ds, perm[n_val:].tolist()), Subset(ds, perm[:n_val].tolist())
+    if split == "window":
+        n = len(ds)
+        perm = rng.permutation(n)
+        n_val = max(1, int(n * val_frac))
+        return Subset(ds, perm[n_val:].tolist()), Subset(ds, perm[:n_val].tolist())
+    n_clips = len(ds.clips)
+    if n_clips < 2:  # a single rollout: fall back to windows so both sides have data
+        return split_dataset(ds, val_frac, seed, "window")
+    perm = rng.permutation(n_clips)
+    n_val = min(n_clips - 1, max(1, int(round(n_clips * val_frac))))
+    val_clips = set(perm[:n_val].tolist())
+    val_idx = [i for i, (ci, _s) in enumerate(ds.index) if ci in val_clips]
+    train_idx = [i for i, (ci, _s) in enumerate(ds.index) if ci not in val_clips]
+    return Subset(ds, train_idx), Subset(ds, val_idx)
 
 
 def losses(
@@ -254,7 +278,7 @@ def train_predictor(
         )
     elif blocked_weight > 0:
         log.info("blocked labels: %.1f%% of the latent steps are blocked", 100 * ds.blocked_rate())
-    train_ds, val_ds = split_dataset(ds, cfg.val_frac, cfg.seed)
+    train_ds, val_ds = split_dataset(ds, cfg.val_frac, cfg.seed, cfg.split)
     loader = DataLoader(train_ds, batch_size=cfg.batch_size, shuffle=True, drop_last=len(train_ds) > cfg.batch_size)
     val_loader = DataLoader(val_ds, batch_size=cfg.batch_size)
     model = ActionConditionedPredictor(pcfg).to(cfg.device)
@@ -349,6 +373,7 @@ def train_predictor(
         "steps": step,
         "n_windows": len(ds),
         "n_val_windows": len(val_ds),
+        "split": cfg.split,
         "horizon": curve,
         "pose": pose,
         "blocked": blocked,

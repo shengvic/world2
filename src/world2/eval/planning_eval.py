@@ -14,7 +14,7 @@ from world2.common.io import to_uint8
 from world2.common.log import get_logger
 from world2.jepa.encoder import VideoEncoder
 from world2.jepa.features import frames_to_tensor
-from world2.jepa.planner import CemConfig, cem_plan
+from world2.jepa.planner import CemConfig, cem_plan, evaluate_sequence
 from world2.jepa.predictor import ActionConditionedPredictor
 from world2.jepa.train import binary_scores
 from world2.proxy.program import SceneProgram
@@ -174,6 +174,9 @@ def planning_success(
     collision_margin_m: float = 0.1,
     yaw_source: str = "head",
     goals: Sequence[tuple[np.ndarray, np.ndarray]] | None = None,
+    backoff_after: int = 0,
+    backoff_steps: int = 2,
+    backoff_speed: float = -0.5,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
@@ -213,7 +216,14 @@ def planning_success(
     ``"command"`` integrates the commanded rotation of the executed frames (ω · max_w · dt, which
     the executor applies in full whether or not the move is blocked — the robot's own odometry
     knows it), keeping the head for the translation. The v8 dead-reckoned misses carried 38–98° of
-    heading drift against 1–19° on the hits (ADR-013)."""
+    heading drift against 1–19° on the hits (ADR-013).
+
+    **Back-off** (``backoff_after`` > 0): after ``backoff_after`` consecutive planner steps that each
+    had a blocked move, the robot reverses for ``backoff_steps`` steps at ``backoff_speed`` (a
+    normalised speed, no rotation) instead of planning, then the carrot path is re-planned from the
+    estimate; the head still predicts the executed motion for dead reckoning (``evaluate_sequence``).
+    The wedged misses (room v8 goal 10: 67 blocked moves of 80) press into the band for the whole
+    episode because the carrot keeps pulling through it."""
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     if localization not in LOCALIZATIONS:
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")
@@ -293,6 +303,10 @@ def planning_success(
         n_replans = 0
         n_waypoint_steps = 0
         last_step_blocked = 0
+        consec_blocked = 0  # planner steps in a row with a blocked move (back-off trigger)
+        backoff_left = 0
+        n_backoffs = 0
+        force_replan = False
         wp_path: list[np.ndarray] | None = None
         if waypoints:  # the carrot path keeps the safety margin when the margin grid still connects them
             margin_path = plan_path(coll_grid, start, goal) if coll_grid is not grid else None
@@ -350,7 +364,8 @@ def planning_success(
             if wp_path is not None:
                 off_path = carrot(wp_path, cur[:2], 0.0)[0]
                 lost = float(np.linalg.norm(off_path - cur[:2])) > lookahead_m
-                if step > 0 and (last_step_blocked > 0 or lost):
+                if step > 0 and (last_step_blocked > 0 or lost or force_replan):
+                    force_replan = False
                     new_path = plan_path(coll_grid, cur[:2], goal) if coll_grid is not grid else None
                     if new_path is None:
                         new_path = plan_path(grid, cur[:2], goal)
@@ -365,7 +380,19 @@ def planning_success(
             target_trace.append([round(float(target_xy[0]), 3), round(float(target_xy[1]), 3)])
             goal_pose = torch.from_numpy(relative_goal(ref, target_xy, target_yaw)) if use_pose else None
             collision = grid_collision(coll_grid, ref) if use_coll else None
-            plan = cem_plan(model, z_ctx, z_goal, cem, prev, past, goal_pose=goal_pose, collision=collision)
+            if backoff_after > 0 and backoff_left == 0 and consec_blocked >= backoff_after:
+                backoff_left = backoff_steps
+                n_backoffs += 1
+                consec_blocked = 0
+            if backoff_left > 0:  # back off: reverse straight, no planning this step
+                backoff_left -= 1
+                override = torch.tensor([[float(backoff_speed), 0.0]] * cem.horizon, dtype=torch.float32)
+                plan = evaluate_sequence(model, z_ctx, override, cem, past)
+                prev = None
+                if backoff_left == 0:
+                    force_replan = True
+            else:
+                plan = cem_plan(model, z_ctx, z_goal, cem, prev, past, goal_pose=goal_pose, collision=collision)
             seq = plan.actions
             if goal_pose is not None and plan.pose is not None:
                 plan_trace.append(round(float((plan.pose[-1, :2] - goal_pose[:2]).norm()), 3))
@@ -374,7 +401,8 @@ def planning_success(
             if p_blk is not None:
                 blk_pred_trace.append(round(p_blk, 3))
             a = seq[0]
-            prev = torch.cat([seq[1:], seq[-1:]], 0)
+            if backoff_left == 0 and not force_replan:
+                prev = torch.cat([seq[1:], seq[-1:]], 0)
             v, w = float(a[0]) * ctrl.max_v, float(a[1]) * ctrl.max_w
             first_new = len(frames)  # index of the predicted step's first frame = the one we arrive at next
             last_step_blocked = 0
@@ -396,6 +424,7 @@ def planning_success(
                 k2, ky = DiffDriveController.integrate(kin, float(kin[2]), v, w, 1.0 / fps)
                 kin = np.array([k2[0], k2[1], ky], np.float64)
             pos, yaw = world.robot_pose()
+            consec_blocked = consec_blocked + 1 if last_step_blocked > 0 else 0
             if p_blk is not None:
                 blk_true_trace.append(round(last_step_blocked / tb, 3))
             if deadreckon:
@@ -442,6 +471,7 @@ def planning_success(
                 "travelled_m": travelled,
                 "n_blocked_moves": n_blocked,
                 "n_replans": n_replans,
+                "n_backoffs": n_backoffs,
                 "n_waypoint_steps": n_waypoint_steps,
                 "drift_m": drift_m,
                 "drift_deg": drift_deg,
@@ -511,6 +541,9 @@ def planning_success(
         "mean_drift_m": float(np.mean([r["drift_m"] for r in results])) if n else float("nan"),
         "total_blocked_moves": int(sum(int(r["n_blocked_moves"]) for r in results)),
         "total_replans": int(sum(int(r["n_replans"]) for r in results)),
+        "total_backoffs": int(sum(int(r["n_backoffs"]) for r in results)),
+        "backoff_after": backoff_after,
+        "backoff_steps": backoff_steps,
         "total_est_blocked": int(sum(int(r["n_est_blocked"]) for r in results)),
         # the blocked head against the executor over every executed step of every goal
         "blocked_head": (

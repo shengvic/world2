@@ -236,6 +236,9 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   step's robot frame; labelled from the rollouts' `robot_base`, trained jointly (`pose_weight`, L1,
   teacher-forced and on the predictor's own rollout) and evaluated as metres / degrees at the horizon
   on held-out windows (`pose_curve`; `rollout_with_pose` returns the poses of the predicted steps).
+  Held-out windows come from **held-out rollouts** (`TrainConfig.split: rollout`, ADR-014; `window` was the
+  protocol before 2026-11-08 and is what the plan-eval metrics assume for checkpoints without the key). The
+  critic scores each clip's training window (`critic_window: train`), not the whole 29-step clip.
   **Blocked-step head** (ADR-013): a second MLP on the same step embedding gives one logit per step,
   "the action of step s is blocked" (the robot stands still under it), trained with BCE
   (`blocked_weight`, teacher-forced and in rollout mode) on the rollouts' `blocked` flags; the pose
@@ -284,7 +287,11 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   `n_est_blocked`, `blocked_head_acc`, `est_final` / `pose_final`; over all steps `blocked_head`
   (AUROC, precision, recall). `yaw_source` (`head` | `command`) says whether the dead-reckoned heading comes from the
   pose head or from the commanded rotation of the executed frames (applied in full by the executor, blocked or
-  not); the headline protocol keeps `head`.
+  not); since ADR-014 `command` is the headline protocol (`head` = the v7 / v8 rows). **Back-off** (ADR-014,
+  `backoff_after` / `backoff_steps` / `backoff_speed`): after N consecutive planner steps with a blocked move the eval
+  reverses straight for a few steps (`planner.evaluate_sequence` gives the predictor's poses for the imposed
+  sequence) and re-plans the carrot path; `n_backoffs` per goal. The eval observes at the rollouts' frame size
+  (`image: [256, 192]`).
 - **Critic** `energy(video)`: mean one-step prediction error of a clip under the predictor; used to
   rank candidate renders and to flag refiner hallucinations (AUROC gate in `docs/03-eval-plan.md`).
 

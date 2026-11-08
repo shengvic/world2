@@ -282,3 +282,28 @@ of obstacle awareness next to the explicit grid (ADR-010): the grid knows the mo
 knows what the view and the recent motion say, so an unmodelled obstacle can still be felt. Rollouts v5
 and the v6/v7 predictors carry no blocked labels: a `jepa_train` on them leaves the head untrained
 (`blocked_trained: false`) and the eval reports the head as unavailable.
+
+## ADR-014 — Dead reckoning takes its heading from the commanded rotation; held-out splits by rollout; back-off after consecutive blocked steps; critic on the training window (accepted, 2026-11-08)
+**Context.** The v8 chain (ADR-013) left room at 13/20 dead-reckoned with the pose head's heading and reached 18/20
+when the heading came from the commanded rotation (the `-v8-tuned` run): the misses were heading drift (38–98° at the
+end) that steered the robot into the inflated band. Three smaller flaws surfaced with it: the held-out split was by
+window, so neighbouring windows of one rollout sat on both sides and the blocked head scored a meaningless 1.000; a
+wedged robot (goal 10, 67 blocked moves of 80) pressed into the band for the whole episode because the carrot path
+kept pulling through it; and the critic scored whole 29-step clips while the predictor was trained on 10-step windows
+(wrong-action AUROC 0.65).
+**Decision.** (1) `yaw_source: command` is the headline dead-reckoning protocol: the planner's heading integrates the
+commanded angular velocity of the executed frames (ω · max_w · dt), which the executor applies in full whether or not a
+move is blocked and which a real robot's wheel odometry or gyro provides; the translation still comes from the pose
+head (zero when the blocked head's probability exceeds the threshold). `yaw_source: head` stays available as the
+v7 / v8 protocol. (2) `TrainConfig.split: rollout` holds out whole rollouts (`split_dataset`); the plan-eval metrics
+read the split from the checkpoint's `train_cfg` and default to `window` for older checkpoints, so numbers stay
+comparable within a chain. (3) **Back-off**: after `backoff_after` (3) consecutive planner steps that each had a
+blocked move the eval reverses straight for `backoff_steps` (2) steps at `backoff_speed` (−0.5) instead of planning,
+with the predictor still asked for the executed motion (`planner.evaluate_sequence`), then re-plans the carrot path
+from the estimate. (4) `critic_window: train` scores each clip's first context + horizon steps. (5) The eval renders
+its first-person observations at the rollouts' frame size (`image: [256, 192]`, was 128 × 96) so the predictor's heads
+see the resolution they were trained on — the first test of why the blocked head is blind in the loop.
+**Consequences.** Dead reckoning no longer depends on the head for the one quantity the actuators know; its
+remaining error is the head's translation (≈ 0.02 m per step). Rollout-level held-out numbers are lower and honest;
+v8 and earlier rows were window-split. The back-off is a hand-written recovery rule inside the eval protocol, not a
+learned behaviour, and is reported per goal (`n_backoffs`).

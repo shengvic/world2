@@ -690,3 +690,112 @@ def test_blocked_head_gates_dead_reckoning_and_penalises_blocked_samples() -> No
 
     with pytest.raises(ValueError):
         planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, cem=cem, yaw_source="gyro", **common)
+
+
+def test_rollout_level_split_and_critic_window(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """``split="rollout"`` holds out whole rollouts (no window of a held-out rollout trains); the
+    window split is the old protocol; the critic can score the training window of each clip."""
+    import pytest
+
+    from world2.eval.jepa_metrics import critic_metrics
+    from world2.jepa.train import split_dataset
+
+    lat = tmp_path / "latents"
+    _fake_latents(lat, n_clips=10, t=14)
+    ds = LatentWindowDataset(lat, 2, 3)
+    tr, va = split_dataset(ds, 0.2, 0, "rollout")
+    clips_tr = {ds.index[i][0] for i in tr.indices}
+    clips_va = {ds.index[i][0] for i in va.indices}
+    assert len(clips_va) == 2 and not (clips_tr & clips_va) and len(tr) + len(va) == len(ds)
+    assert all(i in va.indices for i, (ci, _s) in enumerate(ds.index) if ci in clips_va)
+    trw, vaw = split_dataset(ds, 0.2, 0, "window")
+    assert len(vaw) == int(0.2 * len(ds)) and len(trw) + len(vaw) == len(ds)
+    assert {ds.index[i][0] for i in vaw.indices} & {ds.index[i][0] for i in trw.indices}  # windows mix rollouts
+    with pytest.raises(ValueError):
+        split_dataset(ds, 0.2, 0, "frame")
+    # a single rollout falls back to windows so training keeps data
+    one = tmp_path / "one"
+    _fake_latents(one, n_clips=1, t=14)
+    t1, v1 = split_dataset(LatentWindowDataset(one, 2, 3), 0.2, 0, "rollout")
+    assert len(t1) > 0 and len(v1) > 0
+    m = train_predictor(
+        TrainConfig(
+            steps=20,
+            batch_size=8,
+            context=2,
+            horizon=3,
+            log_every=10,
+            checkpoint_every=10,
+            split="rollout",
+            val_frac=0.2,
+        ),
+        PredictorConfig(d_model=16, n_layers=1, n_heads=2),
+        lat,
+        tmp_path / "pred",
+    )
+    assert m["split"] == "rollout" and m["n_val_windows"] == len(va)
+    model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
+    assert ck["train_cfg"]["split"] == "rollout"
+    whole = critic_metrics(model, lat, context=1, max_clips=5)
+    windowed = critic_metrics(model, lat, context=1, max_clips=5, window=5)
+    assert whole["n_clips"] == 5 and windowed["n_clips"] == 5 and np.isfinite(windowed["auroc_mean"])
+    assert critic_metrics(model, lat, context=1, max_clips=5, window=99)["n_clips"] == 0  # clips too short are skipped
+
+
+def test_backoff_reverses_after_consecutive_blocked_steps() -> None:
+    """Forced full speed into the table: after ``backoff_after`` consecutive planner steps with a
+    blocked move the eval reverses for ``backoff_steps`` steps (``n_backoffs``), then plans again;
+    with ``backoff_after`` 0 the robot just keeps pressing."""
+    from world2.capture.synthetic import SimRoomSpec, make_simroom
+    from world2.eval.planning_eval import planning_success
+    from world2.jepa.planner import evaluate_sequence
+    from world2.render.backend import CpuSplatRenderer
+    from world2.render.compositor import SceneAssets
+
+    room = make_simroom(SimRoomSpec(spacing=0.25, image_w=32, image_h=24, n_ring=4, n_corner=0, objects=["table"]))
+    assets = SceneAssets.from_program(room.program, room.gaussians, spacing=0.25)
+    enc = TinyEncoder(latent_dim=8, size=16, tubelet=2, grid=(2, 2))
+    m = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=4, d_model=32, n_layers=1, n_heads=4))
+    z = torch.zeros(2, 4, 8)
+    ev = evaluate_sequence(m, z, torch.tensor([[-0.5, 0.0]] * 3), CemConfig(horizon=3, pose_anchor="current"))
+    assert ev.actions.shape == (3, 2) and ev.pose is not None and ev.pose.shape == (3, 4)
+    assert ev.blocked is not None and ev.blocked.shape == (3,) and np.isnan(ev.cost)
+    full_speed = CemConfig(
+        horizon=2,
+        n_samples=4,
+        n_elite=2,
+        n_iter=1,
+        action_low=[1.0, 0.0],
+        action_high=[1.0, 0.0],
+        pose_anchor="current",
+    )
+    common: dict = dict(
+        max_steps=12,
+        fps=4,
+        image=(32, 24),
+        context=2,
+        clip_len=4,
+        yaw_noise=0.0,
+        waypoints=False,
+        localization="gt",
+        goals=[(np.array([-1.6, -0.4]), np.array([1.6, -0.4]))],  # straight through the table at the origin
+    )
+    pressed = planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, cem=full_speed, **common)
+    g0 = pressed["per_goal"][0]
+    assert g0["n_blocked_moves"] >= 6 and g0["n_backoffs"] == 0 and pressed["total_backoffs"] == 0
+    backed = planning_success(
+        room.program,
+        assets,
+        CpuSplatRenderer(),
+        enc,
+        m,
+        None,
+        cem=full_speed,
+        backoff_after=3,
+        backoff_steps=2,
+        **common,
+    )
+    g1 = backed["per_goal"][0]
+    assert g1["n_backoffs"] >= 1 and backed["total_backoffs"] == g1["n_backoffs"] and backed["backoff_after"] == 3
+    assert g1["n_blocked_moves"] < g0["n_blocked_moves"]  # the reversing steps are not blocked
+    assert g1["n_replans"] >= 0 and len(g1["blocked_pred_trace"]) == g1["steps"]
