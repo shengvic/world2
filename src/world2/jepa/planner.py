@@ -26,6 +26,12 @@ class CemConfig:
     pose_weight: float = 0.0  # cost per metre between the predicted pose at the horizon and the goal pose
     heading_weight: float = 0.0  # cost of (1 - cos Δyaw) between the predicted heading and the goal heading
     collision_weight: float = 0.0  # cost × fraction of predicted poses inside occupied cells (needs ``collision``)
+    # blocked-step head (ADR-013): cost × the mean predicted probability along a sample that its
+    # actions are blocked (complements the grid collision term with what the predictor itself sees)
+    blocked_weight: float = 0.0
+    # dead reckoning treats a step whose predicted blocked probability exceeds this as "no
+    # translation, rotation only" (eval.planning_eval); the head's pose itself is not changed
+    blocked_threshold: float = 0.5
     # frame of the returned / scored poses: "context0" = the first context step (the head's native
     # output); "current" = the last context step, i.e. the head's horizon poses minus its own estimate
     # of the context motion (after blocked steps the head imagines motion that never happened — the
@@ -40,6 +46,7 @@ class Plan:
     cost: float
     pose: torch.Tensor | None = None  # (H, 4) predicted relative poses along the best sequence (pose head)
     parts: dict[str, float] = field(default_factory=dict)  # cost terms of the best sequence
+    blocked: torch.Tensor | None = None  # (H,) predicted probability that each action is blocked (blocked head)
 
 
 def latent_distance(pred: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
@@ -107,8 +114,10 @@ def cem_plan(
     ``eval.planning_eval.grid_collision``), weighted by ``cfg.collision_weight``: the pose head keeps
     predicting progress through an obstacle, so the explicit world has to say no. With
     ``cfg.pose_anchor == "current"`` the goal pose, the collision term and the returned poses are all
-    in the frame of the *last* context step (``rebase_pose`` by ``context_pose``). Returns the best
-    action sequence, its cost, its predicted poses and the cost terms."""
+    in the frame of the *last* context step (``rebase_pose`` by ``context_pose``). With a blocked
+    head and ``cfg.blocked_weight`` > 0 the cost adds ``blocked_weight ×`` the mean predicted blocked
+    probability of the sample's actions (ADR-013). Returns the best action sequence, its cost, its
+    predicted poses, blocked probabilities and the cost terms."""
     a_dim = model.cfg.action_dim
     g = torch.Generator(device="cpu").manual_seed(cfg.seed)
     low = torch.as_tensor(cfg.action_low, dtype=torch.float32).expand(a_dim).clone()
@@ -139,12 +148,17 @@ def cem_plan(
         ctx = z_ctx[None].expand(cfg.n_samples, -1, -1, -1).to(device)
         past = past_one[None].expand(cfg.n_samples, -1, -1)
         acts = torch.cat([past, samples], 1).to(device)
-        pred, pose = model.rollout_with_pose(ctx, acts)
+        pred, pose, blk_logit = model.rollout_heads(ctx, acts)
         if pose is not None and anchor is not None:
             pose = rebase_pose(pose.float(), anchor.to(pose.device))
+        blk = torch.sigmoid(blk_logit.float()).cpu() if blk_logit is not None else None  # (S, H)
         lat = cfg.latent_weight * latent_distance(pred, z_goal.to(device)).cpu()
         act = cfg.action_cost * samples.pow(2).mean(dim=(1, 2))
         cost = lat + act
+        blocked_cost = torch.zeros_like(cost)
+        if blk is not None and cfg.blocked_weight > 0:
+            blocked_cost = cfg.blocked_weight * blk.mean(dim=1)
+            cost = cost + blocked_cost
         metric = torch.zeros_like(cost)
         heading = torch.zeros_like(cost)
         if use_pose:
@@ -173,7 +187,9 @@ def cem_plan(
                     "metric": float(metric[i0]),
                     "heading": float(heading[i0]),
                     "collision": float(coll[i0]),
+                    "blocked": float(blocked_cost[i0]),
                 },
+                blk[i0].clone() if blk is not None else None,
             )
     return best
 

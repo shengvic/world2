@@ -13,14 +13,14 @@
 | M2 | SAM 2 masks → Gaussian ids → planes → OBBs → `scene_program.json` (+ Mundo geometry export) → MJCF; GeometricRefiner | `proxy` · 3 | SimRoom ≥ 80 % objects at 3D IoU ≥ 0.5; room ≥ 6 named objects, median proxy-vs-mask IoU ≥ 0.5; MJCF loads and settles |
 | M3 | MuJoCo World, robots, occupancy + A*, action DSL, rollouts, one-call compositor, rollout dataset | `rollouts` (300–1000 × 64 frames @ 256 px; sharded over both T4s) · 4 | determinism; no penetration > 5 mm after settle; depth/seg aligned with RGB |
 | M4 | V-JEPA features, action-conditioned predictor, CEM planner, critic, eval | `jepa-features`, `jepa-train`, `jepa-plan-eval` · 8 | latent error at h=4 beats copy-last by ≥ 30 %; planning success ≥ 50 % on 20 goals; critic AUROC ≥ 0.8 |
-| M5 | optional refiner: probe (Wan2.1-1.3B LoRA at 16×256×256 fp16, fixed prompt embedding precomputed so the ≈ 11 GB T5 is dropped) → go/no-go → LoRA train (resumable) | `refiner-probe` 1 h, `refiner-train` ≤ 9 h · 12 (cut first) | probe < 14 GB and < 8 s/step else abandon — **probe passed 2026-11-07 (3.30 GB, 1.07 s/step; ADR-011)**; LPIPS(refined, target) < LPIPS(proxy, target) — **passed 2026-11-08: 0.313 vs 0.787 on 12 held-out clips after 3 000 LoRA steps (1.7 GPU-h; ADR-012, docs/03 §4.6)** |
+| M5 | optional refiner: probe (Wan2.1-1.3B LoRA at 16×256×256 fp16, fixed prompt embedding precomputed so the ≈ 11 GB T5 is dropped) → go/no-go → LoRA train (resumable) | `refiner-probe` 1 h, `refiner-train` ≤ 9 h · 12 (cut first) | probe < 14 GB and < 8 s/step else abandon — **probe passed 2026-11-07 (3.30 GB, 1.07 s/step; ADR-011)**; LPIPS(refined, target) < LPIPS(proxy, target) — **passed 2026-11-08: 0.313 vs 0.787 on 12 held-out clips after 3 000 LoRA steps (1.7 GPU-h; ADR-013, docs/03 §4.6)** |
 | M6 | eval kernel → `eval/report.md`, docs results, runbook, session log | `eval` · 2 | all metrics reproducible from one `make kaggle-push STAGE=eval` |
 
 ≈ 35 GPU-hours in total over 3–4 weeks (≤ 30 h in any week; weekly ≈ 5 / 7 / 10 / 14 h).
 
 ## 2. Cut order if behind
 
-1. M5 refiner entirely (the splat compositor stays the renderer) — *moot since 2026-11-08: M5 exit criteria met on room (ADR-012); the refiner remains optional and per scene.*
+1. M5 refiner entirely (the splat compositor stays the renderer) — *moot since 2026-11-08: M5 exit criteria met on room (ADR-013); the refiner remains optional and per scene.*
 2. Object meshes / CoACD (boxes only, as Mundo).
 3. G1 humanoid (keep Go2 or the built-in diff-drive base).
 4. Prediction-energy critic (keep the planner).

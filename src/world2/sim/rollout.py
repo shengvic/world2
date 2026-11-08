@@ -41,6 +41,15 @@ class RolloutConfig:
     arc_frac: float = 0.2  # random walk: probability of an arc (drive + turn) segment
     stop_frac: float = 0.1  # random walk: probability of a stop segment
     reverse_prob: float = 0.1  # random walk: a forward segment drives backwards with this probability
+    # deliberate blocked segments (ADR-013): with probability ``blocked_frac`` a rollout is a random
+    # walk whose ``press_prob`` share of segments turns toward the nearest occupied cell of the
+    # robot's grid, drives at it and keeps pushing for ``press_frames`` frames once the executor
+    # blocks the move, so the recorded rollout carries blocked steps (the robot stands still under a
+    # forward action) — the labels of the predictor's blocked-step head. 0 = the v5 mix (no blocked
+    # step ever: walks are pre-simulated collision-free and A* follows free cells).
+    blocked_frac: float = 0.0
+    press_prob: float = 0.6  # press rollouts: probability that a segment is a press (≥ 1 per rollout)
+    press_frames: tuple[int, int] = (6, 18)  # frames to keep pushing once blocked (inclusive range)
 
     @property
     def n_frames(self) -> int:
@@ -57,10 +66,16 @@ class Rollout:
     object_ids: list[int]
     events: list[dict[str, Any]] = field(default_factory=list)
     meta: dict[str, Any] = field(default_factory=dict)
+    # (T,) per frame: the executor kept the robot's position because the commanded move was blocked
+    # (only the rotation was applied); zeros when the rollout predates the flag (before 2026-11-08)
+    blocked: np.ndarray | None = None
 
     @property
     def n_frames(self) -> int:
         return int(self.t.shape[0])
+
+    def blocked_flags(self) -> np.ndarray:
+        return self.blocked.astype(bool) if self.blocked is not None else np.zeros(self.n_frames, dtype=bool)
 
     def save(self, out_dir: Path | str) -> Path:
         out = Path(out_dir)
@@ -72,6 +87,7 @@ class Rollout:
             robot_base=self.robot_base,
             action=self.action,
             object_ids=np.asarray(self.object_ids, dtype=np.int64),
+            blocked=self.blocked_flags(),
         )
         save_cameras(out / "cameras.json", self.cameras)
         save_json(out / "meta.json", {"events": self.events, **self.meta})
@@ -92,6 +108,7 @@ class Rollout:
             [int(i) for i in d["object_ids"]],
             events,
             meta,
+            d["blocked"].astype(bool) if "blocked" in d else None,
         )
 
 
@@ -212,12 +229,14 @@ def run_rollout(
     obj_pose = np.zeros((n, n_obj, 7), dtype=np.float32)
     robot = np.zeros((n, 7), dtype=np.float32)
     action = np.zeros((n, Executor.ACTION_DIM), dtype=np.float32)
+    blocked = np.zeros(n, dtype=bool)
     cams: list[Camera] = []
     for k in range(n):
         obj_pose[k] = world.all_object_poses()
         robot[k] = world.robot_pose7()
         cams.append(camera_fn(world, k))
         action[k] = ex.frame()
+        blocked[k] = ex.last_blocked  # frame k's move (robot_base[k] → [k+1]) was refused: the pose stays
     t = np.arange(n, dtype=np.float32) / cfg.fps
     return Rollout(
         t,
@@ -234,6 +253,7 @@ def run_rollout(
             "n_blocked_steps": ex.n_blocked,
             **(meta or {}),
         },
+        blocked,
     )
 
 
@@ -325,6 +345,52 @@ def random_navigation_timeline(
     return tl, info
 
 
+def obstacle_heading(
+    grid: OccupancyGrid,
+    xy: np.ndarray,
+    rng: np.random.Generator,
+    max_m: float = 3.0,
+    tries: int = 8,
+    min_m: float = 0.3,
+    yaw: float | None = None,
+    turn_rad_per_frame: float = 0.15,
+    step_m_per_frame: float = 0.05,
+) -> float | None:
+    """A heading from ``xy`` along which the robot's grid becomes occupied within ``max_m``:
+    ``tries`` random headings are ray-marched and the cheapest one is returned — fewest frames of
+    turning from ``yaw`` (at ``turn_rad_per_frame``) plus driving (at ``step_m_per_frame``) when
+    ``yaw`` is given, else the shortest distance — among those meeting an obstacle at least ``min_m``
+    away (so the approach is visible). The nearest occupied cell is the fallback; None only when the
+    grid has no occupied cell at all."""
+    xy = np.asarray(xy, dtype=np.float64)[:2]
+    step = grid.resolution / 2
+    best: tuple[float, float] | None = None
+    for _ in range(tries):
+        psi = float(rng.uniform(-np.pi, np.pi))
+        u = np.array([np.cos(psi), np.sin(psi)])
+        d = step
+        while d <= max_m:
+            if not grid.is_free(xy + d * u):
+                cost = d
+                if yaw is not None:
+                    dyaw = abs((psi - yaw + np.pi) % (2 * np.pi) - np.pi)
+                    cost = dyaw / turn_rad_per_frame + d / step_m_per_frame
+                if d >= min_m and (best is None or cost < best[0]):
+                    best = (cost, psi)
+                break
+            d += step
+    if best is not None:
+        return best[1]
+    occ = np.argwhere(grid.occupied)
+    if len(occ) == 0:
+        return None
+    centres = np.stack(
+        [grid.origin[0] + (occ[:, 1] + 0.5) * grid.resolution, grid.origin[1] + (occ[:, 0] + 0.5) * grid.resolution], 1
+    )
+    nearest = centres[int(np.argmin(((centres - xy) ** 2).sum(1)))]
+    return float(np.arctan2(nearest[1] - xy[1], nearest[0] - xy[0]))
+
+
 def random_walk_timeline(
     program: SceneProgram,
     world: World,
@@ -333,12 +399,21 @@ def random_walk_timeline(
     push_prob: float = 0.5,
     blocked: OccupancyGrid | None = None,
     grid: OccupancyGrid | None = None,
+    press: bool = False,
 ) -> tuple[Timeline, dict[str, Any]]:
     """A random walk of open-loop ``Drive`` segments from a random free cell and heading: forward
     runs at speeds in [0.2, 1] (sometimes backwards), arcs, turns in place up to the maximum rate,
     and stops. The walk is simulated here on the robot's grid with the executor's own integrator,
     so a run is cut where it would enter an occupied cell and a turn follows; the recorded rollout
-    therefore never collides and replays deterministically. Plus an optional push."""
+    therefore never collides and replays deterministically. Plus an optional push.
+
+    With ``press`` (policy ``"press"``, ADR-013) a ``cfg.press_prob`` share of the segments — at
+    least one per rollout — turns toward an obstacle (``obstacle_heading``), drives at it and keeps
+    the forward command for ``cfg.press_frames`` more frames once the executor refuses the move
+    (sometimes while turning slowly against it), so the rollout records **blocked steps**: a
+    forward action with the robot standing still, the label of the predictor's blocked-step head.
+    The pre-simulation mirrors the grid-checked executor exactly (blocked = position kept,
+    rotation applied), so the replay stays bit-exact; ``info["blocked_expected"]`` is the count."""
     from world2.common.se3 import quat_from_yaw, yaw_from_quat
 
     grid = grid or robot_grid(program, blocked)
@@ -352,17 +427,77 @@ def random_walk_timeline(
     pos, yaw = world.robot_pose()  # the exact pose the executor will read back (quaternion round trip)
     yaw0 = yaw
     cmds: list[tuple[float, float]] = []
-    kinds = {"forward": 0, "arc": 0, "turn": 0, "stop": 0}
+    kinds = {"forward": 0, "arc": 0, "turn": 0, "stop": 0, "press": 0}
     n_cut = 0
+    n_blocked = 0
     force_turn = False
     p_forward = max(0.0, 1.0 - cfg.turn_frac - cfg.arc_frac - cfg.stop_frac)
     probs = np.array([p_forward, cfg.arc_frac, cfg.turn_frac, cfg.stop_frac])
     probs /= probs.sum()
+    pressed = False
+
+    def _advance(v: float, w: float) -> bool:
+        """One executor frame on the pre-simulated pose; True when the move was blocked."""
+        nonlocal pos, yaw
+        if v == 0.0 and w == 0.0:  # the executor integrates only non-zero commands
+            return False
+        p2, y2 = DiffDriveController.integrate(pos, yaw, v * ctrl.max_v, w * ctrl.max_w, dt)
+        hit = v != 0.0 and not grid.is_free(p2[:2])
+        pos, yaw = (pos if hit else p2), yaw_from_quat(quat_from_yaw(y2))
+        return hit
+
     while len(cmds) < n:
         forced = force_turn
-        kind = "turn" if forced else ("forward", "arc", "turn", "stop")[int(rng.choice(4, p=probs))]
         force_turn = False
+        if forced:
+            kind = "turn"
+        elif press and (rng.uniform() < cfg.press_prob or (not pressed and len(cmds) >= n // 4)):
+            kind = "press"
+        else:
+            kind = ("forward", "arc", "turn", "stop")[int(rng.choice(4, p=probs))]
         sign = 1.0 if rng.uniform() < 0.5 else -1.0
+        if kind == "press":
+            v = float(rng.uniform(0.4, 1.0))
+            w_turn = float(rng.uniform(0.7, 1.0))
+            w_push = sign * float(rng.uniform(0.2, 0.6)) if rng.uniform() < 0.3 else 0.0
+            n_push = int(rng.integers(cfg.press_frames[0], cfg.press_frames[1] + 1))
+            # an obstacle the drive can reach: within 3 s at this speed and before the rollout ends
+            # (the nearest occupied cell as the fallback), the cheapest in frames of turning + driving,
+            # so most of the segment is the approach and the pushing frames actually happen
+            drive_frames = min(int(3.0 * fps), max(1, n - len(cmds) - n_push - 2))
+            psi = obstacle_heading(
+                grid,
+                pos[:2],
+                rng,
+                max_m=drive_frames * v * ctrl.max_v * dt,
+                yaw=yaw,
+                turn_rad_per_frame=w_turn * ctrl.max_w * dt,
+                step_m_per_frame=v * ctrl.max_v * dt,
+            )
+            if psi is None:
+                continue
+            pressed = True
+            kinds["press"] += 1
+            dyaw = (psi - yaw + np.pi) % (2 * np.pi) - np.pi
+            for _ in range(int(round(abs(dyaw) / (w_turn * ctrl.max_w * dt)))):  # face the obstacle
+                if len(cmds) >= n:
+                    break
+                _advance(0.0, np.sign(dyaw) * w_turn)
+                cmds.append((0.0, float(np.sign(dyaw) * w_turn)))
+            pushed = 0
+            for _ in range(drive_frames + 2 + n_push):  # drive at it, then keep pushing
+                if len(cmds) >= n or pushed >= n_push:
+                    break
+                w_now = w_push if pushed else 0.0
+                hit = _advance(v, w_now)
+                cmds.append((v, w_now))
+                if hit:
+                    n_blocked += 1
+                    pushed += 1
+                elif pushed:  # turning against the obstacle freed the way: the press is over
+                    break
+            force_turn = True
+            continue
         if kind == "forward":
             v = -float(rng.uniform(0.2, 0.5)) if rng.uniform() < cfg.reverse_prob else float(rng.uniform(0.2, 1.0))
             w, dur = 0.0, rng.uniform(0.5, 2.0)
@@ -377,7 +512,7 @@ def random_walk_timeline(
         for _ in range(frames):
             if len(cmds) >= n:
                 break
-            if v != 0.0 or w != 0.0:  # the executor integrates only non-zero commands
+            if v != 0.0 or w != 0.0:
                 p2, y2 = DiffDriveController.integrate(pos, yaw, v * ctrl.max_v, w * ctrl.max_w, dt)
                 if v != 0.0 and not grid.is_free(p2[:2]):
                     n_cut += 1
@@ -396,13 +531,17 @@ def random_walk_timeline(
             j += 1
         tl.add(k / fps, Drive(cmds[k][0], cmds[k][1], (j - k) / fps))
         k = j
+    if not press:
+        kinds.pop("press")
     info: dict[str, Any] = {
-        "policy": "walk",
+        "policy": "press" if press else "walk",
         "start": start.tolist(),
         "yaw0": round(float(yaw0), 4),
         "segments": kinds,
         "n_cut": n_cut,
     }
+    if press:
+        info["blocked_expected"] = n_blocked
     _random_push(program, cfg, rng, tl, info, push_prob)
     return tl, info
 
@@ -416,9 +555,14 @@ def sample_timeline(
     blocked: OccupancyGrid | None = None,
     grid: OccupancyGrid | None = None,
 ) -> tuple[Timeline, dict[str, Any]]:
-    """The rollout policy mix: an A* navigation with probability ``cfg.astar_frac``, else a random
-    walk. Deterministic for a given ``rng`` state."""
-    if rng.uniform() < cfg.astar_frac:
+    """The rollout policy mix: a press walk with deliberate blocked segments with probability
+    ``cfg.blocked_frac`` (ADR-013; 1 = every rollout), an A* navigation with probability
+    ``cfg.astar_frac``, else a collision-free random walk. Deterministic for a given ``rng`` state
+    (one draw; ``blocked_frac`` 0 reproduces the v5 mix bit-exactly)."""
+    u = rng.uniform()
+    if u < cfg.blocked_frac:
+        return random_walk_timeline(program, world, cfg, rng, push_prob, blocked, grid, press=True)
+    if u < cfg.blocked_frac + cfg.astar_frac:
         return random_navigation_timeline(program, world, cfg, rng, push_prob, blocked, grid)
     return random_walk_timeline(program, world, cfg, rng, push_prob, blocked, grid)
 
@@ -453,14 +597,26 @@ def action_stats_for(rollout_dirs: list[Path]) -> dict[str, Any]:
     counts from their ``meta.json``."""
     acts = []
     policies: dict[str, int] = {}
+    n_blocked = 0
+    n_blocked_rollouts = 0
     for d in rollout_dirs:
         if not (d / "rollout.npz").exists():
             continue
-        acts.append(load_npz(d / "rollout.npz")["action"])
+        ro = load_npz(d / "rollout.npz")
+        acts.append(ro["action"])
+        nb = int(ro["blocked"].sum()) if "blocked" in ro else 0
         if (d / "meta.json").exists():
-            p = str(load_json(d / "meta.json").get("policy", "astar"))
+            meta = load_json(d / "meta.json")
+            p = str(meta.get("policy", "astar"))
             policies[p] = policies.get(p, 0) + 1
+            nb = max(nb, int(meta.get("n_blocked_steps", 0)))
+        n_blocked += nb
+        n_blocked_rollouts += nb > 0
     stats: dict[str, Any] = action_stats(np.concatenate(acts, 0)) if acts else {"n_frames": 0}
     stats["n_rollouts"] = len(acts)
     stats["policies"] = policies
+    # blocked steps (ADR-013): the blocked-step head needs 10–20 % positive labels over the dataset
+    stats["n_blocked_steps"] = n_blocked
+    stats["blocked_frac"] = n_blocked / max(1, int(stats.get("n_frames", 0)))
+    stats["n_blocked_rollouts"] = n_blocked_rollouts
     return stats

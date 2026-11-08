@@ -20,6 +20,9 @@ class PredictorConfig(BaseModel):
     max_steps: int = 32
     dropout: float = 0.0
     pose_head: bool = True  # auxiliary metric pose head (checkpoints before 2026-11-06 have none)
+    blocked_head: bool = (
+        True  # "this step's action is blocked" logit (ADR-013; checkpoints before 2026-11-08 have none)
+    )
 
 
 def block_causal_mask(steps: int, tokens: int, device: torch.device | None = None) -> torch.Tensor:
@@ -55,46 +58,77 @@ class ActionConditionedPredictor(nn.Module):
         self.pose_head: nn.Module | None = (
             nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, POSE_DIM)) if cfg.pose_head else None
         )
+        # blocked-step head: mean over the step's tokens → logit of "the action of step s is blocked"
+        # (the robot stands still under it; the pose head's label then carries zero translation)
+        self.blocked_head: nn.Module | None = (
+            nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, 1)) if cfg.blocked_head else None
+        )
 
-    def forward_with_pose(self, z: torch.Tensor, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+    def forward_heads(
+        self, z: torch.Tensor, actions: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
         """z (B,S,N,D), actions (B,S,A) applied during step s → (prediction of z at step s+1 (B,S,N,D),
-        pose of step s+1 relative to step 0 (B,S,4) or None without a pose head)."""
+        pose of step s+1 relative to step 0 (B,S,4) or None without a pose head, blocked logit of
+        step s's action (B,S) or None without a blocked head)."""
         b, s, n, _ = z.shape
         x = self.in_proj(z) + self.action_mlp(actions)[:, :, None, :] + self.token_pos + self.step_pos[:, :s]
         x = x.reshape(b, s * n, -1)
         mask = block_causal_mask(s, n, z.device)
         h = self.norm(self.blocks(x, mask=mask)).reshape(b, s, n, -1)
         y = self.out_proj(h)
-        pose = self.pose_head(h.mean(dim=2)) if self.pose_head is not None else None
-        return z + y, pose  # residual: predict the change
+        hm = h.mean(dim=2)
+        pose = self.pose_head(hm) if self.pose_head is not None else None
+        blocked = self.blocked_head(hm)[..., 0] if self.blocked_head is not None else None
+        return z + y, pose, blocked  # residual: predict the change
+
+    def forward_with_pose(self, z: torch.Tensor, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """``forward_heads`` without the blocked logit."""
+        pred, pose, _blocked = self.forward_heads(z, actions)
+        return pred, pose
 
     def forward(self, z: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
         """z (B,S,N,D), actions (B,S,A) applied during step s → prediction of z at step s+1, (B,S,N,D)."""
-        return self.forward_with_pose(z, actions)[0]
+        return self.forward_heads(z, actions)[0]
 
     @torch.no_grad()
-    def rollout_with_pose(self, z_ctx: torch.Tensor, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+    def rollout_heads(
+        self, z_ctx: torch.Tensor, actions: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
         """z_ctx (B,C,N,D); actions (B,C-1+H,A). Returns the predicted latents of the H future steps
-        (B,H,N,D) and their poses (B,H,4) relative to the first context step (None without a pose
-        head). Sequences longer than ``max_steps`` are truncated from the front, which moves the pose
-        reference to the first kept step."""
+        (B,H,N,D), their poses (B,H,4) relative to the first context step (None without a pose
+        head) and the blocked logits (B,H) of the H actions that produce them (None without a
+        blocked head). Sequences longer than ``max_steps`` are truncated from the front, which moves
+        the pose reference to the first kept step."""
         b, c, n, d = z_ctx.shape
         total = actions.shape[1] + 1
         h = total - c
         z = z_ctx
         preds = []
         poses = []
+        blocks = []
         for _ in range(h):
             s = z.shape[1]
-            out, pose = self.forward_with_pose(
+            out, pose, blocked = self.forward_heads(
                 z[:, -self.cfg.max_steps :], actions[:, max(0, s - self.cfg.max_steps) : s]
             )
             nxt = out[:, -1:]
             preds.append(nxt)
             if pose is not None:
                 poses.append(pose[:, -1:])
+            if blocked is not None:
+                blocks.append(blocked[:, -1:])
             z = torch.cat([z, nxt], 1)
-        return torch.cat(preds, 1), (torch.cat(poses, 1) if poses else None)
+        return (
+            torch.cat(preds, 1),
+            torch.cat(poses, 1) if poses else None,
+            torch.cat(blocks, 1) if blocks else None,
+        )
+
+    @torch.no_grad()
+    def rollout_with_pose(self, z_ctx: torch.Tensor, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """``rollout_heads`` without the blocked logits."""
+        pred, pose, _blocked = self.rollout_heads(z_ctx, actions)
+        return pred, pose
 
     @torch.no_grad()
     def rollout(self, z_ctx: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:

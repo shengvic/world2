@@ -116,6 +116,7 @@ class Executor:
         self.frozen_until = -1.0
         self.frame_idx = 0
         self.n_blocked = 0
+        self.last_blocked = False  # the latest ``frame()`` kept the position because its move was blocked
         self.log: list[dict[str, object]] = []
 
     @property
@@ -175,11 +176,13 @@ class Executor:
             self._apply_now(action)
         v, w = self._robot_command()
         dt = 1.0 / self.fps
+        self.last_blocked = False
         if self.world.robot_mocap >= 0 and (v != 0.0 or w != 0.0):
             pos, yaw = self.world.robot_pose()
             pos2, yaw2 = DiffDriveController.integrate(pos, yaw, v, w, dt)
             if self.grid is not None and not self.grid.is_free(pos2[:2]):
                 self.n_blocked += 1
+                self.last_blocked = True
                 pos2 = pos
             self.world.set_robot_pose(pos2, yaw2)
         if self.t >= self.frozen_until:

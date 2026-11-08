@@ -205,3 +205,74 @@ def test_sampled_rollouts_are_diverse_collision_free_and_deterministic() -> None
         tl, info = random_navigation_timeline(prog, w, cfg, rng, grid=grid)
         old.append(run_rollout(w, tl, cfg, camera_fn_for(cfg, prog, rng), meta=info, grid=grid).action)
     assert action_stats(np.concatenate(old))["turning_frac"] < s["turning_frac"]
+
+
+def test_press_rollouts_record_blocked_steps_and_stand_still_on_them() -> None:
+    """``blocked_frac`` 1: every rollout is a press walk whose blocked steps the executor records
+    (per-frame ``blocked`` flag, ``n_blocked_steps``), the robot's pose stays put on them (only the
+    rotation changes) under a non-zero forward command, the pre-simulation predicts the count exactly,
+    the replay is bit-exact, and ``blocked_frac`` 0 reproduces the v5 mix bit-exactly."""
+    from world2.sim.rollout import action_stats_for, obstacle_heading, robot_grid, sample_timeline
+
+    prog = simroom_program()
+    grid = robot_grid(prog)
+    total_blocked = 0
+    total_frames = 0
+    for seed in range(6):
+        outs = []
+        for _rep in range(2):
+            rng = np.random.default_rng(seed)
+            w = World.from_program(prog)
+            cfg = RolloutConfig(
+                fps=6, duration_s=5.0, image_w=32, image_h=24, camera="first", seed=seed, blocked_frac=1.0
+            )
+            tl, info = sample_timeline(prog, w, cfg, rng, grid=grid)
+            outs.append((run_rollout(w, tl, cfg, camera_fn_for(cfg, prog, rng), meta=info, grid=grid), info))
+        ro, info = outs[0]
+        assert info["policy"] == "press" and info["segments"]["press"] >= 1
+        assert ro.blocked is not None and ro.blocked.shape == (ro.n_frames,) and ro.blocked.dtype == bool
+        assert ro.blocked.sum() == ro.meta["n_blocked_steps"] == info["blocked_expected"] > 0, (seed, info)
+        for k in np.flatnonzero(ro.blocked):
+            assert abs(ro.action[k, 0]) > 0.3  # a forward command …
+            if k + 1 < ro.n_frames:
+                assert np.allclose(ro.robot_base[k + 1, :3], ro.robot_base[k, :3])  # … with no motion
+        assert all(grid.is_free(p[:2]) for p in ro.robot_base)
+        moved = np.linalg.norm(np.diff(ro.robot_base[:, :2], axis=0), axis=1)
+        assert (moved[~ro.blocked[:-1] & (np.abs(ro.action[:-1, 0]) > 0.05)] > 1e-6).all()  # free forward steps move
+        assert np.array_equal(ro.action, outs[1][0].action) and np.array_equal(ro.blocked, outs[1][0].blocked)
+        assert np.array_equal(ro.robot_base, outs[1][0].robot_base)
+        total_blocked += int(ro.blocked.sum())
+        total_frames += ro.n_frames
+    assert 0.1 <= total_blocked / total_frames <= 0.7, total_blocked / total_frames
+    # the v5 mix is untouched: blocked_frac 0 draws the same policies and actions as before
+    for seed in range(4):
+        acts = []
+        for frac in (0.0, None):
+            rng = np.random.default_rng(seed)
+            w = World.from_program(prog)
+            kw = {} if frac is None else {"blocked_frac": frac}
+            cfg = RolloutConfig(fps=6, duration_s=3.0, image_w=32, image_h=24, camera="first", seed=seed, **kw)
+            tl, info = sample_timeline(prog, w, cfg, rng, grid=grid)
+            plain = run_rollout(w, tl, cfg, camera_fn_for(cfg, prog, rng), meta=info, grid=grid)
+            assert info["policy"] in ("astar", "walk") and plain.blocked is not None
+            acts.append(plain.action)
+        assert np.array_equal(acts[0], acts[1])
+    # the obstacle heading points at an occupied cell within reach
+    xy = np.array([0.0, 1.0])
+    psi = obstacle_heading(grid, xy, np.random.default_rng(0))
+    assert psi is not None
+    u = np.array([np.cos(psi), np.sin(psi)])
+    assert any(not grid.is_free(xy + d * u) for d in np.arange(0.05, 3.0, 0.05))
+    # save / load round trip and the dataset statistics
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        from pathlib import Path
+
+        d = Path(td) / "r00000"
+        ro.save(d)
+        back = Rollout.load(d)
+        assert back.blocked is not None and np.array_equal(back.blocked, ro.blocked)
+        stats = action_stats_for([d])
+        assert stats["n_blocked_steps"] == int(ro.blocked.sum()) and stats["n_blocked_rollouts"] == 1
+        assert abs(stats["blocked_frac"] - ro.blocked.mean()) < 1e-9 and stats["policies"] == {"press": 1}

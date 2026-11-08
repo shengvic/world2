@@ -22,3 +22,12 @@ turn_frac: 0.15
 arc_frac: 0.2
 stop_frac: 0.1
 reverse_prob: 0.1
+# deliberate blocked segments (ADR-013): this share of the rollouts is a "press" walk whose
+# press_prob share of segments turns toward an obstacle, drives at it and keeps pushing for
+# press_frames frames once the grid refuses the move, so rollout.npz carries `blocked` steps (the
+# robot stands still under a forward action): the labels of the predictor's blocked-step head.
+# Target 10–20 % of all frames blocked (v5 had none: walks were pre-simulated collision-free);
+# on SimRoom a press rollout is ≈ 29 % blocked, so 0.4 of the rollouts give ≈ 12 % of the frames.
+blocked_frac: 0.4
+press_prob: 0.6
+press_frames: [6, 18]

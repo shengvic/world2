@@ -211,3 +211,55 @@ second scene (garden) repeats train + eval before the recipe is called general.
 ≈ 2 GPU-h per scene. The honest limits stand in the eval: PSNR 17 dB against the splat (the refiner
 re-imagines, it does not reconstruct), no temporal metric yet, 12 clips. Open: the critic's AUROC on refined
 clips, longer training / 384 px, a proxy-edit demo (move an object, refine, compare), and the garden scene.
+
+## ADR-013 — Blocked-step supervision: rollouts with deliberate blocked segments and a blocked-step head on the predictor (accepted, 2026-11-08)
+**Context.** With the true pose the obstacle-aware waypoint planner (ADR-010) reaches 20/20 goals on
+mipnerf360_room; dead-reckoned from the pose head it stays at 13/20 (garden 17/20). Every dead-reckoned
+miss starts with a blocked move: the pose head, trained on rollouts that contain **zero blocked steps**
+(random walks are pre-simulated collision-free, A* follows free cells; `meta.json` has
+`n_blocked_steps: 0` in every v5 rollout), predicts ≈ 0.07 m of progress per blocked frame, the estimate
+runs ahead of the robot, the planner acts on a pose that is not the robot's, more moves are blocked, and
+the estimate reaches the goal radius while the robot is 0.7–1.6 m short. The predictor has never seen
+"forward action, no motion", so it cannot know it.
+**Decision.** (1) *Rollouts with deliberate blocked segments.* `RolloutConfig.blocked_frac` (0.4 in
+`configs/rollouts.yaml`) makes that share of the rollouts a **press** walk (`sample_timeline` →
+`random_walk_timeline(press=True)`): `press_prob` (0.6) of its segments — at least one per rollout, forced by a quarter of the frames — turn
+toward an obstacle (`obstacle_heading`: of eight ray-marched random headings that meet an occupied cell of
+the robot's grid within the drive's reach, the one cheapest in frames of turning plus driving, at least
+0.3 m away; else the nearest occupied cell), drive at it at 0.4–1.0 of full speed and keep
+the forward command for `press_frames` (6–18) more frames once the grid refuses the move, sometimes while
+turning slowly against it; a forced turn-away follows. The pre-simulation mirrors the grid-checked
+`Executor` exactly (blocked = position kept, rotation applied, same quaternion round trip), so the replay
+stays bit-exact and the expected count is known (`info.blocked_expected`). The other policies are
+unchanged and `blocked_frac` 0 reproduces the v5 mix bit-exactly (one rng draw selects the policy). The
+executor exposes `last_blocked`; `rollout.npz` gains a per-frame `blocked` flag next to `action`
+(`Rollout.blocked`; zeros for rollouts before this date), `meta.json` keeps `n_blocked_steps`, and the
+stage logs `blocked_frac` / `n_blocked_rollouts` in `actions`. The rendered frames of blocked steps show
+the robot standing still under a forward command (the renderer reads `robot_base`), which is the visual
+signal. Target: 10–20 % of all frames blocked (SimRoom calibration: a press rollout is ≈ 29 % blocked, so 0.4 of
+the rollouts ≈ 12 % of the frames). (2) *Blocked-step head.* Next to the pose head the
+predictor carries `blocked_head` (MLP on the step embedding → one logit per step: "the action of step s is
+blocked"), trained with BCE (`blocked_weight` 1.0, teacher-forced and on the predictor's own rollout)
+on the per-latent-step label = the share of the tubelet's frames the executor refused
+(`blocked_from_frames`; `jepa_features` stores it as `blocked` next to `pose`, `LatentWindowDataset`
+derives it from `rollout.npz` when a features artifact lacks it, `has_blocked`). The pose head's labels
+carry zero translation on blocked steps once such steps exist, so it learns the same fact
+implicitly. Train and eval report the head's held-out AUROC, precision and recall at 0.5 in rollout
+mode (`blocked_curve`, `blocked_metrics`; gate AUROC ≥ 0.8, docs/03 M4, logged, planning runs anyway).
+`forward_heads` / `rollout_heads` return (latents, pose, blocked logit); `forward_with_pose` /
+`rollout_with_pose` stay as wrappers; `load_predictor` builds checkpoints without the head as before.
+(3) *Planner.* `cem_plan` adds `cem.blocked_weight ×` the mean predicted blocked probability along a
+sample to the cost (2.0; complements the grid collision term with what the predictor itself sees) and
+returns the chosen sequence's probabilities (`Plan.blocked`). The dead-reckoning step integrates a step
+as **rotation only** when the head's probability for the executed action exceeds
+`cem.blocked_threshold` (0.5); `localization: gt` stays the ablation. Per goal the eval records the
+head's probability and the executor's truth for every step (`blocked_pred_trace`, `blocked_true_trace`,
+`n_est_blocked`, `blocked_head_acc`) and scores the head closed-loop (`blocked_head`).
+**Consequences.** The training distribution now contains the situation the planner gets into, at the
+price of ≈ 12 % of frames in which nothing moves (a predictor trained on them must learn that a forward
+action sometimes changes nothing, which is the point). The blocked label is the simulator's, so it only
+exists for self-generated rollouts — like the pose label (ADR-008). The head is a second, learned source
+of obstacle awareness next to the explicit grid (ADR-010): the grid knows the modelled boxes, the head
+knows what the view and the recent motion say, so an unmodelled obstacle can still be felt. Rollouts v5
+and the v6/v7 predictors carry no blocked labels: a `jepa_train` on them leaves the head untrained
+(`blocked_trained: false`) and the eval reports the head as unavailable.

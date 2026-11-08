@@ -16,6 +16,7 @@ from world2.jepa.encoder import VideoEncoder
 from world2.jepa.features import frames_to_tensor
 from world2.jepa.planner import CemConfig, cem_plan
 from world2.jepa.predictor import ActionConditionedPredictor
+from world2.jepa.train import binary_scores
 from world2.proxy.program import SceneProgram
 from world2.render.backend import SplatRenderer
 from world2.render.compositor import SceneAssets, compose
@@ -197,7 +198,15 @@ def planning_success(
     from: ``"deadreckon"`` (the known start pose integrated with the pose head's one-step predictions
     of the executed steps — the planner never reads the simulator's pose during the episode; the
     eval still scores success on the true pose and reports the drift) or ``"gt"`` (the ablation:
-    the simulator's pose, so the effect of localisation error is a separate column)."""
+    the simulator's pose, so the effect of localisation error is a separate column).
+
+    **Blocked-step head (ADR-013).** With a blocked head the dead-reckoning step applies no
+    translation (rotation only) when the head's probability that the executed action is blocked
+    exceeds ``cem.blocked_threshold`` — the pose head, trained on rollouts without blocked steps,
+    used to predict ≈ 0.07 m of progress per blocked frame and the estimate ran ahead of the robot.
+    ``cem.blocked_weight`` adds the mean predicted blocked probability of a CEM sample to its cost.
+    Per goal the eval records the head's probability for every executed step next to the truth
+    (``blocked_pred_trace`` / ``blocked_true_trace``) and scores it (``blocked_head``)."""
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     if localization not in LOCALIZATIONS:
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")
@@ -285,6 +294,9 @@ def planning_success(
         drift_trace: list[float] = []  # |estimate − truth| of the latest estimated frame per step
         target_trace: list[list[float]] = []  # world xy of the goal pose the metric terms aimed at per step
         coll_trace: list[float] = []  # collision term of the chosen sequence per step
+        blk_pred_trace: list[float] = []  # blocked head: probability that the executed action is blocked
+        blk_true_trace: list[float] = []  # fraction of the executed step's frames the grid refused
+        n_est_blocked = 0  # dead-reckoning steps integrated as rotation-only on the head's say-so
         last_est_frame = 0
         t_goal = time.time()
         pos, yaw = world.robot_pose()
@@ -349,6 +361,9 @@ def planning_success(
             if goal_pose is not None and plan.pose is not None:
                 plan_trace.append(round(float((plan.pose[-1, :2] - goal_pose[:2]).norm()), 3))
             coll_trace.append(round(plan.parts.get("collision", 0.0), 3))
+            p_blk = float(plan.blocked[0]) if plan.blocked is not None else None
+            if p_blk is not None:
+                blk_pred_trace.append(round(p_blk, 3))
             a = seq[0]
             prev = torch.cat([seq[1:], seq[-1:]], 0)
             v, w = float(a[0]) * ctrl.max_v, float(a[1]) * ctrl.max_w
@@ -372,10 +387,19 @@ def planning_success(
                 k2, ky = DiffDriveController.integrate(kin, float(kin[2]), v, w, 1.0 / fps)
                 kin = np.array([k2[0], k2[1], ky], np.float64)
             pos, yaw = world.robot_pose()
+            if p_blk is not None:
+                blk_true_trace.append(round(last_step_blocked / tb, 3))
             if deadreckon:
                 # the head's prediction for the first frame of the executed step, relative to ``ref``
                 # (its estimate), composed into the world: that is all the planner knows of its motion
-                est_first = compose_pose(ref, plan.pose[0].numpy()) if plan.pose is not None else kin
+                if plan.pose is not None:
+                    rel = plan.pose[0].numpy()
+                    if p_blk is not None and p_blk > cem.blocked_threshold:
+                        rel = np.array([0.0, 0.0, rel[2], rel[3]], np.float32)  # blocked: rotation only
+                        n_est_blocked += 1
+                    est_first = compose_pose(ref, rel)
+                else:
+                    est_first = kin
                 est.extend([est_first.copy() for _ in range(tb)])
             else:
                 est.extend(p.copy() for p in poses[first_new:])
@@ -409,8 +433,25 @@ def planning_success(
                 "drift_m": drift_m,
                 "drift_deg": drift_deg,
                 "drift_trace": drift_trace,
+                "est_final": [round(float(v), 4) for v in est[last_est_frame]],  # the planner's final belief
+                "pose_final": [round(float(v), 4) for v in poses[last_est_frame]],
                 "goal_pose_trace": target_trace,
                 "collision_trace": coll_trace,
+                "blocked_pred_trace": blk_pred_trace,
+                "blocked_true_trace": blk_true_trace,
+                "n_est_blocked": n_est_blocked,
+                "blocked_head_acc": (
+                    float(
+                        np.mean(
+                            [
+                                (p > cem.blocked_threshold) == (t > 0.5)
+                                for p, t in zip(blk_pred_trace, blk_true_trace, strict=True)
+                            ]
+                        )
+                    )
+                    if blk_pred_trace
+                    else None
+                ),
                 "start": [round(float(start[0]), 3), round(float(start[1]), 3)],
                 "goal_xy": [round(float(goal[0]), 3), round(float(goal[1]), 3)],
                 "yaw_off": round(yaw0 - heading, 3),
@@ -425,8 +466,8 @@ def planning_success(
         )
         log.info(
             "goal %d: %s in %d steps, start→goal %.2f m, final %.2f m, closest %.2f m, A* %.2f m (%d corners), "
-            "drove %.2f m, %d blocked, %d re-plans, %d waypoint steps, drift %.2f m, latent dist %.3f→%.3f "
-            "(min %.3f) (%.0fs)",
+            "drove %.2f m, %d blocked, %d re-plans, %d waypoint steps, %d steps held by the blocked head, "
+            "drift %.2f m, latent dist %.3f→%.3f (min %.3f) (%.0fs)",
             g,
             "success" if success else "miss",
             steps_used,
@@ -439,6 +480,7 @@ def planning_success(
             n_blocked,
             n_replans,
             n_waypoint_steps,
+            n_est_blocked,
             drift_m,
             trace[0] if trace else float("nan"),
             trace[-1] if trace else float("nan"),
@@ -456,6 +498,17 @@ def planning_success(
         "mean_drift_m": float(np.mean([r["drift_m"] for r in results])) if n else float("nan"),
         "total_blocked_moves": int(sum(int(r["n_blocked_moves"]) for r in results)),
         "total_replans": int(sum(int(r["n_replans"]) for r in results)),
+        "total_est_blocked": int(sum(int(r["n_est_blocked"]) for r in results)),
+        # the blocked head against the executor over every executed step of every goal
+        "blocked_head": (
+            binary_scores(
+                np.concatenate([np.asarray(r["blocked_pred_trace"], np.float64) for r in results]),
+                np.concatenate([np.asarray(r["blocked_true_trace"], np.float64) for r in results]),
+                cem.blocked_threshold,
+            )
+            if any(r["blocked_pred_trace"] for r in results)
+            else {"available": False}
+        ),
         "context": context,
         "goal_clip": goal_clip,
         "clip_len": clip_len,
@@ -471,6 +524,8 @@ def planning_success(
             "heading_weight": cem.heading_weight,
             "collision_weight": cem.collision_weight,
             "pose_anchor": cem.pose_anchor,
+            "blocked_weight": cem.blocked_weight,
+            "blocked_threshold": cem.blocked_threshold,
         },
         "mean_pose_err_1step_m": (
             float(np.mean([r["pose_err_1step_m"] for r in results if r["pose_err_1step_m"] is not None]))

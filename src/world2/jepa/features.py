@@ -1,5 +1,6 @@
 """Encode rendered rollouts into latent clips: latents/<rollout>.npz {z (T', N, D) fp16, action (T', A),
-pose (T', 3) world-frame robot (x, y, yaw) at the first frame of each tubelet}."""
+pose (T', 3) world-frame robot (x, y, yaw) at the first frame of each tubelet, blocked (T',) fraction of
+the tubelet's frames whose move the executor refused}."""
 
 from __future__ import annotations
 
@@ -44,6 +45,10 @@ def encode_rollout(
         from world2.jepa.data import poses_from_robot_base
 
         out["pose"] = poses_from_robot_base(rollout["robot_base"], z.shape[0], encoder.tubelet)
+    if "blocked" in rollout:  # blocked-step labels (ADR-013): share of the step's frames that were refused
+        from world2.jepa.data import blocked_from_frames
+
+        out["blocked"] = blocked_from_frames(rollout["blocked"], z.shape[0], encoder.tubelet)
     return out
 
 

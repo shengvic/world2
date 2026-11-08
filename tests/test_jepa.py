@@ -12,7 +12,13 @@ from world2.jepa.predictor import ActionConditionedPredictor, PredictorConfig, b
 from world2.jepa.train import TrainConfig, load_predictor, train_predictor
 
 
-def _fake_latents(dir_: Path, n_clips: int = 3, t: int = 12, n: int = 16, d: int = 8, poses: bool = True) -> None:
+def _fake_latents(
+    dir_: Path, n_clips: int = 3, t: int = 12, n: int = 16, d: int = 8, poses: bool = True, blocked: bool = False
+) -> None:
+    """Controllable fake latents. With ``blocked`` a step is blocked when the robot drives forward
+    (speed > 0.4) while the latent's first feature is positive (a "wall ahead" the model can see):
+    the pose then keeps its position (rotation applied) and the latent does not drift, as the
+    executor's blocked steps behave; the ``blocked`` label is stored next to ``pose``."""
     rng = np.random.default_rng(0)
     dir_.mkdir(parents=True, exist_ok=True)
     for i in range(n_clips):
@@ -20,21 +26,27 @@ def _fake_latents(dir_: Path, n_clips: int = 3, t: int = 12, n: int = 16, d: int
         z = np.zeros((t, n, d), np.float32)
         z[0] = rng.normal(size=(n, d))
         pose = np.zeros((t, 3), np.float32)
+        blk = np.zeros(t, np.float32)
         pose[0] = [rng.uniform(-2, 2), rng.uniform(-2, 2), rng.uniform(-np.pi, np.pi)]
         for k in range(1, t):  # simple controllable dynamics: latents drift with the action
+            hit = blocked and a[k - 1, 0] > 0.4 and z[k - 1, :, 0].mean() > 0
+            blk[k - 1] = float(hit)
+            drift = 0.0 if hit else 1.0
             z[k] = (
                 z[k - 1]
-                + 0.3 * np.concatenate([np.tile(a[k - 1], d // 2)] * 1)[None, :d]
+                + drift * 0.3 * np.concatenate([np.tile(a[k - 1], d // 2)] * 1)[None, :d]
                 + 0.01 * rng.normal(size=(n, d))
             )
             # the robot drives like a differential drive: 0.2 m per unit speed, 0.3 rad per unit turn
             x, y, yaw = pose[k - 1]
             pose[k] = [
-                x + 0.2 * a[k - 1, 0] * np.cos(yaw),
-                y + 0.2 * a[k - 1, 0] * np.sin(yaw),
+                x + drift * 0.2 * a[k - 1, 0] * np.cos(yaw),
+                y + drift * 0.2 * a[k - 1, 0] * np.sin(yaw),
                 yaw + 0.3 * a[k - 1, 1],
             ]
-        if poses:
+        if poses and blocked:
+            save_npz(dir_ / f"r{i}.npz", z=z.astype(np.float16), action=a, pose=pose, blocked=blk)
+        elif poses:
             save_npz(dir_ / f"r{i}.npz", z=z.astype(np.float16), action=a, pose=pose)
         else:
             save_npz(dir_ / f"r{i}.npz", z=z.astype(np.float16), action=a)
@@ -78,7 +90,7 @@ def test_predictor_learns_simple_dynamics(tmp_path) -> None:  # type: ignore[no-
     )
     model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
     assert ck["pose_trained"] and model.pose_head is not None
-    z, a, _p = ds[0]
+    z, a, _p, _b = ds[0]
     base = copy_last_baseline(z[None, :2], 3)
     assert base.shape == (1, 3, 16, 8)
     plan = cem_plan(model, z[:2], z[-1], CemConfig(horizon=3, n_samples=16, n_elite=4, n_iter=2))
@@ -364,7 +376,7 @@ def test_pose_labels_from_rollout_npz_and_pose_gate(tmp_path) -> None:  # type: 
     assert p.shape == (t, 3) and np.allclose(p[1], [0.2, 0.0, 0.1], atol=1e-5)  # first frame of each tubelet
     ds = LatentWindowDataset(lat, 2, 3, rollout_dir=ro)
     assert ds.has_pose
-    _z, _a, pose = ds[0]
+    _z, _a, pose, _b = ds[0]
     assert pose.shape == (5, 4) and torch.allclose(pose[0], torch.tensor([0.0, 0.0, 0.0, 1.0]), atol=1e-6)
     # an untrained head misses the 0.3 m gate; the gate reports instead of raising
     m = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=16, d_model=16, n_layers=1, n_heads=2))
@@ -393,7 +405,7 @@ def test_metric_goal_cost_steers_the_planner(tmp_path) -> None:  # type: ignore[
     )
     model, _ck = load_predictor(tmp_path / "pred" / "predictor.pt")
     ds = LatentWindowDataset(lat, 2, 3)
-    z, _a, _p = ds[0]
+    z, _a, _p, _b = ds[0]
     cfg = CemConfig(horizon=3, n_samples=64, n_elite=8, n_iter=3, latent_weight=0.0, pose_weight=2.0, action_cost=0.0)
     ahead = cem_plan(model, z[:2], z[-1], cfg, goal_pose=torch.tensor([0.6, 0.0, 0.0]))
     behind = cem_plan(model, z[:2], z[-1], cfg, goal_pose=torch.tensor([-0.6, 0.0, 0.0]))
@@ -484,3 +496,185 @@ def test_rebase_pose_matches_relative_pose_with_another_reference() -> None:
         got = rebase_pose(rel0, rel0[j])
         assert torch.allclose(got, want, atol=1e-9), (j, got, want)
     assert torch.allclose(rebase_pose(rel0, torch.tensor([0.0, 0.0, 0.0, 1.0], dtype=torch.float64)), rel0)
+
+
+def test_blocked_labels_from_rollout_npz_and_blocked_from_frames(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """``blocked`` per latent step = the share of the tubelet's frames the executor refused; features
+    without the array take it from ``rollout.npz`` (``has_blocked``); rollouts without it give zeros."""
+    from world2.jepa.data import blocked_from_frames
+
+    assert np.allclose(blocked_from_frames(np.array([0, 0, 1, 1, 1, 0, 0, 0]), 4, 2), [0.0, 1.0, 0.5, 0.0])
+    assert np.allclose(blocked_from_frames(np.array([1, 1, 1]), 2), [1.0, 1.0])  # tubelet inferred (1)
+    lat = tmp_path / "latents"
+    _fake_latents(lat, poses=False)
+    ds0 = LatentWindowDataset(lat, 2, 3)
+    assert not ds0.has_blocked and float(ds0[0][3].sum()) == 0.0 and ds0.blocked_rate() == 0.0
+    ro = tmp_path / "rollouts"
+    t = 12
+    for j, f in enumerate(sorted(lat.glob("*.npz"))):
+        rb = np.zeros((2 * t, 7), np.float32)
+        rb[:, 3] = 1.0
+        blocked = np.zeros(2 * t, bool)
+        blocked[4:8] = True  # frames 4–7 → latent steps 2 and 3
+        (ro / f.stem).mkdir(parents=True)
+        kw = {"blocked": blocked} if j < 2 else {}
+        save_npz(ro / f.stem / "rollout.npz", robot_base=rb, action=np.zeros((2 * t, 2), np.float32), **kw)
+    ds1 = LatentWindowDataset(lat, 2, 3, rollout_dir=ro)
+    assert not ds1.has_blocked  # one rollout predates the flag → the whole set counts as unlabelled
+    save_npz(
+        ro / sorted(lat.glob("*.npz"))[2].stem / "rollout.npz",
+        robot_base=rb,
+        action=np.zeros((2 * t, 2), np.float32),
+        blocked=blocked,
+    )
+    ds2 = LatentWindowDataset(lat, 2, 3, rollout_dir=ro)
+    assert ds2.has_pose and ds2.has_blocked
+    _z, _a, _p, b = ds2[0]  # window at step 0: steps 0..4 → blocked on 2 and 3
+    assert torch.allclose(b, torch.tensor([0.0, 0.0, 1.0, 1.0, 0.0]))
+    assert abs(ds2.blocked_rate() - 2 / t) < 1e-6
+    # a latents file carrying its own `blocked` array wins over the rollouts
+    lat2 = tmp_path / "latents2"
+    _fake_latents(lat2, blocked=True)
+    ds3 = LatentWindowDataset(lat2, 2, 3)
+    assert ds3.has_blocked and ds3.blocked_rate() > 0.05
+    # features: encode_rollout stores the array when the rollout has it
+    from world2.common.io import write_mp4
+    from world2.jepa.features import encode_rollout
+
+    rd = tmp_path / "r_enc"
+    rd.mkdir()
+    frames = (np.random.default_rng(0).uniform(0, 255, size=(8, 24, 32, 3))).astype(np.uint8)
+    write_mp4(rd / "rgb.mp4", list(frames), 4)
+    rb = np.zeros((8, 7), np.float32)
+    rb[:, 3] = 1.0
+    save_npz(
+        rd / "rollout.npz",
+        robot_base=rb,
+        action=np.zeros((8, 2), np.float32),
+        blocked=np.array([0, 0, 1, 1, 1, 1, 0, 0], bool),
+    )
+    enc = TinyEncoder(latent_dim=8, size=16, tubelet=2, grid=(2, 2))
+    d = encode_rollout(enc, rd, clip_len=8)
+    assert "blocked" in d and np.allclose(d["blocked"], [0.0, 1.0, 1.0, 0.0]) and d["pose"].shape == (4, 3)
+
+
+def test_blocked_head_learns_blocked_steps_and_pose_stays_put(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """On fake rollouts whose blocked steps are visible (forward action + a latent feature) the blocked
+    head reaches a high held-out AUROC, the pose head predicts little translation on them, the
+    checkpoint records the head and older checkpoints load without one."""
+    from world2.eval.jepa_metrics import blocked_metrics
+    from world2.jepa.train import binary_scores
+
+    sc = binary_scores(np.array([0.9, 0.8, 0.2, 0.1]), np.array([1.0, 1.0, 0.0, 0.0]))
+    assert sc["auroc"] == 1.0 and sc["precision"] == 1.0 and sc["recall"] == 1.0 and sc["pos_rate"] == 0.5
+    sc2 = binary_scores(np.array([0.9, 0.1, 0.9, 0.1]), np.array([1.0, 1.0, 0.0, 0.0]))
+    assert abs(sc2["auroc"] - 0.5) < 1e-9 and sc2["precision"] == 0.5 and sc2["recall"] == 0.5
+    lat = tmp_path / "latents"
+    _fake_latents(lat, n_clips=8, t=16, blocked=True)
+    ds = LatentWindowDataset(lat, 2, 3)
+    assert ds.has_blocked and 0.05 < ds.blocked_rate() < 0.6
+    m = train_predictor(
+        TrainConfig(steps=300, batch_size=16, context=2, horizon=3, log_every=100, checkpoint_every=100, lr=2e-3),
+        PredictorConfig(d_model=32, n_layers=2, n_heads=4),
+        lat,
+        tmp_path / "pred",
+    )
+    b = m["blocked"]
+    assert b["available"] and b["n"] > 0 and len(b["auroc_at_h"]) == 3 and 0 < b["pos_rate"] < 1
+    assert b["auroc"] > 0.8 and b["teacher_forced"]["auroc"] > 0.8, b
+    model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
+    assert ck["blocked_trained"] and model.blocked_head is not None
+    bm = blocked_metrics(model, lat, 2, 3, gate_auroc=0.8)
+    assert bm["available"] and bm["gate_ok"] and bm["gate_auroc"] == 0.8 and bm["horizon"] == 3
+    # the pose head: on labelled-blocked held-out steps the predicted translation is small
+    z, a, p, blk = ds[0]
+    _pred, pose, logit = model.rollout_heads(z[None, :2], a[None, :4])
+    assert pose is not None and logit is not None and logit.shape == (1, 3) and pose.shape == (1, 3, 4)
+    tf_pred, tf_pose, tf_logit = model.forward_heads(z[None, :-1], a[None, :-1])
+    assert tf_logit is not None and tf_logit.shape == (1, 4)
+    probs = torch.sigmoid(tf_logit[0]).detach()
+    if bool((blk[:-1] > 0.5).any()) and bool((blk[:-1] <= 0.5).any()):
+        assert float(probs[blk[:-1] > 0.5].mean()) > float(probs[blk[:-1] <= 0.5].mean())
+    # a checkpoint without the head (pre-2026-11-08) loads without one, and a config can disable it
+    from world2.common.io import load_torch, save_torch
+
+    d = load_torch(tmp_path / "pred" / "predictor.pt")
+    d["state_dict"] = {k: v for k, v in d["state_dict"].items() if not k.startswith("blocked_head.")}
+    save_torch(tmp_path / "old.pt", d)
+    old, _ = load_predictor(tmp_path / "old.pt")
+    assert old.blocked_head is None and old.rollout_heads(z[None, :2], a[None, :4])[2] is None
+    assert blocked_metrics(old, lat, 2, 3)["available"] is False
+    m2 = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=16, blocked_head=False))
+    assert m2.blocked_head is None
+    # latents without labels: the head stays untrained and the metrics say so
+    lat0 = tmp_path / "latents0"
+    _fake_latents(lat0)
+    m0 = train_predictor(
+        TrainConfig(steps=20, batch_size=8, context=2, horizon=3, log_every=10, checkpoint_every=10),
+        PredictorConfig(d_model=16, n_layers=1, n_heads=2),
+        lat0,
+        tmp_path / "pred0",
+    )
+    assert m0["blocked"] == {"available": False}
+    assert not load_predictor(tmp_path / "pred0" / "predictor.pt")[1]["blocked_trained"]
+
+
+def test_blocked_head_gates_dead_reckoning_and_penalises_blocked_samples() -> None:
+    """A mocked blocked head: (1) in CEM the blocked term makes forward samples (which the mock calls
+    blocked) lose to the others; (2) in the closed-loop eval the dead-reckoning estimate stays at the
+    start pose while the head flags every step, and follows the pose head when it does not."""
+    from world2.capture.synthetic import SimRoomSpec, make_simroom
+    from world2.eval.planning_eval import planning_success
+    from world2.render.backend import CpuSplatRenderer
+    from world2.render.compositor import SceneAssets
+
+    m = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=4, d_model=32, n_layers=1, n_heads=4))
+
+    def mocked(flag: float | None, dx: float):  # type: ignore[no-untyped-def]
+        def _rollout_heads(z_ctx: torch.Tensor, actions: torch.Tensor):  # type: ignore[no-untyped-def]
+            b, c, n, d = z_ctx.shape
+            h = actions.shape[1] + 1 - c
+            pred = z_ctx[:, -1:].expand(-1, h, -1, -1)
+            fut = actions[:, c - 1 :]
+            pose = torch.zeros(b, h, 4)
+            pose[..., 0] = dx * torch.arange(1, h + 1)  # dx metres per step straight ahead
+            pose[..., 3] = 1.0
+            logit = 8.0 * fut[..., 0] if flag is None else torch.full((b, h), flag)  # None: forward ⇒ blocked
+            return pred, pose, logit
+
+        return _rollout_heads
+
+    z = torch.zeros(2, 4, 8)
+    m.rollout_heads = mocked(None, 0.1)  # type: ignore[method-assign]
+    cfg = CemConfig(
+        horizon=3, n_samples=64, n_elite=8, n_iter=3, latent_weight=0.0, action_cost=0.0, blocked_weight=3.0
+    )
+    plan = cem_plan(m, z, z[0], cfg)
+    assert plan.blocked is not None and plan.blocked.shape == (3,) and "blocked" in plan.parts
+    assert float(plan.actions[:, 0].mean()) < -0.3 and plan.parts["blocked"] < 0.5  # reverse: not blocked
+    free = cem_plan(
+        m, z, z[0], CemConfig(horizon=3, n_samples=64, n_elite=8, n_iter=3, latent_weight=0.0, action_cost=0.0)
+    )
+    assert free.parts["blocked"] == 0.0  # weight 0: the term is reported as 0 and does not steer
+    # closed loop: the head says "blocked" at every step → the estimate never translates
+    room = make_simroom(SimRoomSpec(spacing=0.25, image_w=32, image_h=24, n_ring=4, n_corner=0))
+    assets = SceneAssets.from_program(room.program, room.gaussians, spacing=0.25)
+    enc = TinyEncoder(latent_dim=8, size=16, tubelet=2, grid=(2, 2))
+    common: dict = dict(max_steps=3, fps=4, image=(32, 24), context=2, clip_len=4, yaw_noise=0.0)
+    m.rollout_heads = mocked(6.0, 0.3)  # type: ignore[method-assign]
+    cem = CemConfig(horizon=2, n_samples=4, n_elite=2, n_iter=1, pose_weight=2.0, blocked_threshold=0.5)
+    held = planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, n_goals=1, cem=cem, **common)
+    g = held["per_goal"][0]
+    common["goals"] = [(np.array(g["start"]), np.array(g["goal_xy"]))]  # the same pair for the other runs
+    assert g["n_est_blocked"] == g["steps"] == 3 and held["total_est_blocked"] == 3
+    assert np.allclose(g["est_final"][:2], g["start"], atol=1e-3)  # rotation only: no translation integrated
+    assert len(g["blocked_pred_trace"]) == 3 and all(p > 0.99 for p in g["blocked_pred_trace"])
+    assert len(g["blocked_true_trace"]) == 3 and g["blocked_head_acc"] is not None and "auroc" in held["blocked_head"]
+    assert held["cem"]["blocked_threshold"] == 0.5 and held["cem"]["blocked_weight"] == 0.0
+    m.rollout_heads = mocked(-6.0, 0.3)  # type: ignore[method-assign]
+    moving = planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, cem=cem, **common)
+    g2 = moving["per_goal"][0]
+    assert g2["n_est_blocked"] == 0 and np.linalg.norm(np.array(g2["est_final"][:2]) - np.array(g2["start"])) > 0.25
+    # the ground-truth protocol ignores the head for localisation
+    gt = planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, cem=cem, localization="gt", **common)
+    assert gt["per_goal"][0]["n_est_blocked"] == 0 and gt["per_goal"][0]["drift_m"] == 0.0

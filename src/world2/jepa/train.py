@@ -1,5 +1,6 @@
 """Train the latent predictor: teacher-forced loss + multi-step rollout loss (+ the auxiliary pose
-head's loss); horizon-error eval and pose-head validation error."""
+head's loss + the blocked-step head's BCE); horizon-error eval, pose-head validation error and the
+blocked head's AUROC / precision / recall on held-out windows."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from torch.utils.data import DataLoader, Subset
 from world2.common.budget import TimeBudget
 from world2.common.io import load_torch, save_json, save_torch
 from world2.common.log import get_logger
+from world2.jepa.critic import auroc
 from world2.jepa.data import LatentWindowDataset
 from world2.jepa.predictor import ActionConditionedPredictor, PredictorConfig, copy_last_baseline, pose_errors
 
@@ -29,6 +31,7 @@ class TrainConfig(BaseModel):
     horizon: int = 4
     rollout_weight: float = 0.5
     pose_weight: float = 1.0  # weight of the pose head's L1 loss (teacher-forced + rollout); 0 disables it
+    blocked_weight: float = 1.0  # weight of the blocked head's BCE (teacher-forced + rollout, ADR-013); 0 disables it
     val_frac: float = 0.1
     checkpoint_every: int = 500
     log_every: int = 100
@@ -52,42 +55,60 @@ def losses(
     rollout_weight: float,
     pose: torch.Tensor | None = None,
     pose_weight: float = 0.0,
+    blocked: torch.Tensor | None = None,
+    blocked_weight: float = 0.0,
 ) -> tuple[torch.Tensor, dict[str, float]]:
-    """z (B,W,N,D) normalised latents, a (B,W,A), pose (B,W,4) relative poses (step 0 = reference).
-    The pose head is trained on the true latents (teacher-forced, every step) and on its own rollout
-    (the planner's use)."""
+    """z (B,W,N,D) normalised latents, a (B,W,A), pose (B,W,4) relative poses (step 0 = reference),
+    blocked (B,W) blocked labels of each step's action. The pose and blocked heads are trained on
+    the true latents (teacher-forced, every step) and on the predictor's own rollout (the planner's
+    use); the blocked head with BCE on the label (a fraction in [0, 1] per latent step)."""
     use_pose = pose is not None and pose_weight > 0 and model.pose_head is not None
-    pred, pose_pred = model.forward_with_pose(z[:, :-1], a[:, :-1])
+    use_blocked = blocked is not None and blocked_weight > 0 and model.blocked_head is not None
+    bce = torch.nn.functional.binary_cross_entropy_with_logits
+    pred, pose_pred, blk_pred = model.forward_heads(z[:, :-1], a[:, :-1])
     tf = (pred - z[:, 1:]).abs().mean()
     ro = torch.zeros((), device=z.device)
     pose_tf = torch.zeros((), device=z.device)
     pose_ro = torch.zeros((), device=z.device)
+    blk_tf = torch.zeros((), device=z.device)
+    blk_ro = torch.zeros((), device=z.device)
     if use_pose:
         assert pose is not None and pose_pred is not None
         pose_tf = (pose_pred - pose[:, 1:]).abs().mean()
+    if use_blocked:
+        assert blocked is not None and blk_pred is not None
+        blk_tf = bce(blk_pred, blocked[:, :-1])
     if rollout_weight > 0:
         zc = z[:, :context]
         steps = z.shape[1] - context
         cur = zc
         errs = []
         perrs = []
+        berrs = []
         for k in range(steps):
-            out, pk = model.forward_with_pose(cur, a[:, : cur.shape[1]])
+            out, pk, bk = model.forward_heads(cur, a[:, : cur.shape[1]])
             nxt = out[:, -1:]
             errs.append((nxt - z[:, context + k : context + k + 1]).abs().mean())
             if use_pose:
                 assert pose is not None and pk is not None
                 perrs.append((pk[:, -1] - pose[:, context + k]).abs().mean())
+            if use_blocked:
+                assert blocked is not None and bk is not None
+                berrs.append(bce(bk[:, -1], blocked[:, context + k - 1]))
             cur = torch.cat([cur, nxt], 1)
         ro = torch.stack(errs).mean()
         if perrs:
             pose_ro = torch.stack(perrs).mean()
-    total = tf + rollout_weight * ro + pose_weight * (pose_tf + pose_ro)
+        if berrs:
+            blk_ro = torch.stack(berrs).mean()
+    total = tf + rollout_weight * ro + pose_weight * (pose_tf + pose_ro) + blocked_weight * (blk_tf + blk_ro)
     return total, {
         "teacher_forced": float(tf.detach()),
         "rollout": float(ro.detach()),
         "pose_tf": float(pose_tf.detach()),
         "pose_rollout": float(pose_ro.detach()),
+        "blocked_tf": float(blk_tf.detach()),
+        "blocked_rollout": float(blk_ro.detach()),
     }
 
 
@@ -99,7 +120,7 @@ def horizon_curve(
     err = torch.zeros(horizon)
     base = torch.zeros(horizon)
     n = 0
-    for z, a, _p in loader:
+    for z, a, _p, _b in loader:
         z, a = z.to(device), a.to(device)
         pred = model.rollout(z[:, :context], a[:, : context + horizon - 1])
         target = z[:, context : context + horizon]
@@ -131,7 +152,7 @@ def pose_curve(
     yaw = torch.zeros(horizon)
     moved = torch.zeros(horizon)
     n = 0
-    for z, a, p in loader:
+    for z, a, p, _b in loader:
         z, a, p = z.to(device), a.to(device), p.to(device)
         _pred, pose = model.rollout_with_pose(z[:, :context], a[:, : context + horizon - 1])
         assert pose is not None
@@ -153,6 +174,63 @@ def pose_curve(
     }
 
 
+def binary_scores(prob: np.ndarray, label: np.ndarray, threshold: float = 0.5) -> dict[str, float]:
+    """AUROC, precision, recall, F1 and accuracy of probabilities ``prob`` against ``label`` (binarised
+    at 0.5; predictions at ``threshold``). AUROC is NaN without both classes."""
+    prob = np.asarray(prob, np.float64).reshape(-1)
+    y = np.asarray(label, np.float64).reshape(-1) > 0.5
+    pred = prob > threshold
+    tp = float((pred & y).sum())
+    fp = float((pred & ~y).sum())
+    fn = float((~pred & y).sum())
+    precision = tp / (tp + fp) if tp + fp > 0 else 0.0
+    recall = tp / (tp + fn) if tp + fn > 0 else 0.0
+    return {
+        "auroc": auroc(prob[~y], prob[y]),  # higher score ⇒ blocked: the positives play "neg" in the critic's helper
+        "precision": precision,
+        "recall": recall,
+        "f1": 2 * precision * recall / (precision + recall) if precision + recall > 0 else 0.0,
+        "accuracy": float((pred == y).mean()) if y.size else 0.0,
+        "pos_rate": float(y.mean()) if y.size else 0.0,
+        "n": int(y.size),
+    }
+
+
+@torch.no_grad()
+def blocked_curve(
+    model: ActionConditionedPredictor, loader: DataLoader[Any], context: int, horizon: int, device: str
+) -> dict[str, Any]:
+    """Blocked-head quality in the planner's regime (rollout from ``context`` true steps, the H
+    horizon actions scored) and teacher-forced (every step of the window on true latents) on
+    held-out windows: AUROC, precision / recall / F1 at 0.5 and the positive rate, plus the AUROC
+    per horizon step. Labels are binarised at 0.5 (a step is blocked when most of its frames were)."""
+    if model.blocked_head is None:
+        return {"available": False}
+    model.eval()
+    probs: list[np.ndarray] = []
+    labels: list[np.ndarray] = []
+    tf_probs: list[np.ndarray] = []
+    tf_labels: list[np.ndarray] = []
+    for z, a, _p, b in loader:
+        z, a, b = z.to(device), a.to(device), b.to(device)
+        _pred, _pose, logit = model.rollout_heads(z[:, :context], a[:, : context + horizon - 1])
+        assert logit is not None
+        probs.append(torch.sigmoid(logit).cpu().numpy())
+        labels.append(b[:, context - 1 : context - 1 + horizon].cpu().numpy())
+        _pred, _pose, tf_logit = model.forward_heads(z[:, :-1], a[:, :-1])
+        assert tf_logit is not None
+        tf_probs.append(torch.sigmoid(tf_logit).cpu().numpy())
+        tf_labels.append(b[:, :-1].cpu().numpy())
+    model.train()
+    if not probs:
+        return {"available": False}
+    pr, lb = np.concatenate(probs, 0), np.concatenate(labels, 0)
+    out: dict[str, Any] = {"available": True, **binary_scores(pr, lb)}
+    out["auroc_at_h"] = [binary_scores(pr[:, h], lb[:, h])["auroc"] for h in range(pr.shape[1])]
+    out["teacher_forced"] = binary_scores(np.concatenate(tf_probs, 0), np.concatenate(tf_labels, 0))
+    return out
+
+
 def train_predictor(
     cfg: TrainConfig,
     pcfg: PredictorConfig,
@@ -169,6 +247,13 @@ def train_predictor(
     pose_weight = cfg.pose_weight if ds.has_pose else 0.0
     if cfg.pose_weight > 0 and not ds.has_pose:
         log.warning("no robot poses next to the latents (no `pose` array, no rollout.npz): pose head untrained")
+    blocked_weight = cfg.blocked_weight if ds.has_blocked else 0.0
+    if cfg.blocked_weight > 0 and not ds.has_blocked:
+        log.warning(
+            "no blocked labels next to the latents (no `blocked` array, none in rollout.npz): blocked head untrained"
+        )
+    elif blocked_weight > 0:
+        log.info("blocked labels: %.1f%% of the latent steps are blocked", 100 * ds.blocked_rate())
     train_ds, val_ds = split_dataset(ds, cfg.val_frac, cfg.seed)
     loader = DataLoader(train_ds, batch_size=cfg.batch_size, shuffle=True, drop_last=len(train_ds) > cfg.batch_size)
     val_loader = DataLoader(val_ds, batch_size=cfg.batch_size)
@@ -194,6 +279,7 @@ def train_predictor(
                 "cfg": pcfg.model_dump(),
                 "train_cfg": cfg.model_dump(),
                 "pose_trained": pose_weight > 0,
+                "blocked_trained": blocked_weight > 0,
                 "norm": {
                     "mean": ds.mean.tolist() if ds.mean is not None else None,
                     "std": ds.std.tolist() if ds.std is not None else None,
@@ -204,9 +290,9 @@ def train_predictor(
 
     stopped = False
     while step < cfg.steps and not stopped:
-        for z, a, p in loader:
-            z, a, p = z.to(cfg.device), a.to(cfg.device), p.to(cfg.device)
-            loss, parts = losses(model, z, a, cfg.context, cfg.rollout_weight, p, pose_weight)
+        for z, a, p, b in loader:
+            z, a, p, b = z.to(cfg.device), a.to(cfg.device), p.to(cfg.device), b.to(cfg.device)
+            loss, parts = losses(model, z, a, cfg.context, cfg.rollout_weight, p, pose_weight, b, blocked_weight)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -214,13 +300,15 @@ def train_predictor(
             step += 1
             if step % cfg.log_every == 0:
                 log.info(
-                    "step %d loss %.4f tf %.4f ro %.4f pose %.4f/%.4f",
+                    "step %d loss %.4f tf %.4f ro %.4f pose %.4f/%.4f blocked %.4f/%.4f",
                     step,
                     float(loss.detach()),
                     parts["teacher_forced"],
                     parts["rollout"],
                     parts["pose_tf"],
                     parts["pose_rollout"],
+                    parts["blocked_tf"],
+                    parts["blocked_rollout"],
                 )
                 history.append({"step": step, "loss": float(loss.detach()), **parts})
             if step % cfg.checkpoint_every == 0:
@@ -241,12 +329,29 @@ def train_predictor(
             pose["yaw_deg_at_horizon"],
             pose["moved_m"][-1],
         )
+    blocked: dict[str, Any] = (
+        blocked_curve(model, val_loader, cfg.context, cfg.horizon, cfg.device)
+        if blocked_weight > 0
+        else {"available": False}
+    )
+    if blocked.get("available"):
+        log.info(
+            "blocked head (held-out, rollout mode): AUROC %.3f, precision %.2f, recall %.2f at 0.5 "
+            "(positive rate %.1f%%, %d steps); teacher-forced AUROC %.3f",
+            blocked["auroc"],
+            blocked["precision"],
+            blocked["recall"],
+            100 * blocked["pos_rate"],
+            blocked["n"],
+            blocked["teacher_forced"]["auroc"],
+        )
     metrics = {
         "steps": step,
         "n_windows": len(ds),
         "n_val_windows": len(val_ds),
         "horizon": curve,
         "pose": pose,
+        "blocked": blocked,
         "history": history,
         "complete": step >= cfg.steps,
     }
@@ -259,6 +364,7 @@ def load_predictor(path: Path, device: str = "cpu") -> tuple[ActionConditionedPr
     cfg = dict(d["cfg"])
     has_head = any(k.startswith("pose_head.") for k in d["state_dict"])
     cfg["pose_head"] = has_head  # checkpoints from before the pose head load without one
+    cfg["blocked_head"] = any(k.startswith("blocked_head.") for k in d["state_dict"])  # likewise (2026-11-08)
     model = ActionConditionedPredictor(PredictorConfig(**cfg))
     model.load_state_dict(d["state_dict"])
     model.to(device).eval()

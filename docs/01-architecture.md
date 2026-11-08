@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-07
+- **Last updated:** 2026-11-08
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..011), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -178,19 +178,33 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   distribution (`actions`: turning / stopped / reverse / full-speed fractions, speed histogram,
   policy counts) in `rollouts/metrics.json`. Motivation: the first 300 A*-only rollouts on
   mipnerf360_room had a non-zero angular action in 4 % of steps, so the predictor's heading
-  conditioning was untrained and planning failed (docs/03 M4).
+  conditioning was untrained and planning failed (docs/03 M4). **Deliberate blocked segments**
+  (ADR-013, 2026-11-08): with probability `blocked_frac` (0.4) the rollout is a *press* walk whose
+  `press_prob` (0.6) share of segments turns toward an obstacle (`obstacle_heading`), drives at it and keeps
+  the forward command for `press_frames` (6–18) frames once the grid refuses the move, so the rollout
+  records blocked steps — a forward action with the robot standing still (the renderer reads
+  `robot_base`, so the frames show it). The pre-simulation mirrors the executor, the replay stays
+  bit-exact, and `blocked_frac` 0 reproduces the v5 mix. The stage logs `blocked_frac` (target 10–20 %
+  of frames) and `n_blocked_rollouts` in `actions`.
 - `rollouts/<id>/rollout.npz`: `t[T]`, `obj_pose[T,n_obj,7]` (pos + wxyz), `robot_base[T,7]`,
-  `robot_qpos[T,nq]`, `action[T,A]` (normalised `v, ω, …`), `cam_K[T,3,3]`, `cam_T[T,4,4]`
-  (world→cam), `events` (json string); `actions.json`; `meta.json {dt, fps, seed, program_sha}`.
+  `robot_qpos[T,nq]`, `action[T,A]` (normalised `v, ω, …`), **`blocked[T]`** (bool: frame k's move
+  was refused by the grid, the pose stayed and only the rotation applied; absent before 2026-11-08 →
+  read as all false), `cam_K[T,3,3]`, `cam_T[T,4,4]` (world→cam), `events` (json string);
+  `actions.json`; `meta.json {dt, fps, seed, program_sha, n_blocked_steps}`.
 - Rendered: `rgb.mp4`, `proxy.mp4` (flat palette colours), `depth.npz` (fp16 `[T,H,W]`),
   `seg.npz` (uint8 `[T,H,W]` object ids), `cameras.json` (per frame).
 
 ### 6.5 jepa / eval
-- `latents/<rollout_id>.npz {z[T',N_tok,D] fp16, action[T',A], pose[T',3]}`, `latents/norm.json`. `pose`
-  is the world-frame robot `(x, y, yaw)` at the first frame of each tubelet (since 2026-11-06; the
-  window dataset derives it from `rollouts/<id>/rollout.npz` when a features artifact lacks it).
-- `jepa/predictor.pt {state_dict, cfg, step, norm, train_cfg, pose_trained}`, `jepa/metrics.json`
-  (horizon curve + pose-head held-out error), `jepa/plan_eval.json`.
+- `latents/<rollout_id>.npz {z[T',N_tok,D] fp16, action[T',A], pose[T',3], blocked[T']}`,
+  `latents/norm.json`. `pose` is the world-frame robot `(x, y, yaw)` at the first frame of each tubelet
+  (since 2026-11-06; the window dataset derives it from `rollouts/<id>/rollout.npz` when a features
+  artifact lacks it). `blocked` (since 2026-11-08, ADR-013) is the share of the tubelet's frames whose
+  move the executor refused — the label of the blocked-step head (BCE; binarised at 0.5 for metrics);
+  derived from `rollout.npz` likewise when absent, all zero (`has_blocked` false, head untrained) when
+  neither carries it.
+- `jepa/predictor.pt {state_dict, cfg, step, norm, train_cfg, pose_trained, blocked_trained}`,
+  `jepa/metrics.json` (horizon curve + pose-head held-out error + blocked-head AUROC / precision /
+  recall), `jepa/plan_eval.json`.
 - `eval/report.json`, `eval/report.md`.
 
 ## 7. One-call compositor (ADR-002)
@@ -220,6 +234,12 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   step's robot frame; labelled from the rollouts' `robot_base`, trained jointly (`pose_weight`, L1,
   teacher-forced and on the predictor's own rollout) and evaluated as metres / degrees at the horizon
   on held-out windows (`pose_curve`; `rollout_with_pose` returns the poses of the predicted steps).
+  **Blocked-step head** (ADR-013): a second MLP on the same step embedding gives one logit per step,
+  "the action of step s is blocked" (the robot stands still under it), trained with BCE
+  (`blocked_weight`, teacher-forced and in rollout mode) on the rollouts' `blocked` flags; the pose
+  head's labels carry zero translation on those steps. `forward_heads` / `rollout_heads` return
+  (latents, pose, blocked logit). Held-out AUROC / precision / recall at 0.5 (`blocked_curve`,
+  `eval.jepa_metrics.blocked_metrics`, gate AUROC ≥ 0.8 in docs/03).
 - **Planner** `cem_plan(predictor, z_ctx, z_goal, cfg, goal_pose=…)`: cross-entropy method over
   action sequences minimising `latent_weight · ‖ẑ_H − z_goal‖ + pose_weight · ‖p̂_H − p_goal‖ (+ ¼ of
   the mean path distance) + heading_weight · (1 − cos Δyaw_H)`; receding horizon in the loop. The
@@ -253,7 +273,14 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   (`drift_m`, `drift_deg`, per step `drift_trace`); `gt` — the simulator's pose (the ablation,
   `localization_ablations`, written as `planning_gt` next to `planning`). Per goal the eval also
   records `goal_pose_trace`, `n_replans`, `n_waypoint_steps`, `path_corners` and
-  `collision_trace`.
+  `collision_trace`. **Blocked-step head in the loop** (ADR-013): the dead-reckoning step integrates
+  a step as rotation only when the head's probability that the executed action is blocked exceeds
+  `cem.blocked_threshold` (0.5) — the pose head of the v6/v7 predictors predicted ≈ 0.07 m of progress
+  per blocked frame, so the estimate ran ahead of the robot; `cem.blocked_weight` (2.0) adds the mean
+  predicted blocked probability along a CEM sample to its cost (`Plan.blocked`, `parts["blocked"]`).
+  Per goal: `blocked_pred_trace` / `blocked_true_trace` (the head vs the executor per executed step),
+  `n_est_blocked`, `blocked_head_acc`, `est_final` / `pose_final`; over all steps `blocked_head`
+  (AUROC, precision, recall).
 - **Critic** `energy(video)`: mean one-step prediction error of a clip under the predictor; used to
   rank candidate renders and to flag refiner hallucinations (AUROC gate in `docs/03-eval-plan.md`).
 

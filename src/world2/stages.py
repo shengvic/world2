@@ -670,12 +670,15 @@ def _rollouts_single(ctx: StageContext) -> dict[str, Any]:
 
     actions = action_stats_for([done_dir / f"r{i:05d}" for i in range(n)])
     log.info(
-        "actions over %d rollouts: turning %.0f%%, stopped %.0f%%, reverse %.0f%%, full speed %.0f%%, policies %s",
+        "actions over %d rollouts: turning %.0f%%, stopped %.0f%%, reverse %.0f%%, full speed %.0f%%, "
+        "blocked %.1f%% of frames (%d rollouts with blocked steps), policies %s",
         actions["n_rollouts"],
         100 * actions.get("turning_frac", 0.0),
         100 * actions.get("stopped_frac", 0.0),
         100 * actions.get("reverse_frac", 0.0),
         100 * actions.get("full_speed_frac", 0.0),
+        100 * actions.get("blocked_frac", 0.0),
+        actions.get("n_blocked_rollouts", 0),
         actions["policies"],
     )
     return {
@@ -809,13 +812,15 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
     pose = metrics.get("pose", {})
     metrics["pose_err_m"] = pose.get("pos_m_at_horizon")
     metrics["pose_err_deg"] = pose.get("yaw_deg_at_horizon")
+    blocked = metrics.get("blocked", {})
+    metrics["blocked_auroc"] = blocked.get("auroc") if blocked.get("available") else None
     metrics.pop("history", None)
     return metrics
 
 
 @stage("jepa_plan_eval")
 def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
-    from world2.eval.jepa_metrics import critic_metrics, pose_metrics, predictor_metrics
+    from world2.eval.jepa_metrics import blocked_metrics, critic_metrics, pose_metrics, predictor_metrics
     from world2.eval.planning_eval import planning_success
     from world2.jepa.planner import CemConfig
     from world2.jepa.train import load_predictor
@@ -861,6 +866,33 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         )
     elif cem.pose_weight > 0 or cem.heading_weight > 0:
         log.warning("pose gate FAIL: %s; planning runs on the latent objective only", out["pose"].get("reason"))
+    # blocked-step head (ADR-013): held-out AUROC before planning; dead reckoning trusts the head above
+    # ``cem.blocked_threshold`` either way, so the number says how much that is worth
+    gate_auroc = float(ctx.cfg.get("blocked_gate_auroc", 0.8))
+    out["blocked"] = blocked_metrics(
+        model,
+        feats / "latents",
+        context,
+        horizon,
+        ctx.device(),
+        rollout_dir=(ro / "rollouts") if ro else None,
+        val_frac=float(tcfg.get("val_frac", 0.1)),
+        seed=int(tcfg.get("seed", 0)),
+        gate_auroc=gate_auroc,
+    )
+    out["blocked_auroc"] = out["blocked"].get("auroc")
+    out["blocked_gate_ok"] = bool(out["blocked"]["gate_ok"])
+    if out["blocked"].get("available"):
+        log.info(
+            "blocked head held-out: AUROC %.3f, precision %.2f, recall %.2f (gate ≥ %.2f): %s",
+            out["blocked"]["auroc"],
+            out["blocked"]["precision"],
+            out["blocked"]["recall"],
+            gate_auroc,
+            "PASS" if out["blocked_gate_ok"] else "FAIL — planning runs anyway for the number",
+        )
+    else:
+        log.warning("blocked head not evaluated: %s", out["blocked"].get("reason"))
     program = SceneProgram.load(prox / "scene_program.json")
     splats = GaussianSet.load_pt(prox / "splats.pt")
     assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))

@@ -6,9 +6,11 @@ train:
   horizon: 6           # 6 so the planner's horizon-6 rollouts (and the pose head at that range) are in-distribution
   rollout_weight: 0.5
   pose_weight: 1.0     # auxiliary pose head: L1 on (dx, dy, sin, cos) relative to the window's first step
+  blocked_weight: 1.0  # blocked-step head (ADR-013): BCE on "this step's action is blocked" (teacher-forced + rollout)
   checkpoint_every: 1000
 predictor:
   d_model: 256
   n_layers: 4
   n_heads: 4
   pose_head: true
+  blocked_head: true

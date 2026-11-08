@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader
 from world2.jepa.critic import auroc, corrupt_latents, energy
 from world2.jepa.data import LatentWindowDataset
 from world2.jepa.predictor import ActionConditionedPredictor
-from world2.jepa.train import horizon_curve, pose_curve, split_dataset
+from world2.jepa.train import blocked_curve, horizon_curve, pose_curve, split_dataset
 
 
 def predictor_metrics(
@@ -57,6 +57,39 @@ def pose_metrics(
     }
 
 
+def blocked_metrics(
+    model: ActionConditionedPredictor,
+    latent_dir: Path,
+    context: int,
+    horizon: int,
+    device: str = "cpu",
+    rollout_dir: Path | None = None,
+    val_frac: float = 0.1,
+    seed: int = 0,
+    gate_auroc: float = 0.8,
+) -> dict[str, Any]:
+    """Blocked-step head (ADR-013) on the held-out windows of the training split: AUROC, precision
+    and recall at 0.5 in rollout mode (plus teacher-forced). ``gate_ok`` is AUROC ≥ ``gate_auroc``
+    (docs/03 M4): below it the planner's dead reckoning should not trust the head."""
+    if model.blocked_head is None:
+        return {"available": False, "gate_ok": False, "reason": "predictor has no blocked head"}
+    ds = LatentWindowDataset(latent_dir, context, horizon, rollout_dir=rollout_dir)
+    if not ds.has_blocked:
+        return {"available": False, "gate_ok": False, "reason": "no blocked labels next to the latents"}
+    _train, val = split_dataset(ds, val_frac, seed)
+    curve = blocked_curve(model, DataLoader(val, batch_size=32), context, horizon, device)
+    if not curve.get("available"):
+        return {**curve, "gate_ok": False, "reason": "no held-out windows"}
+    au = float(curve["auroc"])
+    return {
+        **curve,
+        "n_val_windows": len(val),
+        "horizon": horizon,
+        "gate_auroc": gate_auroc,
+        "gate_ok": bool(np.isfinite(au) and au >= gate_auroc),
+    }
+
+
 def critic_metrics(
     model: ActionConditionedPredictor,
     latent_dir: Path,
@@ -69,7 +102,7 @@ def critic_metrics(
     rng = np.random.default_rng(seed)
     pos: list[float] = []
     negs: dict[str, list[float]] = {m: [] for m in modes}
-    for z, a, _p in ds.clips[:max_clips]:
+    for z, a, _p, _b in ds.clips[:max_clips]:
         zt = ds.normalize(torch.from_numpy(z.astype(np.float32)))
         at = torch.from_numpy(a.astype(np.float32))
         pos.append(energy(model, zt, at, context))
