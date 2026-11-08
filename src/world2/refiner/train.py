@@ -1,17 +1,22 @@
 """Resumable LoRA training of the proxy-conditioned refiner (M5, ADR-011).
 
 Pairs come from the rollouts stage (``data.extract_pairs``: ``clips_per_rollout`` clips of
-``frames`` frames per rollout, native size), split by rollout into train / validation
-(``split_rollouts``), VAE-encoded once into ``latents/`` (``LatentCache``, resumable, seeded from
-an earlier run found under any input root). Training: batch ``batch`` of cached latents, the
-probe's recipe (fp16 autocast, fp32 adapter masters, GradScaler, gradient clipping, AdamW),
-validation velocity loss at fixed noise levels every ``val_every`` steps, atomic checkpoints
-``ckpt_latest.pt`` (adapter + optimizer + scaler + step) every ``ckpt_every`` steps, ``lora.pt``
-(adapter only) at the end, ``status: partial`` when the budget runs out.
+``frames`` frames per rollout, native size, ``context_view`` = the clip's first rgb frame by
+default), split by rollout into train / validation (``split_rollouts``: every ``val_split_every``-th
+rollout is held out — 30 of 300), VAE-encoded once into ``latents/`` (``LatentCache``, resumable,
+seeded from an earlier run with the same cache signature found under any input root). Training:
+``accum`` micro-batches of ``batch`` cached latents per optimizer step, the probe's recipe (fp16
+autocast, fp32 adapter masters, GradScaler, gradient clipping, AdamW), cosine learning rate with
+warm-up (``lr_at``), the condition dropped with probability ``cond_dropout`` so classifier-free
+guidance over the conditioning is defined at sampling time, validation velocity loss at fixed
+noise levels every ``val_every`` steps, atomic checkpoints ``ckpt_latest.pt`` (adapter + optimizer +
+scaler + step) every ``ckpt_every`` steps, ``lora.pt`` (adapter only, see ``model.py`` for the
+format) at the end, ``status: partial`` when the budget runs out.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 from typing import Any
@@ -25,6 +30,7 @@ from world2.common.log import get_logger
 from world2.refiner.backends import RefinerBackend, get_backend
 from world2.refiner.data import (
     LatentCache,
+    cache_signature,
     encode_pair,
     encode_rollouts,
     list_rollouts,
@@ -44,6 +50,21 @@ def _device() -> torch.device:
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
+def lr_at(step: int, steps: int, cfg: dict[str, Any]) -> float:
+    """``lr_schedule: cosine`` — linear warm-up over ``warmup_steps``, then cosine decay from ``lr``
+    to ``lr × lr_min_frac`` at ``steps``; ``constant`` — ``lr`` throughout. A resumed run continues
+    the same curve because it is a function of the global step."""
+    lr = float(cfg.get("lr", 1e-4))
+    if str(cfg.get("lr_schedule", "cosine")) != "cosine":
+        return lr
+    warm = int(cfg.get("warmup_steps", 100))
+    if step < warm:
+        return lr * (step + 1) / max(warm, 1)
+    frac = float(cfg.get("lr_min_frac", 0.1))
+    t = min(1.0, (step - warm) / max(steps - warm, 1))
+    return lr * (frac + (1.0 - frac) * 0.5 * (1.0 + math.cos(math.pi * t)))
+
+
 def build_caches(
     backend: RefinerBackend,
     out_dir: Path,
@@ -57,8 +78,11 @@ def build_caches(
     are no rollouts (tests)."""
     frames = int(cfg.get("frames", 17))
     width, height = cfg.get("width"), cfg.get("height")
-    info: dict[str, Any] = {"frames": frames, "width": width, "height": height}
-    caches = {k: LatentCache(out_dir / "latents" / k) for k in ("train", "val")}
+    context_view = str(cfg.get("context_view", "first_frame"))
+    sig = cache_signature(cfg, rollouts_dir)
+    info: dict[str, Any] = {"frames": frames, "width": width, "height": height, "context_view": context_view}
+    info["signature"] = sig
+    caches = {k: LatentCache(out_dir / "latents" / k, sig) for k in ("train", "val")}
     for k, c in caches.items():
         n = c.seed_from([r / "latents" / k for r in (seed_roots or [])])
         if n:
@@ -74,15 +98,18 @@ def build_caches(
         return {**info, "caches": caches}
     dirs = list_rollouts(rollouts_dir)
     train_dirs, val_dirs = split_rollouts(
-        dirs, int(cfg.get("val_split_every", 10)), cfg.get("max_train_rollouts"), cfg.get("max_val_rollouts", 16)
+        dirs, int(cfg.get("val_split_every", 10)), cfg.get("max_train_rollouts"), cfg.get("max_val_rollouts", 30)
     )
     info["n_rollouts"] = len(dirs)
+    info["val_rollouts"] = [d.name for d in val_dirs]
     splits: list[tuple[str, list[Path], int]] = [
         ("val", val_dirs, 1),
-        ("train", train_dirs, int(cfg.get("clips_per_rollout", 2))),
+        ("train", train_dirs, int(cfg.get("clips_per_rollout", 1))),
     ]
     for k, sub_dirs, clips in splits:
-        r = encode_rollouts(backend, sub_dirs, caches[k], frames, width, height, clips, device, budget)
+        r = encode_rollouts(
+            backend, sub_dirs, caches[k], frames, width, height, clips, device, budget, context_view=context_view
+        )
         info[f"n_{k}"] = len(r["names"])
         info[f"encode_{k}"] = {kk: v for kk, v in r.items() if kk != "names"}
         if r["stopped"]:
@@ -161,17 +188,22 @@ def train_refiner(
     prompt = backend.prompt_embeds.to(device)
     steps = int(cfg.get("steps", 3000))
     batch = int(cfg.get("batch", 2))
+    accum = max(1, int(cfg.get("accum", 1)))  # optimizer steps count; each sees accum × batch clips
+    cond_dropout = float(cfg.get("cond_dropout", 0.1))
     log_every, val_every, ckpt_every = (
         int(cfg.get(k, d)) for k, d in (("log_every", 25), ("val_every_steps", 500), ("ckpt_every", 250))
     )
     step = 0
     history: list[dict[str, Any]] = []
     val_history: list[dict[str, Any]] = []
-    # resume: this run's folder first, then earlier runs under the input roots
+    # resume: this run's folder first, then earlier runs under the input roots (same cache signature)
     for root in [out_dir, *seed_roots]:
         ck = root / "ckpt_latest.pt"
         if ck.exists():
             state = load_torch(ck)
+            if "signature" in state and state["signature"] != data["signature"]:
+                log.warning("not resuming from %s: signature %s differs", ck, state["signature"])
+                continue
             load_adapter(tr, state["adapter"])
             opt.load_state_dict(state["optimizer"])
             scaler.load_state_dict(state["scaler"])
@@ -199,6 +231,7 @@ def train_refiner(
                 "history": history[-2000:],
                 "val_history": val_history,
                 "config": {k: v for k, v in cfg.items() if isinstance(v, (int, float, str, bool, list))},
+                "signature": data["signature"],
             },
         )
         save_json(out_dir / "state.json", {"step": step, "steps": steps})
@@ -211,14 +244,20 @@ def train_refiner(
         if budget is not None and budget.should_stop():
             stopped = True
             break
-        idx = torch.randint(0, len(train_names), (batch,), generator=gen).tolist()
-        x0 = torch.cat([lat[train_names[i]]["x0"] for i in idx], 0)
-        cond = torch.cat([lat[train_names[i]]["cond"] for i in idx], 0)
+        lr_now = lr_at(step, steps, cfg)
+        for g in opt.param_groups:
+            g["lr"] = lr_now
         if cuda:
             torch.cuda.synchronize(device)
         t1 = time.time()
-        loss = flow_loss(tr, x0, cond, prompt, backend.shift, gen, autocast=cuda)
-        scaler.scale(loss).backward()
+        loss_sum = 0.0
+        for _ in range(accum):
+            idx = torch.randint(0, len(train_names), (batch,), generator=gen).tolist()
+            x0 = torch.cat([lat[train_names[i]]["x0"] for i in idx], 0)
+            cond = torch.cat([lat[train_names[i]]["cond"] for i in idx], 0)
+            loss = flow_loss(tr, x0, cond, prompt, backend.shift, gen, autocast=cuda, cond_dropout=cond_dropout)
+            scaler.scale(loss / accum).backward()
+            loss_sum += float(loss.item()) / accum
         scaler.unscale_(opt)
         gn = torch.nn.utils.clip_grad_norm_(params, float(cfg.get("grad_clip", 1.0)))
         scaler.step(opt)
@@ -228,15 +267,16 @@ def train_refiner(
             torch.cuda.synchronize(device)
         times.append(time.time() - t1)
         step += 1
-        history.append({"step": step, "loss": float(loss.item()), "grad_norm": float(gn)})
+        history.append({"step": step, "loss": loss_sum, "grad_norm": float(gn), "lr": lr_now})
         if step % log_every == 0 or step == 1:
             recent = [h["loss"] for h in history[-log_every:]]
             log.info(
-                "step %d/%d loss %.4f (mean %.4f) %.2f s/step",
+                "step %d/%d loss %.4f (mean %.4f) lr %.2e %.2f s/step",
                 step,
                 steps,
                 history[-1]["loss"],
                 float(np.mean(recent)),
+                lr_now,
                 float(np.mean(times[-log_every:])),
             )
         if val_every > 0 and step % val_every == 0 and caches["val"].names():
@@ -263,6 +303,9 @@ def train_refiner(
             "width": data["width"],
             "height": data["height"],
             "model": cfg.get("model"),
+            "context_view": data["context_view"],
+            "cond_dropout": cond_dropout,
+            "signature": data["signature"],
         },
     )
     k = max(1, min(50, len(history) // 10))
@@ -271,6 +314,9 @@ def train_refiner(
             "step": step,
             "steps": steps,
             "batch": batch,
+            "accum": accum,
+            "cond_dropout": cond_dropout,
+            "lr_schedule": str(cfg.get("lr_schedule", "cosine")),
             "s_per_step": float(np.mean(times[1:])) if len(times) > 1 else (float(times[0]) if times else None),
             "steps_this_run": len(times),
             "loss_start": float(np.mean([h["loss"] for h in history[:k]])) if history else None,

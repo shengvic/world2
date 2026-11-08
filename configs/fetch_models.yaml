@@ -1,4 +1,9 @@
-hf_models: [facebook/vjepa2-vitl-fpc64-256, facebook/sam2.1-hiera-small]
+hf_models:
+  - facebook/vjepa2-vitl-fpc64-256
+  - facebook/sam2.1-hiera-small
+  - openai/clip-vit-base-patch32      # object naming (ADR-015), ≈ 0.6 GB as safetensors
+# torch-hub checkpoints → <models>/torch/hub/checkpoints (TORCH_HOME in kernels): lpips' AlexNet
+torch_hub: ["https://download.pytorch.org/models/alexnet-owt-7be5be79.pth"]
 menagerie: [unitree_go2]
 skip_present: true     # models already in the mounted world2-models are kept by `promote --merge`
 # M5 refiner (ADR-011): transformer (fp16) + VAE + scheduler + tokenizer, and the fixed prompt

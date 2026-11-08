@@ -1,12 +1,18 @@
-# M5 quality gate (docs/03): LPIPS(refined, target) < LPIPS(proxy, target) on held-out rollouts,
-# with the adapter of refiner_train. The split rule must match refiner_train.
+# M5 quality gate (docs/03): LPIPS(refined, target) < LPIPS(proxy, target) on the 30 held-out
+# rollouts, with the adapter of refiner_train (its context-view rule is read from lora.pt). The
+# split rule must match refiner_train. Headline sampler: UniPC (the Wan model card's) with
+# classifier-free guidance over the conditioning; the ablation samples every clip again without CFG.
 model: Wan-AI/Wan2.1-T2V-1.3B-Diffusers
 backend: auto
 val_split_every: 10
-max_val_rollouts: 16
-n_clips: 12
+max_val_rollouts: 30
+n_clips: 30
 infer_steps: 20
-n_media: 4             # grids + mp4s for the first clips
+sampler: unipc         # unipc | euler
+cfg_scale: 3.0         # 1.0 = no guidance
+ablations:
+  - {name: nocfg, cfg_scale: 1.0}
+grid_every: 5          # 3-row grid (proxy | refined | target) + mp4s for every 5th clip
 grid_frames: [0, 5, 11, 16]
 fps: 12
 seed: 0

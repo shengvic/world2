@@ -1,11 +1,15 @@
 """Refiner quality eval on held-out rollouts (docs/03 M5 quality gate).
 
 Loads the trained adapter (``lora.pt`` of the ``refiner_train`` stage), samples refined clips for
-``n_clips`` validation pairs (the same rollout split as training) and compares, per clip and on
-average, refined → target against proxy → target with LPIPS (AlexNet, the ``lpips`` package; a
-pixel-MSE stand-in on machines without it, flagged in ``metric``), PSNR and SSIM. Also reports the
-VAE round trip of the target (encode → decode), the best any latent refiner can do. Gate:
-``lpips_refined < lpips_proxy``. Writes ``metrics.json``, grids and mp4s of the first clips.
+``n_clips`` validation pairs (the same rollout split and context-view rule as training, read from
+the adapter file) and compares, per clip and on average, refined → target against proxy → target
+with LPIPS (AlexNet, the ``lpips`` package; a pixel-MSE stand-in on machines without it, flagged in
+``metric``), PSNR and SSIM. Also reports the VAE round trip of the target (encode → decode), the
+best any latent refiner can do. The headline sampler is ``sampler`` (``unipc``) at ``cfg_scale``;
+every entry of ``ablations`` (a name plus overrides of ``sampler`` / ``cfg_scale`` / ``infer_steps``)
+samples the same clips again and adds ``<metric>_refined_<name>`` columns. Gate:
+``lpips_refined < lpips_proxy``. Writes ``metrics.json``, ``clips.json``, a 3-row grid
+(proxy | refined | target × ``grid_frames``) and mp4s for every ``grid_every``-th clip.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ from world2.common.log import get_logger
 from world2.refiner.backends import get_backend
 from world2.refiner.conditioning import build_condition
 from world2.refiner.data import extract_pairs, list_rollouts, split_rollouts, synthetic_pairs, to_u8, to_video_tensor
-from world2.refiner.model import load_adapter, prepare_model, sample_latents
+from world2.refiner.model import load_adapter, prepare_model, resolve_sampler, sample_latents
 from world2.refiner.train import find_checkpoint
 
 log = get_logger(__name__)
@@ -31,7 +35,8 @@ log = get_logger(__name__)
 
 class PerceptualMetric:
     """LPIPS (AlexNet) when the ``lpips`` package imports, else mean squared error in [−1, 1]
-    pixel space (``name = "mse"``) so the stage still runs on CPU tests."""
+    pixel space (``name = "mse"``) so the stage still runs on CPU tests. The AlexNet weights come
+    from ``$TORCH_HOME/hub/checkpoints`` (cached in ``world2-models`` by ``fetch_models``)."""
 
     def __init__(self, device: torch.device | str) -> None:
         self.device = torch.device(device)
@@ -71,13 +76,22 @@ def ssim_u8(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.mean(vals))
 
 
-def write_grid(path: Path, columns: list[np.ndarray], frame_idx: list[int]) -> Path:
-    """Rows = frames, columns as given (uint8 (F, H, W, 3) each)."""
-    n = columns[0].shape[0]
+def write_grid(path: Path, rows: list[np.ndarray], frame_idx: list[int]) -> Path:
+    """One row per video (uint8 (F, H, W, 3) each: proxy | refined | target), one column per frame
+    of ``frame_idx``."""
+    n = rows[0].shape[0]
     idx = [i for i in frame_idx if 0 <= i < n] or [0, n - 1]
-    rows = [np.concatenate([c[i] for c in columns], axis=1) for i in idx]
-    write_image(path, np.concatenate(rows, axis=0))
+    strips = [np.concatenate([r[i] for i in idx], axis=1) for r in rows]
+    write_image(path, np.concatenate(strips, axis=0))
     return path
+
+
+def _ablations(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    out = []
+    for a in cfg.get("ablations") or []:
+        if isinstance(a, dict) and a.get("name"):
+            out.append(dict(a))
+    return out
 
 
 def evaluate_refiner(
@@ -110,16 +124,20 @@ def evaluate_refiner(
     res["checkpoint"], res["train_step"] = str(ck), int(state.get("step", -1))
     frames = int(state.get("frames") or cfg.get("frames", 17))
     width, height = state.get("width", cfg.get("width")), state.get("height", cfg.get("height"))
-    n_clips = int(cfg.get("n_clips", 8))
+    # the context-view rule the adapter was trained with (adapters before 2026-11-08 carry none and
+    # were trained with a frame outside the clip)
+    context_view = str(state.get("context_view") or cfg.get("context_view", "outside_clip"))
+    res["context_view"], res["cond_dropout_trained"] = context_view, state.get("cond_dropout")
+    n_clips = int(cfg.get("n_clips", 30))
     if rollouts_dir is None:
         pairs = synthetic_pairs(n_clips + 2, frames, int(width or 32), int(cfg.get("seed", 0)))[-n_clips:]
     else:
         _, val_dirs = split_rollouts(
-            list_rollouts(rollouts_dir), int(cfg.get("val_split_every", 10)), None, cfg.get("max_val_rollouts", 16)
+            list_rollouts(rollouts_dir), int(cfg.get("val_split_every", 10)), None, cfg.get("max_val_rollouts", 30)
         )
         pairs = []
         for d in val_dirs:
-            pairs.extend(extract_pairs(d, frames, width, height, 1))
+            pairs.extend(extract_pairs(d, frames, width, height, 1, context_view))
             if len(pairs) >= n_clips:
                 break
         pairs = pairs[:n_clips]
@@ -128,44 +146,86 @@ def evaluate_refiner(
     tr = backend.transformer
     tr.eval()
     steps = int(cfg.get("infer_steps", 20))
+    sampler = resolve_sampler(str(cfg.get("sampler", "unipc")))
+    cfg_scale = float(cfg.get("cfg_scale", 1.0))
+    if cfg_scale != 1.0 and not state.get("cond_dropout"):
+        log.warning(
+            "cfg_scale %.1f on an adapter trained without conditioning dropout: ill-defined guidance", cfg_scale
+        )
+    variants: list[dict[str, Any]] = [{"name": "", "sampler": sampler, "cfg_scale": cfg_scale, "infer_steps": steps}]
+    for a in _ablations(cfg):
+        variants.append(
+            {
+                "name": str(a["name"]),
+                "sampler": resolve_sampler(str(a.get("sampler", sampler))),
+                "cfg_scale": float(str(a.get("cfg_scale", cfg_scale))),
+                "infer_steps": int(str(a.get("infer_steps", steps))),
+            }
+        )
+    res["sampler"], res["cfg_scale"], res["variants"] = sampler, cfg_scale, variants
     rows: list[dict[str, Any]] = []
     grid_frames = list(cfg.get("grid_frames", [0, frames // 3, 2 * frames // 3, frames - 1]))
-    n_media = int(cfg.get("n_media", 4))
+    grid_every = int(cfg.get("grid_every", 5))
+    fps = int(cfg.get("fps", 12))
     for i, p in enumerate(pairs):
         if budget is not None and budget.should_stop() and rows:
             log.warning("budget: stopping after %d clips", len(rows))
             res["partial"] = True
             break
         t1 = time.time()
+        target, proxy = p["target"], p["proxy"]
+        row: dict[str, Any] = {"name": p["name"], "rollout": p.get("rollout", p["name"]), "start": p.get("start", 0)}
         with torch.no_grad():
-            x0 = backend.encode(to_video_tensor(p["target"]).to(device))
-            proxy_lat = backend.encode(to_video_tensor(p["proxy"]).to(device))
+            x0 = backend.encode(to_video_tensor(target).to(device))
+            proxy_lat = backend.encode(to_video_tensor(proxy).to(device))
             ctx_lat = backend.encode(to_video_tensor(p["context"]).to(device))
             cond = build_condition(proxy_lat, ctx_lat)
-            gen = torch.Generator().manual_seed(int(cfg.get("seed", 0)) + i)
-            lat = sample_latents(
-                tr, cond, backend.prompt_embeds.to(device), backend.shift, steps, gen, dtype=x0.dtype, autocast=cuda
-            )
-            t_sample = time.time() - t1
-            refined = to_u8(backend.decode(lat))
+            row["encode_s"] = time.time() - t1
             roundtrip = to_u8(backend.decode(x0))
-        target, proxy = p["target"], p["proxy"]
-        row = {
-            "name": p["name"],
-            "lpips_refined": metric(refined, target),
-            "lpips_proxy": metric(proxy, target),
-            "lpips_vae_roundtrip": metric(roundtrip, target),
-            "psnr_refined": psnr_u8(refined, target),
-            "psnr_proxy": psnr_u8(proxy, target),
-            "psnr_vae_roundtrip": psnr_u8(roundtrip, target),
-            "ssim_refined": ssim_u8(refined, target),
-            "ssim_proxy": ssim_u8(proxy, target),
-            "sample_s": t_sample,
-            "seconds": time.time() - t1,
-        }
+            refined_main: np.ndarray | None = None
+            for v in variants:
+                suffix = f"_{v['name']}" if v["name"] else ""
+                gen = torch.Generator().manual_seed(int(cfg.get("seed", 0)) + i)
+                t2 = time.time()
+                lat = sample_latents(
+                    tr,
+                    cond,
+                    backend.prompt_embeds.to(device),
+                    backend.shift,
+                    int(v["infer_steps"]),
+                    gen,
+                    dtype=x0.dtype,
+                    autocast=cuda,
+                    sampler=str(v["sampler"]),
+                    cfg_scale=float(v["cfg_scale"]),
+                )
+                if cuda:
+                    torch.cuda.synchronize(device)
+                row[f"sample_s{suffix}"] = time.time() - t2
+                t3 = time.time()
+                refined = to_u8(backend.decode(lat))
+                row[f"decode_s{suffix}"] = time.time() - t3
+                row[f"lpips_refined{suffix}"] = metric(refined, target)
+                row[f"psnr_refined{suffix}"] = psnr_u8(refined, target)
+                row[f"ssim_refined{suffix}"] = ssim_u8(refined, target)
+                if not v["name"]:
+                    refined_main = refined
+                elif i % grid_every == 0:
+                    write_mp4(out_dir / f"refined_{p['name']}{suffix}.mp4", refined, fps=fps)
+        assert refined_main is not None
+        row.update(
+            {
+                "lpips_proxy": metric(proxy, target),
+                "lpips_vae_roundtrip": metric(roundtrip, target),
+                "psnr_proxy": psnr_u8(proxy, target),
+                "psnr_vae_roundtrip": psnr_u8(roundtrip, target),
+                "ssim_proxy": ssim_u8(proxy, target),
+                "seconds": time.time() - t1,
+            }
+        )
         rows.append(row)
         log.info(
-            "clip %d %s: %s refined %.4f proxy %.4f roundtrip %.4f | psnr %.2f / %.2f",
+            "clip %d %s: %s refined %.4f proxy %.4f roundtrip %.4f | psnr %.2f / %.2f | %.1f s sampling",
             i,
             p["name"],
             metric.name,
@@ -174,16 +234,14 @@ def evaluate_refiner(
             row["lpips_vae_roundtrip"],
             row["psnr_refined"],
             row["psnr_proxy"],
+            row["sample_s"],
         )
-        if i < n_media:
-            write_grid(out_dir / f"grid_{p['name']}.png", [proxy, refined, target], grid_frames)
-            write_mp4(out_dir / f"refined_{p['name']}.mp4", refined, fps=int(cfg.get("fps", 12)))
-            write_mp4(
-                out_dir / f"compare_{p['name']}.mp4",
-                np.concatenate([proxy, refined, target], axis=2),
-                fps=int(cfg.get("fps", 12)),
-            )
-    keys = [k for k in rows[0] if k not in ("name",)] if rows else []
+        if i % grid_every == 0:
+            write_grid(out_dir / f"grid_{p['name']}.png", [proxy, refined_main, target], grid_frames)
+            write_mp4(out_dir / f"refined_{p['name']}.mp4", refined_main, fps=fps)
+            side_by_side = np.concatenate([proxy, refined_main, target], axis=2)
+            write_mp4(out_dir / f"compare_{p['name']}.mp4", side_by_side, fps=fps)
+    keys = [k for k in rows[0] if isinstance(rows[0][k], (int, float)) and k not in ("start",)] if rows else []
     mean = {k: float(np.mean([r[k] for r in rows])) for k in keys}
     res.update(
         {
@@ -194,18 +252,22 @@ def evaluate_refiner(
             "height": height,
             "clips": rows,
             **mean,
+            "infer_s_per_clip": mean.get("sample_s", float("nan")) + mean.get("decode_s", 0.0),
             "wins": int(sum(r["lpips_refined"] < r["lpips_proxy"] for r in rows)),
             "gate_pass": bool(rows) and mean["lpips_refined"] < mean["lpips_proxy"],
             "seconds": time.time() - t0,
             "status": "ok" if rows else "failed: no clips",
         }
     )
+    for v in variants[1:]:
+        res[f"wins_{v['name']}"] = int(sum(r[f"lpips_refined_{v['name']}"] < r["lpips_proxy"] for r in rows))
     nan = float("nan")
     res["gate"] = (
         f"{'pass' if res['gate_pass'] else 'fail'}: {metric.name}(refined, target) "
         f"{mean.get('lpips_refined', nan):.4f} "
         f"vs {metric.name}(proxy, target) {mean.get('lpips_proxy', nan):.4f} over {len(rows)} held-out clips "
-        f"({res['wins']} wins; VAE round trip {mean.get('lpips_vae_roundtrip', nan):.4f})"
+        f"({res['wins']} wins; VAE round trip {mean.get('lpips_vae_roundtrip', nan):.4f}; "
+        f"{sampler}, cfg {cfg_scale:g}, {steps} steps)"
     )
     if cuda:
         res["peak_gb"] = torch.cuda.max_memory_allocated(device) / 1e9

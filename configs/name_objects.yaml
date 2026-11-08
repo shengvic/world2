@@ -1,0 +1,14 @@
+# Names for the proxy boxes (ADR-015): CLIP ViT-B/32 zero-shot over each object's mask crops in the
+# n_views views where its SAM 2 mask is largest (proxy/masks.npz + splats.pt → crops of the capture
+# images). An object is named when the mean class probability ≥ min_confidence and ≥ min_agreement
+# of the views agree on it; otherwise it stays object_<id>. CPU is enough (≈ 70 objects × 5 crops).
+scorer: auto            # clip | colour (test stand-in) | auto (clip when transformers + the snapshot are there)
+clip_model: openai/clip-vit-base-patch32
+n_views: 5
+margin: 0.15            # crop padding around the mask box (fraction of the box side)
+min_hit_frac: 0.3       # a segment is the object's mask when ≥ this share of its projected Gaussians land on it
+min_confidence: 0.35    # mean probability of the winning class (44 classes: chance ≈ 0.02)
+min_agreement: 0.5      # share of views whose own top class is the winner
+apply_priors: false     # also set mass / friction from priors.PRIORS for the new class (mobility never changes)
+max_image_side: null    # null = the proxy run's cap (its manifest), so crops match the masks
+seed: 0

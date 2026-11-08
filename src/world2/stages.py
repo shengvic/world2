@@ -408,6 +408,16 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     program = program.copy_with(objects=settled_objects)
     log.info("proxy: mobility %s", mobility_counts)
     timings["refine_s"] = round(time.time() - t_phase, 1)
+    naming_summary: dict[str, Any] | None = None
+    naming_cfg = dict(ctx.cfg.get("naming") or {})
+    if naming_cfg.get("enabled", False):  # ADR-015: CLIP names in place (the name_objects stage does it after the fact)
+        from world2.proxy.naming import run_naming
+
+        t_phase = time.time()
+        program, naming_summary = run_naming(
+            program, gs_w.means.numpy(), remap, views, cams_w, images, naming_cfg, ctx.out, device=ctx.device()
+        )
+        timings["naming_s"] = round(time.time() - t_phase, 1)
     for o in program.objects:
         log.info(
             "proxy: object %d %s size %s pos %s views %d iou %.2f → %.2f",
@@ -473,6 +483,9 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         "metric_scale": float(abs(np.linalg.det(T[:3, :3])) ** (1.0 / 3.0)),
         "timings": timings,
     }
+    if naming_summary is not None:
+        metrics["naming"] = naming_summary
+        metrics["n_named"] = naming_summary.get("n_named", 0)
     if gt_program is not None:
         from world2.eval.proxy_metrics import match_objects
 
@@ -1076,12 +1089,60 @@ def stage_refiner_eval(ctx: StageContext) -> dict[str, Any]:
     return out
 
 
+@stage("name_objects")
+def stage_name_objects(ctx: StageContext) -> dict[str, Any]:
+    """Names for the proxy's boxes (ADR-015) without re-running SAM 2 or the lift: the proxy
+    stage's ``scene_program.json`` + ``splats.pt`` (world frame, object ids) + ``masks.npz`` and the
+    capture's images / cameras → CLIP crops → ``scene_program.json`` / ``geometry.json`` with ``cls``
+    / ``name`` filled in, ``naming.json`` and the spot-check sheet. CPU kernel."""
+    from world2.proxy.naming import run_naming
+    from world2.proxy.program import SceneProgram
+    from world2.proxy.segment import load_masks
+    from world2.recon.dataset import cap_image_to_camera
+    from world2.recon.gaussians import GaussianSet
+
+    prox = ctx.input("proxy")
+    cap = ctx.input("capture")
+    assert prox is not None and cap is not None
+    program = SceneProgram.load(prox / "scene_program.json")
+    gs = GaussianSet.load_pt(prox / "splats.pt")
+    views = load_masks(prox / "masks.npz")
+    T = np.asarray(program.world_T_recon, dtype=np.float64)
+    man = read_manifest(prox) or {}
+    max_side = ctx.cfg.get("max_image_side", dict(man.get("config") or {}).get("max_image_side"))
+    cams_by_name = {c.name: c for c in load_cameras(cap / "cameras.json")}
+    cams, images = [], {}
+    for vm in views:
+        c = cams_by_name.get(vm.name)
+        if c is None:
+            continue
+        c2, img = cap_image_to_camera(c, read_image(next((cap / "frames" / "images").glob(f"{c.name}.*"))), max_side)
+        if (c2.w, c2.h) != (vm.labels.shape[1], vm.labels.shape[0]):
+            log.warning("name_objects: view %s is %dx%d, its masks %dx%d", c.name, c2.w, c2.h, *vm.labels.shape[::-1])
+        cams.append(c2.transformed(T) if not np.allclose(T, np.eye(4)) else c2)
+        images[c.name] = img
+    log.info("name_objects: %d objects, %d Gaussians, %d segmented views", len(program.objects), len(gs), len(cams))
+    named, summary = run_naming(
+        program, gs.means.numpy(), gs.object_ids.numpy(), views, cams, images, ctx.cfg, ctx.out, device=ctx.device()
+    )
+    named.save(ctx.out / "scene_program.json")
+    save_json(ctx.out / "geometry.json", named.to_mundo_geometry())
+    out: dict[str, Any] = {
+        **summary,
+        "n_views": len(cams),
+        "program_sha": named.sha(),
+        "source_program_sha": program.sha(),
+    }
+    out["complete"] = True
+    return out
+
+
 @stage("fetch_models")
 def stage_fetch_models(ctx: StageContext) -> dict[str, Any]:
     """Snapshot model weights (HF + menagerie) into artifacts/fetch_models/<scene>/models for the
     world2-models dataset (CPU kernel; no GPU quota)."""
     from world2.common.paths import models_dir
-    from world2.kaggle.bootstrap import snapshot_models, snapshot_wan
+    from world2.kaggle.bootstrap import snapshot_models, snapshot_torch_hub, snapshot_wan
 
     models = ctx.out / "models"
     # models already in the mounted world2-models dataset are not downloaded again: `make
@@ -1092,6 +1153,8 @@ def stage_fetch_models(ctx: StageContext) -> dict[str, Any]:
         tuple(ctx.cfg.get("hf_models", ["facebook/vjepa2-vitl-fpc64-256", "facebook/sam2.1-hiera-small"])),
         present=present,
     )
+    if ctx.cfg.get("torch_hub"):
+        status.update(snapshot_torch_hub(models, [str(u) for u in ctx.cfg["torch_hub"]], present=present))
     wan = ctx.cfg.get("wan")
     if wan:
         status[str(wan.get("model", "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"))] = snapshot_wan(

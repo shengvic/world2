@@ -92,6 +92,10 @@ class SceneObject(BaseModel):
     confidence: float = 1.0
     source: str = "auto"
     layer: str = "objects"  # objects | door | window (Mundo layers for architecture live in Room)
+    # how `cls` was decided (ADR-015): "segmenter" (a labelled mask), "prior" (none: `object`),
+    # "clip" (the naming pass) or "manual"; cls_confidence = the namer's probability for `cls`
+    cls_source: str = "prior"
+    cls_confidence: float | None = None
 
     @field_validator("friction")
     @classmethod

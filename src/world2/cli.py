@@ -37,7 +37,7 @@ def stage(
     name: Annotated[
         str,
         typer.Argument(
-            help="capture|recon|proxy|rollouts|jepa_features|jepa_train|jepa_plan_eval|eval|smoke|refiner_probe|refiner_train|refiner_eval|fetch_data"
+            help="capture|recon|proxy|name_objects|rollouts|jepa_features|jepa_train|jepa_plan_eval|eval|smoke|refiner_probe|refiner_train|refiner_eval|fetch_data"
         ),
     ],
     scene: Scene = "simroom",
@@ -69,6 +69,7 @@ for _name, _help in [
     ("jepa_plan_eval", "Predictor horizon curve, critic AUROC and CEM planning success."),
     ("eval", "Collect metrics into report.json / report.md."),
     ("smoke", "GPU dependency probe (run inside Kaggle)."),
+    ("name_objects", "CLIP names for the proxy boxes from their mask crops (ADR-015)."),
     ("refiner_probe", "T4 feasibility probe for the optional video refiner."),
     ("refiner_train", "LoRA training of the proxy-conditioned video refiner (M5)."),
     ("refiner_eval", "Refiner quality gate: LPIPS refined vs proxy on held-out rollouts."),
@@ -311,6 +312,7 @@ def kaggle_render_all(user: User = None, source: str = "dataset") -> None:
         "refiner_probe",
         "refiner_train",
         "refiner_eval",
+        "name_objects",
         "eval",
     ]
     for p in render_all(scenes, stages_, user, source):

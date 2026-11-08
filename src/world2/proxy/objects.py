@@ -288,6 +288,7 @@ def objects_from_lift(
             color=[float(c) for c in colors[sel].mean(0)],
             confidence=float(min(1.0, group.n_views / 4.0)),
             source="lift",
+            cls_source="segmenter" if group.names else "prior",
         )
         out.append(obj)
         remap[sel] = next_id

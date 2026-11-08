@@ -10,6 +10,7 @@ from world2.common.io import load_json, save_json
 STAGES = (
     "recon",
     "proxy",
+    "name_objects",
     "rollouts",
     "jepa_features",
     "jepa_train",

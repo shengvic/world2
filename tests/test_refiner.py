@@ -225,10 +225,13 @@ def test_train_resume_and_eval_stages(tmp_path: Path) -> None:
     m = stages.run("refiner_train", "simroom", cfg, ws, TimeBudget.from_timeout(600, 0))
     out = ws.stage_dir("refiner_train", "simroom")
     assert m["status"] == "ok" and m["step"] == 3 and m["data"]["n_train"] == 8 and m["data"]["n_val"] == 2
+    assert m["data"]["context_view"] == "first_frame" and m["data"]["val_rollouts"] == ["r00002", "r00005"]
     assert (out / "lora.pt").exists() and (out / "ckpt_latest.pt").exists()
     assert load_json(out / "state.json")["step"] == 3 and len(list((out / "latents" / "train").glob("*.npz"))) == 8
+    assert load_json(out / "latents" / "train" / "meta.json") == m["data"]["signature"]
     assert [v["step"] for v in m["val"]] == [0, 2, 3] and "history" not in m
-    assert len(load_json(out / "history.json")["loss"]) == 3
+    hist = load_json(out / "history.json")["loss"]
+    assert len(hist) == 3 and hist[0]["lr"] < hist[2]["lr"] <= 1e-4  # warm-up
     # resume: a fresh workspace whose input roots see the first run → latents seeded, step continues
     ws2 = Workspace(tmp_path / "ws2")
     import os
@@ -236,22 +239,47 @@ def test_train_resume_and_eval_stages(tmp_path: Path) -> None:
     os.environ["WORLD2_INPUT_ROOTS"] = str(ws.artifacts)
     try:
         m2 = stages.run("refiner_train", "simroom", {**cfg, "steps": 5}, ws2, TimeBudget.from_timeout(600, 0))
+        # another recipe (context view) must not inherit the cache or the checkpoint
+        m3 = stages.run(
+            "refiner_train",
+            "simroom",
+            {**cfg, "steps": 1, "context_view": "outside_clip"},
+            Workspace(tmp_path / "ws3"),
+            TimeBudget.from_timeout(600, 0),
+        )
     finally:
         os.environ.pop("WORLD2_INPUT_ROOTS", None)
     assert m2["step"] == 5 and m2["steps_this_run"] == 2 and m2["resumed_from"].endswith("(step 3)")
     assert m2["data"]["seeded_train"] == 8 and m2["data"]["encode_train"]["n_new"] == 0
-    # eval against the first run's adapter
+    assert "seeded_train" not in m3["data"] and "resumed_from" not in m3 and m3["data"]["encode_train"]["n_new"] == 8
+    # eval against the first run's adapter: headline sampler + one ablation, grids for every clip
     e = stages.run(
         "refiner_eval",
         "simroom",
-        {"backend": "tiny", "val_split_every": 3, "n_clips": 2, "infer_steps": 2, "n_media": 1, "grid_frames": [0, 8]},
+        {
+            "backend": "tiny",
+            "val_split_every": 3,
+            "n_clips": 2,
+            "infer_steps": 2,
+            "sampler": "unipc",
+            "cfg_scale": 2.0,
+            "ablations": [{"name": "euler_nocfg", "sampler": "euler", "cfg_scale": 1.0}],
+            "grid_every": 1,
+            "grid_frames": [0, 8],
+        },
         ws,
         TimeBudget.from_timeout(600, 0),
     )
     eo = ws.stage_dir("refiner_eval", "simroom")
     assert e["status"] == "ok" and e["n_clips"] == 2 and e["metric"] == "mse" and e["train_step"] == 3
+    assert e["context_view"] == "first_frame" and e["cond_dropout_trained"] == 0.1
     assert isinstance(e["gate_pass"], bool) and e["lpips_proxy"] > 0 and e["psnr_refined"] > 0
+    assert e["lpips_refined_euler_nocfg"] > 0 and "wins_euler_nocfg" in e and e["infer_s_per_clip"] > 0
+    assert e["sampler"] in ("unipc", "euler") and e["variants"][1]["sampler"] == "euler"
     assert (eo / "grid_r00002_c0.png").exists() and (eo / "refined_r00002_c0.mp4").exists()
+    assert (eo / "refined_r00005_c0_euler_nocfg.mp4").exists()
+    grid = __import__("imageio.v3", fromlist=["imread"]).imread(eo / "grid_r00002_c0.png")
+    assert grid.shape == (3 * 32, 2 * 32, 3)  # 3 rows (proxy | refined | target) × 2 frames
     assert "clips" not in e and len(load_json(eo / "clips.json")) == 2
 
 
@@ -269,6 +297,48 @@ def test_adapter_round_trip_and_sampler() -> None:
     cond = torch.randn(1, 8, 3, 8, 8)
     x = sample_latents(be.transformer, cond, be.prompt_embeds, 3.0, steps=2, generator=torch.Generator().manual_seed(0))
     assert x.shape == (1, 4, 3, 8, 8) and torch.isfinite(x).all()
+    # classifier-free guidance over the conditioning: scale 1 reproduces the plain sample
+    g = torch.Generator().manual_seed(0)
+    x1 = sample_latents(be.transformer, cond, be.prompt_embeds, 3.0, 2, g, cfg_scale=1.0)
+    xg = sample_latents(be.transformer, cond, be.prompt_embeds, 3.0, 2, torch.Generator().manual_seed(0), cfg_scale=3.0)
+    assert torch.allclose(x1, x) and xg.shape == x.shape and torch.isfinite(xg).all() and not torch.allclose(xg, x)
+    xu = sample_latents(
+        be.transformer, cond, be.prompt_embeds, 3.0, 3, torch.Generator().manual_seed(0), sampler="unipc", cfg_scale=2.0
+    )
+    assert xu.shape == x.shape and torch.isfinite(xu).all()
+    from world2.refiner.model import drop_condition, resolve_sampler, unipc_available
+
+    assert resolve_sampler("euler") == "euler"
+    assert resolve_sampler("unipc") == ("unipc" if unipc_available() else "euler")
+    with pytest.raises(ValueError):
+        resolve_sampler("ddim")
+    c = torch.ones(64, 8, 3, 8, 8)
+    d = drop_condition(c, 0.5, torch.Generator().manual_seed(0))
+    zeroed = (d.flatten(1).abs().sum(1) == 0).float().mean().item()
+    assert 0.3 < zeroed < 0.7 and torch.equal(drop_condition(c, 0.0, None), c)
+
+
+def test_cosine_lr_and_cache_signature(tmp_path: Path) -> None:
+    from world2.refiner.data import LatentCache, cache_signature, context_index
+    from world2.refiner.train import lr_at
+
+    cfg = {"lr": 1e-3, "warmup_steps": 10, "lr_min_frac": 0.1}
+    assert lr_at(0, 100, cfg) == pytest.approx(1e-4) and lr_at(9, 100, cfg) == pytest.approx(1e-3)
+    assert lr_at(10, 100, cfg) == pytest.approx(1e-3) and lr_at(100, 100, cfg) == pytest.approx(1e-4)
+    assert lr_at(55, 100, cfg) == pytest.approx(1e-3 * (0.1 + 0.9 * 0.5), rel=1e-6)
+    assert lr_at(50, 100, {**cfg, "lr_schedule": "constant"}) == 1e-3
+    assert context_index(0, 17, 60, "first_frame") == 0 and context_index(43, 17, 60, "first_frame") == 43
+    assert context_index(0, 17, 60, "outside_clip") == 59 and context_index(43, 17, 60, "outside_clip") == 0
+    with pytest.raises(ValueError):
+        context_index(0, 17, 60, "middle")
+    sig_a = cache_signature({"frames": 9, "context_view": "first_frame"}, None)
+    sig_b = cache_signature({"frames": 9, "context_view": "outside_clip"}, None)
+    a = LatentCache(tmp_path / "a", sig_a)
+    a.put({"name": "p0", "x0": torch.zeros(1, 4, 3, 4, 4), "cond": torch.zeros(1, 8, 3, 4, 4)})
+    assert LatentCache(tmp_path / "b", sig_b).seed_from([tmp_path / "a"]) == 0  # another recipe
+    assert LatentCache(tmp_path / "c", sig_a).seed_from([tmp_path / "a"]) == 1
+    with pytest.raises(ValueError):
+        LatentCache(tmp_path / "a", sig_b)  # an existing cache keeps its signature
 
 
 def test_refiner_train_eval_kernels_render(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

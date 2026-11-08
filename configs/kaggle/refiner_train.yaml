@@ -1,7 +1,7 @@
 accelerator: NvidiaTeslaT4
-timeout_s: 7200
+timeout_s: 7200             # v2 on room: load ≈ 4 min + VAE encode of 300 clips ≈ 25 min + 3 000 steps × 1.4 s ≈ 70 min
 margin_s: 600
 dataset_sources: [world2-src, world2-wheels, world2-models]
-upstream: [rollouts]        # push with --upstream-suffix rollouts=-v5 on room; resume: mount an earlier refiner_train (ping-pong ids)
+upstream: [rollouts]        # push with --suffix -v2 --upstream-suffix rollouts=-v6 on room; resume: mount an earlier refiner_train of the same recipe (ping-pong ids)
 gpu_stack: false
 extra_pip: ["diffusers>=0.33", "accelerate>=1.2", "transformers>=4.53"]

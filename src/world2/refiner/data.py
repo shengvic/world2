@@ -2,13 +2,17 @@
 
 A pair is ``frames`` consecutive frames of ``proxy.mp4`` (the flat-colour proxy render) and
 ``rgb.mp4`` (the splat render, the target) of one rollout, plus one *context view*: a real rgb frame
-of the same rollout outside the clip (the last frame for a clip at the start, the first frame
-otherwise) — the appearance reference the refiner conditions on (ADR-011). Clips are used at the
+of the same rollout — the appearance reference the refiner conditions on (ADR-011). ``context_view``
+selects it: ``first_frame`` (the clip's own first rgb frame: the refiner continues a known view along
+the proxy, as an image-to-video model does; the v2 recipe) or ``outside_clip`` (the last frame of the
+rollout for a clip at the start, the first frame otherwise; the v1 recipe). Clips are used at the
 rollouts' native size unless ``width``/``height`` are given (Wan: multiples of 16; frames ``4k + 1``).
 
 The latent cache (``LatentCache``) VAE-encodes every pair once into ``<dir>/<name>.npz`` (fp16
 ``x0`` and ``cond``), so training never touches the VAE or the mp4s again and a re-run resumes
-where the encode stopped.
+where the encode stopped. ``meta.json`` next to the files is the cache *signature* (frames, size,
+context mode, rollouts source): a resumed run only seeds its cache from an earlier run with the
+same signature, so latents of another recipe or another rollouts version are never mixed in.
 """
 
 from __future__ import annotations
@@ -84,15 +88,32 @@ def clip_starts(n_frames: int, frames: int, clips_per_rollout: int) -> list[int]
     return sorted({int(round(i * last / (k - 1))) for i in range(k)})
 
 
+CONTEXT_MODES = ("first_frame", "outside_clip")
+
+
+def context_index(start: int, frames: int, n_frames: int, context_view: str) -> int:
+    """Frame index of the context view for a clip ``[start, start + frames)`` of ``n_frames``."""
+    if context_view == "first_frame":
+        return start
+    if context_view == "outside_clip":
+        return n_frames - 1 if start < frames else 0  # a real frame outside the clip
+    raise ValueError(f"context_view must be one of {CONTEXT_MODES}, got {context_view!r}")
+
+
 def extract_pairs(
-    rollout_dir: Path, frames: int, width: int | None, height: int | None, clips_per_rollout: int = 1
+    rollout_dir: Path,
+    frames: int,
+    width: int | None,
+    height: int | None,
+    clips_per_rollout: int = 1,
+    context_view: str = "first_frame",
 ) -> list[dict[str, Any]]:
     proxy = read_mp4(rollout_dir / "proxy.mp4")
     rgb = read_mp4(rollout_dir / "rgb.mp4")
     n = min(len(proxy), len(rgb))
     out = []
     for k, s in enumerate(clip_starts(n, frames, clips_per_rollout)):
-        ctx_idx = n - 1 if s < frames else 0  # a real frame outside the clip
+        ctx_idx = context_index(s, frames, n, context_view)
         out.append(
             {
                 "name": f"{rollout_dir.name}_c{k}",
@@ -173,12 +194,54 @@ def encode_pair(backend: RefinerBackend, pair: dict[str, Any], device: torch.dev
     return {"name": pair["name"], "x0": x0, "cond": build_condition(proxy, ctx)}
 
 
-class LatentCache:
-    """``<dir>/<pair name>.npz`` with fp16 ``x0`` (z, f, h, w) and ``cond`` (2 z, f, h, w)."""
+def cache_signature(cfg: dict[str, Any], rollouts_dir: Path | None) -> dict[str, Any]:
+    """What must match for cached latents to be interchangeable between runs. The rollouts are
+    identified by their manifest (commit + started time) when there is one: every Kaggle mount of a
+    rollouts kernel has the same folder name whatever its version."""
+    source = "synthetic"
+    if rollouts_dir is not None:
+        source = rollouts_dir.name
+        from world2.kaggle.artifacts import read_manifest
 
-    def __init__(self, root: Path) -> None:
+        m = read_manifest(rollouts_dir)
+        if m:
+            source = f"{rollouts_dir.name}@{str(m.get('commit', ''))[:12]}/{m.get('started', '')}"
+    return {
+        "frames": int(cfg.get("frames", 17)),
+        "width": cfg.get("width"),
+        "height": cfg.get("height"),
+        "context_view": str(cfg.get("context_view", "first_frame")),
+        "clips_per_rollout": int(cfg.get("clips_per_rollout", 1)),
+        "val_split_every": int(cfg.get("val_split_every", 10)),
+        "model": str(cfg.get("model", "")),
+        "source": source,
+    }
+
+
+class LatentCache:
+    """``<dir>/<pair name>.npz`` with fp16 ``x0`` (z, f, h, w) and ``cond`` (2 z, f, h, w), plus
+    ``meta.json`` (the signature of the run that filled it)."""
+
+    META = "meta.json"
+
+    def __init__(self, root: Path, signature: dict[str, Any] | None = None) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
+        self.signature = signature
+        if signature is not None:
+            from world2.common.io import save_json
+
+            own = self.read_meta(self.root)
+            if own is not None and own != signature:
+                raise ValueError(f"latent cache {self.root} was filled under another signature: {own} != {signature}")
+            save_json(self.root / self.META, signature)
+
+    @classmethod
+    def read_meta(cls, root: Path) -> dict[str, Any] | None:
+        from world2.common.io import load_json
+
+        p = root / cls.META
+        return dict(load_json(p)) if p.exists() else None
 
     def path(self, name: str) -> Path:
         return self.root / f"{name}.npz"
@@ -204,12 +267,16 @@ class LatentCache:
         return {k: torch.from_numpy(d[k]).unsqueeze(0).to(device, dtype) for k in ("x0", "cond")}
 
     def seed_from(self, roots: list[Path]) -> int:
-        """Copy cached latents of an earlier run (resume)."""
+        """Copy cached latents of an earlier run (resume) whose signature matches this cache's (an
+        unsigned cache — before 2026-11-08 — or one of another recipe is skipped)."""
         import shutil
 
         n = 0
         for r in roots:
             if r.is_dir() and r != self.root:
+                if self.signature is not None and self.read_meta(r) != self.signature:
+                    log.warning("not seeding latents from %s: signature %s differs", r, self.read_meta(r))
+                    continue
                 for p in r.glob("*.npz"):
                     if not self.has(p.stem):
                         shutil.copy2(p, self.path(p.stem))
@@ -227,6 +294,7 @@ def encode_rollouts(
     clips_per_rollout: int,
     device: torch.device | str,
     budget: TimeBudget | None = None,
+    context_view: str = "first_frame",
 ) -> dict[str, Any]:
     """Encode every clip of ``dirs`` not yet in ``cache``. Returns the pair names (in order) and
     whether the budget cut it short."""
@@ -242,7 +310,7 @@ def encode_rollouts(
         if budget is not None and budget.should_stop():
             stopped = True
             break
-        for pair in extract_pairs(d, frames, width, height, clips_per_rollout):
+        for pair in extract_pairs(d, frames, width, height, clips_per_rollout, context_view):
             if not cache.has(pair["name"]):
                 cache.put(encode_pair(backend, pair, device))
                 n_new += 1

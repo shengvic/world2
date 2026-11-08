@@ -393,7 +393,16 @@ def snapshot_models(
                 snapshot_download(
                     m,
                     local_dir=str(out_dir / "hf" / m),
-                    ignore_patterns=["original/*", "*.ipynb", ".gitattributes"],
+                    # one weight format is enough: transformers prefers model.safetensors (CLIP ships
+                    # safetensors, pytorch_model.bin, flax and tf copies of the same 0.6 GB)
+                    ignore_patterns=[
+                        "original/*",
+                        "*.ipynb",
+                        ".gitattributes",
+                        "*.msgpack",
+                        "*.h5",
+                        "pytorch_model.bin",
+                    ],
                 )
                 local = out_dir / "hf" / m
                 shutil.rmtree(local / ".cache", ignore_errors=True)  # download metadata, not needed
@@ -403,6 +412,33 @@ def snapshot_models(
                 status[m] = f"failed: {e!r}"[:200]
     except Exception as e:  # pragma: no cover
         status["huggingface_hub"] = f"failed: {e!r}"[:200]
+    return status
+
+
+TORCH_HUB_WEIGHTS = ("https://download.pytorch.org/models/alexnet-owt-7be5be79.pth",)  # lpips' AlexNet backbone
+
+
+def snapshot_torch_hub(
+    out_dir: Path, urls: Iterable[str] = TORCH_HUB_WEIGHTS, present: Path | None = None
+) -> dict[str, str]:
+    """Pre-download torch-hub checkpoints into ``<out_dir>/torch/hub/checkpoints/`` so a kernel with
+    ``TORCH_HOME=<world2-models>/torch`` (set by ``kaggle_env`` when that folder exists) finds them
+    without a download — the ``lpips`` package loads torchvision's AlexNet weights this way."""
+    status: dict[str, str] = {}
+    dest = out_dir / "torch" / "hub" / "checkpoints"
+    for url in urls:
+        name = url.rsplit("/", 1)[-1]
+        if present is not None and (present / "torch" / "hub" / "checkpoints" / name).exists():
+            status[name] = f"present in {present}"
+            continue
+        try:
+            import torch
+
+            dest.mkdir(parents=True, exist_ok=True)
+            torch.hub.download_url_to_file(url, str(dest / name), progress=False)
+            status[name] = f"ok ({(dest / name).stat().st_size / 1e6:.1f} MB)"
+        except Exception as e:  # pragma: no cover - network
+            status[name] = f"failed: {e!r}"[:200]
     return status
 
 
@@ -497,8 +533,9 @@ def encode_prompts_umt5(model_dir: Path, prompts: list[str], max_sequence_length
     from transformers import AutoTokenizer, UMT5EncoderModel  # type: ignore[import-not-found]
 
     tok = AutoTokenizer.from_pretrained(str(model_dir / "tokenizer"))
-    enc = None
-    for kw in ({"dtype": torch.bfloat16}, {"torch_dtype": torch.bfloat16}, {}):  # transformers 5 / 4 / fp32
+    enc: Any = None
+    kws: list[dict[str, Any]] = [{"dtype": torch.bfloat16}, {"torch_dtype": torch.bfloat16}, {}]
+    for kw in kws:  # transformers 5 / 4 / fp32
         try:
             enc = UMT5EncoderModel.from_pretrained(str(model_dir / "text_encoder"), **kw)
             break

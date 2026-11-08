@@ -1,22 +1,29 @@
-# M5 refiner LoRA training (ADR-011 recipe, docs/03 quality gate judged by refiner_eval).
-# Pairs: clips_per_rollout × frames frames of proxy.mp4 → rgb.mp4 per rollout at the rollouts'
-# native size (256 × 192 on room: 5 × 24 × 32 latents = 960 DiT tokens), the context view a real
-# rgb frame of the same rollout outside the clip. Split by rollout: every val_every-th is held out.
+# M5 refiner LoRA training (ADR-011 recipe, v2 since 2026-11-08; docs/03 quality gate judged by
+# refiner_eval). Pairs: clips_per_rollout × frames frames of proxy.mp4 → rgb.mp4 per rollout at the
+# rollouts' native size (256 × 192 on room: 5 × 24 × 32 latents = 960 DiT tokens), the context view
+# the clip's own first rgb frame (context_view: first_frame; outside_clip = the v1 rule). Split by
+# rollout: every val_every-th is held out (30 of 300), the eval reads the same rule.
 model: Wan-AI/Wan2.1-T2V-1.3B-Diffusers
 backend: auto
 frames: 17
 width: null            # null = the rollouts' native size (multiples of 16)
 height: null
-clips_per_rollout: 2
+context_view: first_frame
+clips_per_rollout: 1   # 270 train clips on room: the fp32 VAE encode costs ≈ 4.9 s per clip
 val_split_every: 10    # rollout split rule (shared with refiner_eval)
-max_train_rollouts: 160
-max_val_rollouts: 16
+max_train_rollouts: null
+max_val_rollouts: 30
 rank: 16
 alpha: 16
 lora_targets: [to_q, to_k, to_v, to_out.0]
 steps: 3000
 batch: 2
+accum: 1               # micro-batches per optimizer step (effective batch = accum × batch)
+cond_dropout: 0.1      # P(condition zeroed) per sample → classifier-free guidance over the conditioning
 lr: 1.0e-4
+lr_schedule: cosine    # cosine | constant
+warmup_steps: 100
+lr_min_frac: 0.1       # final lr = lr × lr_min_frac
 weight_decay: 0.0
 grad_clip: 1.0
 log_every: 25

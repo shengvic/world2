@@ -1,5 +1,17 @@
 """The refiner model on top of a backend: LoRA + widened patch embedding, adapter checkpoints,
-the training loss and the Euler sampler (ADR-011)."""
+the training loss and the samplers (ADR-011).
+
+Adapter format (own wrapper, not peft): ``lora.pt`` / ``ckpt_latest.pt`` hold ``adapter`` = the
+transformer's ``state_dict`` entries of every trainable tensor — ``blocks.N.attnK.to_X.lora_A`` /
+``lora_B`` (fp32, peft's ``W x + (alpha / r) B A x`` maths) and the widened ``patch_embedding.weight``
+/ ``bias`` — plus ``rank``, ``alpha``, ``lora_targets``, ``frames``, ``width``, ``height``, ``model``,
+``context_view`` and ``cond_dropout``. ``prepare_model`` then ``load_adapter`` rebuilds it.
+
+Classifier-free guidance: the text prompt is fixed, so guidance can only be over the *conditioning*
+(proxy + context latents). Training drops the whole condition (zeros) with probability
+``cond_dropout`` so the same adapter is also the unconditional model; sampling with ``cfg_scale`` s
+evaluates both in one batch and uses ``v = v_u + s (v_c − v_u)``. ``cfg_scale`` 1 is one pass.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +26,33 @@ from world2.refiner.flow import add_noise, euler_step, inference_sigmas, sample_
 from world2.refiner.lora import inject_lora, trainable_parameters
 
 DEFAULT_TARGETS = ["to_q", "to_k", "to_v", "to_out.0"]
+SAMPLERS = ("euler", "unipc")
+
+
+def unipc_available() -> bool:
+    try:
+        from diffusers import UniPCMultistepScheduler  # noqa: F401
+
+        return True
+    except Exception:
+        return False
+
+
+def resolve_sampler(name: str) -> str:
+    """The sampler that will actually run: ``unipc`` needs diffusers, else Euler."""
+    if name not in SAMPLERS:
+        raise ValueError(f"sampler must be one of {SAMPLERS}, got {name!r}")
+    if name == "unipc" and not unipc_available():
+        return "euler"
+    return name
+
+
+def drop_condition(cond: torch.Tensor, p: float, generator: torch.Generator | None) -> torch.Tensor:
+    """Zero the condition of each sample with probability ``p`` (classifier-free training)."""
+    if p <= 0:
+        return cond
+    keep = (torch.rand(cond.shape[0], generator=generator) >= p).to(cond.device, cond.dtype)
+    return cond * keep.view(-1, *([1] * (cond.ndim - 1)))
 
 
 def prepare_model(
@@ -58,6 +97,7 @@ def flow_loss(
     generator: torch.Generator | None,
     sigma: torch.Tensor | None = None,
     autocast: bool = False,
+    cond_dropout: float = 0.0,
 ) -> torch.Tensor:
     """Rectified-flow velocity MSE on one batch (``x0``: (B, z, f, h, w) normalised latents)."""
     B = x0.shape[0]
@@ -67,6 +107,7 @@ def flow_loss(
     noise = torch.randn(x0.shape, generator=generator).to(dev, x0.dtype)
     x_t = add_noise(x0, noise, sigma)
     target = velocity_target(x0, noise)
+    cond = drop_condition(cond, cond_dropout, generator)
     with torch.autocast("cuda", dtype=torch.float16, enabled=autocast):
         pred = transformer(
             hidden_states=with_condition(x_t, cond),
@@ -87,21 +128,46 @@ def sample_latents(
     generator: torch.Generator | None,
     dtype: torch.dtype | None = None,
     autocast: bool = False,
+    sampler: str = "euler",
+    cfg_scale: float = 1.0,
 ) -> torch.Tensor:
-    """Euler sampling from pure noise (no classifier-free guidance: the prompt is fixed, the
-    conditioning is the proxy). ``cond``: (B, 2 z, f, h, w) → latents (B, z, f, h, w)."""
+    """Sample latents from pure noise given ``cond`` (B, 2 z, f, h, w) → (B, z, f, h, w).
+
+    ``sampler``: ``euler`` (the probe's first-order integrator of ``flow.py``) or ``unipc``
+    (diffusers' ``UniPCMultistepScheduler`` with flow sigmas and the pipeline's shift — what the Wan
+    model card recommends; falls back to Euler without diffusers). ``cfg_scale`` > 1 applies
+    classifier-free guidance over the conditioning (both passes in one batch)."""
     B, c2, f, h, w = cond.shape
     z = c2 // 2
     x = torch.randn((B, z, f, h, w), generator=generator).to(cond.device, dtype or cond.dtype)
-    sig = inference_sigmas(steps, shift).tolist()
-    for i in range(steps):
-        t = torch.full((B,), sig[i] * 1000.0, device=cond.device)
+    guided = cfg_scale != 1.0
+    cond_in = torch.cat([cond, torch.zeros_like(cond)], 0) if guided else cond
+    prompt = prompt_embeds.expand(cond_in.shape[0], -1, -1)
+
+    def velocity(x_in: torch.Tensor, t_scalar: float) -> torch.Tensor:
+        xx = torch.cat([x_in, x_in], 0) if guided else x_in
+        t = torch.full((xx.shape[0],), float(t_scalar), device=cond.device)
         with torch.autocast("cuda", dtype=torch.float16, enabled=autocast):
             v = transformer(
-                hidden_states=with_condition(x, cond),
-                timestep=t,
-                encoder_hidden_states=prompt_embeds.expand(B, -1, -1),
-                return_dict=False,
+                hidden_states=with_condition(xx, cond_in), timestep=t, encoder_hidden_states=prompt, return_dict=False
             )[0]
-        x = euler_step(x, v, sig[i], sig[i + 1])
+        if guided:
+            v_c, v_u = v.float().chunk(2, dim=0)
+            v = v_u + cfg_scale * (v_c - v_u)
+        return v.to(x_in.dtype)
+
+    if resolve_sampler(sampler) == "unipc":
+        from diffusers import UniPCMultistepScheduler  # type: ignore[import-not-found]
+
+        sch: Any = UniPCMultistepScheduler(
+            num_train_timesteps=1000, prediction_type="flow_prediction", use_flow_sigmas=True, flow_shift=shift
+        )
+        sch.set_timesteps(steps, device=cond.device)
+        for t in sch.timesteps:
+            v = velocity(x, float(t))
+            x = sch.step(v.float(), t, x.float()).prev_sample.to(x.dtype)
+        return x
+    sig = inference_sigmas(steps, shift).tolist()
+    for i in range(steps):
+        x = euler_step(x, velocity(x, sig[i] * 1000.0), sig[i], sig[i + 1])
     return x

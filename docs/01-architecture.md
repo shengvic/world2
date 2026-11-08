@@ -2,7 +2,7 @@
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
 - **Last updated:** 2026-11-08
-- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..011), `CLAUDE.md`
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015), `CLAUDE.md`
 
 ## 1. One-paragraph summary
 
@@ -145,6 +145,25 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   land in `metrics.json` (`pruned`, `mobility`).
 - `masks.npz` in the stage directory (or `-o masks=<path>`) is reused instead of running SAM 2 again,
   so everything after segmentation can be re-run offline on a pulled kernel output.
+- **Names (ADR-015, `proxy.naming`).** SAM 2 gives no labels, so boxes leave the lift as `object_<id>`
+  (`cls_source: prior`; a labelled synthetic mask gives `segmenter`). `name_objects` — a separate CPU
+  stage over a finished proxy output (`scene_program.json` + `splats.pt` + `masks.npz` and the
+  capture's images), or the same pass inside the proxy stage with `naming.enabled: true` — projects
+  each object's Gaussians into every segmented view, takes the segment most of them land on
+  (≥ `min_hit_frac` of the visible projections) as its mask there, crops the `n_views` largest masks
+  (padded by `margin`) and scores the crops with HF CLIP ViT-B/32 (`world2-models`) against prompt
+  templates over a fixed vocabulary (indoor furniture + garden objects + `other`,
+  `proxy.naming.VOCABULARY`). The class with the highest mean probability over the views is written
+  as `cls` / `name = <cls>_<id>` with `cls_source: clip` and `cls_confidence` when the probability is
+  ≥ `min_confidence` (0.35) and ≥ `min_agreement` (0.5) of the views agree and it is not `other`;
+  otherwise the object keeps `object_<id>` (the probability is still recorded). Mass, friction and
+  mobility are left as the proxy stage set them (`apply_priors: false`), so the physics of a named
+  program is the physics of the unnamed one and only the hash changes. Outputs:
+  `name_objects/<scene>/scene_program.json`, `geometry.json` (Mundo `category` / `semantic_label` =
+  the new class), `naming.json` (per object: views, boxes, top-3 classes, confidence, agreement,
+  votes, decision) and `naming_sheet.png` (one row per object: label + crops; the spot-check sheet);
+  `metrics.json` has `n_named`, `classes`, `names`. A CPU stand-in scorer (`scorer: colour`, mean crop
+  colour vs a colour per noun) runs the whole path in tests on SimRoom.
 - **`proxy/scene_program.json`** (schema v1):
 ```json
 {"version": 1, "units": "m", "up": "z", "world_T_recon": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],
@@ -154,13 +173,16 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
               "shape": {"type": "box", "size": [1.4, 0.7, 0.75]},
               "pose": {"pos": [2.0, 0.6, 0.375], "quat": [1, 0, 0, 0]},
               "mass": 25.0, "friction": [0.8, 0.005, 0.0001],
-              "mobility": "static", "color": [0.94, 0.58, 0.43], "confidence": 0.8, "source": "lift+refine"}],
+              "mobility": "static", "color": [0.94, 0.58, 0.43], "confidence": 0.8, "source": "lift+refine",
+              "cls_source": "clip", "cls_confidence": 0.71}],
  "robots": [{"name": "go2", "model": "menagerie:unitree_go2", "pose": {"pos": [1, 1, 0.3], "quat": [1, 0, 0, 0]}}]}
 ```
   `room.layout ∈ {room, open}`; `ceiling_height` is optional and `walls` may be empty (open ground);
   `shape.type ∈ {box, mesh}` (`mesh` carries `visual` and `collision[]` paths);
   `mobility ∈ {static, dynamic, articulated}` (`articulated` adds `joint {type: slide|hinge, axis, range}`);
-  `robots[].model ∈ {menagerie:unitree_go2, menagerie:unitree_g1, builtin:diffdrive}`.
+  `robots[].model ∈ {menagerie:unitree_go2, menagerie:unitree_g1, builtin:diffdrive}`;
+  `cls_source ∈ {prior, segmenter, clip, manual}` and `cls_confidence` (optional) say where `cls`
+  came from (ADR-015; both default so older programs load unchanged).
 - `proxy/geometry.json` — the same world in Mundo's format (one record per box/surface with
   `name`, `object_id`, `part_id`, `label`, `category`, `semantic_id`, `semantic_label`, `layer`,
   `vertices`, `faces`, `color`, `opacity`; floor extruded 0.12 m; Mundo palette) for comparison.
@@ -328,13 +350,35 @@ rectified-flow schedule for both the training loss (velocity `ε − x₀`) and 
 (the VAE's `4k + 1` length nearest the 16-frame gate), records peak memory / s per step / loss trend /
 inference time and a proxy | refined | target grid, and tries one fallback (9 frames) after an OOM.
 
-Training and quality gate (`refiner_train`, `refiner_eval`): `data.extract_pairs` cuts `clips_per_rollout`
-clips of `frames` frames per rollout at the rollouts' native size (256 × 192 → 5 × 24 × 32 latents = 960
-tokens) with a real frame outside the clip as the context view; `split_rollouts` holds out every
-`val_split_every`-th rollout for both stages; `LatentCache` VAE-encodes every pair once into
-`latents/{train,val}/*.npz` (fp16; resumed from an earlier run under any input root). `train.py` runs
-batches of cached latents with the probe's recipe, a validation velocity loss at fixed noise levels, atomic
-`ckpt_latest.pt` (adapter + optimizer + scaler + step; the stage resumes from it) and `lora.pt` (adapter
-only). `eval.py` samples held-out clips with the adapter and reports LPIPS (AlexNet), PSNR and SSIM of
-refined → target next to proxy → target and the VAE round trip of the target (the latent ceiling); the
-M5 quality gate is `lpips_refined < lpips_proxy` (docs/03 §4.6).
+Training and quality gate (`refiner_train`, `refiner_eval`; recipe v2 since 2026-11-08, Part F):
+`data.extract_pairs` cuts `clips_per_rollout` clips of `frames` frames per rollout at the rollouts' native
+size (256 × 192 → 5 × 24 × 32 latents = 960 tokens); the **context view** is the clip's own first rgb
+frame (`context_view: first_frame` — the refiner continues a known view along the proxy, as an
+image-to-video model does; v1 used `outside_clip`, a real frame outside the clip, and the eval reads the
+rule from the adapter file). `split_rollouts` holds out every `val_split_every`-th rollout for both
+stages (30 of 300 on room; the trainer lists them in `data.val_rollouts`). `LatentCache` VAE-encodes every
+pair once into `latents/{train,val}/*.npz` (fp16) under a **signature** (`meta.json`: frames, size,
+context mode, clips per rollout, split rule, model, the rollouts' manifest commit + start time); a
+resumed run seeds its cache and its `ckpt_latest.pt` only from an earlier run with the same signature,
+so latents of another recipe or rollouts version are never mixed in. `train.py`: `accum` micro-batches of
+`batch` cached latents per AdamW step, the probe's recipe (fp16 autocast, fp32 adapter masters,
+GradScaler, clipping), **cosine learning rate** with linear warm-up (`lr_at`: `warmup_steps`,
+`lr_min_frac`), **conditioning dropout** `cond_dropout` (0.1: the whole condition is zeroed for that
+sample, so the same adapter is also the unconditional model and classifier-free guidance *over the
+conditioning* is defined — guidance over the text prompt would be meaningless, the prompt is a
+constant), a validation velocity loss at fixed noise levels, atomic `ckpt_latest.pt` (adapter +
+optimizer + scaler + step + signature) and `lora.pt`. **Adapter format** (own wrapper, not peft):
+`adapter` = the transformer's `state_dict` entries of every trainable tensor — `blocks.N.attnK.to_X.lora_A`
+/ `lora_B` (fp32; peft's `W x + (alpha / r) B A x` maths) and the widened `patch_embedding.weight` /
+`bias` — plus `rank`, `alpha`, `lora_targets`, `frames`, `width`, `height`, `model`, `context_view`,
+`cond_dropout`, `signature`; `prepare_model` then `load_adapter` rebuilds it (`model.py`). **Sampling**
+(`model.sample_latents`): `sampler: unipc` = diffusers' `UniPCMultistepScheduler` with flow sigmas and
+the pipeline's shift (what the Wan model card recommends; Euler without diffusers) or `euler` (the probe's
+integrator); `cfg_scale` s > 1 evaluates the conditioned and the zero-conditioned DiT in one batch and
+integrates `v = v_u + s (v_c − v_u)`. `eval.py` samples the held-out clips with the headline sampler and
+every `ablations` entry (`<metric>_refined_<name>` columns), reports LPIPS (AlexNet; weights from
+`$TORCH_HOME/hub/checkpoints`, cached in `world2-models` by `fetch_models`), PSNR and SSIM of
+refined → target next to proxy → target and the VAE round trip of the target (the latent ceiling),
+the sampling and decode seconds per clip (`infer_s_per_clip`), and writes a 3-row grid
+(proxy | refined | target × `grid_frames`) plus mp4s for every `grid_every`-th clip; the M5 quality gate
+is `lpips_refined < lpips_proxy` (docs/03 §4.6).
