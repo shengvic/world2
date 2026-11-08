@@ -62,16 +62,23 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   | jepa_train `-v8` v1 (5ba11ac, T4, `train.steps=12000`) | 3165 s (3088 s) | held-out vs copy-last **−33 / −36 / −38 / −38 / −36 / −34 %** at h = 1–6 (gate ✓; v6 −40 … −44 %); **pose head 0.025 m / 2.4°** at h = 6 ✓; **blocked head AUROC 1.000**, precision 0.91, recall 0.99 (positive rate 11.2 %, 3 780 steps) ✓ |
   | jepa_plan_eval `-v8` v1 (3b8f944, T4) | 1397 s (1318 s) | critic 0.88 (wrong actions 0.65); **dead-reckoned 13/20** (misses 0, 1, 2, 6, 7, 10, 17: 10–67 blocked moves, drift 0.48–1.26 m and **38–98° of heading**; hits 1–19°), **true pose 20/20** (6 blocked moves); the blocked head held the estimate on 2 steps: closed-loop p = 0.011 on average on the 111 refused steps (AUROC 0.50) |
   | eval `-v8` v1 (f93a15d, CPU) | 51 s (3 s) | report over all six stages → `docs/results/mipnerf360_room.md` |
-TUNED_ROW_PLACEHOLDER
+  | jepa_plan_eval `-v8-tuned` v1 (f93a15d, T4, `yaw_source=command`, dead-reckoned only) | 967 s (889 s) | **dead-reckoned 18/20** (misses 9: 0.58 m at the end; 10: wedged, 67 blocked moves); heading drift **0°** on every goal, position drift 0.02–0.41 m (mean 0.18 m vs 0.39 m), 141 blocked moves / 77 re-plans (249 / 133), mean closest 0.53 m, 19 s per goal; the blocked head still never fires |
 - **Finding:** the head is perfect in-distribution and blind in the loop; the dead-reckoned position drift per step is
   the same on free and blocked steps (0.019 vs 0.013 m) and the pose head already predicts little translation on blocked
   steps — the misses come from **heading drift** (38–98° at the end), which steers the robot into the band; the blocked
   moves are the consequence. The premise of the session (blocked translation) was the v7 reading of a few rollouts.
 - **Gate (docs/03 M4):** prediction ✓ (−38 % at h = 4), pose ✓ (0.025 m), blocked AUROC ✓ (1.000 held-out), planning ✓
-  (13/20 ≥ 10/20; 20/20 true pose); the session's ≥ 17/20 dead-reckoned target: TUNED_GATE_PLACEHOLDER.
-- **GPU:** rollouts v1 0.40 h + v2 0.33 h + features 0.11 h + train 0.88 h + plan eval 0.39 h + tuned TUNED_GPU_PLACEHOLDER
-  (session time; budget 2.5 h; ≈ 15.4 h cumulative before the tuned run).
-- **Next:** TUNED_NEXT_PLACEHOLDER
+  (13/20 ≥ 10/20; 20/20 true pose); the session's ≥ 17/20 dead-reckoned target: **met with the commanded heading (18/20, tuned run), missed with the head's heading (13/20, headline protocol)**.
+- **GPU:** rollouts v1 0.40 h + v2 0.33 h + features 0.11 h + train 0.88 h + plan eval 0.39 h + tuned 0.27 h ≈ **2.38 GPU-h**
+  (session time; budget 2.5 h; ≈ 15.7 h cumulative).
+- **Next:** (1) make `yaw_source: command` the headline dead-reckoning protocol (it is what odometry gives; one
+  config line + docs/03 row) and re-run garden's plan eval with the v8 planner for a second scene; (2) find out why the
+  blocked head is blind in the loop — encode a few eval-style observations (128 × 96 first-person renders) offline next to
+  the 256 × 192 training frames and compare the head's output, or train with eval-resolution clips mixed in; alternatively
+  render the eval at 256 × 192; (3) a rollout-level held-out split for the JEPA metrics (windows of one rollout stay on one
+  side) so held-out numbers stop being partly memorised neighbours; (4) the two remaining misses are the wedged goal 10
+  (the carrot path keeps pressing into the band: a back-off manoeuvre after N blocked moves) and goal 9 (0.58 m: one more
+  step or a tighter final approach); (5) a critic clip length matching the training window (wrong-action AUROC 0.65).
 - **Open threads:** the v6 kernel v1 output (and its blocked statistics) is unreachable — `kernels output` serves only the
   latest version, and `kernels output` rate-limits after 2–3 calls (logs of v6 v2 and the v1 stats were lost to it);
   the held-out split is by window, not by rollout, so a held-out AUROC of 1.000 is partly memorised neighbours — the
