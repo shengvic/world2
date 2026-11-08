@@ -282,7 +282,9 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   predicted blocked probability along a CEM sample to its cost (`Plan.blocked`, `parts["blocked"]`).
   Per goal: `blocked_pred_trace` / `blocked_true_trace` (the head vs the executor per executed step),
   `n_est_blocked`, `blocked_head_acc`, `est_final` / `pose_final`; over all steps `blocked_head`
-  (AUROC, precision, recall).
+  (AUROC, precision, recall). `yaw_source` (`head` | `command`) says whether the dead-reckoned heading comes from the
+  pose head or from the commanded rotation of the executed frames (applied in full by the executor, blocked or
+  not); the headline protocol keeps `head`.
 - **Critic** `energy(video)`: mean one-step prediction error of a clip under the predictor; used to
   rank candidate renders and to flag refiner hallucinations (AUROC gate in `docs/03-eval-plan.md`).
 

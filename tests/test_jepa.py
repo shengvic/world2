@@ -678,3 +678,15 @@ def test_blocked_head_gates_dead_reckoning_and_penalises_blocked_samples() -> No
     # the ground-truth protocol ignores the head for localisation
     gt = planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, cem=cem, localization="gt", **common)
     assert gt["per_goal"][0]["n_est_blocked"] == 0 and gt["per_goal"][0]["drift_m"] == 0.0
+    # heading from the commanded rotation: the executor applies every commanded rotation in full, so the
+    # dead-reckoned heading equals the true one (the mocked head predicts no rotation at all)
+    cmd = planning_success(
+        room.program, assets, CpuSplatRenderer(), enc, m, None, cem=cem, yaw_source="command", **common
+    )
+    c0 = cmd["per_goal"][0]
+    assert cmd["yaw_source"] == "command" and moving["yaw_source"] == "head"
+    assert abs((c0["est_final"][2] - c0["pose_final"][2] + np.pi) % (2 * np.pi) - np.pi) < 1e-3
+    import pytest
+
+    with pytest.raises(ValueError):
+        planning_success(room.program, assets, CpuSplatRenderer(), enc, m, None, cem=cem, yaw_source="gyro", **common)

@@ -18,6 +18,7 @@ waypoints: true         # metric + heading terms aim at the point lookahead_m ah
 lookahead_m: 0.9        # carrot distance along the path (≈ 1.5 planning horizons of travel at full speed)
 collision_margin_m: 0.1 # extra inflation of the grid the collision term and the carrot path use (the executor's grid has 5 cm)
 localization: deadreckon       # headline protocol: start pose + the pose head's one-step predictions (never the sim pose)
+yaw_source: head               # dead-reckoned heading from the pose head (head) or from the commanded rotation, which the executor applies in full (command)
 localization_ablations: [gt]   # also run with the simulator's pose → planning_gt (isolates the localisation error)
 renderer: auto
 goal_radius: 0.5

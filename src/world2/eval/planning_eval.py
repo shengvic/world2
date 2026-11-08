@@ -172,6 +172,7 @@ def planning_success(
     lookahead_m: float = 0.9,
     localization: str = "deadreckon",
     collision_margin_m: float = 0.1,
+    yaw_source: str = "head",
     goals: Sequence[tuple[np.ndarray, np.ndarray]] | None = None,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
@@ -206,10 +207,18 @@ def planning_success(
     used to predict ≈ 0.07 m of progress per blocked frame and the estimate ran ahead of the robot.
     ``cem.blocked_weight`` adds the mean predicted blocked probability of a CEM sample to its cost.
     Per goal the eval records the head's probability for every executed step next to the truth
-    (``blocked_pred_trace`` / ``blocked_true_trace``) and scores it (``blocked_head``)."""
+    (``blocked_pred_trace`` / ``blocked_true_trace``) and scores it (``blocked_head``).
+
+    ``yaw_source`` (dead reckoning only): ``"head"`` integrates the pose head's heading change;
+    ``"command"`` integrates the commanded rotation of the executed frames (ω · max_w · dt, which
+    the executor applies in full whether or not the move is blocked — the robot's own odometry
+    knows it), keeping the head for the translation. The v8 dead-reckoned misses carried 38–98° of
+    heading drift against 1–19° on the hits (ADR-013)."""
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     if localization not in LOCALIZATIONS:
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")
+    if yaw_source not in ("head", "command"):
+        raise ValueError(f"yaw_source must be 'head' or 'command', got {yaw_source!r}")
     deadreckon = localization == "deadreckon"
     use_pose = model.pose_head is not None and (cem.pose_weight > 0 or cem.heading_weight > 0)
     use_coll = model.pose_head is not None and cem.collision_weight > 0
@@ -397,6 +406,10 @@ def planning_success(
                     if p_blk is not None and p_blk > cem.blocked_threshold:
                         rel = np.array([0.0, 0.0, rel[2], rel[3]], np.float32)  # blocked: rotation only
                         n_est_blocked += 1
+                    if yaw_source == "command":
+                        # heading from the executed commands between the anchor frame and this one
+                        dyaw = sum(float(acts[k][1]) for k in range(anchor_idx, first_new)) * ctrl.max_w / fps
+                        rel = np.array([rel[0], rel[1], np.sin(dyaw), np.cos(dyaw)], np.float32)
                     est_first = compose_pose(ref, rel)
                 else:
                     est_first = kin
@@ -517,6 +530,7 @@ def planning_success(
         "lookahead_m": lookahead_m,
         "collision_margin_m": collision_margin_m,
         "localization": localization,
+        "yaw_source": yaw_source,
         "cem": {
             "horizon": cem.horizon,
             "n_samples": cem.n_samples,

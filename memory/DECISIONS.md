@@ -260,6 +260,20 @@ as **rotation only** when the head's probability for the executed action exceeds
 `cem.blocked_threshold` (0.5); `localization: gt` stays the ablation. Per goal the eval records the
 head's probability and the executor's truth for every step (`blocked_pred_trace`, `blocked_true_trace`,
 `n_est_blocked`, `blocked_head_acc`) and scores the head closed-loop (`blocked_head`).
+**Outcome of the first chain (rollouts v6 / train v8 / plan eval v8, 2026-11-08).** The head is near-perfect on
+held-out windows (AUROC 1.000, precision 0.91, recall 0.99) and useless in the closed loop: on the 111 executed
+steps the grid refused, its probability is 0.011 on average (median 0.000, one above 0.5; closed-loop AUROC 0.50),
+so the dead-reckoning gate fired twice in 20 episodes and planning stayed at **13/20 dead-reckoned, 20/20 with
+the true pose** — the same as v7. The traces point elsewhere: the dead-reckoned *heading* is off by 38–98° at the
+end of every miss against 1–19° on the hits, while the position drift per step is the same on free and blocked
+steps (0.019 vs 0.013 m); the pose head already predicts little translation on blocked steps now. The heading
+error is what sends the robot into the band; the blocked moves are its consequence, not its start.
+**Amendment (same day).** The dead-reckoning protocol gains `yaw_source`: `head` (the pose head's heading, the
+v7 / v8 protocol) or `command` — the heading integrates the *commanded* rotation of the executed frames
+(ω · max_w · dt), which the executor applies in full whether or not a move is blocked and which a real robot's
+odometry knows; the translation still comes from the head (zero when its blocked probability exceeds the
+threshold). The one tuned plan-eval re-run of this session uses `yaw_source: command` (reported as the tuned row,
+the `head` row stays the comparable headline).
 **Consequences.** The training distribution now contains the situation the planner gets into, at the
 price of ≈ 12 % of frames in which nothing moves (a predictor trained on them must learn that a forward
 action sometimes changes nothing, which is the point). The blocked label is the simulator's, so it only
