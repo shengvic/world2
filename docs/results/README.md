@@ -2,7 +2,7 @@
 
 - **Status:** living (images and commentary per round, oldest first within a scene). The headline numbers are on the
   generated pages `mipnerf360_room.md` and `mipnerf360_garden.md` (eval `-final` kernels, 2026-11-09) and in the README scoreboard
-- **Last updated:** 2026-11-09
+- **Last updated:** 2026-11-09 (Part H: garden refiner, name_objects v7)
 - **Related:** `docs/03-eval-plan.md` (gates and tables), `docs/runbooks/kaggle-run.md`, `memory/SESSION_LOG.md`
 
 Filled from pulled Kaggle outputs (`out/kaggle/`, not in git). The per-scene pages are regenerated from the `eval`
@@ -135,6 +135,15 @@ stayed under the threshold or whose views disagreed.
 
 ![names room](mipnerf360_room/name_objects_v3_sheet_first10.png)
 
+**Part H (2026-11-09, `name_objects` v7, ADR-015 outcome).** The pass gains a size prior (classes whose longest-side
+range excludes the box are dropped; small lower bounds, because a SAM 2 fragment of a sofa is still a sofa) and a
+minimum of two real-segment views. Indoors the padded crops stay (mask-only or combined crops cost the room half its
+names: CLIP needs the room around a sofa fragment): **23 named** (sofa 6, piano 4, shelf 3, plant 3, monitor 2,
+armchair 2, rug, window, backpack), first ten by id **9 / 10** right (the footstool → `rug` again), over all ≈ 20
+right, 2 wrong (+ the loudspeaker → `monitor`), 1–2 undecidable.
+
+![names room v7](mipnerf360_room/name_objects_v7_sheet_first10.png)
+
 ### Rollouts (M3)
 
 Each tile below is one rollout at its first and last frame: **rgb** (splat compositor: real room,
@@ -198,6 +207,35 @@ crops (background blanked) or a size prior before its garden names can be used.
 
 ![names garden](mipnerf360_garden/name_objects_v3_sheet_first10.png)
 
+**Part H (2026-11-09, `name_objects` v7, ADR-015 outcome).** With the size prior (a `garden_table` is 0.6–3 m), the
+two-view minimum and **combined crops** (the class probabilities of the padded crop and of its masked twin — background
+greyed — averaged per view; garden scene config), **13 named** (bush 6, garden_table 5, flower_pot, ball): the ten false
+`garden_table` names are gone, the hedges (1, 2 as `bush` / unnamed), the flowering bushes (6, 8, 11, 13), the table
+parts (0, 7, 10, 14), the planter (30) and the steel ball (31) are right; the one wrong name is a 2.2 m tall box behind
+the table (3 → `garden_table`), the ivy-covered trunk (9 → `bush`) is undecidable. First ten by id **8 / 10**, over all
+11 right / 1 wrong / 1 undecidable (precision ≈ 85–92 %, from ≈ 55 %). Mask-only crops alone gave 10 names, all right;
+plain crops with the prior alone 17 with four wrong `garden_table`s — the sheet shows the padded crops the kernel saw.
+
+![names garden v7](mipnerf360_garden/name_objects_v7_sheet_first10.png)
+
+### Refiner (M5, Part H, 2026-11-09)
+
+The room recipe (ADR-011 v2) repeated on the garden without a change: `refiner_train` garden v1 fitted **1 294 of
+3 000 LoRA steps** to a 3 900 s kernel (0.89 GPU-h; 180 training clips, held-out velocity loss 0.324 → 0.128),
+`refiner_eval` garden v1 on the **20 held-out rollouts**: **LPIPS 0.397 refined vs 0.818 proxy, 20 / 20 clips**
+(per clip 0.31–0.51 vs 0.76–0.92), PSNR 14.6 vs 9.2 dB, SSIM 0.264 vs 0.262, VAE round trip 0.076 (0.044 indoors),
+13.6 s per 17-frame clip (0.27 GPU-h). Rows = proxy · refined · splat target, columns = frames 0, 5, 11, 16:
+
+| r00059 (orbit; LPIPS 0.37) | r00109 (LPIPS 0.34) |
+|---|---|
+| ![garden r00059](mipnerf360_garden/refiner_eval_v1_r00059_proxy_refined_target.png) | ![garden r00109](mipnerf360_garden/refiner_eval_v1_r00109_proxy_refined_target.png) |
+
+What to look for: the refiner paints lawn, hedges, the paved patio and the round table where the proxy's boxes are and
+keeps the camera motion of the proxy; the vase and the small objects are approximated, foliage texture is invented
+(hence SSIM does not move) and the splat target itself is blurry where the capture looked past the hedges. The
+`world2-refiner-latents-mipnerf360-garden` dataset (v1) holds the VAE-encoded clips, so a longer garden run skips the
+23 min encode.
+
 ### Rollouts (M3)
 
 rgb | proxy | seg at four frames of a rollout (first to last), as for room:
@@ -210,7 +248,7 @@ rgb | proxy | seg at four frames of a rollout (first to last), as for room:
 What to look for: the robot drives on the lawn around the table, the follow camera stays on covered
 ground (the coverage mask blocks 39 % of the grid: the hedges and everything beyond them), the splat
 shows the usual floaters where the capture looked up at the sky. The seg layer is noisier than room's
-(SAM 2 fragments of grass and leaves lifted to small boxes); 28 of the 39 boxes carry CLIP names since `name_objects` v3 (≈ 15 right, below).
+(SAM 2 fragments of grass and leaves lifted to small boxes); 13 of the 39 boxes carry CLIP names since `name_objects` v7 (11 right, below; v3 had named 28 with 12 wrong).
 
 ### JEPA (M4)
 
