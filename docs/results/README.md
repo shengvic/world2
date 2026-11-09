@@ -1,14 +1,18 @@
 # Results
 
-- **Status:** living (updated as Kaggle stages complete)
-- **Last updated:** 2026-11-08
+- **Status:** living (images and commentary per round, oldest first within a scene). The headline numbers are on the
+  generated pages `mipnerf360_room.md` and `mipnerf360_garden.md` (eval `-final` kernels, 2026-11-09) and in the README scoreboard
+- **Last updated:** 2026-11-09
 - **Related:** `docs/03-eval-plan.md` (gates and tables), `docs/runbooks/kaggle-run.md`, `memory/SESSION_LOG.md`
 
-Filled from pulled Kaggle outputs (`out/kaggle/`, not in git). `make report SCENE=<scene>` regenerates
-`docs/results/<scene>.md` once the `eval` stage exists; until then this page collects what each stage
-produced.
+Filled from pulled Kaggle outputs (`out/kaggle/`, not in git). The per-scene pages are regenerated from the `eval`
+kernel's `report.json` (`world2 report --json …`, runbook §4); this page keeps the images and the reading of each round.
 
 ## mipnerf360_room (Mip-NeRF 360 `room`, 311 images at `images_4`)
+
+**Final chain** (what `mipnerf360_room.md` reports, `world2-eval-mipnerf360-room-final` v1): recon v1 · proxy v2 ·
+name_objects v3 · rollouts -v6 v2 · jepa_features -v6 v1 · jepa_train -v8 v1 · jepa_plan_eval -v9-reloc v1 ·
+refiner_train -v2 v1 · refiner_eval -v2 v1. The table below is the kernel history of the first rounds.
 
 | Stage | Kernel | Wall | Result |
 |---|---|---|---|
@@ -153,6 +157,10 @@ robot and cameras out of low-density regions (`coverage_mask`).
 
 ## mipnerf360_garden (Mip-NeRF 360 `garden`, 185 images at `images_4`, outdoor, `layout: open`)
 
+**Final chain** (what `mipnerf360_garden.md` reports, `world2-eval-mipnerf360-garden-final` v1): recon v1 · proxy v2 ·
+name_objects v3 · rollouts v1 · jepa_features v1 · jepa_train v1 · jepa_plan_eval -v8 v1 (19 / 20 dead-reckoned with the
+commanded heading, 20 / 20 true pose; the v7 planner reached 17 / 20, the first chain 16 / 20).
+
 The second real scene, run through the whole chain on 2026-11-07 (one chain, one proxy re-run; ≈ 2.5
 GPU-h). The lawn is the floor, there are no walls and no ceiling (ADR-009); the full eval report is
 `mipnerf360_garden.md`.
@@ -202,7 +210,7 @@ rgb | proxy | seg at four frames of a rollout (first to last), as for room:
 What to look for: the robot drives on the lawn around the table, the follow camera stays on covered
 ground (the coverage mask blocks 39 % of the grid: the hedges and everything beyond them), the splat
 shows the usual floaters where the capture looked up at the sky. The seg layer is noisier than room's
-(SAM 2 fragments of grass and leaves lifted to small boxes) — the proxy's 39 objects have no names.
+(SAM 2 fragments of grass and leaves lifted to small boxes); 28 of the 39 boxes carry CLIP names since `name_objects` v3 (≈ 15 right, below).
 
 ### JEPA (M4)
 

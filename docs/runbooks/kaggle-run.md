@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
-- **Status:** draft (2026-11-04: smoke, fetch_models, fetch_data, capture and recon exercised with Kaggle CLI 2.2.5; `world2-wheels`, `world2-models`, `world2-data` exist)
-- **Last updated:** 2026-11-08
+- **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
+- **Last updated:** 2026-11-09
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -25,7 +25,7 @@ uv run kaggle kernels list --mine --page-size 5
 ## 1. First-time setup (once)
 
 ```bash
-make kaggle-src          # (needs api.kaggle.com + www.kaggle.com allowed) upload the repo snapshot as the private dataset <user>/world2-src
+make kaggle-src          # (needs www.kaggle.com allowed) upload the repo snapshot as the private dataset <user>/world2-src; prints the version to --pin
 make kaggle-smoke        # 10-minute T4 probe; builds gsplat/sam2 wheels the first time
 make kaggle-output STAGE=smoke SCENE=simroom
 cat out/kaggle/smoke/simroom/smoke_report.json
@@ -61,7 +61,7 @@ make kaggle-push STAGE=rollouts SCENE=mipnerf360_room TIMEOUT=10800
 make kaggle-push STAGE=jepa_features SCENE=mipnerf360_room TIMEOUT=3600
 make kaggle-push STAGE=jepa_train    SCENE=mipnerf360_room TIMEOUT=10800
 make kaggle-push STAGE=jepa_plan_eval SCENE=mipnerf360_room TIMEOUT=7200
-make kaggle-push STAGE=eval     SCENE=mipnerf360_room TIMEOUT=3600
+make kaggle-push STAGE=eval     SCENE=mipnerf360_room TIMEOUT=3600   # plain ids; see §4 for a suffixed chain
 ```
 
 Each push generates `kaggle/kernels/<stage>/{kernel-metadata.json,run.py}` with the right
@@ -78,7 +78,7 @@ make kaggle-push STAGE=refiner_train SCENE=mipnerf360_room TIMEOUT=32400
 ```
 
 Recipe v2 (2026-11-08, Part F: 30 held-out rollouts, first-frame context, conditioning dropout,
-UniPC + CFG at eval; `world2-models` ≥ v6 carries the LPIPS AlexNet weights and CLIP) runs under
+UniPC + CFG at eval; `world2-models` ≥ v5 carries the LPIPS AlexNet weights and CLIP) runs under
 its own kernel ids over the rollouts version it trains on, then the CPU naming pass:
 
 ```bash
@@ -115,14 +115,35 @@ per GPU (`n_gpus: auto` → `shard`/`n_shards`), both writing into the same `rol
 make kaggle-promote STAGE=recon SCENE=mipnerf360_room   # → <user>/world2-artifacts-recon (new version)
 ```
 
-## 4. Pulling outputs into the docs
+## 4. The results page: one eval kernel per scene
+
+The `eval` stage (CPU) mounts every kernel of a scene's chain, collects their `metrics.json` into `report.json` and
+renders the results page (sources, M1–M6 scoreboard, planning protocol + ablations, refiner table, all metrics). Name
+the chain with `--upstream-suffix`, pin the source, pass the kernel versions the page should state, and trim the stage
+list with `--upstream` when the scene has no refiner kernels:
 
 ```bash
-make kaggle-output STAGE=eval SCENE=mipnerf360_room
-uv run world2 report --artifacts out/kaggle --scene mipnerf360_room --out docs/results/mipnerf360_room.md
+uv run world2 kaggle push --stage eval --scene mipnerf360_room --suffix -final --pin world2-src=51 \
+  --upstream-suffix rollouts=-v6,jepa_features=-v6,jepa_train=-v8,jepa_plan_eval=-v9-reloc,refiner_train=-v2,refiner_eval=-v2 \
+  -o kernel_versions.recon=1 -o kernel_versions.proxy=2 -o kernel_versions.name_objects=3 -o kernel_versions.rollouts=2 \
+  -o kernel_versions.jepa_features=1 -o kernel_versions.jepa_train=1 -o kernel_versions.jepa_plan_eval=1 \
+  -o kernel_versions.refiner_train=1 -o kernel_versions.refiner_eval=1
+uv run world2 kaggle push --stage eval --scene mipnerf360_garden --suffix -final --pin world2-src=51 \
+  --upstream recon,proxy,name_objects,rollouts,jepa_features,jepa_train,jepa_plan_eval --upstream-suffix jepa_plan_eval=-v8 \
+  -o kernel_versions.recon=1 -o kernel_versions.proxy=2 -o kernel_versions.name_objects=3 -o kernel_versions.rollouts=1 \
+  -o kernel_versions.jepa_features=1 -o kernel_versions.jepa_train=1 -o kernel_versions.jepa_plan_eval=1
+uv run world2 kaggle status --stage eval --scene mipnerf360_room --suffix -final --poll 45
+uv run kaggle kernels output shengruan/world2-eval-mipnerf360-room-final -p out/kaggle/eval/mipnerf360_room-final -o \
+  --file-pattern '.*\.(json|md|log)$'                                    # selective pull (regex), avoids the 429
+uv run world2 report --json out/kaggle/eval/mipnerf360_room-final/artifacts/eval/mipnerf360_room/report.json \
+  --scene mipnerf360_room --out docs/results/mipnerf360_room.md          # the page + its .json next to it
 ```
 
-Commit the updated `docs/03-eval-plan.md` and add a `memory/SESSION_LOG.md` entry.
+The kernel log lists `eval: <stage> ← <kernel> (<status>, commit …)` per stage; `n_stages` in its metrics must equal the
+number of upstream kernels, otherwise a mount is missing (check `kernel_sources` in the rendered `kernel-metadata.json`).
+`make report SCENE=<scene>` still collects from a local `out/kaggle/<stage>/<scene>/` layout when every stage was pulled.
+
+Commit the regenerated page, update `docs/03-eval-plan.md` if a gate changed, and add a `memory/SESSION_LOG.md` entry.
 
 ## 5. Troubleshooting
 

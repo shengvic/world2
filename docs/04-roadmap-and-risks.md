@@ -1,26 +1,26 @@
 # 04 — Roadmap, milestones and risks
 
-- **Status:** accepted (M0–M6 plan); GPU-hour figures are `[estimate]`
-- **Last updated:** 2026-11-08
+- **Status:** accepted (M0–M6 plan) — **M0–M6 done on mipnerf360_room, M0–M4 + M6 on mipnerf360_garden** (2026-11-09; §1 has status and actual GPU-hours per milestone)
+- **Last updated:** 2026-11-09
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `memory/DECISIONS.md`, `memory/SESSION_LOG.md`
 
 ## 1. Milestones
 
-| M | Scope | Kaggle kernel(s) · GPU-h | Exit criteria |
-|---|---|---|---|
-| M0 | scaffold, docs 00–04 + ADR-001..007, synthetic SimRoom, CPU splat renderer, Kaggle CLI wrapper, smoke kernel, `fetch_data` CPU kernel (Mip-NeRF 360 `room` + `garden` at `images_4`; `playroom` backup) | `smoke` 10 min ×2–3 · 0.5 | `make check` green locally and on CI (3.11/3.13); smoke report green; datasets `world2-src`, `world2-wheels`, `world2-models`, `world2-data` exist |
-| M1 | ingest + COLMAP + resumable gsplat trainer (MCMC cap 600k–1M, ≤ 1k px, 7k–15k it) + NVS metrics + PLY export | `recon` ×2 scenes · 4 | PSNR ≥ 24 / SSIM ≥ 0.80 on held-out views `[estimate]`; PLY opens in SuperSplat; SimRoom COLMAP pose error < 2 cm / 1° |
-| M2 | SAM 2 masks → Gaussian ids → planes → OBBs → `scene_program.json` (+ Mundo geometry export) → MJCF; GeometricRefiner | `proxy` · 3 | SimRoom ≥ 80 % objects at 3D IoU ≥ 0.5; room ≥ 6 named objects, median proxy-vs-mask IoU ≥ 0.5; MJCF loads and settles — **named objects: 24 / 67 on room (≈ 21 right on the spot check) and 28 / 39 on garden (≈ 15 right) by the CLIP pass of 2026-11-08 (ADR-015, docs/03 §4.3)** |
-| M3 | MuJoCo World, robots, occupancy + A*, action DSL, rollouts, one-call compositor, rollout dataset | `rollouts` (300–1000 × 64 frames @ 256 px; sharded over both T4s) · 4 | determinism; no penetration > 5 mm after settle; depth/seg aligned with RGB |
-| M4 | V-JEPA features, action-conditioned predictor, CEM planner, critic, eval | `jepa-features`, `jepa-train`, `jepa-plan-eval` · 8 | latent error at h=4 beats copy-last by ≥ 30 %; planning success ≥ 50 % on 20 goals; critic AUROC ≥ 0.8 |
-| M5 | optional refiner: probe (Wan2.1-1.3B LoRA at 16×256×256 fp16, fixed prompt embedding precomputed so the ≈ 11 GB T5 is dropped) → go/no-go → LoRA train (resumable) | `refiner-probe` 1 h, `refiner-train` ≤ 9 h · 12 (cut first) | probe < 14 GB and < 8 s/step else abandon — **probe passed 2026-11-07 (3.30 GB, 1.07 s/step; ADR-011)**; LPIPS(refined, target) < LPIPS(proxy, target) — **passed 2026-11-08: 0.313 vs 0.787 on 12 held-out clips after 3 000 LoRA steps (1.7 GPU-h; ADR-012, docs/03 §4.6); confirmed by the v2 recipe the same day: 0.364 vs 0.792 on 30 held-out rollouts of the v6 chain, UniPC + CFG, 2.2 GPU-h (ADR-011 outcome)** |
-| M6 | eval kernel → `eval/report.md`, docs results, runbook, session log | `eval` · 2 | all metrics reproducible from one `make kaggle-push STAGE=eval` |
+| M | Scope | Kaggle kernel(s) · GPU-h planned → **used** | Exit criteria | Status (2026-11-09) |
+|---|---|---|---|---|
+| M0 | scaffold, docs 00–04 + ADR-001..007, synthetic SimRoom, CPU splat renderer, Kaggle CLI wrapper, smoke kernel, `fetch_data` CPU kernel (Mip-NeRF 360 `room` + `garden` at `images_4`; `playroom` backup) | `smoke` 10 min ×2–3 · 0.5 → **1.6** (18 smoke versions: mount layout, gsplat/torch combos, wheel builds) | `make check` green locally and on CI (3.11/3.13); smoke report green; datasets `world2-src`, `world2-wheels`, `world2-models`, `world2-data` exist | **done** 2026-11-03/04 (smoke v10 all green, v14 wheel path); CI green on 3.11 + 3.13 |
+| M1 | ingest + COLMAP + resumable gsplat trainer (MCMC cap 600k–1M, ≤ 1k px, 7k–15k it) + NVS metrics + PLY export | `recon` ×2 scenes · 4 → **0.6** | PSNR ≥ 24 / SSIM ≥ 0.80 on held-out views `[estimate]`; PLY opens in SuperSplat; SimRoom COLMAP pose error < 2 cm / 1° | **done** on room (31.87 / 0.937) and garden (25.08 / 0.802); SimRoom pose-error gate not run on Kaggle (CPU tests only) |
+| M2 | SAM 2 masks → Gaussian ids → planes → OBBs → `scene_program.json` (+ Mundo geometry export) → MJCF; GeometricRefiner | `proxy` · 3 → **0.9** (two kernels per scene) | SimRoom ≥ 80 % objects at 3D IoU ≥ 0.5; room ≥ 6 named objects, median proxy-vs-mask IoU ≥ 0.5; MJCF loads and settles — **named objects: 24 / 67 on room (≈ 21 right on the spot check) and 28 / 39 on garden (≈ 15 right) by the CLIP pass of 2026-11-08 (ADR-015, docs/03 §4.3)** | **done** (room IoU 0.53, 24 named; garden 0.58, 28 named with ≈ 55 % precision) |
+| M3 | MuJoCo World, robots, occupancy + A*, action DSL, rollouts, one-call compositor, rollout dataset | `rollouts` (300–1000 × 64 frames @ 256 px; sharded over both T4s) · 4 → **2.6** (room v1–v6, garden v1) | determinism; no penetration > 5 mm after settle; depth/seg aligned with RGB | **done** (room 300 × 60 with press segments, bit-exact replay; garden 200 × 60) |
+| M4 | V-JEPA features, action-conditioned predictor, CEM planner, critic, eval | `jepa-features`, `jepa-train`, `jepa-plan-eval` · 8 → **11.0** (eight rounds: v1, v5, v6, v7, v8, v9/v9-reloc on room; v1, v7, v8 on garden) | latent error at h=4 beats copy-last by ≥ 30 %; planning success ≥ 50 % on 20 goals; critic AUROC ≥ 0.8 | **done** (room −38 % / 0.88 / 20/20 dead-reckoned with re-localisation; garden −44 % / 0.90 / 19/20); ADR-008, -010, -013, -014 |
+| M5 | optional refiner: probe (Wan2.1-1.3B LoRA at 16×256×256 fp16, fixed prompt embedding precomputed so the ≈ 11 GB T5 is dropped) → go/no-go → LoRA train (resumable) | `refiner-probe` 1 h, `refiner-train` ≤ 9 h · 12 (cut first) → **4.2** (probe 0.2, v1 1.8, v2 2.2) | probe < 14 GB and < 8 s/step else abandon — **probe passed 2026-11-07 (3.30 GB, 1.07 s/step; ADR-011)**; LPIPS(refined, target) < LPIPS(proxy, target) — **passed 2026-11-08: 0.313 vs 0.787 on 12 held-out clips after 3 000 LoRA steps (1.7 GPU-h; ADR-012, docs/03 §4.6); confirmed by the v2 recipe the same day: 0.364 vs 0.792 on 30 held-out rollouts of the v6 chain, UniPC + CFG, 2.2 GPU-h (ADR-011 outcome)** | **done on room** (LPIPS 0.364 vs 0.792 on 30 / 30 clips); not run on garden |
+| M6 | eval kernel → `eval/report.md`, docs results, runbook, session log | `eval` · 2 → **0** (CPU kernels) | all metrics reproducible from one `make kaggle-push STAGE=eval` | **done** 2026-11-09: `eval -final` on both scenes, every stage found; README scoreboard and per-scene pages generated from them |
 
-≈ 35 GPU-hours in total over 3–4 weeks (≤ 30 h in any week; weekly ≈ 5 / 7 / 10 / 14 h).
+Planned ≈ 35 GPU-hours over 3–4 weeks; **used ≈ 21 GPU-hours in one week** (2026-11-03 → 11-09; T4 session time, dual-T4 kernels counted once). Recon and proxy came in far under plan (7k MCMC steps and 120 SAM 2 views were enough), the JEPA chains over plan (planning took five protocol rounds, ADR-008 → ADR-014), the refiner at a third of its allowance.
 
 ## 2. Cut order if behind
 
-1. M5 refiner entirely (the splat compositor stays the renderer) — *moot since 2026-11-08: M5 exit criteria met on room (ADR-013); the refiner remains optional and per scene.*
+1. M5 refiner entirely (the splat compositor stays the renderer) — *moot since 2026-11-08: M5 exit criteria met on room (ADR-012); the refiner remains optional and per scene.*
 2. Object meshes / CoACD (boxes only, as Mundo).
 3. G1 humanoid (keep Go2 or the built-in diff-drive base).
 4. Prediction-energy critic (keep the planner).

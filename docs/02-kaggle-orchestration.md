@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
-- **Status:** accepted (design); unverified Kaggle limits are marked `[verify]`
-- **Last updated:** 2026-11-08
+- **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
+- **Last updated:** 2026-11-09
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -126,19 +126,22 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
 - **Quota is wall time**: every push passes `-t`, stages honour `--max-minutes`, outputs are fp16
   / mp4 to stay under the 20 GB cap, and a kernel is never left idle.
 
-### Budget per stage
+### Budget per stage: planned vs used
 
-| Stage | Kernel(s) | GPU-h | Notes |
-|---|---|---|---|
-| smoke | `smoke` ×2–3 | 0.5 | 10-min probe, builds the wheel cache the first time |
-| recon | `recon` per scene | 4 | 7k–15k iterations, ≤ 1k px, MCMC cap 600k–1M |
-| proxy | `proxy` per scene | 1.5 | SAM 2.1-small on `max_views` (80) evenly spaced views (≈ 6 s/view on T4), lifting, OBBs, refinement, proxy renders; 5400 s timeout |
-| rollouts | `rollouts` | 4 | 300–1000 rollouts × 64 frames at 256 px, sharded |
-| jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | measured on mipnerf360_room (2026-11-05): features 6 min on 2 × T4 (300 rollouts, 1.07 s each per GPU), train 58 min (20k steps, 0.17 s/step), plan eval 17 min + a gsplat JIT build on cu130 images; ≈ 1.4 GPU-h per scene per round |
-| refiner (optional) | `refiner-probe`, `refiner-train`, `refiner-eval` | 12 | cut first; measured on room: probe 0.2 h, train 1.7 h, eval 0.1–0.3 h per recipe |
-| name_objects | `name-objects` per scene (CPU) | 0 | CLIP ViT-B/32 over ≈ 350 mask crops, ≈ 1 min; mounts the proxy + capture kernels |
-| eval | `eval` | 2 | regenerates `eval/report.md` |
-| **total** | | **≈ 35** | over 3–4 weeks, ≤ 30 h in any week |
+GPU-hours are T4 session wall time; dual-T4 kernels count once. Used = every kernel version of that stage on both
+scenes through 2026-11-09 (the per-round sums are in the sections below and in `memory/SESSION_LOG.md`).
+
+| Stage | Kernel(s) | GPU-h planned | GPU-h used | Notes |
+|---|---|---|---|---|
+| smoke | `smoke` ×2–3 | 0.5 | 1.6 | 18 versions: mount layout, gsplat/torch combinations, wheel builds, three cu130 hunts |
+| recon | `recon` per scene | 4 | 0.6 | 7k MCMC steps, ≤ 1k px, cap 600k (room) / 800k (garden): 14–17 min per scene |
+| proxy | `proxy` per scene | 1.5 | 0.9 | SAM 2.1-small on `max_views` 120 (≈ 1.9 s/view on T4), lifting, OBBs, refinement; two kernels per scene |
+| name_objects | `name-objects` per scene (CPU) | 0 | 0 | CLIP ViT-B/32 over ≈ 350 mask crops, ≈ 1 min; mounts the proxy + capture kernels |
+| rollouts | `rollouts` | 4 | 2.6 | room v1–v4 (1.3 h of fixes), v5 (diverse actions), v6 ×2 (press segments), garden v1; 300 × 60 frames in ≈ 19 min on 2 × T4 |
+| jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | 11.0 | features 5–6 min on 2 × T4, train 52–70 min, plan eval 17–35 min; eight rounds (room v1 → v9-reloc, garden v1 → v8) because planning took five protocol iterations (ADR-008 → ADR-014) |
+| refiner (optional) | `refiner-probe`, `refiner-train`, `refiner-eval` | 12 | 4.2 | probe 0.2 h, train 1.7 + 1.8 h, eval 0.1 + 0.3 h; room only |
+| eval | `eval` per scene (CPU) | 2 | 0 | ≈ 1 min each; regenerates `eval/report.{json,md}` = the results page |
+| **total** | | **≈ 35** | **≈ 21** | one week instead of 3–4; ≤ 30 h in any week held |
 
 ## 5. The smoke kernel
 
@@ -153,17 +156,17 @@ Pass = everything green in under 10 minutes.
 
 ### Smoke results so far
 
-| Run (2026-11-03) | Outcome |
+| Run (2026-11-03 unless dated) | Outcome |
 |---|---|
 | v7 | no source: dataset mounted at `/kaggle/input/datasets/<user>/world2-src/`, kernel looked at `/kaggle/input/world2-src/` |
 | v8 | source found; `install_gpu_stack` crashed (`str` passed for a `Path`) |
 | v9 | stage ran (616 s wall, 394 s stage): mp4 ok 0.4 s · mujoco_egl ok 1.1 s · vjepa2 ok 17.5 s (load) / 1.46 s per 16-frame clip, latents `[1, 8, 16, 1024]`, peak 2.0 GB · sam2 ok 5.8 s per 640×480 image, peak 2.0 GB · **gsplat failed** (JIT build 308 s, then gsplat 1.5.3 `rasterize_to_pixels` asserts on `backgrounds` with `packed=True`) · **pycolmap failed** only because its test images are rendered with gsplat. Versions: Python 3.13.15, torch 2.11.0+cu128, gsplat 1.5.3, transformers 5.16.1, mujoco 3.17.0, pycolmap 4.2.1, diffusers 0.40.0. |
 | v10 | **all six green** (632 s wall, 402 s stage; installs 210 s of which sam2-from-git 119 s): mp4 ok 0.41 s · mujoco_egl ok 1.07 s · gsplat ok 325 s (315 s JIT build, 91 604 Gaussians fwd+bwd at 640×480, peak 0.06 GB; per-frame time not yet measured separately) · vjepa2 ok 16.3 s, 1.35 s per 16-frame clip, peak 1.98 GB · sam2 ok 5.6 s per image, peak 2.03 GB · pycolmap ok 28.1 s, **20/20 SimRoom renders registered, 1 058 points**. `wheels/` now carries `torch_extensions/py313_cu128/gsplat_cuda/gsplat_cuda.so` (23 MB), promoted to `world2-wheels`. |
-
-| v12 | **all six green** (514 s wall, 97 s stage): wheel cache `ok`; the restored JIT cache was accepted for the first time (`ninja: gsplat_cuda: no work to do`, gsplat first render 11 s) and `gsplat-1.5.3-cp313-cp313-linux_x86_64.whl` (compiled `gsplat.csrc`, sm_75) was built in 363 s → promoted with the other wheels to `world2-wheels` |
-| v13 | 152 s wall: the gsplat wheel was mounted but `pip --no-index` failed on its `jaxtyping` dependency → gsplat from PyPI again (JIT cache accepted, first render 1.2 s) |
-| v14 | **146 s wall**: `gsplat: ok(wheel, csrc=True)` (installed from the cache with PyPI enabled for dependencies, pinned to the wheel's version), first render 1.2 s, no CUDA build; all six green |
-
+| v11 (2026-11-04) | 730 s, all six green; gsplat **7.7 ms per 640 × 480 forward** (91 604 Gaussians); details in "First real stages" below |
+| v12 (2026-11-04) | **all six green** (514 s wall, 97 s stage): wheel cache `ok`; the restored JIT cache was accepted for the first time (`ninja: gsplat_cuda: no work to do`, gsplat first render 11 s) and `gsplat-1.5.3-cp313-cp313-linux_x86_64.whl` (compiled `gsplat.csrc`, sm_75) was built in 363 s → promoted with the other wheels to `world2-wheels` |
+| v13 (2026-11-04) | 152 s wall: the gsplat wheel was mounted but `pip --no-index` failed on its `jaxtyping` dependency → gsplat from PyPI again (JIT cache accepted, first render 1.2 s) |
+| v14 (2026-11-04) | **146 s wall**: `gsplat: ok(wheel, csrc=True)` (installed from the cache with PyPI enabled for dependencies, pinned to the wheel's version), first render 1.2 s, no CUDA build; all six green |
+| v15 (2026-11-05) | 173 s on a **cu128** image after the pool started mixing cu128 / cu130: cached wheel imports (`csrc=True`), promoted as `world2-wheels` with `cu128/gsplat-*.whl` |
 | v16 / v17 / v18 (2026-11-08) | three pushes in a row to catch a **cu130** image for the missing `cu130/` wheel: all three landed on **cu128** (126–135 s wall each, `gsplat: ok(wheel cu128/, csrc=True)`, `ninja: no work to do`), while both plan-eval kernels of the same hour landed on cu130 and paid a 300 s JIT each. The image is luck, so the wheel build moved out of the smoke kernel: **every GPU kernel now builds the gsplat wheel its own tag lacks** (`install_gpu_stack(build_missing_wheel_to="/kaggle/working/wheels")` → `wheels/<tag>/gsplat-*.whl`, built with `pip wheel --no-build-isolation` in ≈ 6 min — the time the JIT would have cost — then installed, so that kernel already runs on the compiled extension) and `make kaggle-promote-wheels-from STAGE=… SCENE=… SUFFIX=…` merges it into `world2-wheels` keeping the other tags |
 
 Pass criteria for later GPU kernels (with `world2-wheels` mounted): `gsplat: ok(wheel)` in the
@@ -299,10 +302,44 @@ GPU: room 0.37 h + garden 0.46 h ≈ **0.83 GPU-h**; the re-localisation session
 | `refiner_eval` **-v2** v1 (ff8c562, T4, `world2-models` 5) | 1 159 s wall, stage 1 095 s: load 141 s, LPIPS AlexNet weights from the mounted `torch/hub` (no download), **30 held-out clips** (clip 0 of every 10th rollout of `-v6`, first-frame context), UniPC 20 steps + CFG 3 over the conditioning: **LPIPS refined 0.364 vs proxy 0.792 (30 / 30 wins)**, PSNR 15.1 vs 7.8 dB, SSIM 0.42 vs 0.34, VAE round trip 0.044 / 29.3 dB; the no-CFG ablation on the same clips 0.365 / 15.6 dB / 0.42 (30 / 30) — guidance changes nothing measurable at this adapter; sampling 9.1 s (CFG: two passes) or 4.9 s (no CFG) + decode 3.8 s per 17-frame clip, peak 4.42 GB; six 3-row grids + mp4s, three in `docs/results/mipnerf360_room/refiner_eval_v2_*` |
 | `world2-refiner-latents-mipnerf360-room` v1 (2026-11-09) | the `-v2` train kernel's `latents/{train,val}` (300 fp16 npz + `meta.json` signatures: rollouts `-v6`, first-frame context, 17 frames, native size) promoted with `make kaggle-promote-latents SCENE=mipnerf360_room SUFFIX=-v2`; a `refiner_train` push with `--dataset world2-refiner-latents-mipnerf360-room` over `rollouts -v6` seeds its cache from it and skips the 27 min encode |
 
+### Part G: one eval kernel per scene over the final chains (2026-11-09)
+
+The `eval` kernel now mounts every stage of a chain (`configs/kaggle/eval.yaml`: recon, proxy, name_objects, rollouts,
+jepa_features, jepa_train, jepa_plan_eval, refiner_train, refiner_eval; `--upstream` trims the list for a scene without
+some of them), records per stage the kernel slug it read, the stage's commit and status from its manifest and the
+kernel version passed with `-o kernel_versions.<stage>=<N>` (Kaggle mounts the latest version of a kernel source, so
+the number has to come from the push), and renders the summary tables of the results page (sources, M1–M6 scoreboard,
+planning protocol with ablation columns, refiner LPIPS). `world2 report --json <report.json> --out docs/results/<scene>.md`
+re-renders a pulled report, so the committed page is the kernel's report apart from the key order.
+
+| Kernel | Outcome |
+|---|---|
+| `eval` **-final** room v1 (85bf292, CPU, `world2-src` 51) | 62 s wall (stage 7.7 s): **9 / 9 stages found** — recon v1 (5f3f906), proxy v2 (48c3ef8), name_objects v3 (ff8c562), rollouts -v6 v2 (4fb12bb), jepa_features -v6 v1 (544f108), jepa_train -v8 v1 (5ba11ac), jepa_plan_eval -v9-reloc v1 (efbb05a), refiner_train -v2 v1 (2fc1a50, `partial` at 2 781 / 3 000 steps), refiner_eval -v2 v1 (fd19f28) → `docs/results/mipnerf360_room.md` |
+| `eval` **-final** garden v1 (85bf292, CPU, `world2-src` 51) | ≈ 40 s wall (stage 4.1 s): **7 / 7 stages found** — recon v1 (1fa2df7), proxy v2 (2eaad49), name_objects v3 (ff8c562), rollouts v1 (13e0291), jepa_features v1 (c591278), jepa_train v1 (c683f76), jepa_plan_eval -v8 v1 (8157aa2) → `docs/results/mipnerf360_garden.md` |
+
+Commands (pinned source, chain suffixes, kernel versions for the page):
+
+```bash
+uv run world2 kaggle push --stage eval --scene mipnerf360_room --suffix -final --pin world2-src=51 \
+  --upstream-suffix rollouts=-v6,jepa_features=-v6,jepa_train=-v8,jepa_plan_eval=-v9-reloc,refiner_train=-v2,refiner_eval=-v2 \
+  -o kernel_versions.recon=1 -o kernel_versions.proxy=2 -o kernel_versions.name_objects=3 -o kernel_versions.rollouts=2 \
+  -o kernel_versions.jepa_features=1 -o kernel_versions.jepa_train=1 -o kernel_versions.jepa_plan_eval=1 \
+  -o kernel_versions.refiner_train=1 -o kernel_versions.refiner_eval=1
+uv run world2 kaggle push --stage eval --scene mipnerf360_garden --suffix -final --pin world2-src=51 \
+  --upstream recon,proxy,name_objects,rollouts,jepa_features,jepa_train,jepa_plan_eval --upstream-suffix jepa_plan_eval=-v8 \
+  -o kernel_versions.recon=1 -o kernel_versions.proxy=2 -o kernel_versions.name_objects=3 -o kernel_versions.rollouts=1 \
+  -o kernel_versions.jepa_features=1 -o kernel_versions.jepa_train=1 -o kernel_versions.jepa_plan_eval=1
+```
+
+GPU: 0 (CPU kernels). Cumulative over the project ≈ **21 GPU-h** (the "≈ 17.1 h cumulative" of the Part E entry did not
+count the 1.84 h of the parallel refiner v1 session; the per-stage table in §4 is the reconciled sum).
+
 ## 6. Driving it from the dev environment
 
 Make targets (see `Makefile`): `kaggle-src`, `kaggle-smoke`, `kaggle-push STAGE=… SCENE=…
-[TIMEOUT=…]`, `kaggle-status`, `kaggle-output`, `kaggle-promote`. Underneath, `world2 kaggle …`
+[TIMEOUT=…]`, `kaggle-status`, `kaggle-output`, `kaggle-promote`, `kaggle-promote-wheels[-from]`,
+`kaggle-promote-models`, `kaggle-promote-data`, `kaggle-promote-latents`, `report`. `world2 kaggle push` adds `--suffix`,
+`--upstream-suffix`, `--upstream`, `--pin slug=N`, `--dataset slug` and `-o key.sub=value`. Underneath, `world2 kaggle …`
 renders the kernel folder and calls the Kaggle CLI:
 
 ```bash

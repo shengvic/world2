@@ -1,7 +1,7 @@
 accelerator: null           # CPU kernel: CLIP ViT-B/32 on ≈ 350 crops takes under a minute
 timeout_s: 3600
 margin_s: 300
-dataset_sources: [world2-src, world2-models]   # world2-models ≥ v6 holds hf/openai/clip-vit-base-patch32
+dataset_sources: [world2-src, world2-models]   # world2-models ≥ v5 holds hf/openai/clip-vit-base-patch32
 upstream: [capture, proxy]
 gpu_stack: false
 extra_pip: ["transformers>=4.53"]

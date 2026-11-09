@@ -2,6 +2,12 @@
 
 Append-only. Supersede with a new ADR instead of editing an old one.
 
+Numbering note (2026-11-09): ADR-012 (refiner kept as an optional post-process) and ADR-013 (blocked-step supervision)
+were assigned on the same day by two sessions working in parallel; the numbers follow the order the sessions appended,
+not the order the work ran (the ADR-013 chain was pushed before the ADR-012 eval finished). Both numbers are kept as
+they are referenced from docs and the session log. The `-v9-reloc` outcome paragraph of the ADR-014 amendment had been
+appended under ADR-015 by the same parallel editing and sits under ADR-014 since 2026-11-09 (text unchanged).
+
 ## ADR-001 — Explicit world state + simulator as rule engine (accepted, 2026-11-02)
 **Context.** Mundo and Code World Model show that a world model whose state lives in explicit,
 executable form (3D proxy + scene program + physics engine) is persistent, editable and
@@ -351,6 +357,17 @@ and only a retrain under `split: rollout` gives a clean by-rollout number. (9) *
 (`world2 kaggle push --pin slug=N`, `dataset_versions` in the Kaggle configs; `<user>/<slug>/<N>` in
 `kernel-metadata.json`) so a kernel pushed right after a promote never attaches a stale version.
 
+**Outcome of the amendment (kernel `-v9-reloc`, 2026-11-08).** Room **20 / 20 dead-reckoned** with the commanded heading and
+re-localisation every 5 steps (v9 without it: 18 / 20; true pose 19 / 20): 47 corrections, estimate drift 0.115 m before →
+0.051 m after each, drift at the end 0.07 m (0.18 m without), 52 blocked moves (85 without). The wedged goal 6 and the
+drifting goal 7 are both hits — goal 7's 0.41 m of drift was pulled to 0.04 m at its first correction. With the pose head's
+heading plus re-localisation the room is also 20 / 20 (13 / 20 without), but the corrections cancel on average: with a
+wrong heading the photometric grid trades heading for position, so the commanded heading stays the headline and
+re-localisation is its complement, not a substitute. The blocked head is blind in the loop at 256 × 192 as well (AUROC
+0.475); the held-out numbers of the v8 predictor are −38 % (window) and −40 % (rollout) at h = 4 with both splits marked
+`seen_in_training`. The kernel landed on a cu130 image, built the `cu130/` gsplat wheel in 346 s instead of paying the
+JIT, and that wheel is in `world2-wheels` v8 next to `cu128/` (three smoke runs in a row had landed on cu128).
+
 ## ADR-015 — Object names from CLIP over mask crops; names never change the physics (accepted, 2026-11-08)
 **Context.** SAM 2 segments without labels, so every real-scene box has been `object_<id>` since the first
 proxy run (67 on room, 39 on garden) and the M2 gate "≥ 6 named objects" could not be evaluated. Names are
@@ -394,13 +411,3 @@ the confidence threshold trades coverage for precision and is reported with ever
 proxy videos were rendered with the fallback palette; a future proxy render of a *named* program uses
 Mundo's category colours, so a refiner trained on unnamed proxies must not be applied to named ones (or
 be retrained on them).
-**Outcome of the amendment (kernel `-v9-reloc`, 2026-11-08).** Room **20 / 20 dead-reckoned** with the commanded heading and
-re-localisation every 5 steps (v9 without it: 18 / 20; true pose 19 / 20): 47 corrections, estimate drift 0.115 m before →
-0.051 m after each, drift at the end 0.07 m (0.18 m without), 52 blocked moves (85 without). The wedged goal 6 and the
-drifting goal 7 are both hits — goal 7's 0.41 m of drift was pulled to 0.04 m at its first correction. With the pose head's
-heading plus re-localisation the room is also 20 / 20 (13 / 20 without), but the corrections cancel on average: with a
-wrong heading the photometric grid trades heading for position, so the commanded heading stays the headline and
-re-localisation is its complement, not a substitute. The blocked head is blind in the loop at 256 × 192 as well (AUROC
-0.475); the held-out numbers of the v8 predictor are −38 % (window) and −40 % (rollout) at h = 4 with both splits marked
-`seen_in_training`. The kernel landed on a cu130 image, built the `cu130/` gsplat wheel in 346 s instead of paying the
-JIT, and that wheel is in `world2-wheels` v8 next to `cu128/` (three smoke runs in a row had landed on cu128).
