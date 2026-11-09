@@ -11,3 +11,5 @@ proxy:
   layout: open          # no walls, no ceiling: the floor polygon outlines the dense lawn (ADR-009)
 rollouts:
   n_rollouts: 200
+name_objects:
+  mask_only: both       # the round table fills every padded crop outdoors: average the padded crop with its masked twin (Part H, ADR-015 outcome)
