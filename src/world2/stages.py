@@ -1114,6 +1114,7 @@ def _plan_eval_setup(
             backoff_speed=float(ctx.cfg.get("backoff_speed", -0.5)),
             reloc=RelocConfig(**{**reloc_cfg, "every": int(p["reloc_every"])}),
             blocked_head_rule=bool(p["blocked_head_rule"]),
+            should_stop=ctx.budget.should_stop,
         )
 
     # headline: the planner localises itself by dead reckoning — translation from the pose head,
@@ -1184,6 +1185,7 @@ def _run_plan_jobs(
     """Run every ``n_shards``-th job from ``shard`` that has no result file yet, under the budget;
     each result is saved as ``plans/<key>_s<seed>.json``. Returns the job names done or found."""
     done: list[str] = []
+    last_s: float | None = None  # duration of the previous job: a new one needs at least half of it
     for i, (key, over, seed) in enumerate(jobs):
         if i % n_shards != shard:
             continue
@@ -1191,13 +1193,17 @@ def _run_plan_jobs(
         if f.exists():
             done.append(f.stem)
             continue
-        if ctx.budget.should_stop():
+        need = 0.5 * last_s if last_s is not None else 0.0
+        if ctx.budget.should_stop() or ctx.budget.remaining() < need:
             log.warning("budget spent before %s (seed %d); skipped", key, seed)
             continue
         log.info("planning %s seed %d: %s", key, seed, over or "headline")
+        t0 = time.time()
         res = plan_fn(over, seed)
+        last_s = time.time() - t0
         res["seed"] = int(seed)
         res["overrides"] = dict(over)
+        res["seconds"] = last_s
         save_json(f, res)
         done.append(f.stem)
     return done

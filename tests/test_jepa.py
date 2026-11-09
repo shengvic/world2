@@ -1025,3 +1025,39 @@ def test_blocked_transition_metrics_and_critic_on_named_clips(tmp_path) -> None:
     crit = critic_metrics(model, lat, context=1, max_clips=200, window=6, clip_names=m["val_rollouts"])
     assert crit["n_clips"] == 2 and crit["clips"] == "held_out"
     assert critic_metrics(model, lat, context=1, max_clips=3, window=6)["clips"] == "first_3"
+
+
+def test_planning_success_stops_between_goals_on_budget() -> None:
+    from world2.capture.synthetic import SimRoomSpec, make_simroom
+    from world2.eval.planning_eval import planning_success, pool_planning
+    from world2.render.backend import CpuSplatRenderer
+    from world2.render.compositor import SceneAssets
+
+    room = make_simroom(SimRoomSpec(spacing=0.3, image_w=32, image_h=24, n_ring=4, n_corner=0))
+    assets = SceneAssets.from_program(room.program, room.gaussians, spacing=0.3)
+    enc = TinyEncoder(latent_dim=8)
+    m = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=16, d_model=16, n_layers=1, n_heads=2))
+    cem = CemConfig(horizon=2, n_samples=4, n_elite=2, n_iter=1)
+    calls = {"n": 0}
+
+    def stop() -> bool:  # the budget runs out after the first goal
+        calls["n"] += 1
+        return True
+
+    out = planning_success(
+        room.program,
+        assets,
+        CpuSplatRenderer(),
+        enc,
+        m,
+        None,
+        n_goals=3,
+        max_steps=2,
+        image=(32, 24),
+        cem=cem,
+        waypoints=False,
+        should_stop=stop,
+    )
+    assert out["n_goals"] == 1 and out["n_goals_requested"] == 3 and out["stopped_early"] and calls["n"] == 1
+    pooled = pool_planning([out])
+    assert pooled["n_goals"] == 1 and pooled["n_goals_requested"] == 3 and pooled["stopped_early"]

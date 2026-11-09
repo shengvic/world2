@@ -250,6 +250,10 @@ def pool_planning(runs: Sequence[dict[str, Any]]) -> dict[str, Any]:
         if k_
         not in {
             "n_goals",
+            "n_goals_requested",
+            "stopped_early",
+            "seconds",
+            "overrides",
             "seed",
             "successes",
             "wilson95",
@@ -273,6 +277,8 @@ def pool_planning(runs: Sequence[dict[str, Any]]) -> dict[str, Any]:
             "wilson95": list(wilson_interval(k, n)),
             "seeds": [r.get("seed") for r in runs],
             "n_seeds": len(runs),
+            "n_goals_requested": int(sum(int(r.get("n_goals_requested", r["n_goals"])) for r in runs)),
+            "stopped_early": any(bool(r.get("stopped_early")) for r in runs),
         }
     )
     w = np.asarray([int(r["n_goals"]) for r in runs], np.float64)
@@ -350,6 +356,7 @@ def planning_success(
     backoff_speed: float = -0.5,
     reloc: RelocConfig | None = None,
     blocked_head_rule: bool = True,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
@@ -413,7 +420,8 @@ def planning_success(
     diagnostic). For every executed step the eval also records whether the planner's context window
     held a blocked frame or a commanded stop (``blocked_ctx_blocked_trace`` / ``blocked_ctx_stop_trace``)
     and the head's highest probability over all CEM samples' first action (``blocked_max_trace``);
-    ``blocked_head_diag`` summarises them over the steps the grid refused."""
+    ``blocked_head_diag`` summarises them over the steps the grid refused. ``should_stop`` (the kernel
+    budget) ends the run between goals; ``n_goals`` then counts the goals actually run."""
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     if localization not in LOCALIZATIONS:
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")
@@ -441,7 +449,14 @@ def planning_success(
         return (z - mean.to(z.device)) / std.to(z.device) if mean is not None and std is not None else z
 
     n_episodes = len(goals) if goals is not None else n_goals
+    stopped_early = False
     for g in range(n_episodes):
+        if should_stop is not None and g > 0 and should_stop():
+            # the kernel budget: stop between goals and report the goals actually run (``n_goals``),
+            # so a pooled k / N stays honest instead of overrunning the kernel's time limit
+            log.warning("budget spent after %d of %d goals; the run stops here", g, n_episodes)
+            stopped_early = True
+            break
         world = World.from_program(program)
         path = None
         if goals is not None:
@@ -782,6 +797,8 @@ def planning_success(
     k = int(sum(bool(r["success"]) for r in results))
     return {
         "n_goals": n,
+        "n_goals_requested": n_episodes,
+        "stopped_early": stopped_early,
         "seed": seed,
         "successes": k,
         "wilson95": list(wilson_interval(k, n)) if n else None,
