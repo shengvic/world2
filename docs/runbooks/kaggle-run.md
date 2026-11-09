@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-11-09
+- **Last updated:** 2026-11-09 (Part H)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -132,6 +132,17 @@ uv run world2 kaggle push --stage eval --scene mipnerf360_garden --suffix -final
   --upstream recon,proxy,name_objects,rollouts,jepa_features,jepa_train,jepa_plan_eval --upstream-suffix jepa_plan_eval=-v8 \
   -o kernel_versions.recon=1 -o kernel_versions.proxy=2 -o kernel_versions.name_objects=3 -o kernel_versions.rollouts=1 \
   -o kernel_versions.jepa_features=1 -o kernel_versions.jepa_train=1 -o kernel_versions.jepa_plan_eval=1
+# Part H (2026-11-09): the -final2 pages mount the clean retrain, the 3-seed plan evals, name_objects v7 and the garden refiner
+uv run world2 kaggle push --stage eval --scene mipnerf360_room --suffix -final2 --pin world2-src=57 \
+  --upstream-suffix rollouts=-v6,jepa_features=-v6,jepa_train=-v10,jepa_plan_eval=-v10b,refiner_train=-v2,refiner_eval=-v2 \
+  -o kernel_versions.recon=1 -o kernel_versions.proxy=2 -o kernel_versions.name_objects=7 -o kernel_versions.rollouts=2 \
+  -o kernel_versions.jepa_features=1 -o kernel_versions.jepa_train=1 -o kernel_versions.jepa_plan_eval=1 \
+  -o kernel_versions.refiner_train=1 -o kernel_versions.refiner_eval=1
+uv run world2 kaggle push --stage eval --scene mipnerf360_garden --suffix -final2 --pin world2-src=57 \
+  --upstream-suffix jepa_plan_eval=-v9 \
+  -o kernel_versions.recon=1 -o kernel_versions.proxy=2 -o kernel_versions.name_objects=7 -o kernel_versions.rollouts=1 \
+  -o kernel_versions.jepa_features=1 -o kernel_versions.jepa_train=1 -o kernel_versions.jepa_plan_eval=1 \
+  -o kernel_versions.refiner_train=1 -o kernel_versions.refiner_eval=1
 uv run world2 kaggle status --stage eval --scene mipnerf360_room --suffix -final --poll 45
 uv run kaggle kernels output shengruan/world2-eval-mipnerf360-room-final -p out/kaggle/eval/mipnerf360_room-final -o \
   --file-pattern '.*\.(json|md|log)$'                                    # selective pull (regex), avoids the 429
@@ -151,6 +162,7 @@ Commit the regenerated page, update `docs/03-eval-plan.md` if a gate changed, an
 |---|---|
 | `429 too many concurrent transfers` / `Too Many Requests` on push or output | the CLI's per-repo concurrency cap and a rate limit on `kernels output` after a few calls in a row; wait ≥ 60 s and retry once, do not loop. Pull selectively: `kaggle kernels output <slug> -p <dest> -o --file-pattern '.*\.(json\|log)$'` (a **regex**, not a glob: `*.json` is rejected) |
 | a stage must be re-run under a new id and the chain below it re-run on top | `--suffix -v5` on the first stage, then `--suffix -v5 --upstream-suffix rollouts=-v5` (comma-separated `stage=suffix` pairs; upstream stages not named keep their plain ids, e.g. `proxy`) on each following stage; a bare `--upstream-suffix -v5` suffixes every upstream |
+| a plan-eval kernel ran out of budget before every (protocol, seed) job | since Part H the jobs are sharded over both T4s and a run stops between goals at the budget; the finished jobs are `plans/<protocol>_s<seed>.json` in the output — push a top-up under a new suffix that mounts the kernel as an upstream (`--upstream proxy,rollouts,jepa_features,jepa_train,jepa_plan_eval --upstream-suffix …,jepa_plan_eval=-v10`): the finished jobs are seeded and only the missing ones are planned (`-v10b` on room) |
 | a tuned re-run must not overwrite a kernel's result | push under another id: `uv run world2 kaggle push --stage jepa_plan_eval --scene <scene> --suffix -tuned -o key.sub=value …` (overrides are YAML values, lists included; `--suffix` goes on the status/output commands too) |
 | a `kaggle datasets version` must keep files of the previous version | a version replaces the whole file set; `world2 kaggle promote --merge` (used by `make kaggle-promote-data`) downloads the current version first and overlays the new output (Kaggle extracts the uploaded `artifacts.zip` at the dataset root, so the download comes back as `<stage>/<scene>/…` and is put back under `artifacts/`) |
 | `make report` prints `0 stages` | the per-stage kernel outputs are not under `out/kaggle/<stage>/<scene>` on this machine (fresh container, or pulls under suffixed folders); the eval kernel's own `artifacts/eval/<scene>/report.md` is the same page — pull it (`make kaggle-output STAGE=eval …` with the `-v…` suffix) and copy it to `docs/results/<scene>.md` |

@@ -129,19 +129,19 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
 ### Budget per stage: planned vs used
 
 GPU-hours are T4 session wall time; dual-T4 kernels count once. Used = every kernel version of that stage on both
-scenes through 2026-11-09 (the per-round sums are in the sections below and in `memory/SESSION_LOG.md`).
+scenes through 2026-11-09 Part H (the per-round sums are in the sections below and in `memory/SESSION_LOG.md`).
 
 | Stage | Kernel(s) | GPU-h planned | GPU-h used | Notes |
 |---|---|---|---|---|
 | smoke | `smoke` ×2–3 | 0.5 | 1.6 | 18 versions: mount layout, gsplat/torch combinations, wheel builds, three cu130 hunts |
 | recon | `recon` per scene | 4 | 0.6 | 7k MCMC steps, ≤ 1k px, cap 600k (room) / 800k (garden): 14–17 min per scene |
 | proxy | `proxy` per scene | 1.5 | 0.9 | SAM 2.1-small on `max_views` 120 (≈ 1.9 s/view on T4), lifting, OBBs, refinement; two kernels per scene |
-| name_objects | `name-objects` per scene (CPU) | 0 | 0 | CLIP ViT-B/32 over ≈ 350 mask crops, ≈ 1 min; mounts the proxy + capture kernels |
+| name_objects | `name-objects` per scene (CPU) | 0 | 0 | CLIP ViT-B/32 over ≈ 350 mask crops (× 2 with the garden's combined crops), 2–3 min; mounts the proxy + capture kernels; seven versions per scene through Part H |
 | rollouts | `rollouts` | 4 | 2.6 | room v1–v4 (1.3 h of fixes), v5 (diverse actions), v6 ×2 (press segments), garden v1; 300 × 60 frames in ≈ 19 min on 2 × T4 |
-| jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | 11.0 | features 5–6 min on 2 × T4, train 52–70 min, plan eval 17–35 min; eight rounds (room v1 → v9-reloc, garden v1 → v8) because planning took five protocol iterations (ADR-008 → ADR-014) |
-| refiner (optional) | `refiner-probe`, `refiner-train`, `refiner-eval` | 12 | 4.2 | probe 0.2 h, train 1.7 + 1.8 h, eval 0.1 + 0.3 h; room only |
+| jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | 13.9 | features 5–6 min on 2 × T4, train 52–70 min, plan eval 17–47 min; nine rounds (room v1 → v10, garden v1 → v9) because planning took five protocol iterations (ADR-008 → ADR-014); Part H: the clean retrain 1.2 h, the 3-seed plan evals 0.7 h (room, + the top-up) and 0.8 h (garden) |
+| refiner (optional) | `refiner-probe`, `refiner-train`, `refiner-eval` | 12 | 5.4 | probe 0.2 h, train 1.7 + 1.8 h, eval 0.1 + 0.3 h on room; garden train 0.9 h + eval 0.3 h (Part H) |
 | eval | `eval` per scene (CPU) | 2 | 0 | ≈ 1 min each; regenerates `eval/report.{json,md}` = the results page |
-| **total** | | **≈ 35** | **≈ 21** | one week instead of 3–4; ≤ 30 h in any week held |
+| **total** | | **≈ 35** | **≈ 25** | one week instead of 3–4; ≤ 30 h in any week held; Part H ≈ 4.2 h of its 4.5 h budget |
 
 ## 5. The smoke kernel
 
