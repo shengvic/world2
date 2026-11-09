@@ -1069,8 +1069,11 @@ def stage_refiner_train(ctx: StageContext) -> dict[str, Any]:
     from world2.refiner.train import train_refiner
 
     ro = ctx.input("rollouts", required=bool(ctx.cfg.get("require_rollouts", False)))
-    prev = [r / ctx.stage / ctx.scene for r in input_roots(ctx.ws)]
-    out = train_refiner(ctx.out, ctx.cfg, ctx.budget, rollouts_dir=ro, resume_roots=prev)
+    roots = input_roots(ctx.ws)
+    prev = [r / ctx.stage / ctx.scene for r in roots]
+    # a promoted latent cache (`make kaggle-promote-latents`: the dataset holds train/ and val/ at its root)
+    lat = [r for r in roots if (r / "train" / "meta.json").exists() and (r / "val" / "meta.json").exists()]
+    out = train_refiner(ctx.out, ctx.cfg, ctx.budget, rollouts_dir=ro, resume_roots=prev, latent_roots=lat)
     out.pop("history", None)
     out["complete"] = bool(out.get("complete", True))
     return out

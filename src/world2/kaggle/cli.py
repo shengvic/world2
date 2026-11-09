@@ -131,9 +131,11 @@ def render_kernel(
     upstream_suffix: str = "",
     out_root: Path | None = None,
     pins: dict[str, Any] | None = None,
+    extra_datasets: list[str] | None = None,
 ) -> Path:
     """Write kaggle/kernels/<slug>/{kernel-metadata.json, run.py} and return the folder. ``pins``
-    (slug → version or ``current``) override the config's ``dataset_versions``."""
+    (slug → version or ``current``) override the config's ``dataset_versions``; ``extra_datasets``
+    are mounted next to the config's (a promoted latent cache, a per-scene artifact)."""
     root = repo_root()
     user = kaggle_user(user)
     kcfg = stage_kaggle_config(stage)
@@ -169,7 +171,9 @@ def render_kernel(
         "enable_gpu": "true" if kcfg.get("accelerator") else "false",
         "enable_internet": "true",
         "machine_shape": kcfg.get("accelerator") or "",
-        "dataset_sources": dataset_source_refs(user, list(kcfg.get("dataset_sources", [])), versions),
+        "dataset_sources": dataset_source_refs(
+            user, [*kcfg.get("dataset_sources", []), *(extra_datasets or [])], versions
+        ),
         "competition_sources": [],
         "kernel_sources": [f"{user}/{upstream_slug(u, scene, upstream_suffix)}" for u in kcfg.get("upstream", [])],
         "model_sources": [],
@@ -195,8 +199,20 @@ def push(
     upstream_suffix: str = "",
     dry_run: bool = False,
     pins: dict[str, Any] | None = None,
+    extra_datasets: list[str] | None = None,
 ) -> str:
-    folder = render_kernel(stage, scene, timeout_s, overrides, user, source, suffix, upstream_suffix, pins=pins)
+    folder = render_kernel(
+        stage,
+        scene,
+        timeout_s,
+        overrides,
+        user,
+        source,
+        suffix,
+        upstream_suffix,
+        pins=pins,
+        extra_datasets=extra_datasets,
+    )
     kcfg = stage_kaggle_config(stage)
     timeout = int(timeout_s or kcfg["timeout_s"])
     slug = f"{kaggle_user(user)}/{kernel_slug(stage, scene, suffix)}"

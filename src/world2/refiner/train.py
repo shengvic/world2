@@ -11,7 +11,12 @@ warm-up (``lr_at``), the condition dropped with probability ``cond_dropout`` so 
 guidance over the conditioning is defined at sampling time, validation velocity loss at fixed
 noise levels every ``val_every`` steps, atomic checkpoints ``ckpt_latest.pt`` (adapter + optimizer +
 scaler + step) every ``ckpt_every`` steps, ``lora.pt`` (adapter only, see ``model.py`` for the
-format) at the end, ``status: partial`` when the budget runs out.
+format) at the end, ``status: partial`` when the budget runs out. With ``fit_steps_to_budget`` (default)
+the run measures its first ``probe_steps`` steps and, when fewer than ``steps`` fit the remaining
+budget (validations and checkpoints included, ``budget_reserve_s`` kept back), shortens the cosine
+schedule to that count so the kernel still ends ``complete`` with a decayed learning rate
+(``steps_requested`` / ``steps_fit`` in the metrics). Promoted latent caches (``latent_roots``) make the
+VAE encode a one-off per rollouts version.
 """
 
 from __future__ import annotations
@@ -73,9 +78,12 @@ def build_caches(
     device: torch.device,
     budget: TimeBudget | None,
     seed_roots: list[Path] | None = None,
+    latent_roots: list[Path] | None = None,
 ) -> dict[str, Any]:
     """Encode the train / val pairs into ``out_dir/latents/{train,val}``; synthetic pairs when there
-    are no rollouts (tests)."""
+    are no rollouts (tests). Latents are seeded from earlier runs of the stage (``seed_roots``, their
+    ``latents/{train,val}``) and from promoted caches (``latent_roots``: folders holding ``train/`` and
+    ``val/`` directly — the ``world2-refiner-latents-<scene>`` dataset), signature permitting."""
     frames = int(cfg.get("frames", 17))
     width, height = cfg.get("width"), cfg.get("height")
     context_view = str(cfg.get("context_view", "first_frame"))
@@ -84,7 +92,7 @@ def build_caches(
     info["signature"] = sig
     caches = {k: LatentCache(out_dir / "latents" / k, sig) for k in ("train", "val")}
     for k, c in caches.items():
-        n = c.seed_from([r / "latents" / k for r in (seed_roots or [])])
+        n = c.seed_from([*(r / "latents" / k for r in (seed_roots or [])), *(r / k for r in (latent_roots or []))])
         if n:
             info[f"seeded_{k}"] = n
     if rollouts_dir is None:
@@ -154,6 +162,7 @@ def train_refiner(
     budget: TimeBudget | None = None,
     rollouts_dir: Path | None = None,
     resume_roots: list[Path] | None = None,
+    latent_roots: list[Path] | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     device = _device()
@@ -166,10 +175,16 @@ def train_refiner(
     if backend is None:
         return {"complete": True, "status": "skipped: diffusers not available"}
     res: dict[str, Any] = {"backend": backend.name, "shift": backend.shift, "load_s": time.time() - t0}
+    res["env"] = {
+        "torch": torch.__version__,
+        "cuda": torch.version.cuda,
+        "gpu": torch.cuda.get_device_name(device) if cuda else None,
+    }
     res.update(prepare_model(backend, int(cfg.get("rank", 16)), float(cfg.get("alpha", 16)), cfg.get("lora_targets")))
     tr = backend.transformer
     seed_roots = [r for r in (resume_roots or []) if r.is_dir() and r != out_dir]
-    data = build_caches(backend, out_dir, cfg, rollouts_dir, device, budget, seed_roots)
+    lat_roots = [r for r in (latent_roots or []) if r.is_dir()]
+    data = build_caches(backend, out_dir, cfg, rollouts_dir, device, budget, seed_roots, lat_roots)
     caches = data.pop("caches")
     res["data"] = data
     train_names = caches["train"].names()
@@ -236,14 +251,42 @@ def train_refiner(
         )
         save_json(out_dir / "state.json", {"step": step, "steps": steps})
 
+    val_s = 0.0
     if step == 0 and val_every > 0 and caches["val"].names():
+        t_val = time.time()
         v = validate(tr, caches["val"], prompt, backend.shift, device, cuda, dtype=dtype)
+        val_s = time.time() - t_val
         val_history.append({"step": 0, **v})
-        log.info("step 0 val %.4f", v["val_loss"])
+        log.info("step 0 val %.4f (%.0f s)", v["val_loss"], val_s)
+    steps_requested = steps
+    probe_steps = int(cfg.get("probe_steps", 10))
+    fit_to_budget = bool(cfg.get("fit_steps_to_budget", True)) and budget is not None and budget.deadline is not None
     while step < steps:
         if budget is not None and budget.should_stop():
             stopped = True
             break
+        if fit_to_budget and len(times) == probe_steps:
+            # the run has to end with a decayed schedule and `complete`: shorten the cosine curve to the
+            # steps that fit the remaining budget at the measured pace (+ validations + checkpoints)
+            assert budget is not None
+            t_step = float(np.median(times[1:])) if len(times) > 1 else float(times[0])
+            per_step = (
+                t_step + (val_s / val_every if val_every > 0 else 0.0) + (2.0 / ckpt_every if ckpt_every > 0 else 0.0)
+            )
+            fit = step + int(
+                max(0.0, budget.remaining() - float(cfg.get("budget_reserve_s", 120))) / max(per_step, 1e-6)
+            )
+            if fit < steps:
+                log.warning(
+                    "budget: %d of %d steps fit at %.2f s/step (+%.0f s per validation): schedule shortened",
+                    fit,
+                    steps,
+                    t_step,
+                    val_s,
+                )
+                steps = max(fit, step + 1)
+            res["steps_fit"] = steps
+            res["s_per_step_probe"] = t_step
         lr_now = lr_at(step, steps, cfg)
         for g in opt.param_groups:
             g["lr"] = lr_now
@@ -313,6 +356,9 @@ def train_refiner(
         {
             "step": step,
             "steps": steps,
+            "steps_requested": steps_requested,
+            "first_step_s": float(times[0]) if times else None,
+            "val_s": val_s,
             "batch": batch,
             "accum": accum,
             "cond_dropout": cond_dropout,

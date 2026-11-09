@@ -252,6 +252,28 @@ def test_train_resume_and_eval_stages(tmp_path: Path) -> None:
     assert m2["step"] == 5 and m2["steps_this_run"] == 2 and m2["resumed_from"].endswith("(step 3)")
     assert m2["data"]["seeded_train"] == 8 and m2["data"]["encode_train"]["n_new"] == 0
     assert "seeded_train" not in m3["data"] and "resumed_from" not in m3 and m3["data"]["encode_train"]["n_new"] == 8
+    # a promoted latent cache (train/ + val/ at a mount's root) seeds a run that has no earlier train output
+    import shutil
+
+    flat = tmp_path / "latents_dataset"
+    shutil.copytree(out / "latents", flat)
+    ws4 = Workspace(tmp_path / "ws4")
+    shutil.copytree(ro, ws4.stage_dir("rollouts", "simroom"), dirs_exist_ok=True)  # the same rollouts: same signature
+    os.environ["WORLD2_INPUT_ROOTS"] = str(flat)
+    try:
+        m4 = stages.run(
+            "refiner_train",
+            "simroom",
+            {**cfg, "steps": 1},
+            Workspace(tmp_path / "ws4"),
+            TimeBudget.from_timeout(600, 0),
+        )
+    finally:
+        os.environ.pop("WORLD2_INPUT_ROOTS", None)
+    assert (
+        m4["data"]["seeded_train"] == 8 and m4["data"]["seeded_val"] == 2 and m4["data"]["encode_train"]["n_new"] == 0
+    )
+    assert "resumed_from" not in m4 and m4["env"]["torch"] and m4["first_step_s"] > 0 and m4["steps_requested"] == 1
     # eval against the first run's adapter: headline sampler + one ablation, grids for every clip
     e = stages.run(
         "refiner_eval",
@@ -318,6 +340,37 @@ def test_adapter_round_trip_and_sampler() -> None:
     assert 0.3 < zeroed < 0.7 and torch.equal(drop_condition(c, 0.0, None), c)
 
 
+def test_steps_fit_the_budget(tmp_path: Path) -> None:
+    """A run whose budget cannot hold the requested steps shortens its schedule after the probe steps
+    and still ends complete with the learning rate decayed."""
+    import time
+
+    from world2.refiner.train import train_refiner
+
+    cfg = {
+        "backend": "tiny",
+        "frames": 5,
+        "width": 32,
+        "height": 32,
+        "steps": 5000,
+        "batch": 1,
+        "rank": 2,
+        "val_every_steps": 0,
+        "ckpt_every": 0,
+        "probe_steps": 3,
+        "budget_reserve_s": 0.5,
+        "lr": 1e-3,
+        "warmup_steps": 2,
+    }
+    m = train_refiner(tmp_path / "fit", cfg, TimeBudget(deadline=time.time() + 4.0, margin_s=0.0))
+    assert m["complete"] and m["status"] == "ok" and m["steps_requested"] == 5000
+    assert 3 <= m["steps_fit"] == m["steps"] == m["step"] < 5000 and m["s_per_step_probe"] > 0
+    assert m["history"][-1]["lr"] == pytest.approx(1e-4, rel=0.05)  # cosine reached its floor at the fitted end
+    # no deadline → nothing is shortened
+    m2 = train_refiner(tmp_path / "nofit", {**cfg, "steps": 4}, TimeBudget.unlimited())
+    assert m2["steps"] == 4 and "steps_fit" not in m2
+
+
 def test_cosine_lr_and_cache_signature(tmp_path: Path) -> None:
     from world2.refiner.data import LatentCache, cache_signature, context_index
     from world2.refiner.train import lr_at
@@ -352,5 +405,9 @@ def test_refiner_train_eval_kernels_render(tmp_path: Path, monkeypatch: pytest.M
         "tester/world2-refiner-train-mipnerf360-room",
     ]
     assert "lpips" in (f / "run.py").read_text() and meta["machine_shape"] == "NvidiaTeslaT4"
-    f2 = render_kernel("refiner_train", "mipnerf360_room", out_root=tmp_path)
+    f2 = render_kernel(
+        "refiner_train", "mipnerf360_room", out_root=tmp_path, extra_datasets=["world2-refiner-latents-mipnerf360-room"]
+    )
     assert "TIMEOUT_S = 7200" in (f2 / "run.py").read_text()
+    m2 = json.loads((f2 / "kernel-metadata.json").read_text())
+    assert m2["dataset_sources"][-1] == "tester/world2-refiner-latents-mipnerf360-room"

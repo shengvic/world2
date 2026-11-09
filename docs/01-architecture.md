@@ -381,4 +381,15 @@ every `ablations` entry (`<metric>_refined_<name>` columns), reports LPIPS (Alex
 refined → target next to proxy → target and the VAE round trip of the target (the latent ceiling),
 the sampling and decode seconds per clip (`infer_s_per_clip`), and writes a 3-row grid
 (proxy | refined | target × `grid_frames`) plus mp4s for every `grid_every`-th clip; the M5 quality gate
-is `lpips_refined < lpips_proxy` (docs/03 §4.6).
+is `lpips_refined < lpips_proxy` (docs/03 §4.6). **Budget fit** (2026-11-09, after `refiner_train -v2`
+stopped at 2 781 of 3 000 steps): with `fit_steps_to_budget` the trainer times its first `probe_steps`
+steps and, when fewer than `steps` fit the remaining budget at that pace (validations and checkpoints
+included, `budget_reserve_s` kept back), shortens the cosine schedule to that count, so a kernel ends
+`complete` with a decayed learning rate; `steps_requested`, `steps_fit`, `s_per_step_probe`,
+`first_step_s` and `env` (torch build, CUDA, GPU name) land in the metrics so a slow node is visible.
+**Promoted latent cache**: `make kaggle-promote-latents SCENE=… SUFFIX=…` versions a train kernel's
+`latents/{train,val}` (≈ 110 MB on room) as `world2-refiner-latents-<scene>`; a train kernel pushed with
+`--dataset world2-refiner-latents-<scene>` seeds its cache from the mount (`train/meta.json` +
+`val/meta.json` at the dataset root; the signature must match, so a cache of another rollouts version or
+context rule is skipped with a warning) and spends the whole budget on training instead of the ≈ 27 min
+fp32 VAE encode.

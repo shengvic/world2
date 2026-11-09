@@ -72,6 +72,7 @@ The commit SHA and the config are templated into `run.py`, so every kernel versi
 | `world2-src` | `world2-src.tgz` = `git archive HEAD` + `dataset-metadata.json` | `make kaggle-src` (dev env) |
 | `world2-wheels` | `sam_2`, `lpips`, `einops` wheels (installed as `SAM-2 lpips einops`), **`<cuda tag>/gsplat-1.5.3-cp313-cp313-linux_x86_64.whl`** with the compiled CUDA extension (sm_75; built by smoke v12 in 363 s, so no JIT build in later kernels on the same torch build — Kaggle's image pool mixes torch 2.11.0+cu128 and +cu130 since 2026-11-05, the bootstrap import-tests the wheel, files wheels under `cu128/`, `cu130/` … and the smoke kernel builds the missing tag's wheel) and `torch_extensions/` = gsplat's JIT build as a fallback (`gsplat_cuda.so`, its `.o` objects and ninja's log/deps; restored by `bootstrap.restore_jit_cache`, which stamps outputs from `.ninja_log`, ages the sources and logs ninja's verdict — recon v1, proxy v1 and proxy v2 still paid 309–332 s); re-promote when torch/CUDA/Python change | smoke kernel → `make kaggle-promote-wheels` |
 | `world2-models` | `hf/facebook/sam2.1-hiera-small/` and `hf/facebook/vjepa2-vitl-fpc64-256/` as plain files (`snapshot_download(local_dir=…)`, `original/*` skipped: the Hub cache layout's blob links do not survive a kernel-output download), menagerie `unitree_go2` under `menagerie/`; since 2026-11-08 (Part F) `torch/hub/checkpoints/alexnet-owt-7be5be79.pth` (the LPIPS AlexNet backbone, found through `TORCH_HOME`) and `hf/openai/clip-vit-base-patch32/` (0.6 GB, object naming, ADR-015); since 2026-11-07 (ADR-011) `hf/Wan-AI/Wan2.1-T2V-1.3B-Diffusers/` with the transformer in fp16, VAE, scheduler, tokenizer and **`prompt_embeds.pt`** (the fixed prompt encoded once on CPU with umT5-XXL; the text encoder itself is not stored). Models already mounted are skipped by the kernel and kept by `make kaggle-promote-models` (`--merge`) | `fetch_models` CPU kernel (`make kaggle-push STAGE=fetch_models`) → `make kaggle-promote-models` |
+| `world2-refiner-latents-<scene>` | the refiner's VAE-encoded (proxy, target, context) latents of one rollouts version and recipe (`train/`, `val/` with `meta.json` signatures; ≈ 110 MB on room), so a `refiner_train` kernel mounted with `--dataset world2-refiner-latents-<scene>` skips the ≈ 27 min encode | `make kaggle-promote-latents SCENE=… SUFFIX=…` from a train kernel's output |
 | `world2-data` | Mip-NeRF 360 `room` + `garden` at `images_4` with their COLMAP sparse models; SimRoom renders; later the phone capture; Deep Blending `playroom` as backup | `fetch_data` CPU kernel (`make kaggle-push STAGE=fetch_data SCENE=…`) → `make kaggle-promote-data SCENE=…` |
 
 **Dataset versions in kernel-metadata.** By default a `dataset_sources` entry is `<user>/<slug>` and the kernel
@@ -110,7 +111,11 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
 - **Resume**: a kernel cannot list itself as its own input `[verify]`, so resumable stages use
   **ping-pong ids** (`world2-<stage>-<scene>-a` ← `…-b`, `…-b` ← `…-a`; `kaggle push` alternates)
   or `make kaggle-promote` first (durable, versioned `world2-artifacts-<stage>` dataset).
-  Resume matters for `refiner-train` (6–9 h); it is a convenience elsewhere.
+  Resume matters for `refiner-train` (6–9 h); it is a convenience elsewhere. Since 2026-11-09 the
+  refiner trainer also **fits its step count to the budget** (`fit_steps_to_budget`: after 10 probe
+  steps the cosine schedule is shortened to what the remaining budget holds), so a train kernel ends
+  `complete` instead of `partial` when a node is slower than planned (`-v2` ran 1.69 s/step against
+  v1's 1.41 and stopped at 2 781 / 3 000).
 - **Both T4s**: `rollouts` shards work across `cuda:0` / `cuda:1` with one child process per GPU
   (`n_gpus: auto` in `configs/rollouts.yaml` → each child runs `python -m world2.kaggle.stage
   --config-file …` with `shard=i, n_shards=2` and `CUDA_VISIBLE_DEVICES=i`, same output folder, same

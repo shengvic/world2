@@ -84,6 +84,9 @@ its own kernel ids over the rollouts version it trains on, then the CPU naming p
 ```bash
 uv run world2 kaggle push --stage refiner_train --scene mipnerf360_room --suffix -v2 --upstream-suffix rollouts=-v6 --pin world2-src=45
 uv run world2 kaggle push --stage refiner_eval  --scene mipnerf360_room --suffix -v2 --upstream-suffix rollouts=-v6,refiner_train=-v2
+make kaggle-promote-latents SCENE=mipnerf360_room SUFFIX=-v2                 # once per rollouts version: the latent cache as a dataset
+uv run world2 kaggle push --stage refiner_train --scene mipnerf360_room --suffix -v3 --upstream-suffix rollouts=-v6 \
+  --dataset world2-refiner-latents-mipnerf360-room                           # skips the encode; the schedule fits the budget
 uv run world2 kaggle push --stage name_objects  --scene mipnerf360_room      # CPU: proxy + capture kernels → named scene_program.json
 uv run world2 kaggle push --stage name_objects  --scene mipnerf360_garden
 ```

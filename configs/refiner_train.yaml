@@ -26,6 +26,9 @@ warmup_steps: 100
 lr_min_frac: 0.1       # final lr = lr × lr_min_frac
 weight_decay: 0.0
 grad_clip: 1.0
+fit_steps_to_budget: true   # after probe_steps, shorten the cosine schedule to what fits the kernel budget → ends `complete`
+probe_steps: 10
+budget_reserve_s: 120       # kept back for the final checkpoint, lora.pt and metrics
 log_every: 25
 val_every_steps: 500
 ckpt_every: 250

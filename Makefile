@@ -3,8 +3,8 @@
 UV ?= uv
 STAGE ?= smoke
 SCENE ?= simroom
-TIMEOUT ?= 7200
 SUFFIX ?=
+TIMEOUT ?= 7200
 SMOKE_TIMEOUT ?= 1800
 
 install:            ## create the venv and install core + dev deps
@@ -59,6 +59,9 @@ kaggle-promote-wheels-from:   ## gsplat wheel built by another GPU kernel (wheel
 
 kaggle-promote-models:   ## model snapshots from the fetch_models kernel → <user>/world2-models, keeping the models already there
 	$(UV) run world2 kaggle promote --stage fetch_models --scene simroom --subdir artifacts/fetch_models/simroom/models --dataset world2-models --flat --merge
+
+kaggle-promote-latents:  ## refiner latent cache of a train kernel → <user>/world2-refiner-latents-<scene> (make kaggle-promote-latents SCENE=mipnerf360_room SUFFIX=-v2); mount it with `world2 kaggle push --dataset world2-refiner-latents-<scene>`
+	$(UV) run world2 kaggle promote --stage refiner_train --scene $(SCENE) --suffix "$(SUFFIX)" --subdir artifacts/refiner_train/$(SCENE)/latents --dataset world2-refiner-latents-$(subst _,-,$(SCENE))
 
 kaggle-promote-data:     ## fetched scene (fetch_data kernel) → <user>/world2-data, keeping the scenes already there (make kaggle-promote-data SCENE=mipnerf360_garden)
 	$(UV) run world2 kaggle promote --stage fetch_data --scene $(SCENE) --dataset world2-data --merge

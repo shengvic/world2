@@ -32,8 +32,16 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   the refiner; (3) finish the 219 training steps by ping-pong only if a longer-trained adapter is wanted — otherwise
   the next refiner spend is garden train + eval (≈ 2 GPU-h) or 384 px; (4) a temporal metric for the refined clips;
   (5) the critic on refined vs splat clips (ADR-003).
+- **Follow-up (2026-11-09, option 2 of the "how to fix the v2 adapter" question):** the trainer now fits its step
+  count to the budget (`fit_steps_to_budget`: 10 probe steps, then the cosine schedule is shortened to what the
+  remaining budget holds, validations and checkpoints included → `complete` with a decayed lr; `steps_requested` /
+  `steps_fit` / `s_per_step_probe` / `first_step_s` / `env` with the torch build and GPU in the metrics), and the
+  latent cache is promotable (`make kaggle-promote-latents` → `world2-refiner-latents-<scene>`, mounted with
+  `world2 kaggle push --dataset …`, seeded under the signature check) so a re-run skips the 27 min encode. The 219
+  missing steps were not run: the lr was already at its floor (1.1e-5 vs 1.0e-5) and the held-out loss moved 0.002
+  over the last 281 steps. 2 new tests (89).
 - **Open threads:** the v2 adapter is 2 781 steps (budget: the kernel was 20 % slower per step than v1 at 1.69 vs
-  1.41 s, cause unknown — shared GPU node?); v1 (0.313, 12 clips, v4 rollouts, outside-clip context) and v2 are not
+  1.41 s, cause unknown — the next run records the torch build in `env`); v1 (0.313, 12 clips, v4 rollouts, outside-clip context) and v2 are not
   comparable; the refiner's proxy videos use the fallback palette while a named program would render category colours
   (ADR-015 consequence); `kernels output` of `name_objects` v1 / v2 is gone (latest version only); the source dataset
   is shared with the other session — always pin the version `kaggle src` prints; `world2-models` reports `ready` for the
