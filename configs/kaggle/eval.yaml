@@ -1,4 +1,9 @@
 accelerator: null
 timeout_s: 1800
 dataset_sources: [world2-src]
-upstream: [recon, proxy, rollouts, jepa_features, jepa_train, jepa_plan_eval]
+# Every stage of a scene's chain; the report skips what is not mounted. A scene without a refiner (garden) is
+# pushed with `--upstream recon,proxy,name_objects,rollouts,jepa_features,jepa_train,jepa_plan_eval`
+# (a kernel source that does not exist fails the push). Re-run chains are named with
+# `--upstream-suffix rollouts=-v6,jepa_features=-v6,…`; the kernel versions the page should state are passed
+# with `-o kernel_versions.<stage>=<N>` (Kaggle mounts the latest version of a kernel source).
+upstream: [recon, proxy, name_objects, rollouts, jepa_features, jepa_train, jepa_plan_eval, refiner_train, refiner_eval]

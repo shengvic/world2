@@ -338,3 +338,132 @@ def test_render_kernel_pins_dataset_versions(tmp_path: Path, monkeypatch) -> Non
     )
     assert refs == ["tester/world2-src", "tester/world2-models/12", "tester/world2-data"]
     assert stage_kaggle_config("recon")["dataset_versions"] == {}  # nothing pinned by default
+
+
+def test_report_sources_versions_and_summary_tables(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """The eval report records where each stage came from (kernel slug from the mount path, manifest commit /
+    status, the kernel version passed by the push) and renders the scoreboard, the planning protocol with its
+    ablation columns and the refiner LPIPS table from the metrics alone."""
+    from world2.eval.report import collect, kernel_of, to_markdown, write_report
+
+    scene = "simroom"
+    art = tmp_path / "ws" / "artifacts"
+    metrics = {
+        "recon": {"psnr": 31.87, "ssim": 0.9375, "n_gaussians": 600000, "steps": 7000, "n_views": 8},
+        "proxy": {
+            "n_objects": 67,
+            "n_dynamic": 9,
+            "mask_agreement_median": 0.528,
+            "mask_agreement_before": 0.288,
+            "mask_agreement": 0.515,
+            "sim_sanity": {"ok": True, "max_penetration": 1.06e-4, "max_speed": 2.7e-3},
+        },
+        "name_objects": {"n_objects": 67, "n_named": 24, "classes": {"sofa": 6, "shelf": 5}},
+        "jepa_plan_eval": {
+            "critic": {"auroc_mean": 0.877, "auroc_shuffle": 1.0, "auroc_reverse": 1.0, "auroc_wrong_actions": 0.63},
+            "held_out": {
+                "trained_split": "window",
+                "window": {"improvement_at_h4": 0.381},
+                "rollout": {"improvement_at_h4": 0.402},
+            },
+            "planning": {
+                "success_rate": 1.0,
+                "n_goals": 20,
+                "astar_success_rate": 1.0,
+                "localization": "deadreckon",
+                "yaw_source": "command",
+                "reloc": {"every": 5},
+                "backoff_after": 3,
+                "image": [256, 192],
+                "mean_closest": 0.438,
+                "mean_start_dist": 1.588,
+                "mean_drift_m": 0.072,
+                "mean_drift_deg": 0.25,
+                "total_relocs": 47,
+                "total_backoffs": 7,
+                "total_replans": 29,
+                "total_blocked_moves": 52,
+                "blocked_head": {"auroc": 0.475},
+            },
+            "planning_gt": {"success_rate": 0.95, "n_goals": 20, "localization": "gt", "total_blocked_moves": 75},
+        },
+        "refiner_eval": {
+            "lpips_refined": 0.364,
+            "lpips_refined_nocfg": 0.365,
+            "lpips_proxy": 0.792,
+            "lpips_vae_roundtrip": 0.044,
+            "psnr_refined": 15.1,
+            "psnr_proxy": 7.8,
+            "ssim_refined": 0.42,
+            "ssim_proxy": 0.34,
+            "wins": 30,
+            "wins_nocfg": 30,
+            "n_clips": 30,
+            "infer_s_per_clip": 12.9,
+            "peak_gb": 4.42,
+            "frames": 17,
+            "width": 256,
+            "height": 192,
+            "gate": "pass: lpips_alex(refined, target) 0.3640 vs lpips_alex(proxy, target) 0.7920 over 30 clips",
+        },
+    }
+    for stage, m in metrics.items():
+        d = art / stage / scene
+        d.mkdir(parents=True)
+        (d / "metrics.json").write_text(json.dumps(m))
+        write_manifest(d, stage, scene, "done", {}, [], m)
+    rep = collect(art, scene, versions={"jepa_plan_eval": 1, "recon": "1"})
+    assert set(rep["stages"]) == set(metrics)
+    assert rep["sources"]["recon"]["version"] == "1" and rep["sources"]["jepa_plan_eval"]["version"] == 1
+    assert (
+        rep["sources"]["proxy"]["status"] == "done" and rep["sources"]["proxy"]["commit"] and rep["generated"]["commit"]
+    )
+    assert "version" not in rep["sources"]["proxy"]
+    md = to_markdown(rep)
+    for needle in (
+        "## Sources",
+        "## Scoreboard",
+        "## Planning protocol and ablations (M4)",
+        "| headline | true pose |",
+        "**20 / 20** dead-reckoned",
+        "re-localisation every 5 steps",
+        "| success | 20 / 20 | 19 / 20 |",
+        "## Refiner (M5)",
+        "refined (nocfg)",
+        "| LPIPS | 0.364 | 0.365 | 0.792 | 0.044 |",
+        "24 of 67 (sofa 6, shelf 5)",
+        "### jepa_plan_eval",
+    ):
+        assert needle in md, needle
+    # the mounted-kernel slug is read from Kaggle's mount layout; a pulled local folder has none
+    assert kernel_of("/kaggle/input/notebooks/u/world2-recon-mipnerf360-room/artifacts/recon/x/metrics.json") == (
+        "u/world2-recon-mipnerf360-room"
+    )
+    assert (
+        kernel_of("/kaggle/input/datasets/u/world2-artifacts-recon/recon/x/metrics.json") == "u/world2-artifacts-recon"
+    )
+    assert kernel_of(str(art / "recon" / scene / "metrics.json")) is None
+    out = write_report(art, scene, tmp_path / "eval", versions={"recon": 1})
+    assert (tmp_path / "eval" / "report.md").exists() and out["sources"]["recon"]["version"] == 1
+    # an eval kernel for a scene without refiner kernels mounts only the stages named with --upstream
+    monkeypatch.setenv("WORLD2_KAGGLE_USER", "tester")
+    f = render_kernel(
+        "eval",
+        "mipnerf360_garden",
+        suffix="-final",
+        upstream_suffix="jepa_plan_eval=-v8",
+        out_root=tmp_path,
+        upstream=["recon", "proxy", "name_objects", "jepa_plan_eval"],
+    )
+    meta = json.loads((f / "kernel-metadata.json").read_text())
+    assert meta["kernel_sources"] == [
+        "tester/world2-recon-mipnerf360-garden",
+        "tester/world2-proxy-mipnerf360-garden",
+        "tester/world2-name-objects-mipnerf360-garden",
+        "tester/world2-jepa-plan-eval-mipnerf360-garden-v8",
+    ]
+    full = render_kernel("eval", "mipnerf360_room", out_root=tmp_path)
+    assert (
+        "tester/world2-refiner-eval-mipnerf360-room"
+        in json.loads((full / "kernel-metadata.json").read_text())["kernel_sources"]
+    )

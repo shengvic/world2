@@ -147,14 +147,19 @@ def report(
     ] = Path("out/kaggle"),
     scene: str = "simroom",
     out: Annotated[Path, typer.Option("--out")] = Path("docs/results/report.md"),
+    from_json: Annotated[
+        Path | None,
+        typer.Option("--json", help="render a pulled eval kernel report.json instead of collecting metrics"),
+    ] = None,
+    title: str | None = None,
 ) -> None:
-    """Collect stage metrics into one markdown/json report."""
-    from world2.common.io import save_json
+    """Collect stage metrics into one markdown/json report (or re-render a pulled ``report.json``)."""
+    from world2.common.io import load_json, save_json
     from world2.eval.report import collect, to_markdown
 
-    rep = collect(artifacts, scene)
+    rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(to_markdown(rep), encoding="utf-8")
+    out.write_text(to_markdown(rep, title=title), encoding="utf-8")
     save_json(out.with_suffix(".json"), rep)
     typer.echo(f"{len(rep['stages'])} stages → {out}")
 
@@ -199,6 +204,17 @@ Datasets = Annotated[
     list[str] | None,
     typer.Option("--dataset", help="extra dataset slug to mount (repeatable), e.g. a promoted latent cache"),
 ]
+Upstream = Annotated[
+    str | None,
+    typer.Option(
+        "--upstream",
+        help="comma-separated upstream stages to mount instead of the config's list (an eval without refiner kernels)",
+    ),
+]
+
+
+def _upstream_list(upstream: str | None) -> list[str] | None:
+    return None if upstream is None else [u.strip() for u in upstream.split(",") if u.strip()]
 
 
 @kaggle_app.command("render")
@@ -213,6 +229,7 @@ def kaggle_render(
     upstream_suffix: str = "",
     pin: Pins = None,
     dataset: Datasets = None,
+    upstream: Upstream = None,
 ) -> None:
     """Write kaggle/kernels/<slug>/{kernel-metadata.json,run.py} without pushing."""
     from world2.kaggle.cli import parse_pins, render_kernel
@@ -230,6 +247,7 @@ def kaggle_render(
                 upstream_suffix,
                 pins=parse_pins(pin),
                 extra_datasets=dataset,
+                upstream=_upstream_list(upstream),
             )
         )
     )
@@ -248,12 +266,26 @@ def kaggle_push(
     dry_run: bool = False,
     pin: Pins = None,
     dataset: Datasets = None,
+    upstream: Upstream = None,
 ) -> None:
     """Render and push a stage kernel (``--dry-run`` only renders; ``--pin slug=N`` pins dataset versions)."""
     from world2.kaggle.cli import parse_pins, push
 
     typer.echo(
-        push(stage, scene, timeout, override, user, source, suffix, upstream_suffix, dry_run, parse_pins(pin), dataset)
+        push(
+            stage,
+            scene,
+            timeout,
+            override,
+            user,
+            source,
+            suffix,
+            upstream_suffix,
+            dry_run,
+            parse_pins(pin),
+            dataset,
+            upstream=_upstream_list(upstream),
+        )
     )
 
 

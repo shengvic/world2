@@ -1037,8 +1037,17 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
 def stage_eval(ctx: StageContext) -> dict[str, Any]:
     from world2.eval.report import write_report
 
-    rep = write_report(ctx.ws.artifacts, ctx.scene, ctx.out)
-    return {"stages": list(rep["stages"].keys())}
+    versions = ctx.cfg.get("kernel_versions") or {}
+    rep = write_report(ctx.ws.artifacts, ctx.scene, ctx.out, versions=dict(versions))
+    for stage, src in rep["sources"].items():
+        log.info(
+            "eval: %s ← %s (%s, commit %s)",
+            stage,
+            src.get("kernel") or src.get("path"),
+            src.get("status"),
+            src.get("commit"),
+        )
+    return {"stages": list(rep["stages"].keys()), "n_stages": len(rep["stages"])}
 
 
 @stage("smoke")

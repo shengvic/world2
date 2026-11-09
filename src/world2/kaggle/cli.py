@@ -132,13 +132,18 @@ def render_kernel(
     out_root: Path | None = None,
     pins: dict[str, Any] | None = None,
     extra_datasets: list[str] | None = None,
+    upstream: list[str] | None = None,
 ) -> Path:
     """Write kaggle/kernels/<slug>/{kernel-metadata.json, run.py} and return the folder. ``pins``
     (slug → version or ``current``) override the config's ``dataset_versions``; ``extra_datasets``
-    are mounted next to the config's (a promoted latent cache, a per-scene artifact)."""
+    are mounted next to the config's (a promoted latent cache, a per-scene artifact); ``upstream``
+    replaces the config's upstream stage list (a scene whose chain lacks a stage — garden has no
+    refiner kernels — must not list a kernel source that does not exist)."""
     root = repo_root()
     user = kaggle_user(user)
     kcfg = stage_kaggle_config(stage)
+    if upstream is not None:
+        kcfg["upstream"] = [u for u in upstream if u]
     versions = {**kcfg.get("dataset_versions", {}), **(pins or {})}
     timeout = int(timeout_s or kcfg["timeout_s"])
     slug = kernel_slug(stage, scene, suffix)
@@ -200,6 +205,7 @@ def push(
     dry_run: bool = False,
     pins: dict[str, Any] | None = None,
     extra_datasets: list[str] | None = None,
+    upstream: list[str] | None = None,
 ) -> str:
     folder = render_kernel(
         stage,
@@ -212,6 +218,7 @@ def push(
         upstream_suffix,
         pins=pins,
         extra_datasets=extra_datasets,
+        upstream=upstream,
     )
     kcfg = stage_kaggle_config(stage)
     timeout = int(timeout_s or kcfg["timeout_s"])
