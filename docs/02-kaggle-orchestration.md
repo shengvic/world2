@@ -334,6 +334,26 @@ uv run world2 kaggle push --stage eval --scene mipnerf360_garden --suffix -final
 GPU: 0 (CPU kernels). Cumulative over the project ≈ **21 GPU-h** (the "≈ 17.1 h cumulative" of the Part E entry did not
 count the 1.84 h of the parallel refiner v1 session; the per-stage table in §4 is the reconciled sum).
 
+### Part H: defensible numbers — clean predictor, seeds, blocked-head verdict, garden refiner, garden names (2026-11-09)
+
+Budget ≤ 4.5 GPU-h. New since Part G: `jepa_plan_eval` runs every protocol over `seeds: [0, 1, 2]` (20 goals each, one
+start / goal draw per seed) and pools them to k / 60 with a Wilson 95 % interval and a per-seed row (`pool_planning`); on a
+dual-T4 kernel the (protocol, seed) jobs are sharded over one child process per GPU (`_spawn_shards`, `plans/<protocol>_s<seed>.json`,
+merged by the parent, which computes the metrics meanwhile), so a 4-protocol × 3-seed kernel costs about half its planning
+time in session wall-clock; the critic is scored on the predictor's held-out rollouts when the checkpoint names them
+(`val_rollouts`, a `split: rollout` retrain); the blocked head is traced on every executed step together with what the
+context held and the head's best CEM sample (`blocked_head_diag`), and `blocked_head_rule: false` keeps it out of the
+dead-reckoning rule (ADR-013 verdict). `name_objects` gains the size prior, the minimum of segment views and the
+mask-aware crops (ADR-015 outcome).
+
+| Kernel | Outcome |
+|---|---|
+| `refiner_train` garden v1 (362ef3c, T4, `world2-src` 52, `-t 3900`) | 3 197 s wall, stage 3 151 s: load 310 s, VAE encode of 20 val + 180 train clips (one per rollout of `rollouts` v1, native 256 × 192, first-frame context) 1 354 s at 5.0 s per clip, probe 1.37 s/step → **the schedule was fitted to the budget: 1 294 of 3 000 steps**, batch 2, 1.39 s/step, peak 3.49 GB; train loss 0.29 → 0.17, held-out velocity loss **0.324 → 0.128** (0.135 at 500, 0.130 at 1 000; room v2 reached 0.137 after 2 781 steps), `complete`, `lora.pt`; its `latents/` promoted as **`world2-refiner-latents-mipnerf360-garden` v1** |
+| `name_objects` garden v4 / room v4 (573daaa, CPU, `world2-src` 53: mask-only crops + size prior v1 + `min_views` 2) | garden **10 / 39** named (bush 8, flower_pot, ball), spot check 10 / 10 right — but room **9 / 67** (24 in v3): the sofa, shelf and piano names vanish when CLIP sees a fragment on grey |
+| `name_objects` garden v5 / room v5 (5342e33, CPU, `world2-src` 54: combined crops `both`) | garden 13 / 39 (garden_table 5, 1 wrong), room 12 / 67 — still half of v3 on room: the first size prior's 1.2 m lower bound for `sofa` excluded the sofa fragments |
+| `name_objects` garden v6 / room v6, `-nomask` v1 each (36bf92a, CPU, `world2-src` 55: fragment-tolerant lower bounds) | garden `both` 13 / 39 vs plain crops 17 / 39 with **4 wrong `garden_table`** (the prior alone is not enough outdoors); room `both` 12 / 67 vs plain crops **23 / 67** (sofa 6, piano 4, shelf 3, plant 3, …) — decision: plain crops by default, `both` for garden (scene config) |
+| `name_objects` garden **v7** / room **v7** (31af190, CPU, `world2-src` 56; 209 s / 198 s) | the committed configuration: **garden 13 / 39** (bush 6, garden_table 5, flower_pot, ball; first ten by id 8 right, 1 wrong, 1 undecidable; over all 11 / 1 / 1 → precision ≈ 85–92 %, v3 ≈ 55 %), **room 23 / 67** (first ten 9 / 10, over all ≈ 20 right, 2 wrong, 1–2 undecidable) → `docs/results/<scene>/name_objects_v7_sheet_first10.png` |
+
 ## 6. Driving it from the dev environment
 
 Make targets (see `Makefile`): `kaggle-src`, `kaggle-smoke`, `kaggle-push STAGE=… SCENE=…
