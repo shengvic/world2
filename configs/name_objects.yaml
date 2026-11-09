@@ -6,7 +6,7 @@ scorer: auto            # clip | colour (test stand-in) | auto (clip when transf
 clip_model: openai/clip-vit-base-patch32
 n_views: 5
 margin: 0.15            # crop padding around the mask box (fraction of the box side)
-mask_only: true         # grey out the pixels outside the object's segment (Part H: the round table filled every padded garden crop)
+mask_only: both         # score the padded crop and its masked twin (background greyed) and average: context is kept, the dominant background object does not decide (Part H)
 size_prior: true        # drop classes whose SIZE_PRIORS range excludes the box's longest side (a 0.3 m vase piece is no garden table)
 min_views: 2            # real-segment crops an object needs to be named (projected-Gaussian fallback boxes do not count)
 min_hit_frac: 0.3       # a segment is the object's mask when ≥ this share of its projected Gaussians land on it

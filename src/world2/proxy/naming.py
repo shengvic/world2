@@ -254,6 +254,7 @@ class ObjectCrops:
     fallback: bool = False  # bounding box of projected Gaussians (no mask found)
     n_mask_views: int = 0  # crops that come from a real segment (the rest are projected-Gaussian boxes)
     mask_only: bool = False  # background outside the segment greyed out
+    crops_masked: list[np.ndarray] = field(default_factory=list)  # mode "both": the masked twin of every crop
 
 
 def _to_u8(img: np.ndarray) -> np.ndarray:
@@ -284,13 +285,15 @@ def object_crops(
     max_points: int = 3000,
     min_side: int = 24,
     seed: int = 0,
-    mask_only: bool = False,
+    mask_only: bool | str = False,
 ) -> dict[int, ObjectCrops]:
     """Mask crops per object from the views where its mask is largest (see the module docstring).
     ``means`` / ``object_ids`` are the proxy stage's Gaussians in the world frame of ``cams``. With
-    ``mask_only`` the pixels of a crop outside the object's segment are set to ``BACKGROUND_GREY``, so
-    CLIP scores the object and not whatever dominates the padded box (the round table behind every
-    garden object, ADR-015 outcome); fallback crops (no segment) stay as they are."""
+    ``mask_only`` True the pixels of a crop outside the object's segment are set to ``BACKGROUND_GREY``,
+    so CLIP scores the object and not whatever dominates the padded box (the round table behind every
+    garden object, ADR-015 outcome); ``"both"`` keeps the padded crop and adds its masked twin
+    (``crops_masked``; the scorer averages the two, so context is kept without letting it decide);
+    fallback crops (no segment) stay as they are."""
     rng = np.random.default_rng(seed)
     cam_by_name = {c.name: c for c in cams}
     label_shape = {vm.name: vm.labels.shape for vm in views}
@@ -341,7 +344,8 @@ def object_crops(
             box = _padded_box(int(u.min()), int(v.min()), int(u.max()) + 1, int(v.max()) + 1, lw, lh, margin, side)
             candidates.append((-int(ok.sum()), vm.name, box, True, -1))
         candidates.sort(key=lambda c: -c[0])
-        oc = ObjectCrops(obj.id, mask_only=mask_only)
+        both = mask_only == "both"
+        oc = ObjectCrops(obj.id, mask_only=bool(mask_only) and not both)
         for area, name, lbox, fb, seg in candidates[:n_views]:
             img = _to_u8(images[name])
             lh, lw = label_shape[name]
@@ -351,8 +355,13 @@ def object_crops(
                 sx, sy = iw / lw, ih / lh
                 box = [int(box[0] * sx), int(box[1] * sy), int(np.ceil(box[2] * sx)), int(np.ceil(box[3] * sy))]
             crop = img[box[1] : box[3], box[0] : box[2]]
+            masked = crop
             if mask_only and not fb:
-                crop = grey_outside_mask(crop, labels_by_name[name][lbox[1] : lbox[3], lbox[0] : lbox[2]] == seg)
+                masked = grey_outside_mask(crop, labels_by_name[name][lbox[1] : lbox[3], lbox[0] : lbox[2]] == seg)
+            if both:
+                oc.crops_masked.append(masked)
+            else:
+                crop = masked
             oc.crops.append(crop)
             oc.views.append(name)
             oc.boxes.append(box)
@@ -424,7 +433,7 @@ def name_objects(
             "views": [] if oc is None else list(oc.views),
             "boxes": [] if oc is None else list(oc.boxes),
             "fallback_box": bool(oc.fallback) if oc is not None else False,
-            "mask_only": bool(oc.mask_only) if oc is not None else False,
+            "mask_only": ("both" if oc.crops_masked else bool(oc.mask_only)) if oc is not None else False,
             "size": [round(float(s), 3) for s in obj.bbox_size()],
         }
         if oc is None or not oc.crops:
@@ -433,6 +442,9 @@ def name_objects(
             objects.append(obj)
             continue
         classes, probs = class_probabilities(scorer.scores(oc.crops, prompts), prompt_classes)
+        if oc.crops_masked:  # mode "both": the mean of the padded crop's and the masked crop's probabilities
+            _c2, probs_m = class_probabilities(scorer.scores(oc.crops_masked, prompts), prompt_classes)
+            probs = 0.5 * (probs + probs_m)
         excluded = [c for c in classes if size_prior and not size_compatible(c, extent, size_priors)]
         if excluded and len(excluded) < len(classes):
             probs = probs.copy()
@@ -578,7 +590,7 @@ def run_naming(
         margin=float(cfg.get("margin", 0.15)),
         min_hit_frac=float(cfg.get("min_hit_frac", 0.3)),
         seed=int(cfg.get("seed", 0)),
-        mask_only=bool(cfg.get("mask_only", False)),
+        mask_only=_mask_mode(cfg.get("mask_only", False)),
     )
     t1 = time.time()
     vocab = cfg.get("vocabulary") or VOCABULARY
@@ -603,7 +615,7 @@ def run_naming(
             "vocabulary_size": len(vocab),
             "min_confidence": float(cfg.get("min_confidence", 0.35)),
             "min_agreement": float(cfg.get("min_agreement", 0.5)),
-            "mask_only": bool(cfg.get("mask_only", False)),
+            "mask_only": _mask_mode(cfg.get("mask_only", False)),
             "size_prior": bool(cfg.get("size_prior", False)),
             "min_views": int(cfg.get("min_views", 1)),
             "crops_s": round(t1 - t0, 1),
@@ -625,6 +637,15 @@ def run_naming(
             ", fallback box" if r.get("fallback_box") else "",
         )
     return named, summary
+
+
+def _mask_mode(v: Any) -> bool | str:
+    """``mask_only`` config value: false | true | both."""
+    if isinstance(v, str):
+        if v.lower() == "both":
+            return "both"
+        return v.lower() in ("true", "1", "yes", "mask")
+    return bool(v)
 
 
 def make_scorer(kind: str, cfg: dict[str, Any], device: str = "cpu") -> ImageTextScorer | None:

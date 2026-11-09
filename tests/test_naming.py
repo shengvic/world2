@@ -259,3 +259,25 @@ def test_mask_only_crops_size_prior_and_min_views(rendered) -> None:  # type: ig
     _p, rows3 = name_objects(anon, masked, scorer, vocab=SIM_VOCAB, min_confidence=0.0, min_views=99)
     assert all(not r["named"] and r["reason"] == "too few mask views" for r in rows3)
     assert naming_summary(rows3)["n_too_few_views"] == len(rows3)
+
+
+def test_both_crop_mode_averages_padded_and_masked_crops(rendered) -> None:  # type: ignore[no-untyped-def]
+    from world2.proxy.naming import _mask_mode
+
+    room = rendered.room
+    anon = room.program.copy_with(
+        objects=[o.model_copy(update={"cls": "object", "name": f"object_{o.id}"}) for o in room.program.objects]
+    )
+    means, ids = room.gaussians.means.numpy(), room.gaussians.object_ids.numpy()
+    images = {c.name: rgb for c, rgb in zip(room.cameras, rendered.rgbs, strict=True)}
+    both = object_crops(anon, means, ids, rendered.views, room.cameras, images, n_views=3, margin=0.3, mask_only="both")
+    plain = object_crops(anon, means, ids, rendered.views, room.cameras, images, n_views=3, margin=0.3)
+    for oid, oc in both.items():
+        assert not oc.mask_only and len(oc.crops_masked) == len(oc.crops) == len(plain[oid].crops)
+        assert all(np.array_equal(a, b) for a, b in zip(oc.crops, plain[oid].crops, strict=True))
+        assert any(not np.array_equal(a, b) for a, b in zip(oc.crops_masked, oc.crops, strict=True))
+    scorer = ColourLookupScorer(_sim_colours(room))
+    named, rows = name_objects(anon, both, scorer, vocab=SIM_VOCAB, min_confidence=0.3)
+    truth = {o.id: o.cls for o in room.program.objects}
+    assert sum(1 for o in named.objects if o.cls == truth[o.id]) >= 5 and all(r["mask_only"] == "both" for r in rows)
+    assert _mask_mode("both") == "both" and _mask_mode(True) is True and _mask_mode("false") is False
