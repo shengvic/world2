@@ -19,8 +19,10 @@ photos ─► COLMAP ─► gsplat ─► SAM2 masks ─► object Gaussians + b
 
 ## Status
 
-**M0–M6 done on two real scenes** (Mip-NeRF 360 `room` and `garden`, 2026-11-03 → 2026-11-09, ≈ 21 T4 GPU-hours in
-all). Every gate in `docs/03-eval-plan.md` is met on `room`; `garden` lacks only the optional refiner. See
+**M0–M6 done on two real scenes** (Mip-NeRF 360 `room` and `garden`, 2026-11-03 → 2026-11-09, ≈ 25 T4 GPU-hours in
+all). Every gate in `docs/03-eval-plan.md` is met on both scenes, including the optional refiner; since Part H
+(2026-11-09) the planning numbers are pooled over 3 seeds × 20 goals with Wilson 95 % intervals and the room
+predictor's held-out numbers come from rollouts it never trained on. See
 [Results](#results) below, `memory/SESSION_LOG.md` for the day-by-day log and `docs/04-roadmap-and-risks.md` for what
 comes next.
 
@@ -53,7 +55,7 @@ never a training target and never the renderer the pipeline depends on (ADR-002 
 ### Scoreboard (M1–M6)
 
 Numbers come from each stage's `metrics.json`, collected by one CPU `eval` kernel per scene
-(`world2-eval-mipnerf360-room-final`, `world2-eval-mipnerf360-garden-final`) and rendered into the per-scene pages
+(`world2-eval-mipnerf360-room-final2`, `world2-eval-mipnerf360-garden-final2`) and rendered into the per-scene pages
 [`docs/results/mipnerf360_room.md`](docs/results/mipnerf360_room.md) and
 [`docs/results/mipnerf360_garden.md`](docs/results/mipnerf360_garden.md); gates and history are in
 [`docs/03-eval-plan.md`](docs/03-eval-plan.md), images and commentary in [`docs/results/README.md`](docs/results/README.md).
@@ -62,19 +64,20 @@ Numbers come from each stage's `metrics.json`, collected by one CPU `eval` kerne
 |---|---|---|---|
 | M1 | recon PSNR / SSIM on held-out views (≥ 24 / ≥ 0.80) | **31.87 / 0.937** (600k Gaussians, 7k MCMC steps; recon v1) | **25.08 / 0.802** (800k Gaussians; recon v1) |
 | M2 | proxy boxes (dynamic) · median proxy-vs-mask IoU (≥ 0.5) · settles | **67 (9) · 0.53** · yes, 0.1 mm penetration (proxy v2) | **39 (5) · 0.58** · yes (proxy v2) |
-| M2 | named objects by the CLIP pass (≥ 6 on room; ADR-015) | **24 of 67** named, ≈ 21 right on the spot check (name_objects v3) | 28 of 39 named, ≈ 15 right — precision ≈ 55 % outdoors (v3) |
+| M2 | named objects by the CLIP pass (≥ 6; ADR-015) | **23 of 67** named, ≈ 20 right on the spot check (first ten by id 9 / 10; name_objects v7) | **13 of 39** named, 11 right, 1 wrong, 1 undecidable — precision ≈ 85–92 % with the size prior and combined crops (v7; v3 had 28 named, 12 wrong) |
 | M3 | rollouts · determinism (byte-identical replay) | **300 × 60 frames**, 11.5 % deliberately blocked frames; bit-exact CPU re-sim of 30 pulled rollouts (rollouts -v6 v2) | **200 × 60 frames**; identical actions and robot poses on replay (rollouts v1) |
-| M4 | predictor vs copy-last at h = 4 on held-out windows (≥ 30 % better) | **−38 %** by window, −40 % by rollout (jepa_train -v8, 12k steps on press rollouts) | **−44 %** (jepa_train v1, 16k steps) |
-| M4 | critic AUROC real vs corrupted clips (≥ 0.8) | **0.88** (shuffle 1.00 · reverse 1.00 · wrong actions 0.63) | **0.90** (1.00 · 1.00 · 0.71) |
-| M4 | pose head at the planning horizon (< 0.3 m) · blocked-step head | **0.025 m / 2.4°** · AUROC 1.00 held-out, 0.48 closed-loop | **0.028 m / 1.4°** · no blocked head |
-| M4 | planning, 20 goals, **dead-reckoned** (headline, ADR-014) · true pose · A* | **20 / 20** with commanded heading + re-localisation every 5 steps (jepa_plan_eval -v9-reloc); 18 / 20 without re-localisation · 19 / 20 · 20 / 20 | **19 / 20** with the commanded heading (jepa_plan_eval -v8) · 20 / 20 · 20 / 20 |
-| M5 | refiner probe (< 14 GB, < 8 s/step at 17 × 256 × 256) | **3.30 GB, 1.07 s/step** (refiner_probe v3) | not run (per-scene LoRA; room first) |
-| M5 | refiner LPIPS refined vs proxy on held-out clips (refined < proxy) | **0.364 vs 0.792** on 30 / 30 clips, PSNR 15.1 vs 7.8 dB, 12.9 s per 17-frame clip, peak 4.4 GB (refiner_eval -v2) | — |
-| M6 | one eval kernel regenerates the page (every stage found) | `eval -final` v1: 9 / 9 stages | `eval -final` v1: 7 / 7 stages |
+| M4 | predictor vs copy-last at h = 4 on held-out windows (≥ 30 % better) | **−35 %** on 30 held-out rollouts that contributed no training window (jepa_train -v10, rollout split, 16k steps; the earlier −38 % / −40 % of -v8 were window-split, i.e. measured next to training windows) | **−44 %** (jepa_train v1, 16k steps, window split) |
+| M4 | critic AUROC real vs corrupted clips (≥ 0.8) | **0.86** on the 30 held-out rollouts (shuffle 1.00 · reverse 0.99 · wrong actions 0.59; jepa_plan_eval -v10) | **0.90** (1.00 · 1.00 · 0.71; first 200 clips) |
+| M4 | pose head at the planning horizon (< 0.3 m) · blocked-step head | **0.063 m / 2.7°** on unseen rollouts (-v10; -v8's 0.025 m was window-split) · AUROC 0.97 held-out, 0.50 closed-loop — diagnostic only since Part H (ADR-013 verdict) | **0.028 m / 1.4°** · no blocked head |
+| M4 | planning, **3 seeds × 20 goals, dead-reckoned** (headline: commanded heading + re-localisation every 5 steps, ADR-014; Wilson 95 %) · no re-localisation · pose-head heading · true pose · A* | **59 / 60 (91–100 %)** (jepa_plan_eval -v10, v10 predictor) · 18 / 20 (seed 0) · 39 / 40 (seeds 0–1) · 60 / 60 (94–100 %) · 60 / 60 | **60 / 60 (94–100 %)** (jepa_plan_eval -v9, v1 predictor) · 20 / 20 (seed 0; -v8: 19 / 20) · — · 59 / 60 (91–100 %) · 60 / 60 |
+| M5 | refiner probe (< 14 GB, < 8 s/step at 17 × 256 × 256) | **3.30 GB, 1.07 s/step** (refiner_probe v3) | not repeated (same model and clip size; train peak 3.49 GB, 1.39 s/step) |
+| M5 | refiner LPIPS refined vs proxy on held-out clips (refined < proxy) | **0.364 vs 0.792** on 30 / 30 clips, PSNR 15.1 vs 7.8 dB, 12.9 s per 17-frame clip, peak 4.4 GB (refiner_eval -v2) | **0.397 vs 0.818** on 20 / 20 clips, PSNR 14.6 vs 9.2 dB, 13.6 s per clip (refiner_train / refiner_eval v1, 1 294 LoRA steps) |
+| M6 | one eval kernel regenerates the page (every stage found) | `eval -final2` v1: 9 / 9 stages | `eval -final2` v1: 9 / 9 stages |
 
 **GPU hours** (T4 session time; dual-T4 kernels counted once): smoke ≈ 1.6 h, recon 0.6 h, proxy 0.9 h, rollouts 2.6 h,
-JEPA chains 11.0 h (eight rounds of features / train / plan-eval across both scenes), refiner 4.2 h, eval 0 (CPU) —
-**≈ 21 GPU-h** against the 35 h plan (`docs/04-roadmap-and-risks.md` §1 has the per-milestone comparison).
+JEPA chains 13.9 h (nine rounds of features / train / plan-eval across both scenes; Part H: the clean retrain 1.2 h and
+the two 3-seed plan evals 1.5 h), refiner 5.4 h (garden train + eval 1.2 h), naming and eval 0 (CPU) —
+**≈ 25 GPU-h** against the 35 h plan (`docs/04-roadmap-and-risks.md` §1 has the per-milestone comparison).
 
 ### What it looks like
 
@@ -85,9 +88,9 @@ pushed objects move in all three together:
 |---|---|
 | ![room r00000](docs/results/mipnerf360_room/r00000_follow_rgb_proxy_seg.png) | ![garden r00000](docs/results/mipnerf360_garden/r00000_follow_rgb_proxy_seg.png) |
 
-Object names (CLIP over SAM 2 mask crops, the first ten named boxes of `room`; nine are right):
+Object names (CLIP over SAM 2 mask crops with a size prior, the first ten named boxes of `room`; nine are right):
 
-![names room](docs/results/mipnerf360_room/name_objects_v3_sheet_first10.png)
+![names room](docs/results/mipnerf360_room/name_objects_v7_sheet_first10.png)
 
 Refiner (recipe v2, held-out orbit clip r00059, LPIPS 0.30): rows = **proxy · refined · splat target**, columns = frames
 0, 5, 11, 16. The refiner keeps the proxy's layout and paints the room's appearance learned from its own rollouts:
