@@ -305,6 +305,27 @@ of obstacle awareness next to the explicit grid (ADR-010): the grid knows the mo
 knows what the view and the recent motion say, so an unmodelled obstacle can still be felt. Rollouts v5
 and the v6/v7 predictors carry no blocked labels: a `jepa_train` on them leaves the head untrained
 (`blocked_trained: false`) and the eval reports the head as unavailable.
+**Verdict (Part H, 2026-11-09) — the head leaves the dead-reckoning rule and stays a reported diagnostic.**
+Two cheap experiments, no retrain. (1) *Offline, CPU, the v8 predictor on the v6 latents*
+(`eval.jepa_metrics.blocked_transition_metrics`): at the planner's first horizon step the head is perfect
+whatever the context held — AUROC 1.000 on all 6 300 windows, **1.000 on the 5 532 windows whose context
+held no blocked step** (126 blocked steps there, mean p 0.9999), 1.000 on the 768 with an already-blocked
+context; on the 826 *first* blocked steps of a run (previous action free — the approach-then-block
+transition the planner meets) p = 0.995 on average, 99.5 % above 0.5; free steps p = 0.011. So the
+stop-segment / static-context hypothesis of the ADR-014 outcome is **refuted**: the head does not need to
+see the robot standing still, it recognises the transition from the view and the action in the rollout
+distribution. (2) *Closed loop* (the `-v9-reloc` traces): on the 24 executed steps the grid refused the
+head's probability for the executed action is 0.0001 on average and **0.003 at most** (277 steps, AUROC
+0.475), which leaves two readings — the CEM selects only actions the head calls free (and the grid then
+refuses them anyway: head and grid disagree about where the band is), or the eval's observation / action
+stream is outside the press-rollout distribution. The `-v10` plan-eval kernel separates them by logging the
+head's highest probability over *all* CEM samples on every refused step (`blocked_max_trace`,
+`blocked_head_diag`) with the head's cost term switched off (`cem.blocked_weight: 0`), so the executed
+action's probability is an unbiased reading. Either way the head has never changed an outcome (0–2 steps
+held in 20 episodes across v8 / v9 / v9-reloc), so the headline protocol no longer zeroes the translation on
+its say-so (`blocked_head_rule: false`); the grid collision term (ADR-010) stays, the head's probability is
+still traced and scored (closed-loop AUROC, `blocked_head_diag`) and its held-out AUROC remains an M4 row.
+The closed-loop reading of the `-v10` kernel is recorded under the ADR-014 outcomes with the seeds table.
 
 ## ADR-014 — Dead reckoning takes its heading from the commanded rotation; held-out splits by rollout; back-off after consecutive blocked steps; critic on the training window (accepted, 2026-11-08)
 **Context.** The v8 chain (ADR-013) left room at 13/20 dead-reckoned with the pose head's heading and reached 18/20
