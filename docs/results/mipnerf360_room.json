@@ -1,12 +1,82 @@
 {
+  "generated": {
+    "commit": "85bf292586aa6a9610c3fe41acaf725a8d9a6719",
+    "when": "2026-11-09T03:19:13+00:00"
+  },
   "scene": "mipnerf360_room",
   "sources": {
-    "jepa_features": "/kaggle/input/notebooks/shengruan/world2-jepa-features-mipnerf360-room-v6/artifacts/jepa_features/mipnerf360_room/metrics.json",
-    "jepa_plan_eval": "/kaggle/input/notebooks/shengruan/world2-jepa-plan-eval-mipnerf360-room-v9-reloc/artifacts/jepa_plan_eval/mipnerf360_room/metrics.json",
-    "jepa_train": "/kaggle/input/notebooks/shengruan/world2-jepa-train-mipnerf360-room-v8/artifacts/jepa_train/mipnerf360_room/metrics.json",
-    "proxy": "/kaggle/input/notebooks/shengruan/world2-proxy-mipnerf360-room/artifacts/proxy/mipnerf360_room/metrics.json",
-    "recon": "/kaggle/input/notebooks/shengruan/world2-recon-mipnerf360-room/artifacts/recon/mipnerf360_room/metrics.json",
-    "rollouts": "/kaggle/input/notebooks/shengruan/world2-rollouts-mipnerf360-room-v6/artifacts/rollouts/mipnerf360_room/metrics.json"
+    "jepa_features": {
+      "commit": "544f108aeeaac178481e64ed1721da821e337875",
+      "finished": "2026-11-08T04:58:15.267869+00:00",
+      "kernel": "shengruan/world2-jepa-features-mipnerf360-room-v6",
+      "path": "/kaggle/input/notebooks/shengruan/world2-jepa-features-mipnerf360-room-v6/artifacts/jepa_features/mipnerf360_room/metrics.json",
+      "status": "done",
+      "version": 1
+    },
+    "jepa_plan_eval": {
+      "commit": "efbb05a0db9e4c465c1e43c6adcc070780190a25",
+      "finished": "2026-11-08T21:24:10.921954+00:00",
+      "kernel": "shengruan/world2-jepa-plan-eval-mipnerf360-room-v9-reloc",
+      "path": "/kaggle/input/notebooks/shengruan/world2-jepa-plan-eval-mipnerf360-room-v9-reloc/artifacts/jepa_plan_eval/mipnerf360_room/metrics.json",
+      "status": "done",
+      "version": 1
+    },
+    "jepa_train": {
+      "commit": "5ba11acc0f757877c0a549b87a7664fee8614781",
+      "finished": "2026-11-08T05:53:21.853832+00:00",
+      "kernel": "shengruan/world2-jepa-train-mipnerf360-room-v8",
+      "path": "/kaggle/input/notebooks/shengruan/world2-jepa-train-mipnerf360-room-v8/artifacts/jepa_train/mipnerf360_room/metrics.json",
+      "status": "done",
+      "version": 1
+    },
+    "name_objects": {
+      "commit": "ff8c5624ee96f5660d219f16907d4c51000db760",
+      "finished": "2026-11-08T21:14:54.992089+00:00",
+      "kernel": "shengruan/world2-name-objects-mipnerf360-room",
+      "path": "/kaggle/input/notebooks/shengruan/world2-name-objects-mipnerf360-room/artifacts/name_objects/mipnerf360_room/metrics.json",
+      "status": "done",
+      "version": 3
+    },
+    "proxy": {
+      "commit": "48c3ef843618ed0fd52daa3e5d7c6ab87d268a6d",
+      "finished": "2026-11-04T16:05:18.912564+00:00",
+      "kernel": "shengruan/world2-proxy-mipnerf360-room",
+      "path": "/kaggle/input/notebooks/shengruan/world2-proxy-mipnerf360-room/artifacts/proxy/mipnerf360_room/metrics.json",
+      "status": "done",
+      "version": 2
+    },
+    "recon": {
+      "commit": "5f3f906b03f9c786c56b59d154f68a9d8f070949",
+      "finished": "2026-11-04T12:00:54.409923+00:00",
+      "kernel": "shengruan/world2-recon-mipnerf360-room",
+      "path": "/kaggle/input/notebooks/shengruan/world2-recon-mipnerf360-room/artifacts/recon/mipnerf360_room/metrics.json",
+      "status": "done",
+      "version": 1
+    },
+    "refiner_eval": {
+      "commit": "fd19f2871da66c8831b8135ac76af0a58d3f31ca",
+      "finished": "2026-11-08T22:58:24.807830+00:00",
+      "kernel": "shengruan/world2-refiner-eval-mipnerf360-room-v2",
+      "path": "/kaggle/input/notebooks/shengruan/world2-refiner-eval-mipnerf360-room-v2/artifacts/refiner_eval/mipnerf360_room/metrics.json",
+      "status": "done",
+      "version": 1
+    },
+    "refiner_train": {
+      "commit": "2fc1a502edefba6b15af07deb2d7e2bf15ac1a6a",
+      "finished": null,
+      "kernel": "shengruan/world2-refiner-train-mipnerf360-room-v2",
+      "path": "/kaggle/input/notebooks/shengruan/world2-refiner-train-mipnerf360-room-v2/artifacts/refiner_train/mipnerf360_room/metrics.json",
+      "status": "partial",
+      "version": 1
+    },
+    "rollouts": {
+      "commit": "4fb12bb966c7f59004a0a6204fe00586242f37a8",
+      "finished": "2026-11-08T04:49:43.854863+00:00",
+      "kernel": "shengruan/world2-rollouts-mipnerf360-room-v6",
+      "path": "/kaggle/input/notebooks/shengruan/world2-rollouts-mipnerf360-room-v6/artifacts/rollouts/mipnerf360_room/metrics.json",
+      "status": "done",
+      "version": 2
+    }
   },
   "stages": {
     "jepa_features": {
@@ -9569,6 +9639,63 @@
       "seconds": 3087.6107494831085,
       "steps": 12000
     },
+    "name_objects": {
+      "classes": {
+        "armchair": 2,
+        "backpack": 1,
+        "monitor": 3,
+        "piano": 4,
+        "plant": 1,
+        "rug": 1,
+        "shelf": 5,
+        "sofa": 6,
+        "window": 1
+      },
+      "complete": true,
+      "crops_s": 45.0,
+      "mean_confidence_named": 0.631,
+      "min_agreement": 0.5,
+      "min_confidence": 0.35,
+      "n_fallback_box": 10,
+      "n_named": 24,
+      "n_no_view": 0,
+      "n_objects": 67,
+      "n_views": 120,
+      "named_frac": 0.358,
+      "names": {
+        "1": "monitor",
+        "11": "sofa",
+        "12": "rug",
+        "13": "piano",
+        "18": "plant",
+        "19": "armchair",
+        "2": "sofa",
+        "27": "piano",
+        "28": "piano",
+        "29": "sofa",
+        "31": "piano",
+        "32": "shelf",
+        "33": "shelf",
+        "36": "shelf",
+        "39": "shelf",
+        "45": "sofa",
+        "46": "monitor",
+        "47": "shelf",
+        "5": "armchair",
+        "51": "sofa",
+        "59": "backpack",
+        "6": "sofa",
+        "64": "monitor",
+        "65": "window"
+      },
+      "program_sha": "a59f9ada3a016565e99edf6fc224057e23df1f4393739f3665f66f798ab790ac",
+      "score_s": 60.7,
+      "scorer": "clip:openai/clip-vit-base-patch32",
+      "seconds": 116.32876563072205,
+      "source_program_sha": "16d3e45fafde87d2e72e66bded4ac99923b51a4d5d8df78fd8eab18a9fce7abc",
+      "status": "ok",
+      "vocabulary_size": 44
+    },
     "proxy": {
       "aligned": true,
       "classes": [
@@ -9818,6 +9945,202 @@
       "seconds": 831.7251214981079,
       "ssim": 0.9374899119138718,
       "steps": 7000
+    },
+    "refiner_eval": {
+      "adapter_tensors": 482,
+      "backend": "wan",
+      "cfg_scale": 3.0,
+      "checkpoint": "/kaggle/input/notebooks/shengruan/world2-refiner-train-mipnerf360-room-v2/artifacts/refiner_train/mipnerf360_room/lora.pt",
+      "complete": true,
+      "cond_dropout_trained": 0.1,
+      "context_view": "first_frame",
+      "decode_s": 3.8274168411890668,
+      "decode_s_nocfg": 3.8284764210383098,
+      "encode_s": 4.901228467623393,
+      "frames": 17,
+      "gate": "pass: lpips_alex(refined, target) 0.3644 vs lpips_alex(proxy, target) 0.7918 over 30 held-out clips (30 wins; VAE round trip 0.0440; unipc, cfg 3, 20 steps)",
+      "gate_pass": true,
+      "height": null,
+      "infer_s_per_clip": 12.884650715192159,
+      "infer_steps": 20,
+      "load_s": 141.0556960105896,
+      "lora_layers": 240,
+      "lpips_proxy": 0.7918340113427905,
+      "lpips_refined": 0.3644010255734126,
+      "lpips_refined_nocfg": 0.3647983216577106,
+      "lpips_vae_roundtrip": 0.044026111146538614,
+      "metric": "lpips_alex",
+      "n_clips": 30,
+      "n_params": 1430989888,
+      "n_trainable": 12092928,
+      "peak_gb": 4.422575104,
+      "psnr_proxy": 7.809340637786602,
+      "psnr_refined": 15.100650642151885,
+      "psnr_refined_nocfg": 15.564443897810746,
+      "psnr_vae_roundtrip": 29.258312800513515,
+      "sample_s": 9.057233874003092,
+      "sample_s_nocfg": 4.885945471127828,
+      "sampler": "unipc",
+      "seconds": 1095.1132681369781,
+      "ssim_proxy": 0.33914625726494135,
+      "ssim_refined": 0.42362045146086635,
+      "ssim_refined_nocfg": 0.4205308403746754,
+      "status": "ok",
+      "train_step": 2781,
+      "variants": [
+        {
+          "cfg_scale": 3.0,
+          "infer_steps": 20,
+          "name": "",
+          "sampler": "unipc"
+        },
+        {
+          "cfg_scale": 1.0,
+          "infer_steps": 20,
+          "name": "nocfg",
+          "sampler": "unipc"
+        }
+      ],
+      "width": null,
+      "wins": 30,
+      "wins_nocfg": 30
+    },
+    "refiner_train": {
+      "accum": 1,
+      "backend": "wan",
+      "batch": 2,
+      "complete": false,
+      "cond_dropout": 0.1,
+      "data": {
+        "context_view": "first_frame",
+        "encode_train": {
+          "encode_s": 1450.491182088852,
+          "n_new": 270,
+          "stopped": false
+        },
+        "encode_val": {
+          "encode_s": 163.58121633529663,
+          "n_new": 30,
+          "stopped": false
+        },
+        "frames": 17,
+        "height": null,
+        "n_rollouts": 300,
+        "n_train": 270,
+        "n_val": 30,
+        "signature": {
+          "clips_per_rollout": 1,
+          "context_view": "first_frame",
+          "frames": 17,
+          "height": null,
+          "model": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
+          "source": "mipnerf360_room@4fb12bb966c7/2026-11-08T04:49:43.854863+00:00",
+          "val_split_every": 10,
+          "width": null
+        },
+        "source": "/kaggle/input/world2-rollouts-mipnerf360-room-v6/artifacts/rollouts/mipnerf360_room",
+        "val_rollouts": [
+          "r00009",
+          "r00019",
+          "r00029",
+          "r00039",
+          "r00049",
+          "r00059",
+          "r00069",
+          "r00079",
+          "r00089",
+          "r00099",
+          "r00109",
+          "r00119",
+          "r00129",
+          "r00139",
+          "r00149",
+          "r00159",
+          "r00169",
+          "r00179",
+          "r00189",
+          "r00199",
+          "r00209",
+          "r00219",
+          "r00229",
+          "r00239",
+          "r00249",
+          "r00259",
+          "r00269",
+          "r00279",
+          "r00289",
+          "r00299"
+        ],
+        "width": null
+      },
+      "load_s": 158.20318412780762,
+      "lora_layers": 240,
+      "loss_end": 0.17623065814375877,
+      "loss_start": 0.33128663927316665,
+      "lr_schedule": "cosine",
+      "n_params": 1430989888,
+      "n_trainable": 12092928,
+      "peak_gb": 3.524324864,
+      "s_per_step": 1.6910307694682114,
+      "seconds": 6573.6656177043915,
+      "shift": 3.0,
+      "status": "partial",
+      "step": 2781,
+      "steps": 3000,
+      "steps_this_run": 2781,
+      "val": [
+        {
+          "step": 0,
+          "val_loss": 0.3688821218286951,
+          "val_loss_s0.25": 0.2601357316598296,
+          "val_loss_s0.5": 0.3200274296104908,
+          "val_loss_s0.75": 0.526483204215765
+        },
+        {
+          "step": 500,
+          "val_loss": 0.16939494386315346,
+          "val_loss_s0.25": 0.16352464817464352,
+          "val_loss_s0.5": 0.15566074382513762,
+          "val_loss_s0.75": 0.18899943958967924
+        },
+        {
+          "step": 1000,
+          "val_loss": 0.15737194769705334,
+          "val_loss_s0.25": 0.16149229183793068,
+          "val_loss_s0.5": 0.14614439476281404,
+          "val_loss_s0.75": 0.16447915649041533
+        },
+        {
+          "step": 1500,
+          "val_loss": 0.14937619880462685,
+          "val_loss_s0.25": 0.15853182133287191,
+          "val_loss_s0.5": 0.14002824714407325,
+          "val_loss_s0.75": 0.14956852793693542
+        },
+        {
+          "step": 2000,
+          "val_loss": 0.14182556637873253,
+          "val_loss_s0.25": 0.1554909055121243,
+          "val_loss_s0.5": 0.13360330648720264,
+          "val_loss_s0.75": 0.13638248713687062
+        },
+        {
+          "step": 2500,
+          "val_loss": 0.1384826679714024,
+          "val_loss_s0.25": 0.154066217597574,
+          "val_loss_s0.5": 0.13034441275522113,
+          "val_loss_s0.75": 0.1310373735614121
+        },
+        {
+          "step": 2781,
+          "val_loss": 0.13665789800385633,
+          "val_loss_s0.25": 0.15360889257863164,
+          "val_loss_s0.5": 0.12878281716257334,
+          "val_loss_s0.75": 0.12758198427036405
+        }
+      ],
+      "val_end": 0.13665789800385633,
+      "val_start": 0.3688821218286951
     },
     "rollouts": {
       "actions": {

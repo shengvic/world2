@@ -470,11 +470,11 @@ def to_markdown(report: dict[str, Any], title: str | None = None) -> str:
     re_ = st.get("refiner_eval")
     if isinstance(re_, dict) and re_.get("lpips_refined") is not None:
         lines += ["## Refiner (M5)", ""]
-        size = f"{_f0(re_.get('width'))} × {_f0(re_.get('height'))}"
+        size = f" at {_f0(re_.get('width'))} × {_f0(re_.get('height'))}" if re_.get("width") else ""
+        clip = f"{_f0(re_.get('frames'))}-frame clip" if re_.get("frames") else "clip"
         lines.append(
             f"{_stage_label(report, 'refiner_eval')}: {re_.get('gate', '')} — "
-            f"{_num(re_.get('infer_s_per_clip'), '{:.1f}')} s per {_f0(re_.get('frames'))}-frame clip at {size}, "
-            f"peak {_f2(re_.get('peak_gb'))} GB."
+            f"{_num(re_.get('infer_s_per_clip'), '{:.1f}')} s per {clip}{size}, peak {_f2(re_.get('peak_gb'))} GB."
         )
         lines.append("")
         lines += refiner_table(re_)
