@@ -734,8 +734,11 @@ def test_rollout_level_split_and_critic_window(tmp_path) -> None:  # type: ignor
         tmp_path / "pred",
     )
     assert m["split"] == "rollout" and m["n_val_windows"] == len(va)
+    # the held-out rollouts are named in the metrics and the checkpoint, and none of them trained
+    assert m["val_rollouts"] == sorted(ds.names[c] for c in clips_va) and m["n_val_rollouts"] == 2
+    assert m["heldout_seen_in_training"] is False and m["n_rollouts"] == 10
     model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
-    assert ck["train_cfg"]["split"] == "rollout"
+    assert ck["train_cfg"]["split"] == "rollout" and ck["val_rollouts"] == m["val_rollouts"]
     whole = critic_metrics(model, lat, context=1, max_clips=5)
     windowed = critic_metrics(model, lat, context=1, max_clips=5, window=5)
     assert whole["n_clips"] == 5 and windowed["n_clips"] == 5 and np.isfinite(windowed["auroc_mean"])

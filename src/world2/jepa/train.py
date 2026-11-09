@@ -279,6 +279,21 @@ def train_predictor(
     elif blocked_weight > 0:
         log.info("blocked labels: %.1f%% of the latent steps are blocked", 100 * ds.blocked_rate())
     train_ds, val_ds = split_dataset(ds, cfg.val_frac, cfg.seed, cfg.split)
+    # the rollouts whose windows are held out (every window of them under `split: rollout`; under the
+    # window split the list names the rollouts that contribute held-out windows and also training ones)
+    val_rollouts = sorted({ds.names[ds.index[i][0]] for i in val_ds.indices})
+    train_rollouts = {ds.names[ds.index[i][0]] for i in train_ds.indices}
+    if cfg.split == "rollout" and len(ds.clips) >= 2 and train_rollouts & set(val_rollouts):
+        raise AssertionError("rollout split leaked: a held-out rollout also has training windows")
+    log.info(
+        "split %s: %d training / %d held-out windows, %d held-out rollouts (%s%s)",
+        cfg.split,
+        len(train_ds),
+        len(val_ds),
+        len(val_rollouts),
+        ", ".join(val_rollouts[:6]),
+        ", …" if len(val_rollouts) > 6 else "",
+    )
     loader = DataLoader(train_ds, batch_size=cfg.batch_size, shuffle=True, drop_last=len(train_ds) > cfg.batch_size)
     val_loader = DataLoader(val_ds, batch_size=cfg.batch_size)
     model = ActionConditionedPredictor(pcfg).to(cfg.device)
@@ -304,6 +319,7 @@ def train_predictor(
                 "train_cfg": cfg.model_dump(),
                 "pose_trained": pose_weight > 0,
                 "blocked_trained": blocked_weight > 0,
+                "val_rollouts": val_rollouts,
                 "norm": {
                     "mean": ds.mean.tolist() if ds.mean is not None else None,
                     "std": ds.std.tolist() if ds.std is not None else None,
@@ -374,6 +390,11 @@ def train_predictor(
         "n_windows": len(ds),
         "n_val_windows": len(val_ds),
         "split": cfg.split,
+        "n_rollouts": len(ds.clips),
+        "n_val_rollouts": len(val_rollouts),
+        "val_rollouts": val_rollouts,
+        # under `split: rollout` no held-out rollout contributed a training window (asserted above)
+        "heldout_seen_in_training": cfg.split != "rollout",
         "horizon": curve,
         "pose": pose,
         "blocked": blocked,
