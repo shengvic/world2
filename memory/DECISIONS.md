@@ -336,7 +336,21 @@ action's probability is an unbiased reading. Either way the head has never chang
 held in 20 episodes across v8 / v9 / v9-reloc), so the headline protocol no longer zeroes the translation on
 its say-so (`blocked_head_rule: false`); the grid collision term (ADR-010) stays, the head's probability is
 still traced and scored (closed-loop AUROC, `blocked_head_diag`) and its held-out AUROC remains an M4 row.
-The closed-loop reading of the `-v10` kernel is recorded under the ADR-014 outcomes with the seeds table.
+**Closed-loop reading (`jepa_plan_eval -v10`, the clean v10 predictor, head without a cost term).** Over the
+723 executed steps of the 60 headline episodes the grid refused 34; **33 of them followed a frame the grid had
+already refused** (the wedged state after the carrot pulls back into the band) and there the head's probability
+for the executed action is **0.031** on average (median 0.000, 2 above 0.5); the **one approach-then-block
+transition got 0.949**, exactly as offline. The CEM population is not the explanation: the head's highest
+probability over all 96 samples' first action on a refused step averages 0.247 and only 5 of the 19 refused
+planning steps had any sample above 0.5 (the other 15 refused steps were back-off manoeuvres). So the head is
+**systematically blind in the wedged state** — the actions executed there (the carrot's small forward plus a
+turn after a back-off, the reverse of the back-off itself) are outside the press rollouts' distribution, where a
+blocked context always continues with a ≥ 0.4 forward command — and sharp on the transition it was trained for,
+which the planner almost never meets because the grid collision term already steers around visible boxes.
+Closed-loop AUROC 0.499 (0.535 / 0.516 / 0.554 under the ablations). Verdict confirmed: the head stays out of the
+dead-reckoning rule and out of the CEM cost; its held-out AUROC (0.967 clean) and these closed-loop diagnostics
+are reported per kernel. If it is ever to help, the press rollouts need blocked segments under the planner's own
+action mix (turn-and-push, reverse-then-push), not only straight presses.
 
 ## ADR-014 — Dead reckoning takes its heading from the commanded rotation; held-out splits by rollout; back-off after consecutive blocked steps; critic on the training window (accepted, 2026-11-08)
 **Context.** The v8 chain (ADR-013) left room at 13/20 dead-reckoned with the pose head's heading and reached 18/20
