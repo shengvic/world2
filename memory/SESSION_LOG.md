@@ -2,6 +2,56 @@
 
 Newest first. Each entry: date, what changed, what's next, open threads.
 
+## 2026-11-09 (Part G, M6) — One eval kernel per scene over the final chains; results pages generated; README scoreboard; docs reconciled after a week of parallel sessions
+- **Done (CPU only, 0 GPU-h; 95 CPU tests pass, 1 new, `make check` green):** the `eval` stage is the results page. `configs/kaggle/eval.yaml`
+  mounts every stage of a chain (recon, proxy, **name_objects**, rollouts, jepa_features, jepa_train, jepa_plan_eval,
+  **refiner_train, refiner_eval**); `world2 kaggle push --upstream a,b,c` trims the list for a scene without some of them
+  (a kernel source that does not exist fails the push); `report.collect` records per stage the kernel slug it read from
+  the mount path, the stage's commit / status / finish time from its manifest and the kernel version passed with
+  `-o kernel_versions.<stage>=<N>` (Kaggle mounts the latest version of a kernel source, so the number comes from the
+  push); `report.to_markdown` renders a header block, a **Sources** table, the **M1–M6 scoreboard**, the **planning
+  protocol with one column per ablation** the kernel ran (ADR-014: `planning`, `planning_noreloc`, `planning_head`,
+  `planning_gt`, any other `planning_<name>`), the **refiner LPIPS / PSNR / SSIM table** (refined, every `lpips_refined_<variant>`
+  ablation, proxy, VAE round trip, wins) and then every stage's flattened metrics; `world2 report --json <report.json>`
+  re-renders a pulled report (stages in pipeline order whatever the JSON key order). 1 new test.
+  | kernel | wall (stage) | result |
+  |---|---|---|
+  | eval `-final` room v1 (85bf292, CPU, `world2-src` 51) | 62 s (7.7 s) | **9 / 9 stages found**: recon v1 · proxy v2 · name_objects v3 · rollouts -v6 v2 · jepa_features -v6 v1 · jepa_train -v8 v1 · jepa_plan_eval -v9-reloc v1 · refiner_train -v2 v1 (`partial`, 2 781 / 3 000 steps) · refiner_eval -v2 v1 → `docs/results/mipnerf360_room.md` |
+  | eval `-final` garden v1 (85bf292, CPU, `world2-src` 51) | ≈ 40 s (4.1 s) | **7 / 7 stages found**: recon v1 · proxy v2 · name_objects v3 · rollouts v1 · jepa_features v1 · jepa_train v1 · jepa_plan_eval -v8 v1 → `docs/results/mipnerf360_garden.md` |
+- **README:** Status + a **Results** section — thesis paragraph (explicit world, MuJoCo, splat renderer, JEPA; diffusion
+  only as the gated refiner), the M1–M6 scoreboard for both scenes (recon 31.87 / 0.937 vs 25.08 / 0.802; proxy 67 boxes /
+  IoU 0.53 / 24 named vs 39 / 0.58 / 28 named; rollouts 300 × 60 bit-exact vs 200 × 60; predictor −38 % vs −44 %; critic
+  0.88 vs 0.90; pose head 0.025 vs 0.028 m; planning 20/20 dead-reckoned (18/20 without re-localisation, 19/20 true pose)
+  vs 19/20 (20/20 true pose); refiner 0.364 vs 0.792 LPIPS on 30/30 clips, probe 3.3 GB / 1.07 s per step, 12.9 s per clip;
+  eval 9/9 and 7/7), GPU hours (≈ 21 of the 35 planned), two rollout tiles, the room naming sheet, the refiner v2 grid,
+  and the "How to reproduce" pointer to runbook §4.
+- **Docs consistency (no new experiments):** docs/03 status line rewritten to the final chains and their kernel versions,
+  M6 gate marked passed, §4.1 smoke table filled from the smoke reports (was all "—"); docs/04 milestone table gained
+  *Status* and *GPU-h planned → used* (smoke 0.5 → 1.6, recon 4 → 0.6, proxy 3 → 0.9, rollouts 4 → 2.6, jepa 8 → 11.0,
+  refiner 12 → 4.2, eval 2 → 0; **≈ 21 h used of 35 planned**) and the cut-order note now cites ADR-012 (it said ADR-013);
+  docs/02 smoke results merged into one table (v7–v18, the v11 and v15 rows were missing), the budget table is planned
+  vs used, a Part G section with the two eval kernels and their push commands, the make-target list completed;
+  `memory/DECISIONS.md` has a numbering note (ADR-012 / ADR-013 assigned by parallel sessions; numbers kept) and the
+  `-v9-reloc` outcome paragraph that had been appended under ADR-015 sits under ADR-014 (text unchanged); runbook status
+  updated, §4 is the final-eval procedure (`--upstream`, `--pin`, `-o kernel_versions`, selective pull, `report --json`),
+  every command checked against the CLI (`--pin`, `--dataset`, `--upstream-suffix`, `make kaggle-promote-wheels-from`,
+  `make kaggle-promote-latents` exist as written); `world2-models` "≥ v6" → "≥ v5" in two config comments and the runbook
+  (v5 is the version that holds CLIP + the AlexNet weights); results README dated and pointed at the generated pages,
+  the garden "no names" sentence fixed; CLAUDE.md "Current phase" / "Next" state M0–M6 done and the open candidates.
+- **GPU accounting:** the "≈ 17.1 h cumulative" of the Part E entry did not include the parallel refiner v1 session
+  (1.84 h); summing every entry gives ≈ 20.9 GPU-h through Part F, ≈ 21 h now (Part G is CPU).
+- **Next (candidates):** (1) garden `jepa_plan_eval` with re-localisation (`-v8-reloc`, ≈ 0.5 GPU-h) and its eval
+  `-final` v2; (2) a `split: rollout` retrain of room's predictor for the first clean by-rollout held-out number
+  (1.2 GPU-h); (3) mask-only CLIP crops + a size prior for the garden names (CPU), then re-run `name_objects` and the
+  eval kernel; (4) the critic on refined vs splat clips (ADR-003's promise); (5) a proxy-edit demo through the refiner.
+- **Open threads:** the `-v9-reloc` plan-eval kernel ran only the `head` ablation next to the headline, so the room page's
+  protocol table has two columns and the `noreloc` / `gt` numbers (18/20, 19/20) are the `-v9` kernel's (docs/03 §4.5);
+  `refiner_train -v2` is `partial` by status (2 781 / 3 000 steps; the trainer now fits its schedule to the budget, so a
+  re-run would end `complete`); `refiner_eval` metrics of that kernel predate the `width` / `height` keys (the page omits
+  the size); the eval page's `per_object_iou.*` rows are string-sorted (0, 1, 10, 11, …) because `save_json` sorts keys;
+  the kernel version on the page is what the push stated, not read from Kaggle (kernel sources carry no version);
+  the SimRoom pose-error and 3D-IoU gates (docs/03 M1 / M2) were only ever run as CPU tests, never as a Kaggle kernel.
+
 ## 2026-11-08 (Part F) — Refiner recipe v2 on 30 held-out rollouts (LPIPS 0.36 vs 0.79, 30 / 30, UniPC + CFG) and CLIP names for the proxy boxes (room 24 / 67, garden 28 / 39; ADR-015)
 - **Done (CPU first; 87 tests, `make check` green; commits a21608a, a5172bd, adda3ae, c085230, ff8c562 + docs / kernel renders):**
   (1) **refiner v2** — `data.context_view` (`first_frame` | `outside_clip`), `cache_signature` + `LatentCache.meta.json`
