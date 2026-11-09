@@ -234,6 +234,17 @@ second scene (garden) repeats train + eval before the recipe is called general.
 ≈ 2 GPU-h per scene. The honest limits stand in the eval: PSNR 17 dB against the splat (the refiner
 re-imagines, it does not reconstruct), no temporal metric yet, 12 clips. Open: the critic's AUROC on refined
 clips, longer training / 384 px, a proxy-edit demo (move an object, refine, compare), and the garden scene.
+**Outcome, garden (Part H, 2026-11-09; `refiner_train` / `refiner_eval` garden v1).** The recipe repeated on the
+second scene without a change: 180 training clips of the garden's `rollouts` v1, the budget-fitted schedule
+stopped at **1 294 of 3 000 LoRA steps** (3 900 s kernel, 0.89 GPU-h; held-out velocity loss 0.324 → 0.128,
+where room's v2 reached 0.137 after 2 781 steps), eval on the **20 held-out rollouts**: **LPIPS 0.397 refined vs
+0.818 proxy, 20 / 20 clips** (per clip 0.31–0.51 vs 0.76–0.92), PSNR 14.6 vs 9.2 dB, SSIM 0.264 vs 0.262, VAE
+round trip 0.076 (0.044 indoors — foliage), 13.6 s per clip, 0.27 GPU-h. The refined clips paint lawn, hedges,
+patio and the round table where the proxy's boxes stand; SSIM does not move because the texture is foliage.
+So (4) of the decision is met — the recipe is **general across the two scenes** at ≈ 1.2–2.2 GPU-h per scene —
+and the refiner stays what (1)–(3) say: optional, per scene, never a target or the renderer. The garden latent
+cache is promoted (`world2-refiner-latents-mipnerf360-garden` v1), so a longer garden run skips the 23 min
+encode. Still open: a temporal metric, the critic on refined clips, the proxy-edit demo.
 
 ## ADR-013 — Blocked-step supervision: rollouts with deliberate blocked segments and a blocked-step head on the predictor (accepted, 2026-11-08)
 **Context.** With the true pose the obstacle-aware waypoint planner (ADR-010) reaches 20/20 goals on
