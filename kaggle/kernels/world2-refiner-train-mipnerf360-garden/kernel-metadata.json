@@ -2,7 +2,7 @@
   "code_file": "run.py",
   "competition_sources": [],
   "dataset_sources": [
-    "shengruan/world2-src",
+    "shengruan/world2-src/52",
     "shengruan/world2-wheels",
     "shengruan/world2-models"
   ],

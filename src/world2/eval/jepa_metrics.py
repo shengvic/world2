@@ -3,6 +3,7 @@ corrupted rollouts."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -103,7 +104,83 @@ def heldout_metrics(
         if model.blocked_head is not None and ds.has_blocked
         else {"available": False}
     )
+    out["val_rollouts"] = [ds.names[c] for c in val_clips]
+    out["blocked_transition"] = (
+        blocked_transition_metrics(model, loader, context, device)
+        if model.blocked_head is not None and ds.has_blocked
+        else {"available": False}
+    )
     return out
+
+
+@torch.no_grad()
+def blocked_transition_metrics(
+    model: ActionConditionedPredictor,
+    loader: DataLoader[Any],
+    context: int,
+    device: str = "cpu",
+    threshold: float = 0.5,
+    stop_eps: float = 0.1,
+) -> dict[str, Any]:
+    """The blocked head at the planner's first horizon step, grouped by what the context window
+    held (ADR-013 diagnosis, Part H). Rollout mode from ``context`` true steps; the scored step is
+    the action of the last context step (label ``b[:, context-1]``). Groups: ``ctx_blocked`` — one
+    of the ``context-1`` actions between the context frames was itself blocked (the robot already
+    stood still in the window, so the frames repeat); ``ctx_free`` — none was: the approach-then-block
+    *transition* the planner meets; ``ctx_stop`` — a commanded stop (|v|, |ω| < ``stop_eps``) in the
+    context. A head that scores high on ``all`` but at chance on ``ctx_free`` only recognises a robot
+    that is already standing still."""
+    from world2.jepa.train import binary_scores
+
+    if model.blocked_head is None:
+        return {"available": False}
+    model.eval()
+    probs, labels, ctx_blocked, ctx_stop = [], [], [], []
+    for z, a, _p, b in loader:
+        z, a = z.to(device), a.to(device)
+        _pred, _pose, logit = model.rollout_heads(z[:, :context], a[:, :context])  # H = 1
+        assert logit is not None
+        probs.append(torch.sigmoid(logit[:, 0]).cpu().numpy())
+        labels.append(b[:, context - 1].numpy())
+        if context > 1:
+            ctx_blocked.append((b[:, : context - 1] > 0.5).any(dim=1).numpy())
+            ctx_stop.append((a[:, : context - 1].abs() < stop_eps).all(dim=2).any(dim=1).cpu().numpy())
+        else:
+            ctx_blocked.append(np.zeros(z.shape[0], bool))
+            ctx_stop.append(np.zeros(z.shape[0], bool))
+    model.train()
+    if not probs:
+        return {"available": False}
+    p = np.concatenate(probs).astype(np.float64)
+    y = np.concatenate(labels).astype(np.float64) > 0.5
+    cb = np.concatenate(ctx_blocked).astype(bool)
+    cs = np.concatenate(ctx_stop).astype(bool)
+
+    def group(mask: np.ndarray) -> dict[str, Any]:
+        if not mask.any():
+            return {"n": 0}
+        s = binary_scores(p[mask], y[mask], threshold)
+        pos = y & mask
+        return {
+            "n": int(mask.sum()),
+            "n_blocked": int(pos.sum()),
+            "auroc": s["auroc"],
+            "recall": s["recall"],
+            "precision": s["precision"],
+            "p_blocked_mean": float(p[pos].mean()) if pos.any() else None,
+            "p_free_mean": float(p[~y & mask].mean()) if (~y & mask).any() else None,
+        }
+
+    return {
+        "available": True,
+        "threshold": threshold,
+        "all": group(np.ones_like(y)),
+        "ctx_free": group(~cb),
+        "ctx_blocked": group(cb),
+        "ctx_stop": group(cs),
+        "ctx_free_no_stop": group(~cb & ~cs),
+        "share_blocked_with_ctx_blocked": float((y & cb).sum() / max(1, y.sum())),
+    }
 
 
 def blocked_metrics(
@@ -148,16 +225,23 @@ def critic_metrics(
     context: int = 2,
     max_clips: int = 200,
     window: int | None = None,
+    clip_names: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Critic AUROC: the predictor's energy on real clips vs corrupted ones. ``window`` scores the
     first ``window`` latent steps of each clip (the predictor's training window, context + horizon)
     instead of the whole 29-step clip the predictor never saw at training (its ``step_pos`` beyond
-    the window is untrained; the wrong-action AUROC fell to 0.65 on v8 with whole clips)."""
+    the window is untrained; the wrong-action AUROC fell to 0.65 on v8 with whole clips).
+    ``clip_names`` restricts the clips (the predictor's held-out rollouts, so the critic is scored on
+    trajectories it never trained on; the default is the first ``max_clips`` clips)."""
     ds = LatentWindowDataset(latent_dir, context, 4)
     rng = np.random.default_rng(seed)
     pos: list[float] = []
     negs: dict[str, list[float]] = {m: [] for m in modes}
-    for z, a, _p, _b in ds.clips[:max_clips]:
+    clips = ds.clips
+    if clip_names is not None:
+        wanted = set(clip_names)
+        clips = [c for c, name in zip(ds.clips, ds.names, strict=True) if name in wanted]
+    for z, a, _p, _b in clips[:max_clips]:
         if window is not None:
             if z.shape[0] < window:
                 continue
@@ -175,7 +259,11 @@ def critic_metrics(
                     context,
                 )
             )
-    out: dict[str, Any] = {"n_clips": len(pos), "energy_real": float(np.mean(pos)) if pos else float("nan")}
+    out: dict[str, Any] = {
+        "n_clips": len(pos),
+        "clips": "held_out" if clip_names is not None else f"first_{max_clips}",
+        "energy_real": float(np.mean(pos)) if pos else float("nan"),
+    }
     for m in modes:
         out[f"energy_{m}"] = float(np.mean(negs[m])) if negs[m] else float("nan")
         out[f"auroc_{m}"] = auroc(np.array(pos), np.array(negs[m]))

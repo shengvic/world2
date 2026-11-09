@@ -160,6 +160,22 @@ def _count(rate: Any, n: Any) -> str:
     return f"{round(float(rate) * int(n))} / {int(n)}"
 
 
+def _success(p: dict[str, Any]) -> str:
+    """``k / n`` plus the Wilson 95 % interval when the run carries one (pooled seeds, Part H)."""
+    s = _count(p.get("success_rate"), p.get("n_goals"))
+    ci = p.get("wilson95")
+    if isinstance(ci, list) and len(ci) == 2 and s != "—":
+        s += f" (95 % {100 * float(ci[0]):.0f}–{100 * float(ci[1]):.0f} %)"
+    return s
+
+
+def _per_seed(p: dict[str, Any]) -> str:
+    seeds = p.get("per_seed")
+    if not isinstance(seeds, list) or not seeds:
+        return "—"
+    return " · ".join(f"s{s.get('seed')}: {_count(s.get('success_rate'), s.get('n_goals'))}" for s in seeds)
+
+
 def _table(header: list[str], rows: list[list[str]]) -> list[str]:
     out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     out += ["| " + " | ".join(r) + " |" for r in rows]
@@ -302,19 +318,26 @@ def scoreboard(report: dict[str, Any]) -> list[list[str]]:
         pl = _get(pe, "planning", default={}) or {}
         proto = pl or (_get(pe, "protocol", default={}) or {})
         label = f" ({protocol_label(proto)})" if proto else ""
+        seeds = f" over {int(pl['n_seeds'])} seeds" if pl.get("n_seeds") else ""
         add(
             "M4",
             "jepa_plan_eval",
-            "planning success, headline protocol (gate ≥ 10 / 20)",
-            f"**{_count(pl.get('success_rate'), pl.get('n_goals'))}** dead-reckoned{label}",
+            "planning success, headline protocol (gate ≥ 50 %)",
+            f"**{_success(pl)}** dead-reckoned{seeds}{label}",
         )
         gt = _get(pe, "planning_gt", default={}) or {}
         if gt.get("success_rate") is not None:
             astar = _count(pl.get("astar_success_rate"), pl.get("n_goals"))
-            value = f"{_count(gt.get('success_rate'), gt.get('n_goals'))} · {astar}"
+            value = f"{_success(gt)} · {astar}"
             add("M4", "jepa_plan_eval", "planning success, true-pose ablation · A*", value)
         if _get(pl, "blocked_head", "auroc") is not None:
-            add("M4", "jepa_plan_eval", "blocked-step head closed-loop AUROC", _num(_get(pl, "blocked_head", "auroc")))
+            rule = "in the dead-reckoning rule" if pl.get("blocked_head_rule", True) else "diagnostic only"
+            au = _num(_get(pl, "blocked_head", "auroc"))
+            add("M4", "jepa_plan_eval", f"blocked-step head closed-loop AUROC ({rule})", au)
+        c2 = _get(pe, "critic", default={}) or {}
+        if c2.get("clips") == "held_out":
+            clips = f"{_f0(c2.get('n_clips'))} held-out rollouts (never trained on)"
+            add("M4", "jepa_plan_eval", "critic clips", clips)
     pr = st.get("refiner_probe")
     if pr:
         value = f"{_f2(pr.get('peak_gb'))} · {_f2(pr.get('s_per_step'))}"
@@ -359,6 +382,10 @@ def protocol_label(p: dict[str, Any]) -> str:
         bits.append("no re-localisation")
     if p.get("backoff_after"):
         bits.append(f"back-off after {int(p['backoff_after'])} blocked steps")
+    if p.get("blocked_head_rule") is False:
+        bits.append("blocked head diagnostic only")
+    if p.get("n_seeds"):
+        bits.append(f"{int(p['n_seeds'])} seeds × {int(p['n_goals']) // int(p['n_seeds'])} goals")
     img = p.get("image")
     if isinstance(img, list) and len(img) == 2:
         bits.append(f"{int(img[0])} × {int(img[1])} observations")
@@ -384,7 +411,8 @@ def planning_table(pe: dict[str, Any]) -> list[str]:
     if not cols:
         return []
     specs: list[tuple[str, Callable[[dict[str, Any]], str]]] = [
-        ("success", lambda p: _count(p.get("success_rate"), p.get("n_goals"))),
+        ("success (Wilson 95 %)", _success),
+        ("per seed", _per_seed),
         ("localisation", lambda p: str(p.get("localization", "—"))),
         ("heading source", lambda p: str(p.get("yaw_source", "—"))),
         ("re-localisation every (steps)", lambda p: _f0(_get(p, "reloc", "every"))),
@@ -401,9 +429,19 @@ def planning_table(pe: dict[str, Any]) -> list[str]:
         ("blocked moves", lambda p: _f0(p.get("total_blocked_moves"))),
         ("one-step pose error (m)", lambda p: _num(p.get("mean_pose_err_1step_m"))),
         ("blocked head closed-loop AUROC", lambda p: _num(_get(p, "blocked_head", "auroc"))),
+        (
+            "blocked head on refused steps: mean p · best CEM sample",
+            lambda p: (
+                f"{_num(_get(p, 'blocked_head_diag', 'p_refused_mean'))} · "
+                f"{_num(_get(p, 'blocked_head_diag', 'p_max_refused_mean'))}"
+                if _get(p, "blocked_head_diag", "available")
+                else "—"
+            ),
+        ),
         ("A* baseline", lambda p: _count(p.get("astar_success_rate"), p.get("n_goals"))),
     ]
     rows = [[name, *[fn(pe[k]) for k, _ in cols]] for name, fn in specs]
+    rows = [r for r in rows if any(v != "—" for v in r[1:])]
     return _table(["", *[title for _, title in cols]], rows)
 
 

@@ -716,6 +716,18 @@ def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
     """One child process per GPU (``CUDA_VISIBLE_DEVICES=i``) running this stage with
     ``shard=i, n_shards=n_gpus`` into the same output folder under this run's deadline; returns the
     exit codes once every child is done."""
+
+    procs = _spawn_shards(ctx, n_gpus)
+    codes = [p.wait() for p in procs]
+    for i, c in enumerate(codes):
+        if c != 0:
+            log.error("shard %d exited with code %d", i, c)
+    return codes
+
+
+def _spawn_shards(ctx: StageContext, n_gpus: int) -> list[Any]:
+    """Start the shard children of ``_launch_shards`` without waiting (the parent can do other work
+    meanwhile, e.g. the plan-eval metrics); returns the ``Popen`` handles."""
     import subprocess
     import sys
 
@@ -733,11 +745,7 @@ def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
         env["WORLD2_INPUT_ROOTS"] = os.pathsep.join(roots)
         log.info("shard %d/%d: %s", i, n_gpus, " ".join(cmd))
         procs.append(subprocess.Popen(cmd, env=env))
-    codes = [p.wait() for p in procs]
-    for i, c in enumerate(codes):
-        if c != 0:
-            log.error("shard %d exited with code %d", i, c)
-    return codes
+    return procs
 
 
 def _rollout_dirs(ro: Path) -> list[Path]:
@@ -833,6 +841,16 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
 
 @stage("jepa_plan_eval")
 def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
+    """Predictor metrics (held-out curves under both split protocols, critic, pose and blocked
+    heads) and closed-loop planning under the headline protocol and its ablations, each over
+    ``seeds`` (one start / goal draw per seed, pooled to k / N with a Wilson interval; Part H). On a
+    dual-GPU kernel the (protocol, seed) jobs are sharded over one child process per GPU
+    (``_spawn_shards``; ``plans/<protocol>_s<seed>.json``) while the parent computes the metrics,
+    then merged (``pool_planning``)."""
+    from world2.jepa.train import load_predictor
+
+    if int(ctx.cfg.get("n_shards", 1)) > 1:
+        return _plan_eval_shard(ctx)
     from world2.eval.jepa_metrics import (
         blocked_metrics,
         critic_metrics,
@@ -840,30 +858,38 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         pose_metrics,
         predictor_metrics,
     )
-    from world2.eval.planning_eval import planning_success
-    from world2.eval.relocalize import RelocConfig
-    from world2.jepa.planner import CemConfig
-    from world2.jepa.train import load_predictor
-    from world2.proxy.program import SceneProgram
-    from world2.recon.gaussians import GaussianSet
-    from world2.render.compositor import SceneAssets
+    from world2.eval.planning_eval import pool_planning
 
-    prox = ctx.input("proxy")
     feats = ctx.input("jepa_features")
     trained = ctx.input("jepa_train")
     ro = ctx.input("rollouts", required=False)
-    assert prox is not None and feats is not None and trained is not None
+    assert feats is not None and trained is not None
+    n_gpus = _n_gpus(ctx.cfg)
+    procs: list[Any] = []
+    if n_gpus > 1:
+        procs = _spawn_shards(ctx, n_gpus)  # the planning jobs start now; the metrics run meanwhile
     model, ck = load_predictor(trained / "predictor.pt", ctx.device())
     tcfg = ck.get("train_cfg", {})
     context, horizon = int(tcfg.get("context", 4)), int(tcfg.get("horizon", 4))
     # the predictor's own held-out protocol: checkpoints from before ADR-014 carry no `split` (by window)
     trained_split = str(tcfg.get("split", "window"))
+    val_rollouts = [str(n) for n in (ck.get("val_rollouts") or [])]
+    clean = trained_split == "rollout" and bool(val_rollouts)
     out: dict[str, Any] = {"predictor": predictor_metrics(model, feats / "latents", context, horizon, ctx.device())}
+    # the critic on the predictor's held-out rollouts when the checkpoint names them (a rollout-split
+    # retrain, Part H); older checkpoints: the first 200 clips, as before
     out["critic"] = critic_metrics(
         model,
         feats / "latents",
         context=max(1, context // 2),
         window=(context + horizon) if ctx.cfg.get("critic_window", "train") == "train" else None,
+        clip_names=val_rollouts if clean else None,
+    )
+    log.info(
+        "critic on %s (%d clips): AUROC %.3f",
+        out["critic"]["clips"],
+        out["critic"]["n_clips"],
+        out["critic"]["auroc_mean"],
     )
     # held-out metrics under both split protocols (ADR-014): by window (v1–v8, neighbours of the
     # held-out windows were trained on) and by rollout (whole trajectories held out)
@@ -895,6 +921,38 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             f"{h['pose']['pos_m_at_horizon']:.3f}" if h["pose"].get("available") else "n/a",
             f"{h['blocked']['auroc']:.3f}" if h["blocked"].get("available") else "n/a",
         )
+    # a rollout-split checkpoint: the by-rollout held-out set must be the one it trained against and
+    # none of its rollouts may have trained (no leakage) — asserted, not just reported (Part H)
+    by_ro = out["held_out"]["rollout"]
+    same = sorted(by_ro.get("val_rollouts", [])) == sorted(val_rollouts)
+    out["held_out"]["clean"] = bool(clean and not by_ro["seen_in_training"] and same)
+    out["held_out"]["val_rollouts_match_checkpoint"] = bool(same) if val_rollouts else None
+    if clean:
+        assert not by_ro["seen_in_training"], "rollout-split checkpoint reported as seen in training"
+        if not same:
+            log.warning(
+                "held-out rollouts differ from the checkpoint's: %s vs %s", by_ro.get("val_rollouts"), val_rollouts
+            )
+        else:
+            log.info(
+                "clean held-out: %d rollouts never trained on (%s …)", len(val_rollouts), ", ".join(val_rollouts[:5])
+            )
+    bt = by_ro.get("blocked_transition", {})
+    if bt.get("available"):
+        log.info(
+            "blocked head at the first horizon step: AUROC all %.3f (n %d), context free %.3f (n %d, %d blocked), "
+            "context already blocked %.3f (n %d); %.0f%% of the blocked steps follow a blocked context",
+            bt["all"]["auroc"],
+            bt["all"]["n"],
+            bt["ctx_free"].get("auroc", float("nan")),
+            bt["ctx_free"]["n"],
+            bt["ctx_free"].get("n_blocked", 0),
+            bt["ctx_blocked"].get("auroc", float("nan")),
+            bt["ctx_blocked"]["n"],
+            100 * bt["share_blocked_with_ctx_blocked"],
+        )
+    from world2.jepa.planner import CemConfig
+
     cem = CemConfig(**{k: v for k, v in ctx.cfg.get("cem", {}).items() if k in CemConfig.__dataclass_fields__})
     # pose head: held-out error before planning; the metric objective is gated on it (docs/03 M4)
     gate_m = float(ctx.cfg.get("pose_gate_m", 0.3))
@@ -924,8 +982,8 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         )
     elif cem.pose_weight > 0 or cem.heading_weight > 0:
         log.warning("pose gate FAIL: %s; planning runs on the latent objective only", out["pose"].get("reason"))
-    # blocked-step head (ADR-013): held-out AUROC before planning; dead reckoning trusts the head above
-    # ``cem.blocked_threshold`` either way, so the number says how much that is worth
+    # blocked-step head (ADR-013): held-out AUROC before planning; whether dead reckoning trusts the
+    # head is the protocol's `blocked_head_rule` (off since Part H: the head is a reported diagnostic)
     gate_auroc = float(ctx.cfg.get("blocked_gate_auroc", 0.8))
     out["blocked"] = blocked_metrics(
         model,
@@ -952,6 +1010,55 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         )
     else:
         log.warning("blocked head not evaluated: %s", out["blocked"].get("reason"))
+    protocol, ablations, seeds, plan_fn = _plan_eval_setup(ctx, model, ck, context, cem)
+    jobs = _plan_eval_jobs(protocol, ablations, seeds)
+    out["protocol"] = dict(protocol)
+    out["seeds"] = list(seeds)
+    out["n_gpus"] = n_gpus
+    if procs:
+        codes = [p.wait() for p in procs]
+        for i, c in enumerate(codes):
+            if c != 0:
+                log.error("shard %d exited with code %d", i, c)
+        out["shard_exit_codes"] = codes
+        for i in range(n_gpus):
+            m = ctx.out / f"shard{i}_metrics.json"
+            if m.exists():
+                out[f"shard{i}"] = load_json(m)
+    else:
+        _run_plan_jobs(ctx, jobs, plan_fn, 0, 1)
+    done, missing = _merge_plans(ctx, jobs, out, pool_planning)
+    out["jobs_done"] = done
+    out["jobs_skipped"] = missing
+    out["complete"] = not missing
+    if "planning" in out:
+        out["success_rate"] = out["planning"]["success_rate"]
+        pl = out["planning"]
+        log.info(
+            "planning headline: %d / %d (Wilson 95%% %.2f–%.2f) over %d seeds",
+            pl["successes"],
+            pl["n_goals"],
+            pl["wilson95"][0],
+            pl["wilson95"][1],
+            pl.get("n_seeds", 1),
+        )
+    out["auroc_mean"] = out["critic"]["auroc_mean"]
+    return out
+
+
+def _plan_eval_setup(
+    ctx: StageContext, model: Any, ck: dict[str, Any], context: int, cem: Any
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]], list[int], Callable[..., dict[str, Any]]]:
+    """Scene assets, renderer and encoder for the planner; the headline protocol, its ablations
+    (``protocol_ablations``: name → overrides) and the seeds; and ``plan_fn(overrides, seed)``."""
+    from world2.eval.planning_eval import planning_success
+    from world2.eval.relocalize import RelocConfig
+    from world2.proxy.program import SceneProgram
+    from world2.recon.gaussians import GaussianSet
+    from world2.render.compositor import SceneAssets
+
+    prox = ctx.input("proxy")
+    assert prox is not None
     program = SceneProgram.load(prox / "scene_program.json")
     splats = GaussianSet.load_pt(prox / "splats.pt")
     assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
@@ -972,9 +1079,11 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         "reloc_every": int(ctx.cfg.get("reloc_every", 5)),
         "backoff_after": int(ctx.cfg.get("backoff_after", 0)),
         "image": [int(v) for v in ctx.cfg.get("image", [64, 48])],
+        "blocked_head_rule": bool(ctx.cfg.get("blocked_head_rule", True)),
     }
+    seeds = [int(s) for s in (ctx.cfg.get("seeds") or [ctx.cfg.get("seed", 0)])]
 
-    def _plan(**over: Any) -> dict[str, Any]:
+    def plan_fn(over: dict[str, Any], seed: int) -> dict[str, Any]:
         p = {**protocol, **over}
         return planning_success(
             program,
@@ -987,7 +1096,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             max_steps=int(ctx.cfg.get("max_steps", 40)),
             image=(int(p["image"][0]), int(p["image"][1])),
             cem=cem,
-            seed=int(ctx.cfg.get("seed", 0)),
+            seed=int(seed),
             goal_radius=float(ctx.cfg.get("goal_radius", 0.5)),
             blocked=blocked,
             yaw_noise=float(ctx.cfg.get("yaw_noise", 0.8)),
@@ -1003,6 +1112,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             backoff_steps=int(ctx.cfg.get("backoff_steps", 2)),
             backoff_speed=float(ctx.cfg.get("backoff_speed", -0.5)),
             reloc=RelocConfig(**{**reloc_cfg, "every": int(p["reloc_every"])}),
+            blocked_head_rule=bool(p["blocked_head_rule"]),
         )
 
     # headline: the planner localises itself by dead reckoning — translation from the pose head,
@@ -1010,27 +1120,109 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     # `reloc_every` steps (ADR-010, ADR-013, ADR-014); the ablations each change one thing
     # (`protocol_ablations`: name → overrides, written as planning_<name>; the ground-truth-pose
     # protocol isolates the localisation error and may still be listed as `localization_ablations`)
-    out["planning"] = _plan()
-    out["success_rate"] = out["planning"]["success_rate"]
-    out["protocol"] = dict(protocol)
     ablations: dict[str, dict[str, Any]] = {}
     for abl in ctx.cfg.get("localization_ablations", []) or []:
         if str(abl) != protocol["localization"]:
             ablations[str(abl)] = {"localization": str(abl)}
     for name, over in (ctx.cfg.get("protocol_ablations", {}) or {}).items():
         ablations[str(name)] = dict(over or {})
-    for name, over in ablations.items():
-        if {**protocol, **over} == protocol:
+    ablations = {n: o for n, o in ablations.items() if {**protocol, **o} != protocol}
+    return protocol, ablations, seeds, plan_fn
+
+
+def _plan_eval_jobs(
+    protocol: dict[str, Any], ablations: dict[str, dict[str, Any]], seeds: list[int]
+) -> list[tuple[str, dict[str, Any], int]]:
+    """``(metrics key, overrides, seed)`` in the order they are worth running under a budget: the
+    headline for every seed first, then the ablations seed by seed (so a budget cut leaves every
+    protocol with the same first seeds)."""
+    jobs: list[tuple[str, dict[str, Any], int]] = [("planning", {}, s) for s in seeds]
+    for s in seeds:
+        for name, over in ablations.items():
+            jobs.append((f"planning_{name}", dict(over), s))
+    return jobs
+
+
+def _plan_file(ctx: StageContext, key: str, seed: int) -> Path:
+    return ctx.out / "plans" / f"{key}_s{int(seed)}.json"
+
+
+def _run_plan_jobs(
+    ctx: StageContext,
+    jobs: list[tuple[str, dict[str, Any], int]],
+    plan_fn: Callable[..., dict[str, Any]],
+    shard: int,
+    n_shards: int,
+) -> list[str]:
+    """Run every ``n_shards``-th job from ``shard`` that has no result file yet, under the budget;
+    each result is saved as ``plans/<key>_s<seed>.json``. Returns the job names done or found."""
+    done: list[str] = []
+    for i, (key, over, seed) in enumerate(jobs):
+        if i % n_shards != shard:
+            continue
+        f = _plan_file(ctx, key, seed)
+        if f.exists():
+            done.append(f.stem)
             continue
         if ctx.budget.should_stop():
-            log.warning("budget spent before the %s ablation; skipped", name)
-            out[f"skipped_{name}"] = True
+            log.warning("budget spent before %s (seed %d); skipped", key, seed)
             continue
-        log.info("planning ablation %s: %s", name, over)
-        out[f"planning_{name}"] = _plan(**over)
-        out[f"success_rate_{name}"] = out[f"planning_{name}"]["success_rate"]
-    out["auroc_mean"] = out["critic"]["auroc_mean"]
-    return out
+        log.info("planning %s seed %d: %s", key, seed, over or "headline")
+        res = plan_fn(over, seed)
+        res["seed"] = int(seed)
+        res["overrides"] = dict(over)
+        save_json(f, res)
+        done.append(f.stem)
+    return done
+
+
+def _merge_plans(
+    ctx: StageContext,
+    jobs: list[tuple[str, dict[str, Any], int]],
+    out: dict[str, Any],
+    pool: Callable[[list[dict[str, Any]]], dict[str, Any]],
+) -> tuple[list[str], list[str]]:
+    """Pool the per-seed result files of every protocol into ``out[key]`` (+ ``success_rate_<name>``)."""
+    keys: list[str] = []
+    for key, _o, _s in jobs:
+        if key not in keys:
+            keys.append(key)
+    done, missing = [], []
+    for key in keys:
+        runs = []
+        for k2, _o, seed in jobs:
+            if k2 != key:
+                continue
+            f = _plan_file(ctx, key, seed)
+            if f.exists():
+                runs.append(dict(load_json(f)))
+                done.append(f.stem)
+            else:
+                missing.append(f.stem)
+        if runs:
+            out[key] = pool(runs)
+            if key != "planning":
+                out[f"success_rate_{key[len('planning_') :]}"] = out[key]["success_rate"]
+    return done, missing
+
+
+def _plan_eval_shard(ctx: StageContext) -> dict[str, Any]:
+    """A shard child of the plan-eval kernel: its share of the (protocol, seed) jobs, no metrics."""
+    from world2.jepa.planner import CemConfig
+    from world2.jepa.train import load_predictor
+
+    trained = ctx.input("jepa_train")
+    assert trained is not None
+    model, ck = load_predictor(trained / "predictor.pt", ctx.device())
+    tcfg = ck.get("train_cfg", {})
+    cem = CemConfig(**{k: v for k, v in ctx.cfg.get("cem", {}).items() if k in CemConfig.__dataclass_fields__})
+    protocol, ablations, seeds, plan_fn = _plan_eval_setup(ctx, model, ck, int(tcfg.get("context", 4)), cem)
+    shard, n_shards = int(ctx.cfg.get("shard", 0)), int(ctx.cfg.get("n_shards", 1))
+    t0 = time.time()
+    done = _run_plan_jobs(ctx, _plan_eval_jobs(protocol, ablations, seeds), plan_fn, shard, n_shards)
+    info = {"shard": shard, "n_shards": n_shards, "jobs": done, "seconds": time.time() - t0, "complete": True}
+    save_json(ctx.out / f"shard{shard}_metrics.json", info)
+    return info
 
 
 @stage("eval")

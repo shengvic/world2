@@ -211,3 +211,51 @@ def test_name_objects_stage_and_kernel(tmp_path: Path, monkeypatch: pytest.Monke
     compile(script, "run.py", "exec")
     f2 = render_kernel("fetch_models", "simroom", out_root=tmp_path)
     assert "fetch_models" in (f2 / "run.py").read_text()
+
+
+def test_mask_only_crops_size_prior_and_min_views(rendered) -> None:  # type: ignore[no-untyped-def]
+    """Part H fixes for the garden names: mask-only crops grey out everything outside the segment,
+    the size prior drops classes a box cannot be, and objects with too few segment views stay unnamed."""
+    from world2.proxy.naming import BACKGROUND_GREY, SIZE_PRIORS, grey_outside_mask, size_compatible
+
+    room = rendered.room
+    anon = room.program.copy_with(
+        objects=[o.model_copy(update={"cls": "object", "name": f"object_{o.id}"}) for o in room.program.objects]
+    )
+    means, ids = room.gaussians.means.numpy(), room.gaussians.object_ids.numpy()
+    images = {c.name: rgb for c, rgb in zip(room.cameras, rendered.rgbs, strict=True)}
+    plain = object_crops(anon, means, ids, rendered.views, room.cameras, images, n_views=3, margin=0.3)
+    masked = object_crops(anon, means, ids, rendered.views, room.cameras, images, n_views=3, margin=0.3, mask_only=True)
+    grey = np.array([BACKGROUND_GREY] * 3, np.uint8)
+    n_grey = 0
+    for oid, oc in masked.items():
+        assert oc.mask_only and oc.n_mask_views == len(oc.crops) and not oc.fallback
+        for a, b in zip(oc.crops, plain[oid].crops, strict=True):
+            assert a.shape == b.shape
+            is_grey = np.all(a == grey, axis=-1)
+            n_grey += int(is_grey.sum())
+            assert np.array_equal(a[~is_grey], b[~is_grey])  # inside the segment the pixels are untouched
+    assert n_grey > 0  # a padded box always holds some background
+    m = grey_outside_mask(np.full((4, 6, 3), 200, np.uint8), np.array([[True, False], [False, True]]))
+    assert m.shape == (4, 6, 3) and (m[:2, :3] == 200).all() and (m[:2, 3:] == BACKGROUND_GREY).all()
+    # the colour stand-in ignores the greyed background, so the masked crops still name the boxes
+    scorer = ColourLookupScorer(_sim_colours(room))
+    named, rows = name_objects(anon, masked, scorer, vocab=SIM_VOCAB, min_confidence=0.3, min_agreement=0.5)
+    truth = {o.id: o.cls for o in room.program.objects}
+    assert sum(1 for o in named.objects if o.cls == truth[o.id]) >= 6
+    assert all(r["mask_only"] and r["n_mask_views"] == r["n_views"] for r in rows)
+    # size prior: a class whose range excludes the box's longest side is dropped from the decision
+    assert size_compatible("garden_table", 1.2) and not size_compatible("garden_table", 0.3)
+    assert not size_compatible("garden_table", 7.7) and size_compatible("bush", 7.7) and size_compatible("unknown", 9)
+    assert SIZE_PRIORS["garden_table"][0] == 0.6 and not size_compatible("garden_table", 0.59)  # vase-sized boxes
+    big = {"bed": (10.0, 20.0), "desk": (10.0, 20.0), "sofa": (10.0, 20.0)}  # nothing in SimRoom is that large
+    _p, rows2 = name_objects(
+        anon, masked, scorer, vocab=SIM_VOCAB, min_confidence=0.0, size_prior=True, size_priors=big
+    )
+    assert all({"bed", "desk", "sofa"} <= set(r["size_excluded"]) for r in rows2)
+    assert not any(r["cls"] in ("bed", "desk", "sofa") for r in rows2 if r["named"])
+    assert any(r["named"] for r in rows2)
+    # minimum number of segment views
+    _p, rows3 = name_objects(anon, masked, scorer, vocab=SIM_VOCAB, min_confidence=0.0, min_views=99)
+    assert all(not r["named"] and r["reason"] == "too few mask views" for r in rows3)
+    assert naming_summary(rows3)["n_too_few_views"] == len(rows3)

@@ -427,7 +427,7 @@ def test_report_sources_versions_and_summary_tables(tmp_path: Path, monkeypatch)
         "| headline | true pose |",
         "**20 / 20** dead-reckoned",
         "re-localisation every 5 steps",
-        "| success | 20 / 20 | 19 / 20 |",
+        "| success (Wilson 95 %) | 20 / 20 | 19 / 20 |",
         "## Refiner (M5)",
         "refined (nocfg)",
         "| LPIPS | 0.364 | 0.365 | 0.792 | 0.044 |",

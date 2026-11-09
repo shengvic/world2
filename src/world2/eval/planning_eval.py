@@ -162,6 +162,162 @@ def carrot(path: Sequence[np.ndarray], xy: np.ndarray, lookahead_m: float) -> tu
     return pts[-1], float(np.arctan2(last[1], last[0])), True
 
 
+def wilson_interval(k: int, n: int, z: float = 1.959964) -> tuple[float, float]:
+    """Wilson score interval (95 % at the default ``z``) for ``k`` successes in ``n`` trials."""
+    if n <= 0:
+        return (0.0, 1.0)
+    p = k / n
+    denom = 1.0 + z * z / n
+    centre = (p + z * z / (2 * n)) / denom
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    return (max(0.0, float(centre - half)), min(1.0, float(centre + half)))
+
+
+def blocked_head_diagnostics(results: Sequence[dict[str, Any]], threshold: float = 0.5) -> dict[str, Any]:
+    """The blocked head on the executed steps the grid refused (truth > 0.5), split by what the
+    planner's context window held — a frame the grid refused (``ctx_blocked``) or a commanded stop
+    (``ctx_stop``) — against free steps, plus the head's highest probability over all CEM samples on
+    those steps (``p_max``): if even the best sample never crosses the threshold the head is blind,
+    if some do while the chosen action does not the CEM is selecting around it (ADR-013)."""
+    p, t, cb, cs, pm = [], [], [], [], []
+    for r in results:
+        pr, tr = r.get("blocked_pred_trace") or [], r.get("blocked_true_trace") or []
+        n = min(len(pr), len(tr))
+        if n == 0:
+            continue
+        p += [float(x) for x in pr[:n]]
+        t += [float(x) for x in tr[:n]]
+        cb += [bool(x) for x in (r.get("blocked_ctx_blocked_trace") or [False] * n)[:n]]
+        cs += [bool(x) for x in (r.get("blocked_ctx_stop_trace") or [False] * n)[:n]]
+        pm += [(None if x is None else float(x)) for x in (r.get("blocked_max_trace") or [None] * n)[:n]]
+    if not p:
+        return {"available": False}
+    pa, ta = np.asarray(p), np.asarray(t) > 0.5
+    cba, csa = np.asarray(cb, bool), np.asarray(cs, bool)
+    pma = np.asarray([np.nan if x is None else x for x in pm], np.float64)
+
+    def _mean(mask: np.ndarray, arr: np.ndarray = pa) -> float | None:
+        sel = arr[mask]
+        sel = sel[np.isfinite(sel)]
+        return float(sel.mean()) if sel.size else None
+
+    def _au(mask: np.ndarray) -> float:
+        return binary_scores(pa[mask], ta[mask], threshold)["auroc"] if mask.any() else float("nan")
+
+    free_ctx = ~cba
+    return {
+        "available": True,
+        "n_steps": int(ta.size),
+        "n_refused": int(ta.sum()),
+        "p_refused_mean": _mean(ta),
+        "p_refused_median": float(np.median(pa[ta])) if ta.any() else None,
+        "p_free_mean": _mean(~ta),
+        "n_refused_above": int((pa[ta] > threshold).sum()),
+        # the context window of the refused step held a refused frame / a commanded stop
+        "n_refused_ctx_blocked": int((ta & cba).sum()),
+        "n_refused_ctx_stop": int((ta & csa).sum()),
+        "p_refused_ctx_blocked_mean": _mean(ta & cba),
+        "p_refused_ctx_free_mean": _mean(ta & free_ctx),
+        "p_refused_ctx_stop_mean": _mean(ta & csa),
+        # transition: refused steps whose context held no refused frame vs free steps with such a context
+        "auroc_all": _au(np.ones_like(ta)),
+        "auroc_ctx_free": _au(free_ctx),
+        "auroc_ctx_blocked": _au(cba),
+        # the head over every CEM sample (first action) on the refused steps
+        "p_max_refused_mean": _mean(ta, pma),
+        "n_refused_any_sample_above": int(np.sum(pma[ta] > threshold)) if ta.any() else 0,
+        "n_refused_with_samples": int(np.isfinite(pma[ta]).sum()) if ta.any() else 0,
+        "threshold": threshold,
+    }
+
+
+POOL_TOTALS = ("total_blocked_moves", "total_replans", "total_backoffs", "total_est_blocked", "total_relocs")
+POOL_MEANS = ("mean_final_dist", "mean_closest", "mean_start_dist", "mean_drift_m", "mean_drift_deg")
+
+
+def pool_planning(runs: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """One protocol run per seed → the pooled result: successes over every goal with a Wilson 95 %
+    interval, goal-weighted means, summed totals, the blocked head scored over every executed step
+    and ``per_seed`` with each run's own numbers. Protocol fields come from the first run."""
+    runs = [r for r in runs if r.get("n_goals")]
+    if not runs:
+        return {"n_goals": 0, "successes": 0, "success_rate": 0.0, "wilson95": None, "per_seed": []}
+    n = int(sum(int(r["n_goals"]) for r in runs))
+    k = int(sum(int(r.get("successes", round(float(r["success_rate"]) * int(r["n_goals"])))) for r in runs))
+    out: dict[str, Any] = {
+        k_: v
+        for k_, v in runs[0].items()
+        if k_
+        not in {
+            "n_goals",
+            "seed",
+            "successes",
+            "wilson95",
+            "success_rate",
+            "per_goal",
+            "blocked_head",
+            "blocked_head_diag",
+            "mean_pose_err_1step_m",
+            "mean_reloc_shift_m",
+            "mean_drift_before_reloc_m",
+            "mean_drift_after_reloc_m",
+            *POOL_TOTALS,
+            *POOL_MEANS,
+        }
+    }
+    out.update(
+        {
+            "n_goals": n,
+            "successes": k,
+            "success_rate": k / n,
+            "wilson95": list(wilson_interval(k, n)),
+            "seeds": [r.get("seed") for r in runs],
+            "n_seeds": len(runs),
+        }
+    )
+    w = np.asarray([int(r["n_goals"]) for r in runs], np.float64)
+    for key in POOL_MEANS:
+        vals = np.asarray([float(r.get(key, np.nan)) for r in runs])
+        ok = np.isfinite(vals)
+        out[key] = float((vals[ok] * w[ok]).sum() / w[ok].sum()) if ok.any() else float("nan")
+    for key in POOL_TOTALS:
+        out[key] = int(sum(int(r.get(key, 0) or 0) for r in runs))
+    pe = [(float(r["mean_pose_err_1step_m"]), int(r["n_goals"])) for r in runs if r.get("mean_pose_err_1step_m")]
+    out["mean_pose_err_1step_m"] = float(sum(v * c for v, c in pe) / sum(c for _, c in pe)) if pe else None
+    for key in ("mean_reloc_shift_m", "mean_drift_before_reloc_m", "mean_drift_after_reloc_m"):
+        rl = [(float(r[key]), int(r.get("total_relocs", 0))) for r in runs if r.get(key) is not None]
+        tot = sum(c for _, c in rl)
+        out[key] = float(sum(v * c for v, c in rl) / tot) if rl and tot else None
+    goals = [g for r in runs for g in r.get("per_goal", [])]
+    thr = float(runs[0].get("cem", {}).get("blocked_threshold", 0.5))
+    out["blocked_head"] = (
+        binary_scores(
+            np.concatenate([np.asarray(g["blocked_pred_trace"], np.float64) for g in goals]),
+            np.concatenate([np.asarray(g["blocked_true_trace"], np.float64) for g in goals]),
+            thr,
+        )
+        if any(g.get("blocked_pred_trace") for g in goals)
+        else {"available": False}
+    )
+    out["blocked_head_diag"] = blocked_head_diagnostics(goals, thr)
+    out["per_seed"] = [
+        {
+            "seed": r.get("seed"),
+            "n_goals": int(r["n_goals"]),
+            "successes": int(r.get("successes", round(float(r["success_rate"]) * int(r["n_goals"])))),
+            "success_rate": float(r["success_rate"]),
+            "mean_closest": r.get("mean_closest"),
+            "mean_drift_m": r.get("mean_drift_m"),
+            "total_blocked_moves": r.get("total_blocked_moves"),
+            "total_relocs": r.get("total_relocs"),
+            "seconds": float(sum(float(g.get("seconds", 0.0)) for g in r.get("per_goal", []))),
+        }
+        for r in runs
+    ]
+    out["per_goal"] = goals
+    return out
+
+
 def planning_success(
     program: SceneProgram,
     assets: SceneAssets,
@@ -193,6 +349,7 @@ def planning_success(
     backoff_steps: int = 2,
     backoff_speed: float = -0.5,
     reloc: RelocConfig | None = None,
+    blocked_head_rule: bool = True,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
@@ -249,7 +406,14 @@ def planning_success(
     Per goal ``reloc_trace`` records the drift before and after each correction; ``drift_m`` / the
     drift trace are the corrected estimate's. The observation is itself a splat render here, so the
     photometric match is at its best case: the number measures what re-localisation does to the
-    dead-reckoning drift, not camera-to-splat robustness."""
+    dead-reckoning drift, not camera-to-splat robustness.
+
+    **Blocked-head diagnostics (Part H).** ``blocked_head_rule`` False keeps the head out of the
+    dead-reckoning rule (its probability is still traced and scored, so it stays a reported
+    diagnostic). For every executed step the eval also records whether the planner's context window
+    held a blocked frame or a commanded stop (``blocked_ctx_blocked_trace`` / ``blocked_ctx_stop_trace``)
+    and the head's highest probability over all CEM samples' first action (``blocked_max_trace``);
+    ``blocked_head_diag`` summarises them over the steps the grid refused."""
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     if localization not in LOCALIZATIONS:
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")
@@ -346,6 +510,10 @@ def planning_success(
         coll_trace: list[float] = []  # collision term of the chosen sequence per step
         blk_pred_trace: list[float] = []  # blocked head: probability that the executed action is blocked
         blk_true_trace: list[float] = []  # fraction of the executed step's frames the grid refused
+        blk_ctx_blocked_trace: list[bool] = []  # the context window held a frame the grid refused
+        blk_ctx_stop_trace: list[bool] = []  # the context window held a commanded stop (|v|, |ω| < 0.1)
+        blk_max_trace: list[float | None] = []  # highest blocked probability over the CEM samples (None: back-off)
+        frame_blocked: list[bool] = []  # per executed frame: the grid refused the move
         n_est_blocked = 0  # dead-reckoning steps integrated as rotation-only on the head's say-so
         reloc_trace: list[dict[str, float]] = []  # re-localisation: drift before / after, shift, renders
         last_est_frame = 0
@@ -428,6 +596,12 @@ def planning_success(
             p_blk = float(plan.blocked[0]) if plan.blocked is not None else None
             if p_blk is not None:
                 blk_pred_trace.append(round(p_blk, 3))
+                n_ctx = need - 1  # executed frames inside the context window
+                blk_ctx_blocked_trace.append(
+                    bool(any(frame_blocked[-n_ctx:])) if n_ctx > 0 and frame_blocked else False
+                )
+                blk_ctx_stop_trace.append(bool(np.any(np.all(np.abs(ctx_acts) < 0.1, axis=1))) if n_ctx > 0 else False)
+                blk_max_trace.append(round(plan.blocked_max, 3) if plan.blocked_max is not None else None)
             a = seq[0]
             if backoff_left == 0 and not force_replan:
                 prev = torch.cat([seq[1:], seq[-1:]], 0)
@@ -443,6 +617,7 @@ def planning_success(
                 else:
                     n_blocked += 1  # blocked: only the rotation is applied (as the rollout executor does)
                     last_step_blocked += 1
+                frame_blocked.append(not grid.is_free(p2[:2]))
                 yaw = y2
                 world.set_robot_pose(pos, yaw)
                 world.advance(1.0 / fps)
@@ -460,7 +635,7 @@ def planning_success(
                 # (its estimate), composed into the world: that is all the planner knows of its motion
                 if plan.pose is not None:
                     rel = plan.pose[0].numpy()
-                    if p_blk is not None and p_blk > cem.blocked_threshold:
+                    if blocked_head_rule and p_blk is not None and p_blk > cem.blocked_threshold:
                         rel = np.array([0.0, 0.0, rel[2], rel[3]], np.float32)  # blocked: rotation only
                         n_est_blocked += 1
                     if yaw_source == "command":
@@ -521,6 +696,7 @@ def planning_success(
         results.append(
             {
                 "goal": g,
+                "seed": seed,
                 "success": success,
                 "steps": steps_used,
                 "final_dist": final,
@@ -542,6 +718,9 @@ def planning_success(
                 "collision_trace": coll_trace,
                 "blocked_pred_trace": blk_pred_trace,
                 "blocked_true_trace": blk_true_trace,
+                "blocked_ctx_blocked_trace": blk_ctx_blocked_trace,
+                "blocked_ctx_stop_trace": blk_ctx_stop_trace,
+                "blocked_max_trace": blk_max_trace,
                 "n_est_blocked": n_est_blocked,
                 "blocked_head_acc": (
                     float(
@@ -600,8 +779,12 @@ def planning_success(
             time.time() - t_goal,
         )
     n = len(results)
+    k = int(sum(bool(r["success"]) for r in results))
     return {
         "n_goals": n,
+        "seed": seed,
+        "successes": k,
+        "wilson95": list(wilson_interval(k, n)) if n else None,
         "success_rate": float(np.mean([r["success"] for r in results])) if n else 0.0,
         "astar_success_rate": 1.0 if n else 0.0,  # every sampled goal has an A* path by construction
         "mean_final_dist": float(np.mean([r["final_dist"] for r in results])) if n else float("nan"),
@@ -649,6 +832,8 @@ def planning_success(
             if any(r["blocked_pred_trace"] for r in results)
             else {"available": False}
         ),
+        "blocked_head_rule": blocked_head_rule,
+        "blocked_head_diag": blocked_head_diagnostics(results, cem.blocked_threshold),
         "context": context,
         "goal_clip": goal_clip,
         "clip_len": clip_len,

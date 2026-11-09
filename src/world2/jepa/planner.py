@@ -47,6 +47,11 @@ class Plan:
     pose: torch.Tensor | None = None  # (H, 4) predicted relative poses along the best sequence (pose head)
     parts: dict[str, float] = field(default_factory=dict)  # cost terms of the best sequence
     blocked: torch.Tensor | None = None  # (H,) predicted probability that each action is blocked (blocked head)
+    # blocked head over *all* samples of the last CEM iteration, first action: the highest probability
+    # and the share above ``cfg.blocked_threshold`` (separates "the head never fires" from "the CEM
+    # only picks actions the head judged free"; ADR-013 diagnosis)
+    blocked_max: float | None = None
+    blocked_above: float | None = None
 
 
 def latent_distance(pred: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
@@ -191,6 +196,9 @@ def cem_plan(
                 },
                 blk[i0].clone() if blk is not None else None,
             )
+    if blk is not None:
+        best.blocked_max = float(blk[:, 0].max())
+        best.blocked_above = float((blk[:, 0] > cfg.blocked_threshold).float().mean())
     return best
 
 

@@ -917,3 +917,111 @@ def test_heldout_metrics_report_both_split_protocols(tmp_path) -> None:  # type:
         old["seen_in_training"]
         and heldout_metrics(model, lat, 2, 3, split="rollout", trained_split="window")["seen_in_training"]
     )
+
+
+def test_wilson_interval_and_pooled_planning_over_seeds() -> None:
+    """Part H: success over several seeds is pooled to k / N with a Wilson 95 % interval, goal-weighted
+    means, summed totals and the blocked head scored over every executed step; per-seed rows kept."""
+    from world2.eval.planning_eval import blocked_head_diagnostics, pool_planning, wilson_interval
+
+    lo, hi = wilson_interval(20, 20)
+    assert hi == 1.0 and 0.83 < lo < 0.85
+    lo0, hi0 = wilson_interval(0, 20)
+    assert lo0 == 0.0 and 0.16 < hi0 < 0.17
+    lo5, hi5 = wilson_interval(30, 60)
+    assert 0.37 < lo5 < 0.38 and 0.62 < hi5 < 0.63
+    assert wilson_interval(0, 0) == (0.0, 1.0)
+
+    def run(seed: int, succ: list[bool], p: list[float], t: list[float], ctx: list[bool]) -> dict:  # type: ignore[type-arg]
+        return {
+            "n_goals": len(succ),
+            "seed": seed,
+            "successes": sum(succ),
+            "success_rate": sum(succ) / len(succ),
+            "astar_success_rate": 1.0,
+            "localization": "deadreckon",
+            "yaw_source": "command",
+            "reloc": {"every": 5},
+            "cem": {"blocked_threshold": 0.5},
+            "mean_closest": 0.5 * (seed + 1),
+            "mean_start_dist": 1.5,
+            "mean_final_dist": 0.4,
+            "mean_drift_m": 0.1,
+            "mean_drift_deg": 1.0,
+            "total_blocked_moves": 10 * (seed + 1),
+            "total_replans": 3,
+            "total_backoffs": 1,
+            "total_est_blocked": 0,
+            "total_relocs": 4,
+            "mean_reloc_shift_m": 0.1 * (seed + 1),
+            "mean_drift_before_reloc_m": 0.2,
+            "mean_drift_after_reloc_m": 0.05,
+            "mean_pose_err_1step_m": 0.03,
+            "per_goal": [
+                {
+                    "goal": 0,
+                    "seed": seed,
+                    "success": succ[0],
+                    "seconds": 2.0,
+                    "blocked_pred_trace": p,
+                    "blocked_true_trace": t,
+                    "blocked_ctx_blocked_trace": ctx,
+                    "blocked_ctx_stop_trace": [False] * len(p),
+                    "blocked_max_trace": [0.9, None, 0.2, 0.1][: len(p)],
+                }
+            ],
+        }
+
+    a = run(0, [True, True, False, True], [0.1, 0.9, 0.2, 0.0], [0.0, 1.0, 1.0, 0.0], [False, False, True, False])
+    b = run(1, [True, False], [0.8, 0.1], [1.0, 0.0], [False, False])
+    pooled = pool_planning([a, b])
+    assert pooled["n_goals"] == 6 and pooled["successes"] == 4 and pooled["n_seeds"] == 2 and pooled["seeds"] == [0, 1]
+    assert pooled["success_rate"] == 4 / 6 and pooled["wilson95"] == list(wilson_interval(4, 6))
+    assert abs(pooled["mean_closest"] - (0.5 * 4 + 1.0 * 2) / 6) < 1e-9  # weighted by goals
+    assert pooled["total_blocked_moves"] == 30 and pooled["total_relocs"] == 8
+    assert abs(pooled["mean_reloc_shift_m"] - 0.15) < 1e-9  # weighted by corrections (4 + 4)
+    assert pooled["mean_pose_err_1step_m"] == 0.03 and pooled["localization"] == "deadreckon"
+    assert [s["successes"] for s in pooled["per_seed"]] == [3, 1] and pooled["per_seed"][1]["seed"] == 1
+    assert (
+        pooled["blocked_head"]["n"] == 6 and pooled["blocked_head"]["auroc"] > 0.9
+    )  # 0.9 / 0.2 / 0.8 vs 0.1 / 0.0 / 0.1
+    diag = pooled["blocked_head_diag"]
+    assert diag["available"] and diag["n_refused"] == 3 and diag["n_refused_ctx_blocked"] == 1
+    assert abs(diag["p_refused_ctx_blocked_mean"] - 0.2) < 1e-9 and abs(diag["p_refused_ctx_free_mean"] - 0.85) < 1e-9
+    assert diag["n_refused_with_samples"] == 2 and diag["n_refused_any_sample_above"] == 1  # 0.9 (seed 1 has 0.9, None)
+    assert len(pooled["per_goal"]) == 2
+    one = pool_planning([a])
+    assert one["n_goals"] == 4 and one["successes"] == 3 and one["n_seeds"] == 1
+    assert pool_planning([])["n_goals"] == 0
+    assert blocked_head_diagnostics([]) == {"available": False}
+
+
+def test_blocked_transition_metrics_and_critic_on_named_clips(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """The blocked head at the first horizon step grouped by what the context held (the ADR-013
+    transition test), and the critic restricted to the predictor's held-out rollouts."""
+    from torch.utils.data import DataLoader
+
+    from world2.eval.jepa_metrics import blocked_transition_metrics, critic_metrics, heldout_metrics
+
+    lat = tmp_path / "latents"
+    _fake_latents(lat, n_clips=8, t=14, blocked=True)
+    m = train_predictor(
+        TrainConfig(steps=60, batch_size=16, context=3, horizon=3, log_every=20, checkpoint_every=30, val_frac=0.25),
+        PredictorConfig(d_model=16, n_layers=1, n_heads=2),
+        lat,
+        tmp_path / "pred",
+    )
+    assert m["split"] == "rollout" and len(m["val_rollouts"]) == 2 and m["heldout_seen_in_training"] is False
+    model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
+    ds = LatentWindowDataset(lat, 3, 3)
+    bt = blocked_transition_metrics(model, DataLoader(ds, batch_size=32), 3)
+    assert bt["available"] and bt["all"]["n"] == len(ds)
+    assert bt["ctx_free"]["n"] + bt["ctx_blocked"]["n"] == bt["all"]["n"]
+    assert bt["ctx_free"]["n_blocked"] + bt["ctx_blocked"]["n_blocked"] == bt["all"]["n_blocked"] > 0
+    assert 0.0 <= bt["share_blocked_with_ctx_blocked"] <= 1.0 and bt["ctx_stop"]["n"] >= 0
+    ho = heldout_metrics(model, lat, 3, 3, val_frac=0.25, split="rollout", trained_split="rollout")
+    assert ho["val_rollouts"] == m["val_rollouts"] and ho["seen_in_training"] is False
+    assert ho["blocked_transition"]["available"]
+    crit = critic_metrics(model, lat, context=1, max_clips=200, window=6, clip_names=m["val_rollouts"])
+    assert crit["n_clips"] == 2 and crit["clips"] == "held_out"
+    assert critic_metrics(model, lat, context=1, max_clips=3, window=6)["clips"] == "first_3"
