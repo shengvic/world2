@@ -467,3 +467,32 @@ def test_report_sources_versions_and_summary_tables(tmp_path: Path, monkeypatch)
         "tester/world2-refiner-eval-mipnerf360-room"
         in json.loads((full / "kernel-metadata.json").read_text())["kernel_sources"]
     )
+
+
+def test_plan_eval_seeds_job_files_from_an_input_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A plan-eval kernel mounted as an input root hands its finished (protocol, seed) jobs to a
+    re-run, which then plans only the missing ones (Part H top-up kernels)."""
+    from world2 import stages
+
+    prev = tmp_path / "prev" / "jepa_plan_eval" / "simroom" / "plans"
+    prev.mkdir(parents=True)
+    (prev / "planning_s0.json").write_text(json.dumps({"n_goals": 2, "success_rate": 1.0, "seed": 0}))
+    (prev / "planning_gt_s1.json").write_text(json.dumps({"n_goals": 2, "success_rate": 0.5, "seed": 1}))
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(tmp_path / "prev"))
+    ws = Workspace(tmp_path / "ws")
+    ctx = stages.StageContext("jepa_plan_eval", "simroom", {}, ws, TimeBudget.unlimited())
+    (ctx.out / "plans").mkdir(parents=True)
+    kept = json.dumps({"n_goals": 2, "success_rate": 0.0, "seed": 1})
+    (ctx.out / "plans" / "planning_gt_s1.json").write_text(kept)  # already there: kept, not overwritten
+    assert stages._seed_plans(ctx) == 1
+    assert json.loads((ctx.out / "plans" / "planning_s0.json").read_text())["seed"] == 0
+    assert (ctx.out / "plans" / "planning_gt_s1.json").read_text() == kept
+    assert stages._seed_plans(ctx) == 0
+    jobs = stages._plan_eval_jobs({"a": 1}, {"gt": {"a": 2}}, [0, 1])
+    assert [(k, s) for k, _o, s in jobs] == [("planning", 0), ("planning", 1), ("planning_gt", 0), ("planning_gt", 1)]
+    out: dict = {}  # type: ignore[type-arg]
+    done, missing = stages._merge_plans(
+        ctx, jobs, out, lambda runs: {"success_rate": runs[0]["success_rate"], "n": len(runs)}
+    )
+    assert done == ["planning_s0", "planning_gt_s1"] and missing == ["planning_s1", "planning_gt_s0"]
+    assert out["planning"]["n"] == 1 and out["success_rate_gt"] == 0.0

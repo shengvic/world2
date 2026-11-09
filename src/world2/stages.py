@@ -1015,6 +1015,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     out["protocol"] = dict(protocol)
     out["seeds"] = list(seeds)
     out["n_gpus"] = n_gpus
+    out["plans_seeded"] = _seed_plans(ctx)
     if procs:
         codes = [p.wait() for p in procs]
         for i, c in enumerate(codes):
@@ -1145,6 +1146,32 @@ def _plan_eval_jobs(
 
 def _plan_file(ctx: StageContext, key: str, seed: int) -> Path:
     return ctx.out / "plans" / f"{key}_s{int(seed)}.json"
+
+
+def _seed_plans(ctx: StageContext) -> int:
+    """Resume: copy the per-job result files (``plans/*.json``) of an earlier run of this stage found
+    under any input root (a mounted plan-eval kernel of the same chain, ``WORLD2_INPUT_ROOTS``) into
+    this run, so only the (protocol, seed) jobs it did not finish are planned. The caller mounts a
+    kernel of the *same predictor and protocol*; a job file is taken as is."""
+    import shutil
+
+    from world2.kaggle.artifacts import input_roots
+
+    dst = ctx.out / "plans"
+    n = 0
+    for root in input_roots(ctx.ws):
+        prev = root / ctx.stage / ctx.scene / "plans"
+        if not prev.is_dir() or prev.resolve() == dst.resolve():
+            continue
+        dst.mkdir(parents=True, exist_ok=True)
+        for f in sorted(prev.glob("*.json")):
+            if not (dst / f.name).exists():
+                shutil.copy2(f, dst / f.name)
+                n += 1
+        if n:
+            log.info("seeded %d planning jobs from %s", n, prev)
+            break
+    return n
 
 
 def _run_plan_jobs(
