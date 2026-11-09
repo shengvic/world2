@@ -425,6 +425,28 @@ vase pieces and of the tall hedge / wall / trunk boxes behind it, so 10 of them 
 parasol is `wheelbarrow`. The decision rule holds on an indoor scene with distinct furniture and fails on crops whose
 background is one dominant object; mask-only crops (background blanked or blurred) and a size prior per class are
 the next two levers. 0 GPU-h (CPU kernels, 143 s and 170 s).
+**Outcome, Part H (2026-11-09; `name_objects` v4–v7 on both scenes, all CPU).** Three changes to the decision,
+none to the physics: (1) a **size prior** (`SIZE_PRIORS`, `size_prior: true`): classes whose range of the
+box's longest side excludes the object are dropped from the decision — `garden_table` needs 0.6–3 m, so a
+0.3 m vase piece or a 7.7 m hedge box cannot be one; indoor furniture keeps small lower bounds (0.3 m)
+because SAM 2 splits a sofa, a shelf or a piano into fragments that are still right to name (a first
+version with 1.2 m for `sofa` cost the room its six sofa names); (2) a **minimum of two real-segment
+views** (`min_views: 2`; projected-Gaussian fallback boxes do not count); (3) **mask-aware crops**
+(`mask_only`): the pixels outside the object's segment greyed out. Mask-only crops alone give high precision
+and low coverage — garden 10 / 39 named, all ten right, but room 24 → 9 (CLIP needs the room around a
+sofa fragment) — so the default stays the padded crop and the garden scene uses `both`: the class
+probabilities of the padded crop and of its masked twin are averaged per view, which keeps the context
+without letting the dominant background object decide. Results (spot check on the contact sheets, first
+ten named by id and over all): **garden 13 / 39 named** (bush 6, garden_table 5, flower_pot, ball; mean p
+0.51): first ten **8 right, 1 wrong** (a 2.2 m tall box behind the table as `garden_table`), 1 undecidable
+(an ivy-covered trunk as `bush`); over all 13: 11 right, 1 wrong, 1 undecidable — precision ≈ 85–92 %, from
+≈ 55 % (28 named, 12 wrong) in v3, with the 10 false `garden_table` names gone; plain crops with the prior
+alone still give 17 named with 4 wrong `garden_table`. **Room 23 / 67 named** (sofa 6, piano 4, shelf 3,
+plant 3, monitor 2, armchair 2, rug, window, backpack; mean p 0.61): first ten **9 / 10** (the footstool
+as `rug`), over all ≈ 20 right, 2 wrong (+ a loudspeaker as `monitor`), 1–2 undecidable — the v3 quality
+with one name fewer (24 → 23). The M2 "≥ 6 named objects" gate holds on both scenes, now with ≥ 85 %
+precision on garden too. The garden refiner (ADR-012 outcome) was trained on proxies rendered from the
+unnamed v2 program, as room's was.
 **Consequences.** Semantic labels exist without a VLM and without touching any trained artifact. The
 vocabulary is closed (an object outside it lands on a near neighbour or stays unnamed) and crops carry
 background, so thin or small objects and SAM 2 fragments of one object are the expected failure modes;
