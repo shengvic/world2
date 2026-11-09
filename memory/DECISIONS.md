@@ -414,6 +414,29 @@ re-localisation is its complement, not a substitute. The blocked head is blind i
 `seen_in_training`. The kernel landed on a cu130 image, built the `cu130/` gsplat wheel in 346 s instead of paying the
 JIT, and that wheel is in `world2-wheels` v8 next to `cu128/` (three smoke runs in a row had landed on cu128).
 
+**Outcome, Part H (2026-11-09) — the numbers over three seeds, on the clean room predictor.** Every protocol now
+runs over `seeds: [0, 1, 2]` (20 goals each, a different start / goal draw per seed) and is reported as k / 60 with a
+Wilson 95 % interval (`pool_planning`); the room rows use the `-v10` predictor (rollout split, 16 000 steps), the
+garden rows the v1 predictor; the blocked head is out of the dead-reckoning rule and the CEM cost (ADR-013 verdict).
+
+| protocol | room (`-v10` + `-v10b`) | garden (`-v9`) |
+|---|---|---|
+| headline: commanded heading + back-off + re-localisation every 5 steps | **59 / 60 (91–100 %)**, seeds 19 / 20 / 20 | **60 / 60 (94–100 %)**, 20 / 20 / 20 |
+| no re-localisation (dead reckoning alone) | **58 / 60 (89–99 %)**, 18 / 20 / 20 | 20 / 20 (84–100 %), seed 0 only |
+| pose-head heading + re-localisation | 39 / 40 (87–100 %), seeds 0–1 | not run (budget) |
+| true pose | **60 / 60 (94–100 %)** | **59 / 60 (91–100 %)**, 20 / 19 / 20 |
+| A* | 60 / 60 | 60 / 60 |
+
+Re-localisation's effect is now one goal in 60 on room (59 vs 58; the remaining miss, seed 0's goal 6, is a wedge:
+62 blocked moves, 9 back-offs, drift 0.05 m, a miss under every protocol but the pose-head heading) and nothing on
+garden's open lawn (60 / 60 vs 20 / 20 on the one seed); what it does change is the estimate: drift at the end
+0.05 m vs 0.13 m on room (121 corrections 0.093 → 0.045 m), 0.06 m on garden (176 corrections 0.080 → 0.047 m), with
+81 vs 112 blocked moves. The single-seed 20 / 20 of `-v9-reloc` was therefore a lucky draw by one goal, which is
+what the interval is for; the ≥ 50 % gate holds with its lower bound at 89 % on room and 94 % on garden. The
+garden's true-pose miss (seed 1, goal 6) ends 0.54 m from the goal with no blocked move: the 40-step cap, not the
+world. The budget guard added with this outcome (a run stops between goals, a job starts only with time for it)
+explains the two cells with fewer than 60 goals.
+
 ## ADR-015 — Object names from CLIP over mask crops; names never change the physics (accepted, 2026-11-08)
 **Context.** SAM 2 segments without labels, so every real-scene box has been `object_<id>` since the first
 proxy run (67 on room, 39 on garden) and the M2 gate "≥ 6 named objects" could not be evaluated. Names are
