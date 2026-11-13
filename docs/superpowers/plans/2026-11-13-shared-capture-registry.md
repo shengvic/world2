@@ -72,11 +72,13 @@ def test_scan_registers_raw_captures_only(data_root):
     assert vid["companions"] == ["sources/sli-data/DCIM/Camera01/LRV_20260819_104807_01_001.lrv"]
     assert vid["copies"] == ["products/wldex/dotdemo/run1/source/VID_20260819_104807_00_001.mp4"]
 
+
 def test_scan_handles_upper_case_and_gpx(data_root):
     reg = sli.scan(data_root)
     by_id = {c["id"]: c for c in reg["captures"]}
     assert by_id["temp_video_1"]["format"] == "mp4" and by_id["temp_video_1"]["recorded"] is None
     assert by_id["Jewel"]["companions"] == ["sources/Insta360Export/ExportfromInsta360Studio/Jewel.gpx"]
+
 
 def test_scan_is_idempotent_and_keeps_notes(data_root):
     first = sli.scan(data_root)
@@ -86,11 +88,14 @@ def test_scan_is_idempotent_and_keeps_notes(data_root):
     assert second["captures"][0]["notes"] == "kept"
     assert sli.scan(data_root) == second
 
+
 def test_stem_collision_gets_hash_suffix(data_root):
-    other = data_root / "sources/sli-data/DCIM/Camera02"; other.mkdir(parents=True)
+    other = data_root / "sources/sli-data/DCIM/Camera02"
+    other.mkdir(parents=True)
     (other / "Jewel.mp4").write_bytes(b"different")
     ids = [c["id"] for c in sli.scan(data_root)["captures"]]
     assert "Jewel" in ids and f"Jewel-{hashlib.sha256(b'different').hexdigest()[:8]}" in ids
+
 
 def test_resolve_and_verify(data_root):
     sli.scan(data_root)
@@ -155,12 +160,15 @@ Expected: PASS (5 tests)
 ```python
 def test_record_appends_to_the_products_own_file(data_root):
     sli.scan(data_root)
-    a = sli.record(data_root, "world2", "Jewel", run="artifacts/capture/jewel/manifest.json", outputs="artifacts/capture/jewel")
+    a = sli.record(
+        data_root, "world2", "Jewel", run="artifacts/capture/jewel/manifest.json", outputs="artifacts/capture/jewel"
+    )
     b = sli.record(data_root, "wldex", "Jewel", run="r2", outputs="o2", status="failed")
     assert a["capture_sha256"] == hashlib.sha256(b"cc").hexdigest() and a["schema_version"] == 1
     assert [r["ingest_id"] for r in sli.read_ingests(data_root, "world2")] == [a["ingest_id"]]
     assert [r["status"] for r in sli.read_ingests(data_root, "wldex")] == ["failed"]
     assert a["ingest_id"] != b["ingest_id"]
+
 
 def test_record_refuses_unknown_missing_or_changed(data_root):
     sli.scan(data_root)
@@ -171,31 +179,58 @@ def test_record_refuses_unknown_missing_or_changed(data_root):
     with pytest.raises(ValueError, match="Jewel"):
         sli.record(data_root, "world2", "Jewel", run="r", outputs="o")
     p.write_bytes(b"xx")
-    sli.record(data_root, "world2", "Jewel", run="r", outputs="o")          # same size: accepted
+    sli.record(data_root, "world2", "Jewel", run="r", outputs="o")  # same size: accepted
     with pytest.raises(ValueError, match="Jewel"):
         sli.record(data_root, "world2", "Jewel", run="r", outputs="o", check_hash=True)
     assert len(sli.read_ingests(data_root, "world2")) == 1
 
+
 def test_backfill_from_copies_is_idempotent(data_root):
-    fx = data_root / "sources/sli-data/foundry-fixtures/2026-11-10/control"; fx.mkdir(parents=True)
+    fx = data_root / "sources/sli-data/foundry-fixtures/2026-11-10/control"
+    fx.mkdir(parents=True)
     (fx / "control.insv").write_bytes(b"bbbb")
     sli.scan(data_root)
     assert sli.backfill(data_root) == 2 and sli.backfill(data_root) == 0
     w = sli.read_ingests(data_root, "wldex")
     assert [(r["capture_id"], r["status"], r["outputs"]) for r in w] == [
-        ("VID_20260819_104807_00_001", "backfilled-from-copy", "products/wldex/dotdemo/run1/source/VID_20260819_104807_00_001.mp4")]
+        (
+            "VID_20260819_104807_00_001",
+            "backfilled-from-copy",
+            "products/wldex/dotdemo/run1/source/VID_20260819_104807_00_001.mp4",
+        )
+    ]
     assert sli.read_ingests(data_root, "spatial-data-foundry")[0]["capture_id"] == "temp_video_1"
 
+
 def test_report_lists_usage_unused_and_problems(data_root):
-    sli.scan(data_root); sli.backfill(data_root)
+    sli.scan(data_root)
+    sli.backfill(data_root)
     rep = sli.report(data_root)
     assert rep["unused"] == ["Jewel", "temp_video_1"] and rep["problems"] == []
     used = next(c for c in rep["captures"] if c["id"] == "VID_20260819_104807_00_001")
     assert [i["product"] for i in used["ingests"]] == ["wldex"]
 
+
 def test_cli_round_trip(data_root, capsys):
     assert sli.main(["--root", str(data_root), "scan"]) == 0
-    assert sli.main(["--root", str(data_root), "record", "--product", "world2", "--capture", "Jewel", "--run", "r", "--outputs", "o"]) == 0
+    assert (
+        sli.main(
+            [
+                "--root",
+                str(data_root),
+                "record",
+                "--product",
+                "world2",
+                "--capture",
+                "Jewel",
+                "--run",
+                "r",
+                "--outputs",
+                "o",
+            ]
+        )
+        == 0
+    )
     assert sli.main(["--root", str(data_root), "report"]) == 0
     assert "Jewel" in capsys.readouterr().out
     (data_root / "sources/Insta360Export/ExportfromInsta360Studio/Jewel.mp4").unlink()
@@ -239,28 +274,38 @@ Expected: PASS (10 tests)
 
 ```python
 def test_ingest_skips_appledouble_sidecars(tmp_path):
-    src = tmp_path / "photos"; src.mkdir()
+    src = tmp_path / "photos"
+    src.mkdir()
     cv2.imwrite(str(src / "a.jpg"), np.zeros((8, 8, 3), np.uint8))
     (src / "._a.jpg").write_bytes(b"\x00\x05\x16\x07")
     meta = ingest(src, tmp_path / "frames")
     assert meta["names"] == ["00000"]
 
+
 def test_capture_source_from_id(data_root, tmp_path, monkeypatch):
     # replace one registered capture with a real 4-frame 32x24 mp4 written with cv2.VideoWriter, then scan
     ...
     monkeypatch.setenv("SLI_DATA_ROOT", str(data_root))
-    src = {"kind": "video", "capture": "clip", "target_frames": 2, "pose_source": "cameras_json", "cameras_json": str(cams)}
-    metrics = run_capture_stage(tmp_path / "ws", "demo", src)      # helper: StageContext + stage_capture
+    src = {
+        "kind": "video",
+        "capture": "clip",
+        "target_frames": 2,
+        "pose_source": "cameras_json",
+        "cameras_json": str(cams),
+    }
+    metrics = run_capture_stage(tmp_path / "ws", "demo", src)  # helper: StageContext + stage_capture
     rec = sli.read_ingests(data_root, "world2")
     assert len(rec) == 1 and rec[0]["capture_id"] == "clip" and rec[0]["status"] == "ok"
     assert rec[0]["params"]["scene"] == "demo" and rec[0]["outputs"].endswith("artifacts/capture/demo")
     assert metrics["capture_id"] == "clip" and metrics["ingest_id"] == rec[0]["ingest_id"]
+
 
 def test_capture_id_without_root_fails_before_writing(tmp_path, monkeypatch):
     monkeypatch.delenv("SLI_DATA_ROOT", raising=False)
     with pytest.raises(RuntimeError, match="SLI_DATA_ROOT"):
         run_capture_stage(tmp_path / "ws", "demo", {"kind": "video", "capture": "clip"})
     assert not (tmp_path / "ws/artifacts/capture/demo/frames").exists()
+
 
 def test_capture_id_with_unmounted_root_fails(tmp_path, monkeypatch):
     monkeypatch.setenv("SLI_DATA_ROOT", str(tmp_path / "not-mounted"))
