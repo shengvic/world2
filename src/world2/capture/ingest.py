@@ -33,7 +33,8 @@ def ingest(
     written: list[str] = []
     meta: dict[str, Any] = {"source": str(source), "max_side": max_side}
     if source.is_dir():
-        files = sorted(p for p in source.iterdir() if p.suffix in IMAGE_EXTS)
+        # ``._*`` are AppleDouble sidecars that exFAT/SMB drives keep beside every file; they are not images.
+        files = sorted(p for p in source.iterdir() if p.suffix in IMAGE_EXTS and not p.name.startswith("._"))
         for i, f in enumerate(files):
             img = cv2.imread(str(f), cv2.IMREAD_COLOR)
             if img is None:
