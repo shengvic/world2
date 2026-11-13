@@ -111,9 +111,32 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
     from world2.capture.ingest import ingest
 
     frames = out / "frames"
+    capture_id = src.get("capture")
+    sli_root: Path | None = None
     if kind in ("photos", "video"):
+        source_path = src.get("path")
+        if capture_id is not None:
+            # A capture registered on the shared data root (docs/01 §capture): resolve the id to a file.
+            from world2.capture import sli_sources
+
+            if source_path is not None:
+                raise ValueError("capture source: give either `capture` (a registered id) or `path`, not both")
+            env_root = os.environ.get("SLI_DATA_ROOT")
+            if not env_root:
+                raise RuntimeError(f"capture {capture_id!r} needs SLI_DATA_ROOT set to the shared data root")
+            sli_root = Path(env_root)
+            if not sli_root.is_dir():
+                raise RuntimeError(f"SLI_DATA_ROOT={sli_root} is not a directory (is the drive mounted?)")
+            suffix = sli_sources.resolve(sli_root, str(capture_id)).suffix.lower()
+            if suffix != ".mp4":
+                raise ValueError(
+                    f"capture {capture_id!r} is a {suffix} file; world2 ingests flat .mp4 captures only "
+                    "(.insv is raw dual-fisheye 360 footage and needs exporting first)"
+                )
+            # Hash now, before any frame is written: a changed capture must not cost a full ingest + COLMAP.
+            source_path = sli_sources.check(sli_root, str(capture_id), full=True)
         meta = ingest(
-            src["path"],
+            source_path,
             frames,
             max_side=int(src.get("max_side", 1024)),
             target_frames=int(src.get("target_frames", 120)),
@@ -138,7 +161,42 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         sm = run_colmap(frames / "images", out / "colmap", matcher=src.get("matcher", "exhaustive"))
         (out / "cameras.json").write_bytes((out / "colmap" / "cameras.json").read_bytes())
         (out / "points.npz").write_bytes((out / "colmap" / "points.npz").read_bytes())
-    return {"n_frames": meta["n_frames"], "registered": sm.n_registered, "kind": kind, "pose_source": pose_source}
+    metrics = {"n_frames": meta["n_frames"], "registered": sm.n_registered, "kind": kind, "pose_source": pose_source}
+    if sli_root is not None:
+        from world2.capture import sli_sources
+
+        metrics.update({"capture_id": capture_id, "ingest_id": None})
+        try:
+            # A re-run into the same output replaces the earlier result: link the records.
+            earlier = [
+                r["ingest_id"]
+                for r in sli_sources.read_ingests(sli_root, "world2", bad=[])
+                if r["capture_id"] == capture_id and r.get("outputs") == str(out)
+            ]
+            rec = sli_sources.record(
+                sli_root,
+                "world2",
+                str(capture_id),
+                run=str(out / "manifest.json"),
+                outputs=str(out),
+                params={
+                    "scene": ctx.scene,
+                    "max_side": int(src.get("max_side", 1024)),
+                    "target_frames": int(src.get("target_frames", 120)),
+                    "pose_source": pose_source,
+                    "n_frames": meta["n_frames"],
+                    "registered": sm.n_registered,
+                },
+                status="ok" if meta["n_frames"] > 0 and sm.n_registered > 0 else "failed",
+                supersedes=earlier[-1] if earlier else None,
+                check_hash=False,  # hashed before ingest; the size is re-checked here
+            )
+            metrics["ingest_id"] = rec["ingest_id"]
+        except (OSError, ValueError, KeyError) as e:
+            # The frames and poses are done; losing the bookkeeping line must not throw them away.
+            log.warning("capture %s: ingest record not written: %s", capture_id, e)
+            metrics["ingest_error"] = str(e)
+    return metrics
 
 
 @stage("recon")

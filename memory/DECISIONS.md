@@ -502,3 +502,30 @@ the confidence threshold trades coverage for precision and is reported with ever
 proxy videos were rendered with the fallback palette; a future proxy render of a *named* program uses
 Mundo's category colours, so a refiner trained on unnamed proxies must not be applied to named ones (or
 be retrained on them).
+
+## ADR-020 — Shared capture registry, index only (accepted, 2026-11-13)
+**Context.** Spatial Data Foundry, WLdex and world2 read the same raw captures on the external data
+root (`6.SLI`). Products kept private copies (one clip exists five times) and nothing recorded which
+capture a result came from. The copy on the drive is not fully content-verified and other products'
+records point at its current paths.
+**Decision.** Leave every file in place. Add `sources/captures.json` (one entry per raw capture: ID =
+file stem, size, SHA-256, companions, copies) and an append-only `products/<product>/ingests.jsonl`
+per product. One standard-library tool, `world2.capture.sli_sources` (copied to `tools/` on the drive),
+provides `scan`, `verify`, `record`, `report`. The world2 capture stage accepts
+`source: {kind: video, capture: <id>}` with the root from `SLI_DATA_ROOT` and appends its own record.
+Rejected: reorganising `sources/` and replacing duplicates with references (changes paths other
+products rely on, on an unverified copy; can follow later using the registry); a content-addressed
+store (unreadable when browsing, forces every product to change at once).
+**Evidence.** Drive scan registers 22 captures (8.09 GB), finds 7 copies and backfills 5 records;
+`verify --full` reports 0 problems; a before/after listing shows only added files. 24 CPU tests.
+**Consequences.** `scan` never rewrites the id, path, size or hash of an existing entry (companions
+and copies are refreshed): a changed file is reported by `verify`, and a deliberately replaced capture
+needs its entry removed by hand. `record` re-hashes the capture by default (`--skip-hash` opts out).
+The world2 stage accepts `.mp4` captures only and hashes the capture before writing any frame; its
+record carries `n_frames`/`registered`, is `failed` when either is zero, and supersedes the earlier
+record for the same output directory; a record that cannot be written is logged and put in the
+manifest as `ingest_error`, it does not fail the stage. The record is appended before the stage
+runner writes the `done` manifest. `report` flags unreadable record lines and records whose capture
+is unregistered or has different content. Backfilled records claim only that a
+product holds a copy. Foundry and WLdex code is unchanged, so their future ingests are recorded only
+if someone runs `record`. world2 still cannot reconstruct from 360 footage; that is separate work.

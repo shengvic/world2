@@ -65,6 +65,7 @@ make e2e-cpu      # out/e2e full pipeline with CPU stand-ins
 make kaggle-src kaggle-smoke kaggle-push STAGE=… SCENE=… kaggle-status kaggle-output kaggle-promote
 uv run world2 kaggle push --stage … --scene … --suffix -vN --upstream-suffix stage=-vN,… --pin world2-src=N -o key=value
 uv run world2 report --json <pulled report.json> --scene … --out docs/results/<scene>.md   # results page
+SLI_DATA_ROOT=<data root> python -m world2.capture.sli_sources scan|verify|record|report   # shared capture registry (ADR-020)
 ```
 
 ## Invariants the code relies on
