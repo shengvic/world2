@@ -949,6 +949,41 @@ def test_git_state_reads_head_with_check_record(monkeypatch: pytest.MonkeyPatch,
     assert state["commit"] == "f" * 40 and state["dirty"] is False and state["when"]
 
 
+def _git(repo: Path, *args: str) -> str:
+    import subprocess
+
+    return subprocess.check_output(["git", "-C", str(repo), *args], text=True)
+
+
+def test_git_state_ignores_only_the_acceptance_report_copies(tmp_path: Path) -> None:
+    """Closure C2: `make acceptance` rewrites the tracked `docs/results/<scene>.acceptance.json`, so those paths
+    must not make the next scene's report dirty; any other tracked change (a results page too) still does."""
+    repo = tmp_path / "repo"
+    files = {
+        "docs/results/room.acceptance.json": "{}\n",
+        "docs/results/garden.acceptance.json": "{}\n",
+        "docs/results/room.md": "page\n",
+        "src/code.py": "x = 1\n",
+    }
+    for rel, text in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    _git(repo.parent, "init", "-q", str(repo))
+    _git(repo, "add", *files)
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    assert _REAL_GIT_STATE(repo)["dirty"] is False
+    (repo / "docs/results/room.acceptance.json").write_text('{"a": 1}\n')
+    (repo / "docs/results/garden.acceptance.json").write_text('{"b": 2}\n')
+    state = _REAL_GIT_STATE(repo)
+    assert state["commit"] == head and state["dirty"] is False
+    for rel in ("docs/results/room.md", "src/code.py"):
+        (repo / rel).write_text("changed\n")
+        assert _REAL_GIT_STATE(repo)["dirty"] is True, rel
+        _git(repo, "checkout", "-q", "--", rel)
+    assert _REAL_GIT_STATE(repo)["dirty"] is False
+
+
 def _m6_report(tmp_path: Path, stages: list[str], sources: dict[str, str]) -> dict[str, Any]:
     repo = tmp_path / "repo"
     _write(repo / "results" / "room.json", {"sources": {k: {"status": v} for k, v in sources.items()}})

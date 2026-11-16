@@ -185,7 +185,9 @@ Writes `out/acceptance/<scene>.json` and `.md`, and a copy without local paths t
 - Overall status and exit code keep the existing convention: `fail` (1) if any binding gate
   fails; else `pending` (2) if any binding gate is pending; else `pass` (0). Logged gates are
   shown and never change the exit code. A report generated from a dirty tree says so, and
-  `--require-clean` makes that an error.
+  `--require-clean` makes that an error. Dirty means a tracked file differs from HEAD; the
+  `docs/results/*.acceptance.json` copies that the command itself rewrites do not count, so the
+  second and third scene runs are not dirtied by the first (untracked files never count).
 - `evaluate_synthetic` stays as the producer of the SimRoom evidence; the new command consumes it.
 
 ### 5.4 Public pages

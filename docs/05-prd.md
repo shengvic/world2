@@ -151,7 +151,7 @@ scoreboard is generated from them.
 
 | Capability | Audited evidence | State |
 |---|---|---|
-| Acceptance reports (2026-11-17) | room 21 pass · 1 fail · 3 pending · 2 exception; garden 17 pass · 0 fail · 6 pending · 1 exception · 3 not in scope (no refiner); simroom 3 pass · 0 fail · 1 pending · 1 exception | room **`fail`**: `M6.report_regenerated` (the clean eval kernel the room page is built from has no `refiner_probe` block, which the room evidence map declares); garden and simroom **`pending`**. Waits on the owner: `M1.ply_opens` (attestation, room and garden), `M3.silhouette_alignment` (decision, every scene), the push that lets CI run for `M0.check_green` (`make check-record`). Waits on a GPU run: garden `M1.resume_steps`, `M1.resume_psnr`, `M3.throughput` |
+| Acceptance reports (2026-11-16, UTC `generated.when`) | room 21 pass · 1 fail · 3 pending · 2 exception; garden 17 pass · 0 fail · 6 pending · 1 exception · 3 not in scope (no refiner); simroom 3 pass · 0 fail · 1 pending · 1 exception | room **`fail`**: `M6.report_regenerated` (the clean eval kernel the room page is built from has no `refiner_probe` block, which the room evidence map declares); garden and simroom **`pending`**. Waits on the owner: `M1.ply_opens` (attestation, room and garden), `M3.silhouette_alignment` (decision, every scene), the push that lets CI run for `M0.check_green` (`make check-record`). Waits on a GPU run: garden `M1.resume_steps`, `M1.resume_psnr`, `M3.throughput` |
 | Reconstruction quality | room 31.87 dB / 0.937, garden 25.08 dB / 0.802 (gate 24 / 0.80) | met |
 | Camera poses from COLMAP | 52/52 views, 0.98 mm / 0.017° median on the textured reference | met |
 | Reconstruction resume | 0.1535 dB on independent prefixes (gate 0.1); 0.0108 / 0.0746 dB on a shared prefix | room `exception` (ADR-023, shared-prefix: 0.0746 dB; default 0.1535 dB fails as written, reported beside it); garden `pending` (no garden run) |
@@ -168,7 +168,7 @@ scoreboard is generated from them.
 | Edit, own capture, viewer | — | not built (v1.0) |
 | 360 footage input | `.insv` is refused at capture; an equirectangular `.mp4` would be read as a flat video | not built (v1.1) |
 | Few-view and single-image input | `capture/vggt.py` is a stub that raises `NotImplementedError` (ADR-006); no completion step, no provenance field | not built (v2.0) |
-| Repository | `make check` green locally: Ruff, mypy, 425 CPU tests (one GPU test deselected) and `docs-check`; `make e2e-cpu` green; S1 work committed on `codex/new-approach` | local half done; CI waits on the owner's go-ahead to push, and CI does not run `docs-check` yet |
+| Repository | `make check` green locally: Ruff, mypy, 425 CPU tests (one GPU test deselected) and `docs-check`; `make e2e-cpu` green; S1 work committed on `codex/new-approach` | local half done; CI waits on the owner's go-ahead to push, and CI has no `docs-check` step of its own yet, though `make test`, which CI runs, covers the same check through `tests/test_docs_sync.py` |
 
 ## 6. Roadmap
 
@@ -523,8 +523,8 @@ Technical risks of the pipeline are in `docs/04` §3. These are the product risk
 | v2.0 is research-heavy and absorbs the schedule | v1.0 and v1.1 never close | Releases exit in order; steps 7 and 8 are time-boxed; their targets are set after the first measurement |
 | The spinoff pulls requirements into the main line | Scope grows without a release owning it | §6 rule: no requirement is justified by the spinoff alone |
 
-Dependencies on the owner: the go-ahead to commit (step 1; the exception decisions were given on
-2026-11-14); the step-4 clip, which the owner records in a room with nothing sensitive in view
+Dependencies on the owner: the push that lets CI run on the committed step 1 (S1-A10; the exception
+decisions were given on 2026-11-14); the step-4 clip, which the owner records in a room with nothing sensitive in view
 (the source and the private upload were decided on 2026-11-14, who records on 2026-11-16); a
 reference device (step 5); the choice of 360 capture and an `.insv` export (step 6); the compute
 rule and the stance on model licences (steps 7–8). A public demo of any scene would first need an

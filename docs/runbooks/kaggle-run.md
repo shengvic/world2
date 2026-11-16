@@ -146,7 +146,7 @@ uv run world2 docs-sync                                                  # refre
 and `--evidence-map configs/evidence/<scene>.yaml` (paths resolved under `--evidence-root`, default `out`) adds the
 section "Gate evidence outside this page": every gate whose evidence file is not this `report.json`, with its file,
 kernel and key, so a figure in the page is never mistaken for the one a gate reads. The room page today:
-`--eval-kernel shengruan/world2-eval-mipnerf360-room-clean --eval-version 2 --evidence-map
+`--eval-kernel shengruan/world2-eval-mipnerf360-room-clean --eval-version 3 --evidence-map
 configs/evidence/mipnerf360_room.yaml`.
 
 The kernel log lists `eval: <stage> ← <kernel> (<status>, commit …)` per stage; `n_stages` in its metrics must equal the

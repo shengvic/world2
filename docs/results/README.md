@@ -3,7 +3,8 @@
 - **Status:** living (images and commentary per round, oldest first within a scene). Acceptance is the generated gate
   block at the top of `simroom.md`, `mipnerf360_room.md` and `mipnerf360_garden.md` and the README scoreboard, all
   written by `world2 docs-sync` from `<scene>.acceptance.json` (`make docs-check` fails when one is stale); the rest of
-  room page comes from the clean eval kernel `world2-eval-mipnerf360-room-clean` v2 (2026-11-17), the rest of the
+  room page comes from the clean eval kernel `shengruan/world2-eval-mipnerf360-room-clean` v3 (run 2026-11-17 local
+  time, 2026-11-16 UTC), the rest of the
   garden page from the eval `-final` kernel of 2026-11-09 (window split, history)
 - **Last updated:** 2026-11-17
 - **Related:** `docs/03-eval-plan.md` (gates and tables), `docs/runbooks/kaggle-run.md`, `memory/SESSION_LOG.md`
@@ -14,10 +15,11 @@ marked gate block; this page keeps the images and the reading of each round.
 
 ## mipnerf360_room (Mip-NeRF 360 `room`, 311 images at `images_4`)
 
-**Clean chain** (what `mipnerf360_room.md` reports since 2026-11-17, `world2-eval-mipnerf360-room-clean` v2, CPU):
-recon v1 · proxy v2 · name_objects v7 (step-2 run, 23 named, size prior on, min views 2) · rollouts -v6 v2 ·
-jepa_features -v6 v1 · jepa_train -clean-20261109 v1 · jepa_plan_eval -clean-1111 v1 · refiner_train -v2 v1
-(`partial`) · refiner_eval -v2 v1. The report has no `refiner_probe` block, so `M6.report_regenerated` fails on room.
+**Clean chain** (what `mipnerf360_room.md` reports since 2026-11-17, `shengruan/world2-eval-mipnerf360-room-clean` v3,
+CPU): recon v1 · proxy v2 · name_objects v7 (step-2 run, 23 named, size prior on, min views 2) · rollouts -v6 v2 ·
+jepa_features -v6 v1 · jepa_train -clean-20261109 v1 · jepa_plan_eval -clean-1111 v1 · refiner_probe v3 ·
+refiner_train -v2 v1 (`partial`) · refiner_eval -v2 v1. v2 of that kernel did not mount `refiner_probe`, so room
+`M6.report_regenerated` failed on it; v3 mounts it with an explicit `--upstream`.
 The page's critic row is that evaluation's own figure on its clips; the gate `M4.critic_auroc` reads the 30-rollout
 audit (`out/validation/remaining-gpu-audit.json`), listed in the page's "Gate evidence outside this page".
 **Final chain** (history; the page until 2026-11-17, `world2-eval-mipnerf360-room-final` v1): recon v1 · proxy v2 ·

@@ -109,7 +109,8 @@ History, not acceptance evidence: the hand-kept table of the first M0–M6 run (
 the window split before the clean rollout-split evaluation. The numbers come from each stage's `metrics.json`, collected
 by one CPU `eval` kernel per scene (`world2-eval-mipnerf360-room-final`, `world2-eval-mipnerf360-garden-final`). The
 garden page still shows them below its acceptance block; the room page was rebuilt on 2026-11-17 from the clean chain
-(`world2-eval-mipnerf360-room-clean` v2) and no longer holds the room column. The scoreboard above is what counts.
+(`world2-eval-mipnerf360-room-clean`, v3 since the S1 closure) and no longer holds the room column. The scoreboard
+above is what counts.
 
 | M | Metric (gate) | `room` (311 views, indoor) | `garden` (185 views, outdoor, open layout) |
 |---|---|---|---|

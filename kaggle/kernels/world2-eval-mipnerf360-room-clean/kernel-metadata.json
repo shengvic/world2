@@ -2,7 +2,7 @@
   "code_file": "run.py",
   "competition_sources": [],
   "dataset_sources": [
-    "shengruan/world2-src/58"
+    "shengruan/world2-src/59"
   ],
   "enable_gpu": "false",
   "enable_internet": "true",
@@ -16,6 +16,7 @@
     "shengruan/world2-jepa-features-mipnerf360-room-v6",
     "shengruan/world2-jepa-train-mipnerf360-room-clean-20261109",
     "shengruan/world2-jepa-plan-eval-mipnerf360-room-clean-1111",
+    "shengruan/world2-refiner-probe-mipnerf360-room",
     "shengruan/world2-refiner-train-mipnerf360-room-v2",
     "shengruan/world2-refiner-eval-mipnerf360-room-v2"
   ],

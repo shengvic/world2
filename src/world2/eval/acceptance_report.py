@@ -15,6 +15,7 @@ import hashlib
 import json
 import math
 import re
+import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -644,10 +645,43 @@ def to_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+_GENERATED_REPORT_COPY = re.compile(r"docs/results/[^/]+\.acceptance\.json")
+
+
+def _dirty_outside_report_copies(repo_root: Path) -> bool | None:
+    """Whether a tracked file other than a `docs/results/*.acceptance.json` copy differs from HEAD (None: no git)."""
+    try:
+        porcelain = subprocess.check_output(
+            ["git", "-C", str(repo_root), "status", "--porcelain=v1", "-z", "--untracked-files=no"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    fields = porcelain.split("\0")
+    paths: list[str] = []
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        paths.append(entry[3:])
+        if entry[0] in "RC" or entry[1] in "RC":  # a rename or copy names its source in the next field
+            paths.append(fields[i] if i < len(fields) else "")
+            i += 1
+    return any(not _GENERATED_REPORT_COPY.fullmatch(p) for p in paths)
+
+
 def git_state(repo_root: Path) -> dict[str, Any]:
-    """`{commit, when, dirty}` of `repo_root` (`check_record.git_head`, the HEAD `M0.check_green` compares with);
-    dirty means tracked files differ from HEAD (untracked files do not count; None: not a git checkout)."""
+    """`{commit, when, dirty}` of `repo_root`. The commit is `check_record.git_head`'s (the HEAD `M0.check_green`
+    compares with). Dirty means a tracked file differs from HEAD, except the tracked acceptance-report copies
+    `docs/results/*.acceptance.json` that `make acceptance` itself rewrites (so a later scene's run does not see
+    an earlier one's output as a change); untracked files do not count; None: not a git checkout.
+    `check_record.git_head` keeps the strict meaning (every tracked file) for its own record."""
     commit, dirty = check_record.git_head(repo_root)
+    if dirty:  # only narrows a dirty tree; an unreadable status keeps it dirty
+        dirty = _dirty_outside_report_copies(repo_root) is not False
     return {"commit": commit, "when": datetime.now(UTC).isoformat(timespec="seconds"), "dirty": dirty}
 
 
