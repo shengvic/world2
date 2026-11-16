@@ -97,7 +97,7 @@ def test_value_tests_skip_on_another_platform(
     stage_run: dict[str, Any],
 ) -> None:
     recorded = golden.env_label(_env())
-    other = _env(system="Linux", machine="x86_64")
+    other = _env(system=f"not-{_env()['system']}", machine="otherarch")  # foreign to the sidecar, any host
     monkeypatch.setattr(golden, "current_env", lambda: other)
     calls = [
         lambda: test_plan_eval_unchanged(plain_run),
@@ -113,20 +113,29 @@ def test_value_tests_skip_on_another_platform(
         golden.assert_structure(json.loads(path.read_text()), runs[name])
 
 
-@pytest.mark.slow
-def test_value_tests_compare_on_the_same_platform_with_other_versions(
-    monkeypatch: pytest.MonkeyPatch, plain_run: dict[str, Any]
+def test_compare_values_runs_on_the_same_platform_with_other_versions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    rec = _env()
-    cur = _env(torch="0.0.0+other")
+    """Host-independent: a synthetic sidecar, golden and output through ``compare_values``, with ``current_env``
+    patched to the sidecar's system/machine and another torch version (no real pipeline output involved)."""
+    rec = {"system": "TestOS", "machine": "testarch", "python": "3.0.0", "torch": "1.0.0", "numpy": "1.0.0"}
+    cur = {**rec, "torch": "0.0.0+other"}
+    env_file = tmp_path / "s2_golden_env.json"
+    env_file.write_text(json.dumps(rec))
+    monkeypatch.setattr(golden, "ENV_FILE", env_file)
     monkeypatch.setattr(golden, "current_env", lambda: cur)
-    test_plan_eval_unchanged(plain_run)  # compared, not skipped, and equal
-    changed = copy.deepcopy(plain_run)
+    old: dict[str, Any] = {"per_goal": [{"final_dist": 2.25, "success": False, "action_trace": [[0.5, -0.25]]}], "n": 2}
+    golden.compare_values(old, copy.deepcopy(old))  # compared, not skipped, and equal
+    changed = copy.deepcopy(old)
     changed["per_goal"][0]["final_dist"] += 1e-3
     with pytest.raises(AssertionError) as err:
-        test_plan_eval_unchanged(changed)
+        golden.compare_values(old, changed)
     msg = str(err.value)
+    assert "/per_goal[0]/final_dist" in msg
     assert golden.env_label(rec) in msg and golden.env_label(cur) in msg and "tests/s2_golden.py" in msg
+    monkeypatch.setattr(golden, "current_env", lambda: {**rec, "machine": "otherarch"})
+    with pytest.raises(pytest.skip.Exception, match=r"testarch.*otherarch"):  # another machine: skipped
+        golden.compare_values(old, changed)
 
 
 def test_assert_structure_checks_keys_and_leaf_types() -> None:
