@@ -71,6 +71,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 | `docs/05-prd.md` | Product requirements: goals, personas, scope by release (v1.0 / v1.1 / v2.0), roadmap steps 1–8, requirements, definition of done per release, success metrics, open questions (proposed) |
 | `docs/specs/S1…S8-*.md` | One buildable spec per roadmap step (S1–S5 = v1.0, S6 = v1.1, S7–S8 = v2.0): requirements, contracts, acceptance criteria, build order (proposed) |
 | `docs/runbooks/kaggle-run.md` | Step-by-step: token, smoke, stages, pulling outputs |
+| `docs/runbooks/phone-capture.md` | Owner's phone-capture guide, scene file, pre-flight (`capture-check`), hand-over checklist |
 
 ## Conventions
 - Specs are the source of truth; when code diverges, update the doc in the same commit.
