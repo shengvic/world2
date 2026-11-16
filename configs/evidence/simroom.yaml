@@ -1,0 +1,18 @@
+# Evidence map for the synthetic room (spec S1 §5.2). Paths are relative to their base:
+# `evidence` = the --evidence-root (default out/), `repo` = a committed file of this repository.
+# `world2 acceptance --scene simroom` reads it; `kind: synthetic` evaluates only `scope: synthetic`
+# gates whose `requires_stage` is listed under `stages`.
+# The depth sources (M3.depth_alignment) come with the dense profile (task 5); until then that gate
+# is pending ("source render_alignment is not in the evidence map").
+scene: simroom
+kind: synthetic
+stages: [proxy, synthetic_pose, synthetic_dense_alignment]
+synthetic: null
+sources:
+  synthetic_acceptance:
+    path: validation/synthetic-acceptance.json
+    base: evidence
+    kernel: null
+    split_key: null
+    split: null
+overrides: {}

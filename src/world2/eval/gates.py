@@ -12,7 +12,7 @@ import hashlib
 import math
 import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -28,14 +28,17 @@ COMPARATORS: dict[str, Callable[[Any, Any], bool]] = {
     "<": lambda value, threshold: value < threshold,
     "==": lambda value, threshold: value == threshold,
 }
+REDUCERS = ("max", "all_equal", "distinct")
 # Split kinds come from `world2.jepa.splits.SPLITS`; a window split is not a clean holdout (S1-R6).
 SPLIT_LABELS = {"rollout": "rollout", "window": "legacy"}
 
 _GATE_ID = re.compile(r"M\d\.[a-z0-9_]+")
 _ADR_ID = re.compile(r"ADR-\d{3}")
 _ADR_HEADING = re.compile(r"^## (ADR-\d{3})\b.*\((\w+)[^()]*\)\s*$")
+_KEY_SEGMENT = re.compile(r"[A-Za-z0-9_\-]+|\*")
 
-Threshold = float | bool
+# A number, a boolean, or (for `==` over a `distinct` reduction) a tuple of strings.
+Threshold = float | bool | tuple[str, ...]
 
 
 class GateRegisterError(ValueError):
@@ -44,10 +47,16 @@ class GateRegisterError(ValueError):
 
 @dataclass(frozen=True)
 class EvidenceRef:
-    """A symbolic evidence source (resolved to a file by the per-scene evidence map) and the key read in it."""
+    """A symbolic evidence source (resolved to a file by the per-scene evidence map) and what is read in it.
+
+    Either one dotted `key` (which may hold one `*` segment, then `reduce` is needed) or several `keys`
+    combined by `reduce` (one of `REDUCERS`).
+    """
 
     source: str
-    key: str
+    key: str | None = None
+    keys: tuple[str, ...] | None = None
+    reduce: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,11 +68,12 @@ class Gate:
     text: str
     scope: str
     comparator: str
-    threshold: Threshold
+    threshold: Threshold | None
     binding: bool
     evidence: EvidenceRef
     requires_stage: str | None = None
     learned_model: bool = False
+    threshold_key: str | None = None  # read the threshold from this key of the evidence source instead
 
 
 @dataclass(frozen=True)
@@ -75,41 +85,68 @@ class GateException:
     protocol: str
     evidence: EvidenceRef
     comparator: str
-    threshold: Threshold
+    threshold: Threshold | None
     profile: str | None = None
+    threshold_key: str | None = None
 
 
 @dataclass(frozen=True)
 class Measurement:
-    """A value with its evidence record, or the reason it is missing (`value is None`)."""
+    """A value with its evidence record, or the reason it is missing (`value is None`).
 
-    value: float | bool | None
+    `threshold` is the value read from a gate's `threshold_key`; `record` holds further evidence
+    fields the report keeps (source name, kernel, base, attestation who/when/hash).
+    """
+
+    value: Any
     path: str | None = None
     sha256: str | None = None
     key: str | None = None
     reason: str | None = None
+    keys: tuple[str, ...] | None = None
+    reduce: str | None = None
+    threshold: float | None = None
+    record: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def missing(cls, reason: str, path: str | None = None, key: str | None = None) -> Measurement:
         return cls(value=None, path=path, key=key, reason=reason)
 
-    def evidence(self) -> dict[str, str | None]:
-        return {"path": self.path, "sha256": self.sha256, "key": self.key}
+    def evidence(self) -> dict[str, Any]:
+        evidence: dict[str, Any] = {"path": self.path, "sha256": self.sha256}
+        if self.keys is not None:
+            evidence["keys"] = list(self.keys)
+        else:
+            evidence["key"] = self.key
+        if self.reduce is not None:
+            evidence["reduce"] = self.reduce
+        evidence.update(self.record)
+        return evidence
 
 
 # --- loading ----------------------------------------------------------------------------------------
 
 _GATE_FIELDS = {f for f in Gate.__dataclass_fields__}
-_GATE_REQUIRED = {"id", "milestone", "text", "scope", "comparator", "threshold", "binding", "evidence"}
+_GATE_REQUIRED = {"id", "milestone", "text", "scope", "comparator", "binding", "evidence"}
 _EXCEPTION_FIELDS = {f for f in GateException.__dataclass_fields__}
-_EXCEPTION_REQUIRED = {"gate", "adr", "protocol", "evidence", "comparator", "threshold"}
+_EXCEPTION_REQUIRED = {"gate", "adr", "protocol", "evidence", "comparator"}
+_EVIDENCE_FIELDS = {"source", "key", "keys", "reduce"}
+
+
+def read_yaml(path: Path) -> Any:
+    """Parse a configuration file; a missing, unreadable or invalid file is a `GateRegisterError` naming it."""
+    try:
+        return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise GateRegisterError(f"{path}: cannot read: {exc.strerror or exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise GateRegisterError(f"{path}: not UTF-8 text") from exc
+    except yaml.YAMLError as exc:
+        raise GateRegisterError(f"{path}: not valid YAML: {exc}") from exc
 
 
 def _read_list(path: Path) -> list[Any]:
-    try:
-        data = yaml.safe_load(Path(path).read_text())
-    except yaml.YAMLError as exc:
-        raise GateRegisterError(f"{path}: not valid YAML: {exc}") from exc
+    data = read_yaml(path)
     if data is None:
         return []
     if not isinstance(data, list):
@@ -120,9 +157,9 @@ def _read_list(path: Path) -> list[Any]:
 def _check_fields(entry: Any, name: str, allowed: set[str], required: set[str]) -> None:
     if not isinstance(entry, dict):
         raise GateRegisterError(f"{name}: expected a mapping")
-    if missing := sorted(required - entry.keys()):
+    if missing := sorted(required - entry.keys(), key=str):
         raise GateRegisterError(f"{name}: missing field(s) {missing}")
-    if unknown := sorted(entry.keys() - allowed):
+    if unknown := sorted(entry.keys() - allowed, key=str):
         raise GateRegisterError(f"{name}: unknown field(s) {unknown}")
 
 
@@ -135,24 +172,69 @@ def _str(entry: dict[str, Any], field: str, name: str, optional: bool = False) -
     return value
 
 
+def parse_key(value: Any, name: str, field_name: str = "key", wildcard: bool = True) -> str:
+    """A dotted key such as `gates.camera_pose.details.translation_m`; at most one `*` segment if `wildcard`."""
+    if not isinstance(value, str) or not all(_KEY_SEGMENT.fullmatch(s) for s in value.split(".")):
+        raise GateRegisterError(f"{name}: {field_name} must be a dotted key such as 'a.b.c', got {value!r}")
+    stars = value.split(".").count("*")
+    if stars > (1 if wildcard else 0):
+        allowed = "at most one '*' segment" if wildcard else "no '*' segment"
+        raise GateRegisterError(f"{name}: {field_name} {value!r} may hold {allowed}")
+    return value
+
+
+def parse_evidence_ref(ref: Any, name: str) -> EvidenceRef:
+    """`{source, key}` or `{source, keys: [...], reduce}`; a `*` key needs `reduce` (one of `REDUCERS`)."""
+    if not isinstance(ref, dict):
+        raise GateRegisterError(f"{name}: evidence must be a mapping with source and key (or keys and reduce)")
+    _check_fields(ref, f"{name}: evidence", _EVIDENCE_FIELDS, {"source"})
+    source = _str(ref, "source", name)
+    if ("key" in ref) == ("keys" in ref):
+        raise GateRegisterError(f"{name}: evidence must give exactly one of key and keys")
+    reduce = ref.get("reduce")
+    if reduce is not None and (not isinstance(reduce, str) or reduce not in REDUCERS):
+        raise GateRegisterError(f"{name}: unknown evidence reduce {reduce!r}; use one of {list(REDUCERS)}")
+    if "keys" in ref:
+        keys = ref["keys"]
+        if not isinstance(keys, list) or not keys:
+            raise GateRegisterError(f"{name}: evidence keys must be a non-empty list of dotted keys")
+        parsed = tuple(parse_key(k, name, "keys", wildcard=False) for k in keys)
+        if reduce is None:
+            raise GateRegisterError(f"{name}: evidence keys need a reduce ({', '.join(REDUCERS)})")
+        return EvidenceRef(source, keys=parsed, reduce=reduce)
+    key = parse_key(ref["key"], name)
+    if "*" in key.split(".") and reduce is None:
+        raise GateRegisterError(f"{name}: evidence key {key!r} selects several values and needs a reduce")
+    if "*" not in key.split(".") and reduce is not None:
+        raise GateRegisterError(f"{name}: evidence reduce applies only to a '*' key or to keys")
+    return EvidenceRef(source, key=key, reduce=reduce)
+
+
 def _evidence(entry: dict[str, Any], name: str) -> EvidenceRef:
-    ref = entry["evidence"]
-    if not isinstance(ref, dict) or set(ref) != {"source", "key"}:
-        raise GateRegisterError(f"{name}: evidence must have exactly the fields source and key")
-    return EvidenceRef(_str(ref, "source", name), _str(ref, "key", name))
+    return parse_evidence_ref(entry["evidence"], name)
 
 
-def _comparison(entry: dict[str, Any], name: str) -> tuple[str, Threshold]:
-    comparator, threshold = entry["comparator"], entry["threshold"]
-    if comparator not in COMPARATORS:
+def _comparison(entry: dict[str, Any], name: str) -> tuple[str, Threshold | None, str | None]:
+    """(comparator, threshold, threshold_key): exactly one of threshold and threshold_key is given."""
+    comparator = entry["comparator"]
+    if not isinstance(comparator, str) or comparator not in COMPARATORS:
         raise GateRegisterError(f"{name}: unknown comparator {comparator!r}; use one of {sorted(COMPARATORS)}")
+    threshold, threshold_key = entry.get("threshold"), entry.get("threshold_key")
+    if (threshold is None) == (threshold_key is None):
+        raise GateRegisterError(f"{name}: give exactly one of threshold and threshold_key")
+    if threshold_key is not None:
+        if comparator == "==":
+            raise GateRegisterError(f"{name}: threshold_key needs a numeric comparator, not '=='")
+        return comparator, None, parse_key(threshold_key, name, "threshold_key", wildcard=False)
     if comparator == "==":
-        if not isinstance(threshold, bool):
-            raise GateRegisterError(f"{name}: comparator '==' takes a boolean threshold")
-        return comparator, threshold
+        if isinstance(threshold, bool):
+            return comparator, threshold, None
+        if isinstance(threshold, list) and threshold and all(isinstance(t, str) for t in threshold):
+            return comparator, tuple(threshold), None
+        raise GateRegisterError(f"{name}: comparator '==' takes a boolean threshold or a list of strings")
     if isinstance(threshold, bool) or not isinstance(threshold, int | float) or not math.isfinite(threshold):
         raise GateRegisterError(f"{name}: comparator {comparator!r} takes a finite numeric threshold")
-    return comparator, float(threshold)
+    return comparator, float(threshold), None
 
 
 def _parse_gate(entry: Any, index: int) -> Gate:
@@ -166,12 +248,12 @@ def _parse_gate(entry: Any, index: int) -> Gate:
     milestone = _str(entry, "milestone", name)
     if gate_id.split(".", 1)[0] != milestone:
         raise GateRegisterError(f"{name}: milestone {milestone!r} does not match the id")
-    if entry["scope"] not in SCOPES:
+    if not isinstance(entry["scope"], str) or entry["scope"] not in SCOPES:
         raise GateRegisterError(f"{name}: unknown scope {entry['scope']!r}; use one of {list(SCOPES)}")
     for flag in ("binding", "learned_model"):
         if flag in entry and not isinstance(entry[flag], bool):
             raise GateRegisterError(f"{name}: {flag} must be true or false")
-    comparator, threshold = _comparison(entry, name)
+    comparator, threshold, threshold_key = _comparison(entry, name)
     return Gate(
         id=gate_id,
         milestone=milestone,
@@ -183,6 +265,7 @@ def _parse_gate(entry: Any, index: int) -> Gate:
         evidence=_evidence(entry, name),
         requires_stage=_str(entry, "requires_stage", name, optional=True),
         learned_model=entry.get("learned_model", False),
+        threshold_key=threshold_key,
     )
 
 
@@ -201,7 +284,7 @@ def load_register(path: Path) -> list[Gate]:
 
 def load_exceptions(path: Path, gates: Sequence[Gate] | None = None) -> list[GateException]:
     """Load `configs/gate_exceptions.yaml`, checked against `gates` (default: `gates.yaml` beside it)."""
-    known = {g.id for g in (gates if gates is not None else load_register(Path(path).parent / "gates.yaml"))}
+    known = {g.id: g for g in (gates if gates is not None else load_register(Path(path).parent / "gates.yaml"))}
     exceptions: list[GateException] = []
     for i, entry in enumerate(_read_list(path)):
         name = f"exception {i}"
@@ -216,7 +299,14 @@ def load_exceptions(path: Path, gates: Sequence[Gate] | None = None) -> list[Gat
         adr = _str(entry, "adr", name)
         if not _ADR_ID.fullmatch(adr):
             raise GateRegisterError(f"{name}: adr must look like 'ADR-023'")
-        comparator, threshold = _comparison(entry, name)
+        comparator, threshold, threshold_key = _comparison(entry, name)
+        gate = known[gate_id]
+        if (comparator, threshold, threshold_key) != (gate.comparator, gate.threshold, gate.threshold_key):
+            raise GateRegisterError(
+                f"{name}: comparator and threshold must equal the gate's ({gate.comparator} "
+                f"{gate.threshold if gate.threshold_key is None else gate.threshold_key}); "
+                "an exception changes the protocol, never the threshold"
+            )
         exceptions.append(
             GateException(
                 gate=gate_id,
@@ -226,6 +316,7 @@ def load_exceptions(path: Path, gates: Sequence[Gate] | None = None) -> list[Gat
                 comparator=comparator,
                 threshold=threshold,
                 profile=_str(entry, "profile", name, optional=True),
+                threshold_key=threshold_key,
             )
         )
     return exceptions
@@ -238,7 +329,11 @@ def accepted_adrs(decisions_path: Path) -> set[str]:
     last parenthesis on the heading line. Prose in the body never counts.
     """
     accepted: set[str] = set()
-    for line in Path(decisions_path).read_text().splitlines():
+    try:
+        text = Path(decisions_path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise GateRegisterError(f"{decisions_path}: cannot read the decisions file: {exc}") from exc
+    for line in text.splitlines():
         match = _ADR_HEADING.match(line)
         if match and match.group(2).lower() == "accepted":
             accepted.add(match.group(1))
@@ -265,32 +360,54 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _judge(comparator: str, threshold: Threshold, measurement: Measurement | None) -> tuple[bool | None, str | None]:
+def _is_number(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, int | float) and math.isfinite(value)
+
+
+def _judge(
+    comparator: str, threshold: Threshold | None, measurement: Measurement | None
+) -> tuple[bool | None, str | None]:
     """(passes, reason): passes is None when the measurement is missing or cannot be compared."""
     if measurement is None:
         return None, "no measurement"
     value = measurement.value
     if value is None:
         return None, measurement.reason or "no measurement"
-    if not measurement.path or not measurement.sha256:
-        return None, "no evidence record"  # S1-R5: a verdict without path and hash cannot be re-checked
+    if not measurement.path or not measurement.sha256 or (measurement.key is None and measurement.keys is None):
+        return None, "no evidence record"  # S1-R5: a verdict without path, hash and key cannot be re-checked
+    if threshold is None:
+        if measurement.threshold is None:
+            return None, measurement.reason or "no threshold value"
+        if not _is_number(measurement.threshold):
+            return None, f"threshold: expected a finite number, got {measurement.threshold!r}"
+        threshold = measurement.threshold
     if isinstance(threshold, bool):
         if not isinstance(value, bool):
             return None, f"expected a boolean, got {value!r}"
-    elif isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+    elif isinstance(threshold, tuple):
+        if not isinstance(value, list | tuple) or not all(isinstance(v, str) for v in value):
+            return None, f"expected a list of strings, got {value!r}"
+        return list(value) == list(threshold), None
+    elif not _is_number(value):
         return None, f"expected a finite number, got {value!r}"
     return bool(COMPARATORS[comparator](value, threshold)), None
 
 
-def _block(comparator: str, threshold: Threshold, measurement: Measurement | None) -> dict[str, Any]:
+def _block(
+    comparator: str, threshold: Threshold | None, threshold_key: str | None, measurement: Measurement | None
+) -> dict[str, Any]:
     passes, reason = _judge(comparator, threshold, measurement)
+    if threshold_key is not None:
+        threshold = measurement.threshold if measurement is not None else None
     block: dict[str, Any] = {
         "value": measurement.value if measurement is not None else None,
         "comparator": comparator,
-        "threshold": threshold,
+        "threshold": list(threshold) if isinstance(threshold, tuple) else threshold,
         "passes": passes,
         "evidence": (measurement or Measurement(value=None)).evidence(),
     }
+    if threshold_key is not None:
+        block["threshold_key"] = threshold_key
     if reason is not None:
         block["reason"] = reason
     return block
@@ -316,13 +433,13 @@ def evaluate_gate(
     """One entry of the report's `gates` list (spec §5.3). Missing evidence is `pending`, never `pass`."""
     if exception is not None and exception.gate != gate.id:
         raise ValueError(f"exception for {exception.gate} given to gate {gate.id}")
-    default_block = _block(gate.comparator, gate.threshold, default)
+    default_block = _block(gate.comparator, gate.threshold, gate.threshold_key, default)
     exception_block: dict[str, Any] | None = None
     if exception is not None:
         exception_block = {
             "adr": exception.adr,
             "protocol": exception.protocol,
-            **_block(exception.comparator, exception.threshold, exception_measurement),
+            **_block(exception.comparator, exception.threshold, exception.threshold_key, exception_measurement),
         }
         if exception.profile is not None:
             exception_block["profile"] = exception.profile
@@ -366,8 +483,18 @@ def overall_status(gate_results: Iterable[dict[str, Any]]) -> tuple[str, int]:
     return status, EXIT_CODES[status]
 
 
-def verify_hashes(report: dict[str, Any], evidence_root: Path) -> list[dict[str, Any]]:
-    """Re-hash every evidence file a report names; return the ones that changed or disappeared (S1-A5)."""
+def is_contained(rel: str) -> bool:
+    """True when `rel` is a relative path that stays under the directory it is joined to."""
+    path = Path(rel)
+    return bool(rel) and not path.is_absolute() and ".." not in path.parts
+
+
+def verify_hashes(report: dict[str, Any], evidence_root: Path, repo_root: Path | None = None) -> list[dict[str, Any]]:
+    """Re-hash every evidence file a report names; return the ones that changed or disappeared (S1-A5).
+
+    Evidence recorded with `base: repo` is read under `repo_root`; everything else under `evidence_root`.
+    A path that is absolute or leaves its root is reported and never read.
+    """
     problems: list[dict[str, Any]] = []
     for result in report.get("gates", []):
         for part in ("default", "exception"):
@@ -375,8 +502,12 @@ def verify_hashes(report: dict[str, Any], evidence_root: Path) -> list[dict[str,
             rel, expected = evidence.get("path"), evidence.get("sha256")
             if rel is None or expected is None:
                 continue
-            path = Path(evidence_root) / rel
             entry = {"id": result["id"], "part": part, "path": rel, "expected": expected}
+            if not isinstance(rel, str) or not is_contained(rel):
+                problems.append({**entry, "problem": "outside the evidence root", "actual": None})
+                continue
+            root = repo_root if evidence.get("base") == "repo" and repo_root is not None else evidence_root
+            path = Path(root) / rel
             if not path.is_file():
                 problems.append({**entry, "problem": "missing", "actual": None})
             elif (actual := sha256_file(path)) != expected:

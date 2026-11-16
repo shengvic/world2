@@ -436,6 +436,170 @@ def test_verify_hashes_reports_changed_and_deleted_files(tmp_path: Path) -> None
     assert verify_hashes({"gates": [entry("M1.psnr", "same.json")]}, tmp_path) == []
 
 
+def test_verify_hashes_does_not_read_paths_outside_the_evidence_root(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    root.mkdir()
+    (tmp_path / "secret.json").write_text("{}")
+
+    def entry(gate_id: str, rel: str) -> dict[str, Any]:
+        return {"id": gate_id, "default": {"evidence": {"path": rel, "sha256": "0" * 64, "key": "v"}}}
+
+    report = {"gates": [entry("M1.psnr", "../secret.json"), entry("M1.ssim", str(tmp_path / "secret.json"))]}
+    problems = verify_hashes(report, root)
+    assert {(p["id"], p["problem"]) for p in problems} == {
+        ("M1.psnr", "outside the evidence root"),
+        ("M1.ssim", "outside the evidence root"),
+    }
+    assert all(p["actual"] is None for p in problems)
+
+
+# --- evidence reference vocabulary (Task 2) -------------------------------------------------------
+
+
+def test_measurement_without_a_key_is_pending() -> None:
+    result = evaluate_gate(_gate(), Measurement(value=0.05, path="validation/a.json", sha256="0" * 64))
+    assert result["status"] == "pending"
+    assert result["default"]["reason"] == "no evidence record"
+
+
+def test_measurement_with_keys_and_reduce_is_an_evidence_record() -> None:
+    gate = _gate(id="M1.resume_steps", comparator="==", threshold=True)
+    keys = ("full.steps", "resumed.steps")
+    measured = Measurement(value=True, path="v/a.json", sha256="0" * 64, keys=keys, reduce="all_equal")
+    result = evaluate_gate(gate, measured)
+    assert result["status"] == "pass"
+    assert result["default"]["evidence"] == {
+        "path": "v/a.json",
+        "sha256": "0" * 64,
+        "keys": ["full.steps", "resumed.steps"],
+        "reduce": "all_equal",
+    }
+
+
+def test_threshold_key_reads_the_threshold_from_the_measurement() -> None:
+    gate = _gate(id="M5.lpips", milestone="M5", comparator="<", threshold=None, threshold_key="lpips_proxy")
+    result = evaluate_gate(gate, Measurement(value=0.36, path="a.json", sha256="0" * 64, key="k", threshold=0.79))
+    assert result["status"] == "pass"
+    assert result["default"]["threshold"] == 0.79
+    assert result["default"]["threshold_key"] == "lpips_proxy"
+    assert evaluate_gate(gate, _measured(0.9))["status"] == "pending"  # no threshold value read
+    missing = Measurement(value=0.36, path="a.json", sha256="0" * 64, key="k", reason="threshold key absent")
+    result = evaluate_gate(gate, missing)
+    assert result["status"] == "pending"
+    assert result["default"]["reason"] == "threshold key absent"
+
+
+def test_equality_with_a_list_of_strings() -> None:
+    gate = _gate(id="M6.report_regenerated", milestone="M6", comparator="==", threshold=("done",))
+    assert evaluate_gate(gate, _measured(["done"]))["status"] == "pass"  # type: ignore[arg-type]
+    assert evaluate_gate(gate, _measured(["done", "partial"]))["status"] == "fail"  # type: ignore[arg-type]
+    assert evaluate_gate(gate, _measured(True))["status"] == "pending"
+    assert evaluate_gate(gate, _measured(["done"]))["default"]["threshold"] == ["done"]  # type: ignore[arg-type]
+
+
+def test_load_register_reads_the_new_evidence_vocabulary(tmp_path: Path) -> None:
+    entries = [
+        {**ENTRY, "id": "M1.resume_steps", "comparator": "==", "threshold": True,
+         "evidence": {"source": "audit", "keys": ["full.steps", "resumed.steps"], "reduce": "all_equal"}},
+        {**ENTRY, "id": "M5.lpips", "milestone": "M5", "comparator": "<", "threshold": None,
+         "threshold_key": "lpips_proxy", "evidence": {"source": "refiner_eval", "key": "lpips_refined"}},
+        {**ENTRY, "id": "M6.report_regenerated", "milestone": "M6", "comparator": "==", "threshold": ["done"],
+         "evidence": {"source": "eval_report", "key": "sources.*.status", "reduce": "distinct"}},
+    ]  # fmt: skip
+    entries[1].pop("threshold")
+    gates = load_register(_write_yaml(tmp_path / "gates.yaml", entries))
+    assert gates[0].evidence == EvidenceRef("audit", keys=("full.steps", "resumed.steps"), reduce="all_equal")
+    assert gates[1].threshold is None and gates[1].threshold_key == "lpips_proxy"
+    assert gates[2].threshold == ("done",)
+    assert gates[2].evidence == EvidenceRef("eval_report", "sources.*.status", reduce="distinct")
+
+
+@pytest.mark.parametrize(
+    ("evidence", "match"),
+    [
+        ({"source": "a", "key": "x.*.y"}, "reduce"),
+        ({"source": "a", "keys": ["x", "y"]}, "reduce"),
+        ({"source": "a", "key": "x.*.*", "reduce": "max"}, r"\*"),
+        ({"source": "a", "key": "x", "keys": ["y"], "reduce": "max"}, "key"),
+        ({"source": "a", "key": "x.*", "reduce": "mean"}, "reduce"),
+        ({"source": "a", "keys": [], "reduce": "max"}, "keys"),
+        ({"source": "a", "keys": "x", "reduce": "max"}, "keys"),
+        ({"source": "a", "key": "x..y"}, "key"),
+    ],
+)
+def test_malformed_evidence_reference_raises(tmp_path: Path, evidence: dict[str, Any], match: str) -> None:
+    with pytest.raises(GateRegisterError, match=match):
+        load_register(_write_yaml(tmp_path / "gates.yaml", [{**ENTRY, "evidence": evidence}]))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"threshold_key": "x"}, id="threshold-and-threshold_key"),
+        pytest.param({"threshold": None}, id="neither"),
+        pytest.param({"comparator": "==", "threshold": ["done", 1]}, id="list-with-a-number"),
+        pytest.param({"comparator": ">=", "threshold": ["done"]}, id="list-with-a-numeric-comparator"),
+    ],
+)
+def test_malformed_thresholds_raise(tmp_path: Path, changes: dict[str, Any]) -> None:
+    entry = {**ENTRY, **changes}
+    if entry.get("threshold") is None:
+        entry.pop("threshold")
+    with pytest.raises(GateRegisterError, match=r"M1.resume_psnr"):
+        load_register(_write_yaml(tmp_path / "gates.yaml", [entry]))
+
+
+# --- loader hardening (Task 1 review) -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["id", "milestone", "text", "scope", "comparator", "requires_stage", "binding", "evidence", "threshold_key"],
+)
+def test_list_in_any_register_field_raises_a_register_error(tmp_path: Path, field: str) -> None:
+    entry = {**ENTRY, field: ["x"]}
+    if field == "threshold_key":
+        entry.pop("threshold")
+    with pytest.raises(GateRegisterError):
+        load_register(_write_yaml(tmp_path / "gates.yaml", [entry]))
+
+
+@pytest.mark.parametrize("field", ["gate", "adr", "protocol", "comparator", "profile", "evidence"])
+def test_list_in_any_exception_field_raises_a_register_error(tmp_path: Path, field: str) -> None:
+    gates = load_register(_write_yaml(tmp_path / "gates.yaml", [ENTRY]))
+    path = _write_yaml(tmp_path / "gate_exceptions.yaml", [{**EXCEPTION_ENTRY, field: ["x"]}])
+    with pytest.raises(GateRegisterError):
+        load_exceptions(path, gates)
+
+
+def test_non_string_field_names_raise_a_register_error(tmp_path: Path) -> None:
+    (tmp_path / "gates.yaml").write_text(yaml.safe_dump([{**ENTRY, 1: "x"}]))
+    with pytest.raises(GateRegisterError, match="unknown field"):
+        load_register(tmp_path / "gates.yaml")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"threshold": 0.2}, {"comparator": "<"}, {"threshold": None, "threshold_key": "x"}],
+    ids=["threshold", "comparator", "threshold_key"],
+)
+def test_exception_must_keep_the_gates_comparison(tmp_path: Path, changes: dict[str, Any]) -> None:
+    gates = load_register(_write_yaml(tmp_path / "gates.yaml", [ENTRY]))
+    entry = {**EXCEPTION_ENTRY, **changes}
+    if entry.get("threshold") is None:
+        entry.pop("threshold")
+    with pytest.raises(GateRegisterError, match=r"M1.resume_psnr.*(comparator|threshold)"):
+        load_exceptions(_write_yaml(tmp_path / "gate_exceptions.yaml", [entry]), gates)
+
+
+def test_missing_register_or_exceptions_file_names_the_path(tmp_path: Path) -> None:
+    with pytest.raises(GateRegisterError, match=re.escape(str(tmp_path / "nope.yaml"))):
+        load_register(tmp_path / "nope.yaml")
+    gates = load_register(_write_yaml(tmp_path / "gates.yaml", [ENTRY]))
+    with pytest.raises(GateRegisterError, match=re.escape(str(tmp_path / "none.yaml"))):
+        load_exceptions(tmp_path / "none.yaml", gates)
+
+
 # --- the committed register against docs/03 §2 (S1-A2) --------------------------------------------
 
 

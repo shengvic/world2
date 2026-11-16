@@ -1,8 +1,8 @@
 # Validation-first audit
 
 - **Status:** clean planning, independent critic, controlled resume, opt-in dense depth and throughput pass; scene reliability next
-- **Last updated:** 2026-11-12
-- **Related:** docs/03-eval-plan.md, docs/superpowers/plans/2026-11-09-validation-first.md
+- **Last updated:** 2026-11-16
+- **Related:** docs/03-eval-plan.md, docs/specs/S1-audited-baseline.md, configs/gates.yaml, docs/superpowers/plans/2026-11-09-validation-first.md
 
 ## Environment and baseline
 
@@ -27,6 +27,31 @@ PYTHONPATH=src python3 -m pytest --noconftest -o addopts='' \
 ```
 
 This focused run does not replace the full suite or prove the pipeline gates.
+
+## Acceptance report (gate register)
+
+`world2 acceptance` measures every gate of `configs/gates.yaml` against one scene's evidence and
+writes `<out>/<scene>.json` and `.md` (schema `world2.acceptance/1`, spec S1 §5.3). The evidence
+map `configs/evidence/<scene>.yaml` names each source file relative to the evidence root (default
+`out/`) or the repository; every value is recorded with the file's path, SHA-256 and key.
+
+```bash
+uv run world2 acceptance --scene simroom                # out/acceptance/simroom.{json,md} + docs/results copy
+uv run world2 acceptance --scene simroom --no-docs      # no docs/results/<scene>.acceptance.json
+uv run world2 acceptance --scene simroom --verify       # re-hash the evidence of the existing report
+uv run world2 acceptance --scene simroom --require-clean  # refuse a dirty working tree
+make acceptance SCENE=simroom
+```
+
+Exit status: 0 pass, 1 fail, 2 pending (missing evidence is never pass); 3 for a configuration
+error (malformed register, exceptions or map; an exception whose ADR is missing or not accepted;
+`--require-clean` on a dirty tree), which writes nothing. `--verify` writes nothing, prints each
+gate whose evidence file changed or is missing and exits 1 on any mismatch, else 0. The docs copy
+has no evidence `path`. `make e2e-cpu` writes `out/e2e/validation/synthetic-acceptance.json` (proxy
+program against the ground truth, no cameras) and then runs the report with
+`configs/evidence/simroom.e2e.yaml` (only `M2.simroom_recovery` is in scope); `make` fails unless it
+passes. `configs/evidence/simroom.yaml` is the full SimRoom map; `M3.depth_alignment` stays pending
+there until the dense profile supplies its source.
 
 ## Synthetic acceptance
 

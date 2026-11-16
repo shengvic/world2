@@ -137,7 +137,68 @@ def e2e_cpu(
         )
         if stop_after == st:
             break
+    else:
+        _write_synthetic_acceptance(ws, scene, out)
     typer.echo(f"report: {ws.artifacts / 'eval' / scene / 'report.md'}")
+
+
+def _write_synthetic_acceptance(ws: Workspace, scene: str, out: Path) -> None:
+    """The SimRoom evidence of a full e2e run: the proxy program scored against the ground truth (no cameras)."""
+    from world2.common.io import save_json
+    from world2.eval.acceptance import evaluate_synthetic
+    from world2.proxy.program import SceneProgram
+
+    predicted = SceneProgram.load(ws.artifacts / "proxy" / scene / "scene_program.json")
+    truth = SceneProgram.load(ws.artifacts / "capture" / scene / "gt" / "scene_program.json")
+    path = out / "validation" / "synthetic-acceptance.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    save_json(path, evaluate_synthetic(predicted, truth))
+    typer.echo(f"[e2e] synthetic acceptance evidence: {path}")
+
+
+@app.command()
+def acceptance(
+    scene: Scene,
+    evidence_root: Annotated[
+        Path, typer.Option("--evidence-root", help="root the evidence map's paths are under")
+    ] = Path("out"),
+    out: Annotated[Path, typer.Option("--out", help="where <scene>.json and <scene>.md go")] = Path("out/acceptance"),
+    evidence_map: Annotated[
+        Path | None, typer.Option("--evidence-map", help="default configs/evidence/<scene>.yaml")
+    ] = None,
+    docs_out: Annotated[Path, typer.Option("--docs-out", help="where the path-free docs copy goes")] = Path(
+        "docs/results"
+    ),
+    no_docs: Annotated[bool, typer.Option("--no-docs", help="do not write the docs copy")] = False,
+    require_clean: Annotated[bool, typer.Option("--require-clean", help="refuse a dirty working tree")] = False,
+    verify: Annotated[bool, typer.Option("--verify", help="re-hash the evidence of the existing report")] = False,
+    register: Annotated[Path | None, typer.Option("--register", hidden=True)] = None,
+    exceptions: Annotated[Path | None, typer.Option("--exceptions", hidden=True)] = None,
+    decisions: Annotated[Path | None, typer.Option("--decisions", hidden=True)] = None,
+    attestations: Annotated[Path | None, typer.Option("--attestations", hidden=True)] = None,
+    repo: Annotated[Path | None, typer.Option("--repo-root", hidden=True)] = None,
+) -> None:
+    """Measure the gate register against one scene's evidence (exit 0 pass, 1 fail, 2 pending, 3 config error)."""
+    from world2.common.paths import repo_root
+    from world2.eval.acceptance_report import run_acceptance
+
+    root = repo or repo_root()
+    code = run_acceptance(
+        scene=scene,
+        evidence_root=evidence_root,
+        out=out,
+        evidence_map=evidence_map or root / "configs" / "evidence" / f"{scene}.yaml",
+        docs_out=None if no_docs else docs_out,
+        register=register or root / "configs" / "gates.yaml",
+        exceptions_path=exceptions or root / "configs" / "gate_exceptions.yaml",
+        decisions=decisions or root / "memory" / "DECISIONS.md",
+        attestations=attestations or root / "configs" / "attestations.yaml",
+        repo_root=root,
+        require_clean=require_clean,
+        verify=verify,
+        echo=typer.echo,
+    )
+    raise typer.Exit(code)
 
 
 @app.command()

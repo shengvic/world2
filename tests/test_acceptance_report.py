@@ -1,0 +1,572 @@
+"""Evidence maps, the acceptance report and the `world2 acceptance` command (S1-A1, A3, A4, A5)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from world2.cli import app
+from world2.eval import acceptance_report as ar
+from world2.eval.gates import EvidenceRef, GateRegisterError, load_exceptions, load_register, sha256_file
+
+ROOT = Path(__file__).resolve().parents[1]
+CLEAN = {"commit": "abc123", "when": "2026-11-16T00:00:00+00:00", "dirty": False}
+DIRTY = {**CLEAN, "dirty": True}
+
+DECISIONS = """# Decisions
+
+## ADR-023 — Shared-prefix resume protocol (accepted, 2026-11-14)
+## ADR-021 — PRD (proposed, 2026-11-13)
+"""
+
+
+def _gate(gate_id: str, scope: str, source: str, key: str, **extra: Any) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "id": gate_id,
+        "milestone": gate_id.split(".")[0],
+        "text": gate_id,
+        "scope": scope,
+        "comparator": ">=",
+        "threshold": 0.8,
+        "binding": True,
+        "evidence": {"source": source, "key": key},
+    }
+    entry.update(extra)
+    return entry
+
+
+REGISTER: list[dict[str, Any]] = [
+    _gate("M2.simroom_recovery", "synthetic", "synthetic_acceptance", "gates.object_recovery.value",
+          requires_stage="proxy"),
+    _gate("M1.colmap_position", "synthetic", "synthetic_acceptance", "gates.camera_pose.details.translation_m",
+          requires_stage="synthetic_pose", comparator="<", threshold=0.02),
+    _gate("M1.psnr", "scene", "recon_metrics", "psnr", requires_stage="recon", threshold=24.0),
+    _gate("M5.lpips", "scene", "refiner_eval", "lpips_refined", requires_stage="refiner_eval", comparator="<"),
+    _gate("M0.check_green", "repo", "check_results", "all_green", comparator="==", threshold=True),
+    _gate("M4.latent_gain", "scene", "jepa_metrics", "improvement_at_h4", requires_stage="jepa_train",
+          threshold=0.3, learned_model=True),
+    _gate("M4.blocked_auroc", "scene", "jepa_metrics", "blocked_auroc", requires_stage="jepa_train",
+          binding=False, learned_model=True),
+    _gate("M1.ply_opens", "scene", "attestations", "M1.ply_opens", requires_stage="recon", comparator="==",
+          threshold=True),
+]  # fmt: skip
+REGISTER[3].pop("threshold")
+REGISTER[3]["threshold_key"] = "lpips_proxy"
+
+
+def _write(path: Path, data: Any) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.suffix == ".json":
+        path.write_text(json.dumps(data))
+    else:
+        path.write_text(yaml.safe_dump(data, sort_keys=False))
+    return path
+
+
+def _source(path: str, **extra: Any) -> dict[str, Any]:
+    return {"path": path, "base": "evidence", "kernel": None, "split_key": None, "split": None, **extra}
+
+
+SIM_MAP: dict[str, Any] = {
+    "scene": "simroom",
+    "kind": "synthetic",
+    "stages": ["proxy"],
+    "synthetic": None,
+    "sources": {"synthetic_acceptance": _source("validation/synthetic-acceptance.json")},
+}
+ROOM_MAP: dict[str, Any] = {
+    "scene": "room",
+    "kind": "real",
+    "stages": ["recon", "jepa_train"],
+    "synthetic": "simroom",
+    "sources": {
+        "recon_metrics": _source("kaggle/recon/room/metrics.json", kernel="owner/recon v3"),
+        "jepa_metrics": _source("kaggle/jepa_train/room/metrics.json", split_key="split"),
+        "check_results": _source("validation/check.json"),
+    },
+}
+
+
+@pytest.fixture
+def setup(tmp_path: Path) -> dict[str, Path]:
+    """A register, exceptions, decisions, attestations, two maps and an evidence root that passes."""
+    configs = tmp_path / "configs"
+    paths = {
+        "register": _write(configs / "gates.yaml", REGISTER),
+        "exceptions": _write(configs / "gate_exceptions.yaml", []),
+        "attestations": _write(configs / "attestations.yaml", []),
+        "simroom": _write(configs / "evidence" / "simroom.yaml", SIM_MAP),
+        "room": _write(configs / "evidence" / "room.yaml", ROOM_MAP),
+        "evidence": tmp_path / "out",
+        "out": tmp_path / "out" / "acceptance",
+        "docs": tmp_path / "docs" / "results",
+        "repo": tmp_path,
+    }
+    paths["decisions"] = tmp_path / "memory" / "DECISIONS.md"
+    paths["decisions"].parent.mkdir()
+    paths["decisions"].write_text(DECISIONS)
+    ev = paths["evidence"]
+    _write(ev / "validation" / "synthetic-acceptance.json", {"gates": {"object_recovery": {"value": 0.875}}})
+    _write(ev / "kaggle" / "recon" / "room" / "metrics.json", {"psnr": 31.9})
+    _write(ev / "kaggle" / "jepa_train" / "room" / "metrics.json",
+           {"improvement_at_h4": 0.35, "blocked_auroc": 0.24, "split": "rollout"})  # fmt: skip
+    _write(ev / "validation" / "check.json", {"all_green": True})
+    return paths
+
+
+def _context(setup: dict[str, Path]) -> ar.Context:
+    return ar.Context(
+        evidence_root=setup["evidence"],
+        repo_root=setup["repo"],
+        attestations=ar.load_attestations(setup["attestations"]),
+        attestations_path="configs/attestations.yaml",
+    )
+
+
+def _report(setup: dict[str, Path], scene: str = "room", **ctx: Any) -> dict[str, Any]:
+    gates = load_register(setup["register"])
+    emap = ar.load_evidence_map(setup[scene])
+    reference = ar.load_evidence_map(setup["simroom"]) if emap.kind == "real" else None
+    context = _context(setup)
+    if ctx:
+        context = ar.Context(**{**context.__dict__, **ctx})
+    return ar.build_report(gates, [], emap, context, reference=reference, generated=CLEAN)
+
+
+def _by_id(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {g["id"]: g for g in report["gates"]}
+
+
+def _invoke(setup: dict[str, Path], scene: str, *extra: str) -> Any:
+    args = [
+        "acceptance", "--scene", scene,
+        "--evidence-root", str(setup["evidence"]),
+        "--out", str(setup["out"]),
+        "--evidence-map", str(setup[scene]),
+        "--docs-out", str(setup["docs"]),
+        "--register", str(setup["register"]),
+        "--exceptions", str(setup["exceptions"]),
+        "--decisions", str(setup["decisions"]),
+        "--attestations", str(setup["attestations"]),
+        "--repo-root", str(setup["repo"]),
+        *extra,
+    ]  # fmt: skip
+    return CliRunner().invoke(app, args)
+
+
+@pytest.fixture(autouse=True)
+def _clean_tree(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ar, "git_state", lambda repo_root: dict(CLEAN))
+
+
+# --- value selection and reducers -----------------------------------------------------------------
+
+DATA = {
+    "a": {"b": 1.5},
+    "runs": {"full": {"steps": 7000, "status": "done"}, "resumed": {"steps": 7000, "status": "done"}},
+    "views": [{"m": 0.01}, {"m": 0.03}, {"m": 0.02}],
+    "flags": {"x": "done", "y": "partial", "z": "done"},
+}
+
+
+def test_plain_dotted_key() -> None:
+    assert ar.read_value(DATA, EvidenceRef("s", "a.b")) == 1.5
+    with pytest.raises(LookupError, match=r"a.c"):
+        ar.read_value(DATA, EvidenceRef("s", "a.c"))
+
+
+def test_star_key_with_max_over_a_list() -> None:
+    assert ar.read_value(DATA, EvidenceRef("s", "views.*.m", reduce="max")) == 0.03
+    with pytest.raises(LookupError):
+        ar.read_value({"views": [{"m": 0.01}, {}]}, EvidenceRef("s", "views.*.m", reduce="max"))
+    with pytest.raises(LookupError, match="number"):
+        ar.read_value({"views": [{"m": "x"}]}, EvidenceRef("s", "views.*.m", reduce="max"))
+    with pytest.raises(LookupError):
+        ar.read_value({"views": []}, EvidenceRef("s", "views.*.m", reduce="max"))
+
+
+def test_keys_with_all_equal() -> None:
+    ref = EvidenceRef("s", keys=("runs.full.steps", "runs.resumed.steps"), reduce="all_equal")
+    assert ar.read_value(DATA, ref) is True
+    data = {"runs": {"full": {"steps": 7000}, "resumed": {"steps": 6999}}}
+    assert ar.read_value(data, ref) is False
+    with pytest.raises(LookupError, match=r"runs.resumed.steps"):
+        ar.read_value({"runs": {"full": {"steps": 7000}}}, ref)
+
+
+def test_star_key_over_a_mapping_with_distinct() -> None:
+    assert ar.read_value(DATA, EvidenceRef("s", "flags.*", reduce="distinct")) == ["done", "partial"]
+    assert ar.read_value(DATA, EvidenceRef("s", "runs.*.status", reduce="distinct")) == ["done"]
+    with pytest.raises(LookupError):
+        ar.read_value({"flags": {"x": None}}, EvidenceRef("s", "flags.*", reduce="distinct"))
+
+
+def test_threshold_key_is_read_from_the_same_source(setup: dict[str, Path]) -> None:
+    room = {**ROOM_MAP, "stages": ["refiner_eval"],
+            "sources": {"refiner_eval": _source("kaggle/refiner_eval/room/metrics.json")}}  # fmt: skip
+    _write(setup["room"], room)
+    metrics = setup["evidence"] / "kaggle" / "refiner_eval" / "room" / "metrics.json"
+    _write(metrics, {"lpips_refined": 0.36, "lpips_proxy": 0.79})
+    lpips = _by_id(_report(setup))["M5.lpips"]
+    assert lpips["status"] == "pass"
+    assert lpips["default"]["threshold"] == 0.79
+    assert lpips["default"]["threshold_key"] == "lpips_proxy"
+    _write(metrics, {"lpips_refined": 0.36})
+    lpips = _by_id(_report(setup))["M5.lpips"]
+    assert lpips["status"] == "pending"
+    assert "lpips_proxy" in lpips["default"]["reason"]
+
+
+# --- evidence maps --------------------------------------------------------------------------------
+
+
+def test_missing_source_file_or_key_is_pending_with_the_reason(setup: dict[str, Path]) -> None:
+    _write(
+        setup["room"], {**ROOM_MAP, "sources": {k: v for k, v in ROOM_MAP["sources"].items() if k != "recon_metrics"}}
+    )
+    assert "recon_metrics" in _by_id(_report(setup))["M1.psnr"]["default"]["reason"]
+    _write(setup["room"], ROOM_MAP)
+    _write(setup["evidence"] / "kaggle" / "recon" / "room" / "metrics.json", {"ssim": 0.9})
+    psnr = _by_id(_report(setup))["M1.psnr"]
+    assert psnr["status"] == "pending" and "psnr" in psnr["default"]["reason"]
+    assert psnr["default"]["evidence"]["sha256"] is not None
+    (setup["evidence"] / "kaggle" / "recon" / "room" / "metrics.json").write_text("{not json")
+    assert "unreadable" in _by_id(_report(setup))["M1.psnr"]["default"]["reason"]
+    (setup["evidence"] / "kaggle" / "recon" / "room" / "metrics.json").unlink()
+    psnr = _by_id(_report(setup))["M1.psnr"]
+    assert psnr["status"] == "pending" and "missing" in psnr["default"]["reason"]
+
+
+def test_evidence_record_keeps_source_and_kernel(setup: dict[str, Path]) -> None:
+    psnr = _by_id(_report(setup))["M1.psnr"]
+    metrics = setup["evidence"] / "kaggle" / "recon" / "room" / "metrics.json"
+    assert psnr["status"] == "pass"
+    assert psnr["default"]["evidence"] == {
+        "path": "kaggle/recon/room/metrics.json",
+        "sha256": sha256_file(metrics),
+        "key": "psnr",
+        "source": "recon_metrics",
+        "kernel": "owner/recon v3",
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"kind": "other"}, "kind"),
+        ({"stages": "proxy"}, "stages"),
+        ({"sources": {"s": _source("../outside.json")}}, r"\.\."),
+        ({"sources": {"s": _source("/abs/file.json")}}, "relative"),
+        ({"sources": {"s": _source("a.json", base="home")}}, "base"),
+        ({"sources": {"s": _source("a.json", split="random")}}, "split"),
+        ({"sources": {"s": {"path": "a.json", "extra": 1}}}, "unknown field"),
+        ({"sources": {"attestations": _source("a.json")}}, "attestations"),
+        ({"overrides": {"M1.psnr": {"source": "s"}}}, "key"),
+        ({"synthetic": None}, "synthetic"),
+        ({"surprise": 1}, "unknown field"),
+    ],
+)
+def test_malformed_evidence_map_is_a_configuration_error(tmp_path: Path, change: dict[str, Any], match: str) -> None:
+    path = _write(tmp_path / "room.yaml", {**ROOM_MAP, **change})
+    with pytest.raises(GateRegisterError, match=match):
+        ar.load_evidence_map(path)
+
+
+def test_missing_evidence_map_names_the_path(tmp_path: Path) -> None:
+    with pytest.raises(GateRegisterError, match=r"nope.yaml"):
+        ar.load_evidence_map(tmp_path / "nope.yaml")
+
+
+def test_override_replaces_the_register_reference(setup: dict[str, Path]) -> None:
+    room = {**ROOM_MAP, "overrides": {"M4.latent_gain": {"source": "clean_eval", "key": "held_out.gain"}}}
+    room["sources"] = {**ROOM_MAP["sources"], "clean_eval": _source("kaggle/clean/metrics.json")}
+    _write(setup["room"], room)
+    _write(setup["evidence"] / "kaggle" / "clean" / "metrics.json", {"held_out": {"gain": 0.25}})
+    gain = _by_id(_report(setup))["M4.latent_gain"]
+    assert gain["status"] == "fail"
+    assert gain["default"]["evidence"]["key"] == "held_out.gain"
+    assert gain["default"]["evidence"]["source"] == "clean_eval"
+
+
+# --- split -----------------------------------------------------------------------------------------
+
+
+def test_split_from_split_key_declared_and_unknown(setup: dict[str, Path]) -> None:
+    gain = _by_id(_report(setup))["M4.latent_gain"]
+    assert gain["split"] == "rollout" and "split_declared" not in gain
+
+    room = json.loads(json.dumps(ROOM_MAP))
+    room["sources"]["jepa_metrics"].update(split_key=None, split="window")
+    _write(setup["room"], room)
+    gain = _by_id(_report(setup))["M4.latent_gain"]
+    assert gain["split"] == "legacy" and gain["split_declared"] is True
+
+    room["sources"]["jepa_metrics"].update(split=None)
+    _write(setup["room"], room)
+    assert _by_id(_report(setup))["M4.latent_gain"]["split"] == "unknown"
+
+    room["sources"]["jepa_metrics"].update(split_key="split", split="window")
+    _write(setup["room"], room)
+    _write(setup["evidence"] / "kaggle" / "jepa_train" / "room" / "metrics.json",
+           {"improvement_at_h4": 0.35, "blocked_auroc": 0.24})  # fmt: skip
+    gain = _by_id(_report(setup))["M4.latent_gain"]
+    assert gain["split"] == "legacy" and gain["split_declared"] is True  # file predates the split record
+
+
+# --- scope rules -----------------------------------------------------------------------------------
+
+
+def test_synthetic_profile_evaluates_only_synthetic_gates_of_its_stages(setup: dict[str, Path]) -> None:
+    report = _report(setup, scene="simroom")
+    assert [g["id"] for g in report["gates"]] == ["M2.simroom_recovery"]
+    assert report["status"] == "pass"
+    reasons = {n["id"]: n["reason"] for n in report["not_in_scope"]}
+    assert "synthetic_pose" in reasons["M1.colmap_position"]
+    assert "real-scene" in reasons["M1.psnr"]
+    assert "real-scene" in reasons["M0.check_green"]
+    assert report["counts"] == {"pass": 1, "fail": 0, "pending": 0, "exception": 0}
+
+
+def test_real_scene_report_scope_and_reference(setup: dict[str, Path]) -> None:
+    report = _report(setup)
+    gates = _by_id(report)
+    reasons = {n["id"]: n["reason"] for n in report["not_in_scope"]}
+    assert reasons["M5.lpips"] == "scene declares no refiner_eval stage"
+    assert "simroom" in reasons["M1.colmap_position"] and "synthetic_pose" in reasons["M1.colmap_position"]
+    assert gates["M2.simroom_recovery"]["reference"] == "simroom"
+    assert gates["M2.simroom_recovery"]["status"] == "pass"
+    assert "reference" not in gates["M1.psnr"]
+    assert gates["M0.check_green"]["status"] == "pass"  # repo gate from this map's sources
+    assert gates["M4.blocked_auroc"]["binding"] is False and gates["M4.blocked_auroc"]["status"] == "fail"
+    assert gates["M1.ply_opens"]["status"] == "pending"
+    # binding gates only: psnr, recovery, check, latent_gain pass; ply_opens pending
+    assert report["counts"] == {"pass": 4, "fail": 0, "pending": 1, "exception": 0}
+    assert report["status"] == "pending"
+
+
+def test_by_reference_synthetic_gate_counts_toward_the_status(setup: dict[str, Path]) -> None:
+    _write(
+        setup["evidence"] / "validation" / "synthetic-acceptance.json", {"gates": {"object_recovery": {"value": 0.5}}}
+    )
+    report = _report(setup)
+    assert _by_id(report)["M2.simroom_recovery"]["status"] == "fail"
+    assert report["status"] == "fail"
+
+
+# --- attestations ----------------------------------------------------------------------------------
+
+
+def _attest(setup: dict[str, Path], **entry: Any) -> None:
+    base = {"gate": "M1.ply_opens", "scene": "room", "who": "owner", "when": "2026-11-16",
+            "source": None, "sha256": None, "note": "opened in SuperSplat"}  # fmt: skip
+    _write(setup["attestations"], [{**base, **entry}])
+
+
+def test_attestation_without_an_entry_is_pending(setup: dict[str, Path]) -> None:
+    _attest(setup, scene="garden")
+    ply = _by_id(_report(setup))["M1.ply_opens"]
+    assert ply["status"] == "pending" and "attestation" in ply["default"]["reason"]
+
+
+def test_matching_attestation_passes_with_its_record(setup: dict[str, Path]) -> None:
+    metrics = setup["evidence"] / "kaggle" / "recon" / "room" / "metrics.json"
+    _attest(setup, source="recon_metrics", sha256=sha256_file(metrics))
+    ply = _by_id(_report(setup))["M1.ply_opens"]
+    assert ply["status"] == "pass"
+    evidence = ply["default"]["evidence"]
+    assert evidence["path"] == "configs/attestations.yaml" and evidence["base"] == "repo"
+    assert evidence["sha256"] == sha256_file(setup["attestations"])
+    assert evidence["who"] == "owner" and evidence["when"] == "2026-11-16"
+    assert evidence["attested_sha256"] == sha256_file(metrics)
+
+
+def test_attested_file_changed_is_pending(setup: dict[str, Path]) -> None:
+    _attest(setup, source="recon_metrics", sha256="0" * 64)
+    ply = _by_id(_report(setup))["M1.ply_opens"]
+    assert ply["status"] == "pending" and ply["default"]["reason"] == "attested file changed"
+
+
+def test_malformed_attestation_is_a_configuration_error(tmp_path: Path) -> None:
+    path = _write(tmp_path / "attestations.yaml", [{"gate": "M1.ply_opens", "scene": "room"}])
+    with pytest.raises(GateRegisterError, match="who"):
+        ar.load_attestations(path)
+
+
+# --- the command (S1-A3, S1-A4, S1-A5) ---------------------------------------------------------------
+
+
+def test_command_writes_report_markdown_and_docs_copy(setup: dict[str, Path]) -> None:
+    result = _invoke(setup, "room")
+    assert result.exit_code == 2, result.output  # M1.ply_opens has no attestation
+    report = json.loads((setup["out"] / "room.json").read_text())
+    assert report["schema"] == "world2.acceptance/1"
+    assert report["generated"] == CLEAN
+    assert (setup["out"] / "room.md").is_file()
+    docs_text = (setup["docs"] / "room.acceptance.json").read_text()
+    for text in (docs_text, (setup["out"] / "room.json").read_text(), (setup["out"] / "room.md").read_text()):
+        assert str(setup["repo"]) not in text
+    docs = json.loads(docs_text)
+    for gate in docs["gates"]:
+        evidence = gate["default"]["evidence"]
+        assert "path" not in evidence
+        assert {"sha256", "source"} <= evidence.keys()
+    assert _by_id(docs)["M1.psnr"]["default"]["evidence"]["kernel"] == "owner/recon v3"
+
+
+def test_s1_a3_deleted_evidence_is_pending_and_failing_value_fails(setup: dict[str, Path]) -> None:
+    _write(
+        setup["evidence"] / "validation" / "synthetic-acceptance.json", {"gates": {"object_recovery": {"value": 0.9}}}
+    )
+    assert _invoke(setup, "simroom", "--no-docs").exit_code == 0
+    (setup["evidence"] / "validation" / "synthetic-acceptance.json").unlink()
+    result = _invoke(setup, "simroom", "--no-docs")
+    assert result.exit_code == 2, result.output
+    report = json.loads((setup["out"] / "simroom.json").read_text())
+    assert report["status"] == "pending" and _by_id(report)["M2.simroom_recovery"]["status"] == "pending"
+    _write(
+        setup["evidence"] / "validation" / "synthetic-acceptance.json", {"gates": {"object_recovery": {"value": 0.5}}}
+    )
+    result = _invoke(setup, "simroom", "--no-docs")
+    assert result.exit_code == 1, result.output
+    assert json.loads((setup["out"] / "simroom.json").read_text())["status"] == "fail"
+    assert not setup["docs"].exists()
+
+
+def _no_output(setup: dict[str, Path]) -> bool:
+    return not setup["out"].exists() and not setup["docs"].exists()
+
+
+@pytest.mark.parametrize("adr", ["ADR-021", "ADR-099"], ids=["not-accepted", "missing"])
+def test_s1_a4_exception_without_an_accepted_adr_exits_3_and_writes_nothing(setup: dict[str, Path], adr: str) -> None:
+    exception = {"gate": "M1.psnr", "adr": adr, "protocol": "p", "comparator": ">=", "threshold": 24.0,
+                 "evidence": {"source": "recon_metrics", "key": "psnr"}}  # fmt: skip
+    _write(setup["exceptions"], [exception])
+    result = _invoke(setup, "room")
+    assert result.exit_code == 3
+    assert adr in result.output
+    assert _no_output(setup)
+
+
+@pytest.mark.parametrize("target", ["register", "exceptions", "room"])
+def test_malformed_configuration_exits_3_and_writes_nothing(setup: dict[str, Path], target: str) -> None:
+    setup[target].write_text("- [unbalanced")
+    result = _invoke(setup, "room")
+    assert result.exit_code == 3, result.output
+    assert _no_output(setup)
+
+
+def test_map_for_another_scene_exits_3(setup: dict[str, Path]) -> None:
+    result = CliRunner().invoke(app, [
+        "acceptance", "--scene", "garden", "--evidence-map", str(setup["room"]),
+        "--evidence-root", str(setup["evidence"]), "--out", str(setup["out"]), "--no-docs",
+        "--register", str(setup["register"]), "--exceptions", str(setup["exceptions"]),
+        "--decisions", str(setup["decisions"]), "--attestations", str(setup["attestations"]),
+    ])  # fmt: skip
+    assert result.exit_code == 3 and "room" in result.output
+    assert _no_output(setup)
+
+
+def test_require_clean(setup: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _invoke(setup, "simroom", "--require-clean", "--no-docs").exit_code == 0
+    import shutil
+
+    shutil.rmtree(setup["out"])
+    monkeypatch.setattr(ar, "git_state", lambda repo_root: dict(DIRTY))
+    result = _invoke(setup, "simroom", "--require-clean")
+    assert result.exit_code == 3 and "dirty" in result.output
+    assert _no_output(setup)
+    assert _invoke(setup, "simroom", "--no-docs").exit_code == 0
+    assert json.loads((setup["out"] / "simroom.json").read_text())["generated"]["dirty"] is True
+
+
+def test_s1_a5_verify_names_the_gate_whose_file_changed(setup: dict[str, Path]) -> None:
+    assert _invoke(setup, "room", "--no-docs").exit_code == 2
+    before = (setup["out"] / "room.json").read_text()
+    result = _invoke(setup, "room", "--verify")
+    assert result.exit_code == 0, result.output
+    _write(setup["evidence"] / "kaggle" / "recon" / "room" / "metrics.json", {"psnr": 20.0})
+    (setup["evidence"] / "validation" / "check.json").unlink()
+    result = _invoke(setup, "room", "--verify")
+    assert result.exit_code == 1
+    assert "M1.psnr" in result.output and "changed" in result.output
+    assert "M0.check_green" in result.output and "missing" in result.output
+    assert "M2.simroom_recovery" not in result.output
+    assert (setup["out"] / "room.json").read_text() == before  # --verify writes nothing
+    assert not setup["docs"].exists()
+
+
+def test_verify_without_a_report_exits_3(setup: dict[str, Path]) -> None:
+    result = _invoke(setup, "room", "--verify")
+    assert result.exit_code == 3 and "room.json" in result.output
+
+
+# --- SimRoom e2e (S1-A1) and the committed maps ----------------------------------------------------
+
+
+def test_committed_maps_and_attestations_load() -> None:
+    gates = load_register(ROOT / "configs" / "gates.yaml")
+    ids = {g.id for g in gates}
+    load_exceptions(ROOT / "configs" / "gate_exceptions.yaml", gates)
+    assert ar.load_attestations(ROOT / "configs" / "attestations.yaml") == []
+    full = ar.load_evidence_map(ROOT / "configs" / "evidence" / "simroom.yaml", ids)
+    e2e = ar.load_evidence_map(ROOT / "configs" / "evidence" / "simroom.e2e.yaml", ids)
+    assert full.scene == e2e.scene == "simroom"
+    assert full.kind == e2e.kind == "synthetic"
+    assert set(full.stages) == {"proxy", "synthetic_pose", "synthetic_dense_alignment"}
+    assert e2e.stages == ("proxy",)
+    assert full.sources["synthetic_acceptance"].path == "validation/synthetic-acceptance.json"
+    assert "render_alignment" not in full.sources  # the depth sources come with the dense profile (task 5)
+
+
+def test_simroom_e2e_report_on_a_fixture_evidence_root_passes(tmp_path: Path) -> None:
+    evidence = tmp_path / "e2e"
+    _write(evidence / "validation" / "synthetic-acceptance.json",
+           {"status": "pending", "gates": {"object_recovery": {"status": "pass", "value": 0.875},
+                                           "camera_pose": {"status": "pending"}}})  # fmt: skip
+    out = tmp_path / "e2e" / "acceptance"
+    result = CliRunner().invoke(app, [
+        "acceptance", "--scene", "simroom", "--evidence-map", str(ROOT / "configs" / "evidence" / "simroom.e2e.yaml"),
+        "--evidence-root", str(evidence), "--out", str(out), "--no-docs",
+    ])  # fmt: skip
+    assert result.exit_code == 0, result.output
+    report = json.loads((out / "simroom.json").read_text())
+    assert report["status"] == "pass"
+    assert [g["id"] for g in report["gates"]] == ["M2.simroom_recovery"]
+    assert {n["id"] for n in report["not_in_scope"]} >= {"M1.colmap_position", "M3.depth_alignment", "M1.psnr"}
+
+
+def test_full_simroom_map_leaves_depth_alignment_pending(tmp_path: Path) -> None:
+    evidence = tmp_path / "out"
+    _write(evidence / "validation" / "synthetic-acceptance.json",
+           {"gates": {"object_recovery": {"value": 0.875},
+                      "camera_pose": {"details": {"translation_m": 0.01, "rotation_deg": 0.2}}}})  # fmt: skip
+    gates = load_register(ROOT / "configs" / "gates.yaml")
+    emap = ar.load_evidence_map(ROOT / "configs" / "evidence" / "simroom.yaml")
+    context = ar.Context(
+        evidence_root=evidence, repo_root=ROOT, attestations=[], attestations_path="configs/attestations.yaml"
+    )
+    report = ar.build_report(gates, [], emap, context, generated=CLEAN)
+    statuses = {g["id"]: g["status"] for g in report["gates"]}
+    assert statuses == {
+        "M1.colmap_position": "pass",
+        "M1.colmap_rotation": "pass",
+        "M2.simroom_recovery": "pass",
+        "M3.silhouette_alignment": "pending",
+        "M3.depth_alignment": "pending",
+    }
+    assert report["status"] == "pending"
+
+
+def test_markdown_lists_every_gate_and_the_out_of_scope_ones(setup: dict[str, Path]) -> None:
+    report = _report(setup)
+    text = ar.to_markdown(report)
+    for gate in report["gates"]:
+        assert gate["id"] in text
+    for entry in report["not_in_scope"]:
+        assert entry["id"] in text
+    assert "pending" in text and "abc123" in text

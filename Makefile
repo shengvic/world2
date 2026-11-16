@@ -1,4 +1,4 @@
-.PHONY: install lint fmt typecheck test check synth e2e-cpu report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-wheels-from kaggle-promote-models kaggle-promote-data kaggle-render-all
+.PHONY: install lint fmt typecheck test check synth e2e-cpu acceptance report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-wheels-from kaggle-promote-models kaggle-promote-data kaggle-render-all
 
 UV ?= uv
 STAGE ?= smoke
@@ -29,8 +29,13 @@ check: lint typecheck test   ## what CI runs (CPU only)
 synth:              ## generate the synthetic SimRoom scene (GT program + cameras + CPU renders)
 	$(UV) run world2 synth-room --out out/simroom
 
-e2e-cpu:            ## full pipeline on SimRoom with CPU stand-ins (no downloads, no GPU)
+e2e-cpu:            ## full pipeline on SimRoom with CPU stand-ins, then its acceptance report (fails unless pass)
 	$(UV) run world2 e2e-cpu --out out/e2e
+	$(UV) run world2 acceptance --scene simroom --evidence-map configs/evidence/simroom.e2e.yaml \
+		--evidence-root out/e2e --out out/e2e/acceptance --no-docs
+
+acceptance:         ## acceptance report of SCENE: out/acceptance/<scene>.{json,md} + docs/results copy
+	$(UV) run world2 acceptance --scene $(SCENE)
 
 # --- Kaggle (needs KAGGLE_API_TOKEN or KAGGLE_USERNAME/KAGGLE_KEY and www.kaggle.com reachable) ---
 kaggle-src:         ## upload the repo snapshot as the private world2-src dataset

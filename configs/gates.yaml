@@ -8,15 +8,27 @@
 #   id, milestone, text   the gate; text is the condition as docs/03 §2 states it
 #   scope                 scene (each scene) | synthetic (SimRoom, shown in every report) | repo (CI, local checks)
 #   requires_stage        the gate applies only if the scene declares this stage; otherwise not_in_scope
-#   comparator, threshold one of >=  >  <=  <  (numeric threshold) or == (boolean threshold)
+#   comparator            one of >=  >  <=  <  (numeric threshold) or == (boolean threshold, or a list of
+#                         strings compared with the sorted values of a `distinct` reduction)
+#   threshold             the threshold; or instead
+#   threshold_key         a dotted key in the same evidence source whose value is the threshold
+#                         (the report records the value read as `threshold`; missing value -> pending)
 #   binding               true = counts for the status and exit code; false = logged only
 #   learned_model         true = the value comes from a learned model; the report records its split
 #                         (rollout, or legacy for a window split; S1-R6)
-#   evidence              source = a symbolic name resolved by the per-scene evidence map; key = the value read
+#   evidence              source = a symbolic name resolved by the evidence map configs/evidence/<scene>.yaml;
+#                         key = the dotted key read (it may hold one `*` segment, which then needs `reduce`),
+#                         or keys = [k1, k2, ...] with reduce. reduce: max (numbers) | all_equal (true when
+#                         every selected value is equal) | distinct (sorted list of distinct values).
+#                         A missing file, source or key is pending, never pass.
 #
 # Attestation gates (a condition a person checks, with no number in docs/03 §2) read
-# `source: attestations`, `key: <gate id>`, `== true`: an entry recording who, when and the hash of
-# the file checked. Without that entry the gate is pending (spec §5.1).
+# `source: attestations`, `key: <gate id>`, `== true`: an entry of configs/attestations.yaml recording
+# who, when and the hash of the file checked. Without that entry the gate is pending (spec §5.1).
+#
+# Keys below are the ones the stage metrics.json files write (out/e2e/artifacts/<stage>/<scene>/).
+# Keys of files only real scenes have (the resume audit, the throughput verification, the depth
+# alignment) are settled with the real evidence maps (S1 plan, task 3).
 
 # --- M0 ---------------------------------------------------------------------------------------------
 - id: M0.smoke_ok
@@ -81,6 +93,7 @@
   milestone: M1
   text: "COLMAP pose error on SimRoom renders < 2 cm translation after Sim(3) alignment to GT"
   scope: synthetic
+  requires_stage: synthetic_pose
   comparator: "<"
   threshold: 0.02
   binding: true
@@ -90,6 +103,7 @@
   milestone: M1
   text: "COLMAP pose error on SimRoom renders < 1 degree rotation after Sim(3) alignment to GT"
   scope: synthetic
+  requires_stage: synthetic_pose
   comparator: "<"
   threshold: 1.0
   binding: true
@@ -103,7 +117,7 @@
   comparator: "=="
   threshold: true
   binding: true
-  evidence: {source: recon_resume, key: final_steps_identical}
+  evidence: {source: recon_resume, keys: [full.final_step, resumed.final_step], reduce: all_equal}
 
 - id: M1.resume_psnr
   milestone: M1
@@ -120,6 +134,7 @@
   milestone: M2
   text: ">= 80 % of SimRoom GT objects recovered with 3D IoU >= 0.5"
   scope: synthetic
+  requires_stage: proxy
   comparator: ">="
   threshold: 0.8
   binding: true
@@ -143,7 +158,7 @@
   comparator: ">="
   threshold: 0.5
   binding: true
-  evidence: {source: proxy_metrics, key: median_mask_iou}
+  evidence: {source: proxy_metrics, key: mask_agreement_median}
 
 - id: M2.mjcf_settles
   milestone: M2
@@ -153,7 +168,8 @@
   comparator: "=="
   threshold: true
   binding: true
-  evidence: {source: sim_sanity, key: at_rest}
+  # sim_sanity.ok: settled with max speed <= 0.05 m/s, and also penetration <= 2 cm and deterministic
+  evidence: {source: proxy_metrics, key: sim_sanity.ok}
 
 # --- M3 ---------------------------------------------------------------------------------------------
 - id: M3.determinism
@@ -164,7 +180,8 @@
   comparator: "=="
   threshold: true
   binding: true
-  evidence: {source: sim_sanity, key: deterministic}
+  # [verify] sim_sanity.deterministic compares MuJoCo state hashes after two settles, not rollout.npz bytes
+  evidence: {source: rollouts_metrics, key: sim_sanity.deterministic}
 
 - id: M3.penetration
   milestone: M3
@@ -174,12 +191,13 @@
   comparator: "<="
   threshold: 0.02
   binding: true
-  evidence: {source: sim_sanity, key: max_penetration}
+  evidence: {source: proxy_metrics, key: sim_sanity.max_penetration}
 
 - id: M3.silhouette_alignment
   milestone: M3
   text: "object silhouettes in seg.npz match the proxy render"
   scope: synthetic
+  requires_stage: synthetic_dense_alignment
   comparator: "=="
   threshold: true
   binding: true
@@ -189,6 +207,7 @@
   milestone: M3
   text: "depth consistent with rasterized depth: median abs diff < 2 cm on SimRoom"
   scope: synthetic
+  requires_stage: synthetic_dense_alignment
   comparator: "<"
   threshold: 0.02
   binding: true
@@ -225,7 +244,7 @@
   threshold: 0.3
   binding: true
   learned_model: true
-  evidence: {source: jepa_plan_eval, key: pose_error_m}
+  evidence: {source: jepa_plan_eval, key: pose_err_m}
 
 - id: M4.planning
   milestone: M4
@@ -236,18 +255,18 @@
   threshold: 0.5
   binding: true
   learned_model: true
-  evidence: {source: jepa_plan_eval, key: dead_reckoned_success_rate}
+  evidence: {source: jepa_plan_eval, key: success_rate}
 
 - id: M4.critic_auroc
   milestone: M4
   text: "critic AUROC >= 0.8 separating real rollouts from corrupted ones"
   scope: scene
-  requires_stage: jepa_train
+  requires_stage: jepa_plan_eval
   comparator: ">="
   threshold: 0.8
   binding: true
   learned_model: true
-  evidence: {source: jepa_metrics, key: critic_auroc}
+  evidence: {source: jepa_plan_eval, key: auroc_mean}
 
 - id: M4.blocked_auroc
   milestone: M4
@@ -269,7 +288,7 @@
   comparator: "<"
   threshold: 14.0
   binding: true
-  evidence: {source: refiner_probe, key: peak_memory_gb}
+  evidence: {source: refiner_probe, key: peak_gb}
 
 - id: M5.probe_step_time
   milestone: M5
@@ -279,17 +298,17 @@
   comparator: "<"
   threshold: 8.0
   binding: true
-  evidence: {source: refiner_probe, key: seconds_per_step}
+  evidence: {source: refiner_probe, key: s_per_step}
 
 - id: M5.lpips
   milestone: M5
   text: "LPIPS(refined, splat target) < LPIPS(proxy, target) on held-out camera paths"
   scope: scene
   requires_stage: refiner_eval
-  comparator: "=="
-  threshold: true
+  comparator: "<"
+  threshold_key: lpips_proxy
   binding: true
-  evidence: {source: refiner_eval, key: gate_pass}
+  evidence: {source: refiner_eval, key: lpips_refined}
 
 # --- M6 ---------------------------------------------------------------------------------------------
 - id: M6.report_regenerated
@@ -298,6 +317,6 @@
   scope: scene
   requires_stage: eval
   comparator: "=="
-  threshold: true
+  threshold: ["done"]
   binding: true
-  evidence: {source: attestations, key: M6.report_regenerated}
+  evidence: {source: eval_report, key: sources.*.status, reduce: distinct}

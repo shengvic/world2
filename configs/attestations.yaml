@@ -1,0 +1,12 @@
+# Attestations (spec S1 §5.2): a person's record that a gate without a number holds.
+# A gate whose evidence source is `attestations` passes only with an entry for that gate and scene.
+# Schema of one entry:
+#   - gate: M1.ply_opens          # gate id of the register (configs/gates.yaml)
+#     scene: room                 # scene the attestation is for
+#     who: <name>                 # the person attesting
+#     when: 2026-11-16            # date
+#     source: recon_ply           # optional: an evidence-map source whose file was checked
+#     sha256: <64 hex>            # required with source: the hash of that file when attested;
+#                                 # a different hash today makes the gate pending ("attested file changed")
+#     note: <free text>           # optional
+[]

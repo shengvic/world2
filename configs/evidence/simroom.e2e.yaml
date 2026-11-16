@@ -1,0 +1,12 @@
+# Evidence map of `make e2e-cpu` (spec S1-R11, S1-A1): the CPU pipeline runs the proxy stage only
+# (no COLMAP cameras, no dense alignment), so only M2.simroom_recovery is in scope.
+# Evidence root: out/e2e (the e2e run writes validation/synthetic-acceptance.json there).
+scene: simroom
+kind: synthetic
+stages: [proxy]
+synthetic: null
+sources:
+  synthetic_acceptance:
+    path: validation/synthetic-acceptance.json
+    base: evidence
+overrides: {}
