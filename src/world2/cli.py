@@ -138,8 +138,61 @@ def e2e_cpu(
         if stop_after == st:
             break
     else:
+        _run_e2e_edit(ws, scene, out)
         _write_synthetic_acceptance(ws, scene, out)
     typer.echo(f"report: {ws.artifacts / 'eval' / scene / 'report.md'}")
+
+
+def _run_e2e_edit(ws: Workspace, scene: str, out: Path) -> None:
+    """The e2e edit step (S3 Task 4): move, remove and add on the proxy world; locality is printed, not asserted."""
+    from world2 import stages
+    from world2.common.io import load_json
+    from world2.eval.edit_e2e import build_e2e_edits
+    from world2.proxy.program import SceneProgram
+
+    program = SceneProgram.load(ws.artifacts / "proxy" / scene / "scene_program.json")
+    edits = build_e2e_edits(program, scene)
+    path = (out / "edits" / f"{edits.name}.json").resolve()
+    edits.save(path)
+    cfg = stages.load_stage_config("edit", scene, [f"edits={path}"])
+    stages.run("edit", scene, cfg, ws, TimeBudget.unlimited())
+    d = ws.artifacts / "edit" / scene / edits.name
+    m = load_json(d / "metrics.json")
+    loc = m["locality_psnr_db"]
+    loc_s = "n/a" if loc is None else f"{loc['min']:.2f} dB ({'pass' if loc['pass'] else 'fail'}, not asserted)"
+    settle = m["settle"] or {"max_penetration_m": float("nan"), "gate_applies": False, "pass": None}
+    det = m["determinism"]
+    drive = m["drive"] or {}
+    typer.echo(
+        f"[e2e] edit: locality min {loc_s}, source_unchanged={m['source_unchanged']}, "
+        f"determinism={None if det is None else det['pass']}, settle max_penetration="
+        f"{settle['max_penetration_m']:.4f} m (gate_applies={settle['gate_applies']}, pass={settle['pass']}), "
+        f"drive site={drive.get('site_id')} ({drive.get('site_kind')}), skipped={drive.get('sites_skipped')}, "
+        f"crosses_edit_site={drive.get('crosses_edit_site')}, complete={m['complete']}"
+    )
+    missing = [
+        p for p in stages.edit_required(m["site"] is not None, bool(cfg.get("compare", True))) if not (d / p).exists()
+    ]
+    failures = [f"missing:{p}" for p in missing]
+    if m["complete"] is not True:
+        failures.append(f"incomplete: {m['incomplete_reason']}")
+    if m["source_unchanged"] is not True:
+        failures.append("source changed")
+    if det is None or det["pass"] is not True:
+        failures.append("determinism")
+    if drive.get("crosses_edit_site") is not True:
+        failures.append("drive does not cross the edit site")
+    # ruling 16b: the box site has no waypoint, the bin site no route, the crate site is driven
+    box, binn = (int(getattr(op, "id", -1)) for op in edits.ops[:2])
+    want = [{"id": box, "kind": "move", "reason": "unreachable"}, {"id": binn, "kind": "remove", "reason": "no_route"}]
+    if drive.get("site_kind") != "add" or drive.get("sites_skipped") != want:
+        got = f"{drive.get('site_kind')}, {drive.get('sites_skipped')}"
+        failures.append(f"drive site and skipped sites: got {got}; expected add, {want}")
+    if settle["gate_applies"] and settle["pass"] is not True:
+        failures.append("settle gate")
+    if failures:
+        typer.echo(f"[e2e] edit FAILED: {failures}", err=True)
+        raise typer.Exit(1)
 
 
 def _write_synthetic_acceptance(ws: Workspace, scene: str, out: Path) -> None:

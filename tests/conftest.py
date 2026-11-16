@@ -110,3 +110,21 @@ def capture_dir(tmp_path_factory: pytest.TempPathFactory, renderer: CpuSplatRend
     room = make_simroom(SimRoomSpec(spacing=0.25, image_w=64, image_h=48, n_ring=8, n_corner=0))
     write_simroom(room, out, renderer)
     return out
+
+
+def write_proxy_artifact(root: Path, program: SceneProgram, splats: GaussianSet, scene: str = "simroom") -> Path:
+    """A finished ``proxy`` stage under the workspace ``root`` (F2): ``scene_program.json``, ``splats.pt`` and a
+    ``done`` manifest from ``write_manifest`` (so it has ``commit`` and ``finished``). Returns the stage dir."""
+    from world2.common.paths import Workspace
+    from world2.kaggle.artifacts import write_manifest
+
+    d = Workspace(root).stage_dir("proxy", scene)
+    program.save(d / "scene_program.json")
+    splats.save_pt(d / "splats.pt")
+    write_manifest(d, "proxy", scene, "done", {}, [])
+    return d
+
+
+@pytest.fixture(scope="session")
+def proxy_artifact() -> Callable[[Path, SceneProgram, GaussianSet, str], Path]:
+    return write_proxy_artifact

@@ -1,13 +1,15 @@
-"""Fixed cameras and view stacks for edit clips (S3 §5.4, rulings 11, 15, 16, 21).
+"""Fixed cameras and view stacks for edit clips (S3 §5.4, rulings 11, 15, 16, 16a, 21).
 
-Orbit cameras ring the edit site; drive candidates are straight routes through the primary site with one
-fixed external camera shared by the before and after worlds. ``proxy_masks`` renders the proxy geometry of
-the edited objects (not their labels), which the locality check in ``world2.eval.edit_metrics`` excludes.
+Orbit cameras ring the edit site; drive candidates are routes through the first reachable site (snapped
+endpoints, a waypoint in the absent world) with one fixed external camera shared by the before and after
+worlds. ``proxy_masks`` renders the proxy geometry of the edited objects (not their labels), which the locality
+check in ``world2.eval.edit_metrics`` excludes.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +23,7 @@ from world2.recon.gaussians import GaussianSet
 from world2.render.backend import SplatRenderer, seg_from_channels
 from world2.render.mesh2splat import program_to_gaussians
 from world2.sim.cameras import fixed_camera
+from world2.sim.occupancy import OccupancyGrid
 from world2.sim.rollout import camera_grid, free_eye
 
 DRIVE_DISTANCES_M = (1.5, 2.0, 1.2)
@@ -119,13 +122,14 @@ def orbit_cameras(
     return cams, dropped
 
 
-def primary_site(before: SceneProgram, after: SceneProgram) -> tuple[np.ndarray, int, str] | None:
-    """The first op with a site (ruling 16): move/remove → the target's old place, add/duplicate → the survivor's
-    new place. Ops on transient IDs and ``set`` ops have none; ``None`` means a set-only file."""
+def drive_sites(before: SceneProgram, after: SceneProgram) -> list[tuple[np.ndarray, int, str]]:
+    """Every op with a site, in op order (ruling 16): move/remove → the target's old place, add/duplicate → the
+    survivor's new place. Ops on transient IDs and ``set`` ops have none."""
     edit = after.meta.get("edit") or {}
     transient = {int(t) for t in edit.get("transient", [])}
     b = {o.id: o for o in before.objects}
     a = {o.id: o for o in after.objects}
+    out: list[tuple[np.ndarray, int, str]] = []
     for op in edit.get("ops", []):
         kind = str(op["kind"])
         if kind in ("move", "remove"):
@@ -134,13 +138,86 @@ def primary_site(before: SceneProgram, after: SceneProgram) -> tuple[np.ndarray,
                 continue
             obj = b.get(oid) or a.get(oid)  # a created survivor moved later has no old place in before
             if obj is not None:
-                return np.asarray(obj.pose.pos, dtype=np.float64), oid, kind
+                out.append((np.asarray(obj.pose.pos, dtype=np.float64), oid, kind))
         elif kind in ("add", "duplicate"):
             nid = op.get("new_id")
             if nid is None or int(nid) in transient or int(nid) not in a:
                 continue
-            return np.asarray(a[int(nid)].pose.pos, dtype=np.float64), int(nid), kind
-    return None
+            out.append((np.asarray(a[int(nid)].pose.pos, dtype=np.float64), int(nid), kind))
+    return out
+
+
+def primary_site(before: SceneProgram, after: SceneProgram) -> tuple[np.ndarray, int, str] | None:
+    """The first site of ``drive_sites``; ``None`` means a file with no edit site (e.g. set-only)."""
+    sites = drive_sites(before, after)
+    return sites[0] if sites else None
+
+
+def absent_side(kind: str) -> str:
+    """Ruling 16a: the world in which the target is not at the site (``after`` for move/remove)."""
+    return "after" if kind in ("move", "remove") else "before"
+
+
+def site_target(before: SceneProgram, after: SceneProgram, site: tuple[np.ndarray, int, str]) -> SceneObject:
+    """The object whose footprint is the site's target region (the executed check's object)."""
+    _, oid, kind = site
+    b = {o.id: o for o in before.objects}
+    a = {o.id: o for o in after.objects}
+    obj = (b.get(oid) or a.get(oid)) if kind in ("move", "remove") else a.get(oid)
+    if obj is None:
+        raise ValueError(f"site_target: object {oid} is in neither program")
+    return obj
+
+
+def _nearest_cell(free: np.ndarray, grid: OccupancyGrid, xy: np.ndarray) -> tuple[np.ndarray, float] | None:
+    """Centre of the cell in ``free`` (row-major ``argwhere`` order) nearest ``xy``; ties: lowest row, then column."""
+    if len(free) == 0:
+        return None
+    centres = grid.origin[None, :2] + (free[:, ::-1].astype(np.float64) + 0.5) * grid.resolution
+    dist = np.linalg.norm(centres - np.asarray(xy, dtype=np.float64)[None, :2], axis=1)
+    k = int(np.argmin(dist))  # the first minimum: argwhere is row-major
+    return centres[k], float(dist[k])
+
+
+def site_waypoint(grid: OccupancyGrid, target: SceneObject, site_xy: np.ndarray, radius: float) -> np.ndarray | None:
+    """Ruling 16a: the free cell of ``grid`` whose centre lies in the target region (``target``'s xy hull inflated
+    by ``radius``) nearest ``site_xy``; ``None`` when the site is unreachable."""
+    free = grid.free_cells()
+    if len(free) == 0:
+        return None
+    centres = grid.origin[None, :2] + (free[:, ::-1].astype(np.float64) + 0.5) * grid.resolution
+    hull = _hull(target.corners()[:, :2])
+    inside = np.array([_dist_to_convex(c, hull) <= radius + 1e-9 for c in centres], dtype=bool)
+    found = _nearest_cell(free[inside], grid, site_xy)
+    return None if found is None else found[0]
+
+
+def snap_endpoint(grids: Sequence[OccupancyGrid], xy: np.ndarray, max_dist: float) -> np.ndarray | None:
+    """Ruling 16a: the centre of the cell free in every grid nearest ``xy``, or ``None`` when it is further than
+    ``max_dist`` (the grids share one frame)."""
+    occ = np.zeros(grids[0].shape, dtype=bool)
+    for g in grids:
+        occ |= g.occupied
+    found = _nearest_cell(np.argwhere(~occ), grids[0], xy)
+    if found is None or found[1] > max_dist + 1e-9:
+        return None
+    return found[0]
+
+
+def drive_endpoints(
+    grids: Sequence[OccupancyGrid], site_xy: np.ndarray, seed: int
+) -> list[tuple[np.ndarray, np.ndarray] | None]:
+    """The 24 candidates of ``drive_candidates`` with snapped endpoints (ruling 16a); ``None`` marks a candidate
+    rejected at step 1 (a snap moved an endpoint by more than ``d / 2``, or start and goal share a cell)."""
+    out: list[tuple[np.ndarray, np.ndarray] | None] = []
+    for i, (s0, g0) in enumerate(drive_candidates(site_xy, seed)):
+        d = DRIVE_DISTANCES_M[i // DRIVE_ANGLES]
+        start, goal = snap_endpoint(grids, s0, d / 2), snap_endpoint(grids, g0, d / 2)
+        if start is None or goal is None or grids[0].world_to_cell(start) == grids[0].world_to_cell(goal):
+            out.append(None)
+        else:
+            out.append((start, goal))
+    return out
 
 
 def drive_candidates(site_xy: np.ndarray, seed: int) -> list[tuple[np.ndarray, np.ndarray]]:

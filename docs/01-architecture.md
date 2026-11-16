@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-17
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -271,9 +271,11 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
 - `world2.render.edit_clips` fixes the cameras of edit clips and renders view stacks. `edit_site` gives the
   centre, orbit radius (`max(1.2, 1.5 × largest half-diagonal + half the largest move)` m) and eye height
   (`top + 0.8` m, capped at `ceiling_height − 0.2`); `orbit_cameras` rings it from azimuth 0 and drops eyes
-  that are not free in both `camera_grid`s; `primary_site`, `drive_candidates` (24 straight routes through the
-  site), `drive_camera` (one fixed camera beside the route, 8 tries) and `crosses` (frames inside the inflated
-  footprint) serve the drive clip. `proxy_masks` renders the proxy geometry of the edited IDs (moved, removed,
+  that are not free in both `camera_grid`s; `drive_sites`/`primary_site` (the sites in op order),
+  `site_waypoint` (the absent world's free cell in the target region nearest the site), `drive_candidates` (24
+  nominal routes through the site) with `snap_endpoint`/`drive_endpoints` (endpoints snapped to cells free in
+  both robot grids, within half the distance; ruling 16a), `drive_camera` (one fixed camera beside the route,
+  8 tries) and `crosses` (frames inside the inflated footprint) serve the drive clip. `proxy_masks` renders the proxy geometry of the edited IDs (moved, removed,
   created and duplicate roots) through `render(..., colors=...)` and classifies it with `seg_from_channels`, so
   masks come from shapes, not labels. `renderer_kind`/`renderer_device` name the renderer.
 - `world2.eval.edit_metrics`: `locality_psnr` is the PSNR outside the dilated (3 % of the diagonal) before ∪
@@ -284,6 +286,31 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   compares a render with one where an object's rows are moved last: the renderer's order dependence among depth
   ties, a diagnostic. `CpuSplatRenderer` sorts by camera depth with a stable sort, so tied Gaussians composite in
   row order and an edit cannot reorder untouched ones.
+- The `edit` stage (`configs/edit.yaml`, `edits=<path>`) reads the proxy program and `splats.pt` through
+  `find_input`, hashes both before and after the run (`source_unchanged`) and writes, under
+  `artifacts/edit/<scene>/<edits.name>/`: `edits.json`, `program_before.json`, `program_after.json`,
+  `splats_after.pt` (authoritative, keeps `object_ids`), `splats_after.ply` (no object IDs), `scene.xml`,
+  `orbit/{before,after}/` (`rgb.mp4`, `seg.npz`, `alpha.npz`, `cameras.json`, a static `rollout.npz`),
+  `drive/{before,after}/` (`rgb.mp4`, `seg.npz`, `cameras.json`, `rollout.npz`, one shared fixed camera),
+  `compare.mp4` (before | after) and `metrics.json` (`world2.edit-metrics/1`), which is written last, so its
+  presence means every other output was already on disk. The orbit centre comes from the moved, removed and
+  created IDs, never from duplicate sources. The drive camera stands at the orbit radius beside the route,
+  tried at ±90°, ±112.5°, ±67.5° and ±135° from the route direction, and its eye (as `cameras.json` gives it
+  back) must be free in both `camera_grid`s; this re-check of the saved eye is what makes a stored camera
+  usable. For each site (ruling 16a) the absent world (`after` for a move or remove, `before` for an add or
+  duplicate) drives `start → waypoint → goal` and the other world replans `start → goal`. The drive is the first
+  (site, candidate) pair, sites in op order, that passes routes, camera and the executed crossing (ruling 16b);
+  `drive` records the chosen pair's `site_id`, `site_kind`, `waypoint`, endpoints and both routes, and
+  `sites_skipped` lists each site passed over as `{id, kind, reason}` with the furthest step it reached
+  (`unreachable`, `no_route`, `no_camera`, `missed`). With no pair the stage reason is the furthest step of any
+  site. A file without an edit site (`primary_site` is `None`) writes no clip and needs only the program, splat
+  and placement outputs (`clips_skipped_reason: "no_edit_site"`). Missing outputs and run-time reasons
+  (`orbit_too_few_views`, `drive_site_unreachable`, `drive_no_route`, `drive_no_camera`, `drive_missed_site`,
+  `time_budget`) make the edit `complete: false`; its `gates` block holds
+  `source_unchanged`, `locality_psnr_min_db`, `settle_penetration_m`, `determinism` and the sorted
+  `not_measured`. The stage `metrics.json` is an index (`world2.edit-index/1`) merged across runs: one entry
+  per edit name (`complete`, `source_unchanged`, `gates`, `path`), `n_edits`, `edit_names`, `last_edit`, the
+  upstream `inputs` and the last edit's `gates`.
 
 ## 7. One-call compositor (ADR-002)
 

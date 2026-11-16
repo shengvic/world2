@@ -41,3 +41,10 @@ jepa_plan_eval:
   image: [48, 36]
   cem: {horizon: 2, n_samples: 16, n_elite: 4, n_iter: 2}
   renderer: cpu
+edit:
+  renderer: cpu
+  orbit_views: 8
+  image_w: 64
+  image_h: 48
+  drive_frames: 16
+  fps: 8

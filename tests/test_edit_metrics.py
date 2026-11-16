@@ -33,17 +33,24 @@ from world2.render.backend import CpuSplatRenderer, RenderOutput
 from world2.render.edit import edit_splats
 from world2.render.edit_clips import (
     ClipConfig,
+    absent_side,
     crosses,
     drive_candidates,
+    drive_endpoints,
+    drive_sites,
     edit_site,
     orbit_cameras,
+    primary_site,
     proxy_masks,
     render_views,
     renderer_device,
     renderer_kind,
+    site_target,
+    site_waypoint,
+    snap_endpoint,
 )
 from world2.render.mesh2splat import program_to_gaussians
-from world2.sim.rollout import camera_grid
+from world2.sim.rollout import camera_grid, robot_grid
 
 EditRoom = tuple[SimRoomSpec, SceneProgram, GaussianSet]
 AddInterior = Callable[[GaussianSet, SceneProgram, int, int, int], GaussianSet]
@@ -347,6 +354,85 @@ def test_drive_candidates_cross_site() -> None:
     again = drive_candidates(site, seed=3)
     assert all(np.array_equal(a[0], b[0]) and np.array_equal(a[1], b[1]) for a, b in zip(cands, again, strict=True))
     assert not np.array_equal(drive_candidates(site, seed=0)[0][0], cands[0][0])
+
+
+ADD_ON_TABLE: dict[str, Any] = {  # inside the table's inflated footprint: no free robot cell in its region
+    "op": "add",
+    "object": {
+        "name": "cup",
+        "cls": "box",
+        "shape": {"type": "box", "size": [0.2, 0.2, 0.2]},
+        "pose": {"pos": [0.0, -0.4, 0.55]},
+        "mobility": "dynamic",
+    },
+}
+
+
+def test_drive_sites_in_op_order_and_primary_is_first(edit_room: EditRoom) -> None:
+    _, program, splats = edit_room
+    after, _, _ = _edit(program, splats, [ADD_ON_TABLE, BOX_MOVE])
+    sites = drive_sites(program, after)
+    assert [(oid, kind) for _, oid, kind in sites] == [(8, "add"), (7, "move")]
+    first = primary_site(program, after)
+    assert first is not None and first[1:] == (8, "add")
+    np.testing.assert_allclose(sites[1][0], [-0.5, 1.5, 0.2])
+    assert absent_side("move") == "after" and absent_side("remove") == "after"
+    assert absent_side("add") == "before" and absent_side("duplicate") == "before"
+    assert site_target(program, after, sites[1]) is program.object_by_id(7)
+    assert site_target(program, after, sites[0]) is after.object_by_id(8)
+
+
+def test_site_waypoint_in_target_region_or_none(edit_room: EditRoom) -> None:
+    _, program, splats = edit_room
+    after, _, _ = _edit(program, splats, [ADD_ON_TABLE, BOX_MOVE])
+    box = program.object_by_id(7)
+    w = site_waypoint(robot_grid(after), box, np.array([-0.5, 1.5]), 0.3)
+    assert w is not None
+    assert robot_grid(after).is_free(w)
+    assert crosses(np.array([[w[0], w[1], 0.0]]), box, 0.3).tolist() == [0]
+    grid = robot_grid(after)
+    free = [grid.cell_to_world((int(r), int(c))) for r, c in grid.free_cells()]
+    inside = [p for p in free if crosses(np.array([[p[0], p[1], 0.0]]), box, 0.3).size]
+    best = min(float(np.linalg.norm(p - [-0.5, 1.5])) for p in inside)
+    assert float(np.linalg.norm(w - [-0.5, 1.5])) == pytest.approx(best)
+    # the cup on the table: the table's inflated footprint covers its whole region in the absent (before) world
+    assert site_waypoint(robot_grid(program), after.object_by_id(8), np.array([0.0, -0.4]), 0.3) is None
+
+
+def test_snapped_endpoints_free_in_both_grids(edit_room: EditRoom) -> None:
+    _, program, splats = edit_room
+    after, _, _ = _edit(program, splats, [BOX_MOVE])
+    grids = (robot_grid(program), robot_grid(after))
+    site = np.array([-0.5, 1.5])
+    nominal = drive_candidates(site, seed=0)
+    snapped = drive_endpoints(grids, site, seed=0)
+    assert len(snapped) == 24
+    kept = 0
+    for (s0, g0), pair, d in zip(nominal, snapped, [1.5] * 8 + [2.0] * 8 + [1.2] * 8, strict=True):
+        if pair is None:
+            continue
+        kept += 1
+        start, goal = pair
+        for p, p0 in ((start, s0), (goal, g0)):
+            assert all(g.is_free(p) for g in grids)
+            assert float(np.linalg.norm(p - p0)) <= d / 2 + 1e-9
+        assert grids[0].world_to_cell(start) != grids[0].world_to_cell(goal)
+    assert kept > 0
+    # a nominal point already on a cell free in both grids snaps to that cell's centre
+    free = grids[0].cell_to_world((25, 20))
+    assert all(g.is_free(free) for g in grids)
+    np.testing.assert_allclose(snap_endpoint(grids, free + 0.01, 0.75), free)
+
+
+def test_snap_beyond_half_distance_rejects(edit_room: EditRoom) -> None:
+    _, program, _ = edit_room
+    grids = (robot_grid(program),)
+    inside_table = np.array([0.0, -0.4])  # the nearest free cell is ~0.9 m away
+    assert snap_endpoint(grids, inside_table, 0.6) is None
+    near = snap_endpoint(grids, inside_table, 1.0)
+    assert near is not None and grids[0].is_free(near)
+    far_out = np.array([10.0, 10.0])
+    assert snap_endpoint(grids, far_out, 0.75) is None
 
 
 def test_crosses_detects_footprint_entry(edit_room: EditRoom) -> None:

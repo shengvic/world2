@@ -189,7 +189,39 @@ artifacts/edit/<scene>/<edit name>/
   metrics.json                                      schema world2.edit-metrics/1
 ```
 
-- `make e2e-cpu` gains one SimRoom edit (a move, a remove and an add) on the CPU renderer.
+- `make e2e-cpu` gains one SimRoom edit (a move, a remove and an add) on the CPU renderer. *Amended
+  2026-11-17 (ruling 16b):* the added crate stands at the clearance-maximising free cell of the before
+  robot grid (largest distance from its centre to the nearest occupied cell centre; ties to the lowest row,
+  then column), not in a doorway.
+- *Amended 2026-11-17 (g):* a file with no edit site (`primary_site` gives `None`, e.g. a file whose
+  only adds are removed again; Task 8's `set` ops) skips the orbit, drive, image metrics, settle and
+  `compare.mp4`. It writes `site: null`, `clips: null`, `locality_psnr_db: null` and
+  `clips_skipped_reason: "no_edit_site"`, and is complete with only the program, splat and placement
+  outputs (`edits.json`, `program_before.json`, `program_after.json`, `splats_after.pt`,
+  `splats_after.ply`, `scene.xml`) and `metrics.json`.
+- *Amended 2026-11-17 (h, ruling 16a; its site choice is replaced by (i)):* a site
+  is reachable when the robot grid of its *absent world* (`after` for a move or remove, `before` for an
+  add or duplicate) has a free cell whose centre lies in the target's xy hull inflated by the robot
+  radius; the nearest such cell to the site is the waypoint `w`. Each of the 24 candidates snaps its
+  start and goal to the nearest cell free in both robot grids and is rejected when a snap moves an
+  endpoint by more than half the candidate distance or both land in one cell. The absent world drives
+  `start → w → goal`; the other world replans `start → goal`. `drive` in `metrics.json` records
+  `site_id`, `site_kind`, `sites_skipped`, `waypoint`, the candidate, its endpoints and both routes.
+  Run-time reasons: `orbit_too_few_views`, `drive_site_unreachable` (sites, none with a waypoint),
+  `drive_no_route`, `drive_no_camera`, `drive_missed_site`, `time_budget`. Orbit, masks and image
+  metrics keep the primary site.
+- *Amended 2026-11-17 (i, ruling 16b):* the drive uses the first edit site, in op order, that admits a
+  route crossing it: sites in op order and, inside each site with a waypoint, the 24 candidates in
+  order; the drive is the first (site, candidate) pair that passes route, camera and the executed
+  crossing. The sites passed over (every site when no pair passes) are recorded in op order in
+  `drive.sites_skipped` as `{id, kind, reason}`, the reason being the furthest step the site reached:
+  `unreachable` (no waypoint), `no_route` (no candidate passes the routes), `no_camera` (routes, but no
+  camera) or `missed` (camera, but no executed crossing). With no pair, the stage reason is the furthest
+  step any site reached: `drive_missed_site` (the clip is that of the last pair that passed routes and
+  camera, and `site_id`/`site_kind` name its site), else `drive_no_camera`, else `drive_no_route`, else
+  `drive_site_unreachable`; in the last three `site_id` and `site_kind` are null and no clip is written.
+  `site_id`, `site_kind`, `waypoint`, `candidate`, `start`, `goal`, `routes` and `crossing_frames`
+  describe the chosen pair.
 
 ### 5.5 Metrics
 
