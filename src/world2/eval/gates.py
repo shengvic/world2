@@ -272,6 +272,8 @@ def _judge(comparator: str, threshold: Threshold, measurement: Measurement | Non
     value = measurement.value
     if value is None:
         return None, measurement.reason or "no measurement"
+    if not measurement.path or not measurement.sha256:
+        return None, "no evidence record"  # S1-R5: a verdict without path and hash cannot be re-checked
     if isinstance(threshold, bool):
         if not isinstance(value, bool):
             return None, f"expected a boolean, got {value!r}"

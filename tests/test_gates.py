@@ -98,6 +98,36 @@ def test_unreadable_values_are_pending_never_pass() -> None:
     assert evaluate_gate(boolean, _measured(1.0))["status"] == "pending"  # a number is not a bool
 
 
+_NO_RECORD = [
+    pytest.param({"path": None, "sha256": "0" * 64}, id="no-path"),
+    pytest.param({"path": "validation/a.json", "sha256": None}, id="no-sha256"),
+    pytest.param({"path": None, "sha256": None}, id="neither"),
+]
+
+
+@pytest.mark.parametrize("record", _NO_RECORD)
+@pytest.mark.parametrize("value", [0.05, 0.2], ids=["would-pass", "would-fail"])
+def test_default_value_without_evidence_record_is_pending(record: dict[str, Any], value: float) -> None:
+    result = evaluate_gate(_gate(), Measurement(value=value, key="k", **record))
+    assert result["status"] == "pending"
+    assert result["default"]["passes"] is None
+    assert result["default"]["reason"] == "no evidence record"
+
+
+@pytest.mark.parametrize("record", _NO_RECORD)
+@pytest.mark.parametrize("value", [0.07, 0.2], ids=["would-pass", "would-fail"])
+def test_exception_value_without_evidence_record_is_pending(record: dict[str, Any], value: float) -> None:
+    result = evaluate_gate(
+        _gate(),
+        _measured(0.1535),
+        exception=_exception(),
+        exception_measurement=Measurement(value=value, key="k", **record),
+    )
+    assert result["status"] == "pending"
+    assert result["exception"]["passes"] is None
+    assert result["exception"]["reason"] == "no evidence record"
+
+
 def test_passing_default_is_pass_with_evidence_record() -> None:
     result = evaluate_gate(_gate(), _measured(0.05, path="validation/r.json", key="psnr_difference_db"))
     assert result["status"] == "pass"
