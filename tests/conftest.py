@@ -10,7 +10,9 @@ import pytest
 
 from world2.capture.synthetic import SimRoom, SimRoomSpec, make_simroom, render_views, write_simroom
 from world2.common.camera import Camera
+from world2.proxy.program import SceneProgram
 from world2.proxy.segment import SyntheticSegmenter, ViewMasks
+from world2.recon.gaussians import GaussianSet
 from world2.render.backend import CpuSplatRenderer
 
 
@@ -46,6 +48,26 @@ def rendered(simroom: SimRoom, renderer: CpuSplatRenderer) -> RenderedRoom:
     seg = SyntheticSegmenter({c.name: s for c, s in zip(simroom.cameras, segs, strict=True)}, names=names, shuffle=True)
     views = [seg.segment(rgb, c.name) for c, rgb in zip(simroom.cameras, rgbs, strict=True)]
     return RenderedRoom(simroom, rgbs, depths, segs, views)
+
+
+EDIT_OBJECTS = ["table", "bin", "box", "chair", "cabinet"]
+
+
+def _edit_room(spec: SimRoomSpec) -> tuple[SimRoomSpec, SceneProgram, GaussianSet]:
+    room = make_simroom(spec)
+    return spec, room.program, room.gaussians
+
+
+@pytest.fixture(scope="session")
+def edit_room() -> tuple[SimRoomSpec, SceneProgram, GaussianSet]:
+    """S3 edit tests (ruling 23): IDs chair 2, cabinet 3, table 4, bin 6, box 7; 3,696 Gaussians; not rendered."""
+    return _edit_room(SimRoomSpec(spacing=0.25, image_w=48, image_h=36, n_ring=4, n_corner=0, objects=EDIT_OBJECTS))
+
+
+@pytest.fixture(scope="session")
+def edit_room_fine() -> tuple[SimRoomSpec, SceneProgram, GaussianSet]:
+    """The finer S3 room of the two A6 tests (ruling 23): 9,624 Gaussians; not rendered."""
+    return _edit_room(SimRoomSpec(spacing=0.15, image_w=64, image_h=48, n_ring=8, n_corner=0, objects=EDIT_OBJECTS))
 
 
 @pytest.fixture(scope="session")

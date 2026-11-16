@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-13
+- **Last updated:** 2026-11-16
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -241,6 +241,22 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `jepa/metrics.json` (horizon curve + pose-head held-out error + blocked-head AUROC / precision /
   recall), `jepa/plan_eval.json`.
 - `eval/report.json`, `eval/report.md`.
+
+### 6.6 edits (S3, ADR-029)
+- Edit file `configs/edits/<scene>/<name>.json`, schema `world2.edits/1`:
+  `{schema, name, scene, base_program_sha, ops[]}`. `ops` are applied in order: `move` (`to` absolute pose
+  or `by` `{dpos, dyaw_deg}`, exactly one), `remove`, `duplicate` (`to` or `by`, optional `name`) and `add`
+  (path-free primitive `box` only). Strict validation: unknown keys, a wrong `base_program_sha`, an unknown or
+  removed ID, a move of an articulated object and a mesh `add` are errors that name the op index.
+- `world2.proxy.edit.apply_edits(program, edits)` returns a new `SceneProgram` (version 1; only `meta` grows).
+  New IDs are `max(input IDs, meta.edit.max_id, IDs assigned earlier in the file) + 1`, so a removed ID is
+  never reused. Created objects carry `source: "edit"`.
+- `meta.edit {name, edits_sha, base_program_sha, max_id, ops[{index, kind, id, new_id}],
+  created{"<id>": {from, root}}, transient[]}`: `created` lists surviving new objects with their source and
+  root input ID; `transient` lists IDs created and removed in the same file.
+- `placement_report(program, ids)` per object: overlaps (15-axis box SAT, objects and walls), inside the
+  floor polygon, below the ceiling, support (floor or a level object's top within 0.02 m; a tilted object
+  is never a supporter, and a tilted edited object needs the floor) and `possible`.
 
 ## 7. One-call compositor (ADR-002)
 

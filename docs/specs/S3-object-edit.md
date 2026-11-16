@@ -1,7 +1,7 @@
 # S3 — Object-edit demo (roadmap step 3)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); not started. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-14
+- **Last updated:** 2026-11-16
 - **Related:** `docs/05-prd.md` (FR-E1 … FR-E7), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
 
 ## 1. Intent
@@ -100,8 +100,14 @@ Rules:
 - `base_program_sha` must equal the source program's hash. A mismatch is an error that names both
   hashes: the edit was written against a different world.
 - New IDs (for `duplicate` and `add`) are `max(existing IDs) + 1`, assigned in operation order, so
-  the same file on the same program always gives the same IDs.
+  the same file on the same program always gives the same IDs. *Amended 2026-11-16 (b), ADR-029:*
+  "existing IDs" means every ID the lineage has used: new ID = `max(IDs in the input program,
+  meta.edit.max_id of the input if present, every ID assigned earlier in the same file) + 1`, and
+  `apply_edits` writes `meta.edit.max_id`, which counts IDs created and removed in the same file.
+  A removed or transient ID is never given out again, also not by a later file applied to the output.
 - The file carries no paths and no free-form code.
+- *Amended 2026-11-16 (a), ADR-029:* edit files live at `configs/edits/<scene>/<name>.json`; `name`
+  matches `^[a-z0-9][a-z0-9_-]{0,63}$` and names the output directory.
 
 ### 5.2 Program
 
@@ -112,11 +118,19 @@ New module `src/world2/proxy/edit.py`:
   not mutated. Untouched objects keep every field. Added and duplicated objects get
   `source: "edit"`. The result records its lineage in `meta.edit`:
   `{name, edits_sha, base_program_sha}`. The schema version stays 1 (only `meta` grows).
+  *Amended 2026-11-16 (b), ADR-029:* `meta.edit` also holds `max_id`, `ops` (per op `index`, `kind`,
+  `id`, `new_id`), `created` (survivors only: `{"<id>": {"from", "root"}}`) and `transient` (IDs
+  created and removed in the same file).
 - `placement_report(program, ids) -> dict` for the edited objects, computed from boxes alone:
   - overlap depth against every other object and every wall;
   - whether the footprint lies inside the floor polygon;
   - whether the object is supported (its underside within 2 cm of the floor or of another object's
     top face).
+  - *Amended 2026-11-16 (i), ADR-029:* boxes are compared with all 8 corners (15-axis SAT for
+    overlaps; floor, ceiling and inside-the-floor checks on every corner). A tilted object (box z
+    axis more than 1e-6 rad from world z) is never a supporter, since its top is not a plane at one
+    height. A tilted edited object is supported only by the floor; resting on any other object it is
+    unsupported, with `support_reason: "tilted_object_needs_floor"`, so the edit is not possible.
   The report describes; it does not reject. This matters because the simulator alone cannot be the
   judge: a static object pushed into a wall produces no contact between two static bodies
   `[verify]`, so `max_penetration` would read zero.
@@ -131,9 +145,12 @@ in `src/world2/render/edit.py`, working in the frame the compositor consumes:
 | pose changed | `subset` → `transformed(T_after · T_before⁻¹)` |
 | removed | dropped |
 | duplicated | copied, given the new ID, transformed to the new pose |
-| added (primitive or mesh) | sampled from the proxy shape with the palette colour (`mesh2splat`); reported as `appearance: proxy` |
+| added (path-free primitive: `box`) | sampled from the proxy shape with the palette colour (`mesh2splat`); reported as `appearance: proxy` |
 | untouched, and background (`-1`) | bit-identical |
 
+- *Amended 2026-11-16 (c), ADR-029:* `add` takes path-free primitives only, and the only one today
+  is `box`. A mesh needs file paths, which an edit file never carries, so a mesh `add` is an error;
+  mesh adds wait for a path-free asset reference.
 - The result is consistent with `program_after`, so `SceneAssets.from_program(program_after,
   splats_after)` and `compose` run unchanged for static and dynamic objects alike.
 - The quality of an edit is bounded by how well Gaussians were assigned to objects in the proxy
@@ -146,7 +163,7 @@ in `src/world2/render/edit.py`, working in the frame the compositor consumes:
 ### 5.4 Stage, command and outputs
 
 ```
-uv run world2 edit --scene mipnerf360_room --edits edits/chair-to-window.json
+uv run world2 edit --scene mipnerf360_room --edits configs/edits/mipnerf360_room/chair-to-window.json
 make kaggle-push STAGE=edit SCENE=mipnerf360_room -o edits=<path inside world2-src>
 ```
 
