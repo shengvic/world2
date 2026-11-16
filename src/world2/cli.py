@@ -201,6 +201,23 @@ def acceptance(
     raise typer.Exit(code)
 
 
+@app.command("check-record")
+def check_record(
+    out: Annotated[Path, typer.Option("--out", help="where the record goes")] = Path(
+        "out/validation/check-record.json"
+    ),
+) -> None:
+    """Record `make check` green locally plus this commit's CI run (read with gh): M0.check_green's evidence.
+
+    Run it through `make check-record`, which runs `make check` first and calls this only when it passes."""
+    from world2.common.paths import repo_root
+    from world2.eval.check_record import write_check_record
+
+    record = write_check_record(out, repo_root())
+    verdict = {True: "true", False: "false", None: "null (pending)"}[record["all_green"]]
+    typer.echo(f"check record: all_green {verdict} — {record['reason']} -> {out}")
+
+
 @app.command()
 def report(
     artifacts: Annotated[

@@ -1,4 +1,4 @@
-.PHONY: install lint fmt typecheck test check synth e2e-cpu acceptance report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-wheels-from kaggle-promote-models kaggle-promote-data kaggle-render-all
+.PHONY: install lint fmt typecheck test check check-record synth e2e-cpu acceptance report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-wheels-from kaggle-promote-models kaggle-promote-data kaggle-render-all
 
 UV ?= uv
 STAGE ?= smoke
@@ -25,6 +25,10 @@ test:
 	$(UV) run pytest
 
 check: lint typecheck test   ## what CI runs (CPU only)
+
+check-record:       ## M0.check_green evidence: make check, then (only if it passed) this commit's CI run via gh
+	$(MAKE) check
+	$(UV) run world2 check-record --out out/validation/check-record.json
 
 synth:              ## generate the synthetic SimRoom scene (GT program + cameras + CPU renders)
 	$(UV) run world2 synth-room --out out/simroom
