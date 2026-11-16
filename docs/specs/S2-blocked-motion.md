@@ -42,7 +42,8 @@ What the audit found on room, 20 goals, 278 executed steps:
   2.1e-6. No threshold between 0.05 and 0.5 catches any.
 - 3 of the 5 misses are reverse actions (35 of 37 without re-localisation). Reverse is about 3.5 %
   of training frames (`reverse_prob: 0.1`). Measured since: 1.25 % on the 1,000-rollout throughput run
-  (S2 plan, finding F7); the v6 share is `[verify]` (`docs/03` gives 3.5 % for v5). The scripted back-off (`backoff_speed: -0.5`, taken
+  (S2 plan, finding F7) `[verify]`; the room's v6 rollouts give 1.23 % (`docs/results/mipnerf360_room.json`,
+  `stages.rollouts.actions.reverse_frac` 0.012333; `docs/03` gives 3.5 % for v5). The scripted back-off (`backoff_speed: -0.5`, taken
   after 3 blocked steps) issues exactly this kind of action.
 - Planning still succeeds on 20/20 goals, and garden reaches 20/20 with no head at all.
 
@@ -125,7 +126,17 @@ episode. `eval.reliability` gains `probe_metrics(trace)`:
 - the number of positives. Fewer than 200 positives `[estimate]` in the evaluation set makes the
   result `pending`, not a verdict.
 
-Expected size: 20 goals × up to 40 steps × 14 actions ≈ 11,200 labelled pairs per arm. The
+Expected size: 20 goals × up to 40 steps × 14 actions ≈ 11,200 labelled pairs per arm.
+Amended 2026-11-17 by plan D13: the evaluation `n_goals` is not fixed at 20. From the tuning run's trace
+(evaluation arms only) `freeze` measures the probe positives per goal `ppg`, the reverse positives per goal `rpg`,
+and the shares of goals with any positive `gpos` and with any reverse positive `grev`, and sets
+`need = max(200/ppg, 30/rpg, 10/gpos, 5/grev)` and `n_goals = 20·⌈1.25·need/20⌉`, capped at
+`cap = 20·⌊(remaining_s − bootstrap_s − margin_s − setup_s) / (s_goal_arm · n_arms) / 20⌋`, where `remaining_s`
+is the eval launch's push timeout, `bootstrap_s` = the tuning run's push timeout minus its `budget_timeout_s`,
+`margin_s` is the stage's Kaggle margin (`configs/kaggle/blocked_motion.yaml`), `setup_s` comes from the tuning
+run's timing and `s_goal_arm` is its slowest evaluation arm's mean seconds per goal. A cap under 20 gives `n_goals` 0 and `freeze` refuses. `need` is written as `null` when a
+denominator is 0. Every input and result is kept in the `plan` block of the profile
+`configs/validation/blocked-motion-eval.yaml`. The
 existing executed-action metrics stay in the report, labelled "selection-biased; diagnostic only".
 
 ### 6.2 Data hygiene
@@ -135,11 +146,18 @@ existing executed-action metrics stay in the report, labelled "selection-biased;
 | Training rollouts | 270 (existing split) | fitting the predictor and heads |
 | Validation rollouts | 30 (existing split) | offline metrics, calibrating fix B |
 | Tuning episodes | the 20 audited goals (already inspected), plus any others on the tuning seed | choosing thresholds, margins, the panel |
-| Evaluation episodes | 20 goals on a fresh seed, never run before the frozen launch | the reported numbers and the decision |
+| Evaluation episodes | `n_goals` goals (the D13 rule, §6.1) on a fresh seed, never run before the frozen launch | the reported numbers and the decision |
 
 Before the evaluation launch, the full configuration (thresholds, margins, panel, arm list,
 checkpoint identity, seed) is written to the package manifest with its hash, as the reliability
 package does today. A report whose configuration hash differs from the frozen one is `pending`.
+Amended 2026-11-17 by plan D10: the frozen configuration is the profile
+`configs/validation/blocked-motion-eval.yaml` (schema `world2.blocked_profile/1`, written by
+`python -m world2.eval.blocked_motion freeze`). The eval-mode manifest records `config_sha256`, the sha256 of the
+profile's raw bytes, and `resolved_config_sha256`, the hash of the canonical JSON of the effective configuration
+(the profile's config with the launched `budget_s`). Only `mode` and `budget_s` may be launched; eval mode
+regenerates the tuning episodes, checks their hash and that the evaluation episodes are disjoint from them, and
+checks the checkpoint identity, all before it writes the trace.
 
 ### 6.3 Outcome arms
 
@@ -209,7 +227,7 @@ and the retire candidate, and the manifest reads `partial`.
   back-off speed `[estimate]`), regenerate rollouts, features and the predictor once. Cost of one
   attempt, from the measured chain: rollouts 0.24 + features 0.09 + training 1.15 + evaluation
   0.30 ≈ 1.8 GPU-hours. The rollouts stage measured 1,118 s ≈ 0.31 h on the room's v6 rollouts
-  (`docs/results/mipnerf360_room.json`, `stages.rollouts.seconds`), so this attempt costs ≈ 1.85 GPU-hours.
+  (`docs/results/mipnerf360_room.json`, `stages.rollouts.seconds`).
 - **D. Keep the back-off inside the training range (no training).** Check `backoff_speed: -0.5`
   against the distribution of reverse actions in the training rollouts `[verify]`. If it lies
   outside, change the manoeuvre to one the predictor has seen. This is tried on tuning episodes

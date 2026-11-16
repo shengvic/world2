@@ -23,7 +23,22 @@ same on cached latents, for CPU tests and diagnostics only.
 
 The stage ``blocked_motion`` (``world2.stages``, S2 §6.3) writes its files with the helpers below:
 ``episodes_json`` / ``canonical_json`` (byte-stable JSON), ``write_trace`` / ``load_trace`` (``trace.npz``),
-``arm_summary``, ``support_inputs`` (plan D13) and ``retire_candidate`` (plan D12)."""
+``arm_summary``, ``support_inputs`` (plan D13) and ``retire_candidate`` (plan D12).
+
+The frozen evaluation profile (S2 §6.1/§6.2, plan Task 8): ``configs/validation/blocked-motion-eval.yaml``, schema
+``world2.blocked_profile/1`` (``load_blocked_profile``, strict keys, sha256 of the raw bytes). Eval mode checks it
+with ``check_profile_overrides`` (only ``LAUNCH_KEYS`` may be launched), ``verify_identity`` and
+``check_disjoint``; ``plan_n_goals`` is the n_goals rule (D13). Two more subcommands::
+
+    python -m world2.eval.blocked_motion freeze --pull <tuning pull> --remaining-s <s> --push-timeout-s <s> \
+        --rollouts-suffix … --rollouts-version … --features-suffix … --features-version … \
+        --train-suffix … --train-version … --kernel-suffix …
+    python -m world2.eval.blocked_motion print-push-args --src-version <n>
+
+``freeze`` fills the unfrozen profile from the hash-checked tuning pull (numbers come from the pull, never by
+hand) and refuses a frozen profile, an eval pull, an incomplete arm, a short or unlimited budget, a negative
+bootstrap and ``n_goals`` 0; ``print-push-args`` prints the ``world2 kaggle push`` arguments of the eval launch.
+Exit status 2 on a refusal."""
 
 from __future__ import annotations
 
@@ -519,8 +534,8 @@ def canonical_json(obj: Any) -> bytes:
 def episodes_json(episodes: Sequence[Any]) -> bytes:
     """``tuning_episodes.json``: the canonical JSON of the list ``planning_eval.sample_episodes`` returns, each
     episode as ``goal``, ``start``, ``goal_xy``, ``path`` (a list), ``heading``, ``yaw0``; a ``None`` entry (a goal
-    index without an episode) is ``null``. Byte-stable; a NaN raises ``ValueError`` (Task 8 hashes the evaluation
-    list the same way and compares)."""
+    index without an episode) is ``null``. Byte-stable; a NaN raises ``ValueError`` (eval mode hashes the
+    regenerated tuning list the same way and compares)."""
     rows: list[Any] = []
     for e in episodes:
         if e is None:
@@ -715,6 +730,486 @@ def load_trace(path: Path | str) -> dict[str, Any]:
     return {"arms": out}
 
 
+# --- the frozen evaluation profile (S2 §6.1/§6.2, plan Task 8, D10–D13) ---
+
+PROFILE_PATH = "configs/validation/blocked-motion-eval.yaml"
+PROFILE_SCHEMA = "world2.blocked_profile/1"
+PROFILE_NAME = "blocked-motion-eval"
+SEEDS: dict[str, int] = {"tuning": 0, "evaluation": 20261116}  # D10
+SUPPORT_MINIMA: dict[str, int] = {  # D11: the support the evaluation needs, over the complete evaluation arms
+    "probe_positives": 200,
+    "reverse_positives": 30,
+    "probe_goals": 10,
+    "reverse_goals": 5,
+}
+POOLING = "complete_evaluation_arms"
+# the keys an eval launch may set on top of the committed stage config: ``world2.kaggle.stage`` injects none
+# (``--timeout-s`` / ``--margin-s`` reach only the ``TimeBudget``), so these are the two the stage itself reads
+LAUNCH_KEYS = frozenset({"mode", "budget_s"})
+PROFILE_KEYS = (
+    "schema",
+    "name",
+    "scene",
+    "frozen",
+    "config",
+    "arms",
+    "retire_candidate",
+    "posterior_margin",
+    "backoff_speed",
+    "pooling_population",
+    "support_minima",
+    "seeds",
+    "n_goals",
+    "tuning",
+    "tuning_episodes_sha256",
+    "identity",
+    "launch",
+    "plan",
+)
+TUNING_KEYS = ("seed", "n_goals")
+IDENTITY_KEYS = ("checkpoint_sha256", "program_sha256", "split_provenance_sha256", "norm_sha256")
+LAUNCH_UPSTREAM = ("rollouts", "jepa_features", "jepa_train")
+LAUNCH_KEYS_PROFILE = (*LAUNCH_UPSTREAM, "kernel_suffix")
+SUFFIX_KEYS = ("suffix", "version")
+PLAN_KEYS = (
+    "remaining_s",
+    "push_timeout_s",
+    "budget_timeout_s",
+    "bootstrap_s",
+    "margin_s",
+    "setup_s",
+    "s_goal_arm",
+    "s_goal_arm_all",
+    "n_arms",
+    "ppg",
+    "rpg",
+    "gpos",
+    "grev",
+    "need",
+    "cap",
+    "capped",
+    "n_goals",
+)
+PROFILE_HEADER = """\
+# Frozen blocked-motion evaluation profile (S2 §6.1/§6.2, S2-R5; plan D10–D13).
+#
+# Written by code only: `python -m world2.eval.blocked_motion freeze --pull <tuning pull> ...` fills it from a
+# tuning run of the stage `blocked_motion` (mode tune) and sets `frozen: true`; never edit a value by hand.
+# The committed file is the blank layout (`frozen: false`, every value only freeze can know is null).
+# The stage `blocked_motion` in mode eval reads this file and nothing else for its settings: it refuses an
+# unfrozen profile, another scene, or a launch that overrides any key but `mode` and `budget_s`, and records
+# this file's SHA-256 as `config_sha256`. `n_goals` follows the D13 rule (the `plan` block holds its inputs).
+"""
+
+
+@dataclasses.dataclass(frozen=True)
+class BlockedProfile:
+    """The profile file: its repository-relative ``path``, the ``sha256`` of its raw bytes and its ``values``."""
+
+    path: str
+    sha256: str
+    values: dict[str, Any]
+
+
+def _strict(entry: Any, keys: Sequence[str], where: str) -> dict[str, Any]:
+    if not isinstance(entry, dict):
+        raise ValueError(f"{where}: expected a mapping, got {type(entry).__name__}")
+    unknown, missing = sorted(set(entry) - set(keys), key=str), sorted(set(keys) - set(entry))
+    if unknown or missing:
+        raise ValueError(f"{where}: unknown keys {unknown}, missing keys {missing}")
+    return entry
+
+
+def blank_profile(scene: str) -> dict[str, Any]:
+    """The unfrozen layout for ``scene``: the constants of D10/D11 set, every value only ``freeze`` knows null."""
+    return {
+        "schema": PROFILE_SCHEMA,
+        "name": PROFILE_NAME,
+        "scene": scene,
+        "frozen": False,
+        "config": None,
+        "arms": None,
+        "retire_candidate": None,
+        "posterior_margin": None,
+        "backoff_speed": None,
+        "pooling_population": POOLING,
+        "support_minima": dict(SUPPORT_MINIMA),
+        "seeds": dict(SEEDS),
+        "n_goals": None,
+        "tuning": dict.fromkeys(TUNING_KEYS),
+        "tuning_episodes_sha256": None,
+        "identity": dict.fromkeys(IDENTITY_KEYS),
+        "launch": {**{k: dict.fromkeys(SUFFIX_KEYS) for k in LAUNCH_UPSTREAM}, "kernel_suffix": None},
+        "plan": dict.fromkeys(PLAN_KEYS),
+    }
+
+
+def render_profile(values: Mapping[str, Any]) -> bytes:
+    """The profile file's bytes: the header comment and ``values`` as YAML in key order."""
+    import yaml
+
+    return (PROFILE_HEADER + yaml.safe_dump(_plain(dict(values)), sort_keys=False, width=120)).encode("utf-8")
+
+
+def _nulls(obj: Any, where: str) -> list[str]:
+    if obj is None:
+        return [where]
+    if isinstance(obj, dict):
+        return [n for k, v in obj.items() for n in _nulls(v, f"{where}.{k}" if where else str(k))]
+    return []
+
+
+def _check_frozen(v: dict[str, Any], rel: str) -> None:
+    allowed = {"plan.need"}  # infinite when a support input is 0 (D13); written as null
+    if v["arms"] is not None and "posterior" not in v["arms"]:
+        allowed.add("posterior_margin")  # fix C and the nohead candidate carry no margin
+    top = {k: x for k, x in v.items() if k != "config"}
+    nulls = [n for n in _nulls(top, "") if n not in allowed]
+    if v["config"] is None:
+        nulls.insert(0, "config")
+    if nulls:
+        raise ValueError(f"{rel}: frozen: true but {nulls} are null")
+    arms = list(v["arms"])
+    if not {"head", "nohead"} <= set(arms) or not set(arms) <= {"head", "nohead", "posterior"}:
+        raise ValueError(f"{rel}: arms must hold head and nohead, and at most posterior beside them: {arms}")
+    if arms != sorted(set(arms), key=ARM_PRIORITY.__getitem__):
+        raise ValueError(f"{rel}: arms must be unique and in priority order: {arms}")
+    cand = v["retire_candidate"]
+    if cand not in ("posterior", "nohead") or ("posterior" in arms) != (cand == "posterior"):
+        raise ValueError(f"{rel}: retire_candidate {cand!r} does not fit arms {arms}")
+    n = v["n_goals"]
+    if not isinstance(n, int) or n < 20 or n % 20 or n != v["plan"]["n_goals"]:
+        raise ValueError(f"{rel}: n_goals {n!r} must be a multiple of 20, at least 20, and equal plan.n_goals")
+    cfg = v["config"]
+    want = {
+        "mode": "eval",
+        "arms": arms,
+        "seed": SEEDS["evaluation"],
+        "n_goals": n,
+        "backoff_speed": v["backoff_speed"],
+    }
+    bad = sorted(k for k, x in want.items() if not isinstance(cfg, dict) or cfg.get(k) != x)
+    if bad:
+        raise ValueError(f"{rel}: config disagrees with the profile on {bad}")
+
+
+def _parse_profile(raw: bytes, rel: str) -> dict[str, Any]:
+    import yaml
+
+    v = _strict(yaml.safe_load(raw.decode("utf-8")), PROFILE_KEYS, rel)
+    if v["schema"] != PROFILE_SCHEMA or v["name"] != PROFILE_NAME:
+        raise ValueError(f"{rel}: schema must be {PROFILE_SCHEMA} and name {PROFILE_NAME}")
+    if not isinstance(v["frozen"], bool) or not isinstance(v["scene"], str):
+        raise ValueError(f"{rel}: frozen must be a boolean and scene a string")
+    _strict(v["tuning"], TUNING_KEYS, f"{rel}: tuning")
+    _strict(v["identity"], IDENTITY_KEYS, f"{rel}: identity")
+    _strict(v["launch"], LAUNCH_KEYS_PROFILE, f"{rel}: launch")
+    for k in LAUNCH_UPSTREAM:
+        _strict(v["launch"][k], SUFFIX_KEYS, f"{rel}: launch.{k}")
+    _strict(v["plan"], PLAN_KEYS, f"{rel}: plan")
+    _strict(v["seeds"], tuple(SEEDS), f"{rel}: seeds")
+    _strict(v["support_minima"], tuple(SUPPORT_MINIMA), f"{rel}: support_minima")
+    if v["seeds"] != SEEDS or v["support_minima"] != SUPPORT_MINIMA or v["pooling_population"] != POOLING:
+        raise ValueError(f"{rel}: seeds, support_minima and pooling_population are fixed by D10/D11")
+    if v["config"] is not None and not isinstance(v["config"], dict):
+        raise ValueError(f"{rel}: config must be a mapping")
+    if v["frozen"]:
+        _check_frozen(v, rel)
+    return v
+
+
+def load_blocked_profile(repo_root: Path, rel: str = PROFILE_PATH) -> BlockedProfile:
+    """The profile at ``repo_root/rel``, checked key by key (an unknown or missing key raises, naming it), with the
+    SHA-256 of its raw bytes. A ``frozen: true`` profile with a required value null, or inconsistent, raises."""
+    if Path(rel).is_absolute() or ".." in Path(rel).parts:
+        raise ValueError(f"profile path must be repository-relative: {rel}")
+    raw = (Path(repo_root) / rel).read_bytes()
+    return BlockedProfile(rel, hashlib.sha256(raw).hexdigest(), _parse_profile(raw, rel))
+
+
+def check_profile_overrides(committed: Mapping[str, Any], launched: Mapping[str, Any]) -> list[str]:
+    """The dotted keys the eval launch changed against the committed stage config; raises ``ValueError`` naming
+    them when any is not a launch key (``LAUNCH_KEYS``): in eval mode every setting comes from the profile."""
+    from world2.stages import _changed_keys
+
+    changed = _changed_keys(dict(committed), dict(launched))
+    bad = [k for k in changed if k.split(".")[0] not in LAUNCH_KEYS]
+    if bad:
+        raise ValueError(f"blocked_motion mode eval: the launch overrides {bad}; only {sorted(LAUNCH_KEYS)} may be set")
+    return changed
+
+
+def verify_identity(
+    profile: BlockedProfile,
+    ckpt_path: Path,
+    program_path: Path,
+    ds: Any,
+    provenance: Mapping[str, Any],
+    norm: Mapping[str, Any] | None,
+) -> None:
+    """S2 §6.2: the inputs are the ones the profile was tuned on. Raises ``ValueError`` naming the failing field:
+    ``checkpoint_sha256``, ``program_sha256``, ``split_provenance_sha256``, ``norm_sha256`` (bytes / canonical JSON
+    against the profile), ``data_sha256`` (the feature fingerprint ``data_signature(ds.clips, ds.names)`` against
+    the provenance), ``train_rollouts`` (held-out membership) and ``normalization`` (training frames only)."""
+    from world2.common.io import sha256_bytes, sha256_file
+    from world2.jepa.splits import data_signature
+
+    want = profile.values["identity"]
+    got = {
+        "checkpoint_sha256": sha256_file(Path(ckpt_path)),
+        "program_sha256": sha256_file(Path(program_path)),
+        "split_provenance_sha256": sha256_bytes(canonical_json(dict(provenance))),
+        "norm_sha256": None if norm is None else sha256_bytes(canonical_json(dict(norm))),
+    }
+    for k in IDENTITY_KEYS:
+        if got[k] != want[k]:
+            raise ValueError(f"identity: {k} is {got[k]}, the profile has {want[k]}")
+    sig = data_signature(ds.clips, ds.names)
+    if sig != provenance.get("data_sha256"):
+        raise ValueError(
+            f"identity: data_sha256 of the features is {sig}, the provenance has {provenance.get('data_sha256')}"
+        )
+    train, val = list(provenance.get("train_rollouts") or []), list(provenance.get("val_rollouts") or [])
+    if not train or not set(train) <= set(ds.names) or set(train) & set(val):
+        raise ValueError(
+            "identity: train_rollouts must be non-empty, among the features and disjoint from "
+            f"val_rollouts (overlap {sorted(set(train) & set(val))})"
+        )
+    if provenance.get("normalization") != "training_frames" or (norm or {}).get("scope") != "training_frames":
+        raise ValueError(
+            f"identity: normalization must be training_frames (provenance "
+            f"{provenance.get('normalization')!r}, norm scope {(norm or {}).get('scope')!r})"
+        )
+
+
+def plan_n_goals(
+    ppg: float,
+    rpg: float,
+    gpos: float,
+    grev: float,
+    remaining_s: float,
+    s_goal_arm: float,
+    n_arms: int,
+    bootstrap_s: float,
+    margin_s: float,
+    setup_s: float,
+) -> dict[str, Any]:
+    """D13: ``need = max(200/ppg, 30/rpg, 10/gpos, 5/grev)`` (infinite when a denominator is 0),
+    ``n_goals = 20*ceil(1.25*need/20)``, capped at ``cap = 20*floor((remaining_s - bootstrap_s - margin_s -
+    setup_s) / (s_goal_arm*n_arms) / 20)``; 0 when the cap is under 20. ``need`` is ``None`` when infinite."""
+    import math
+
+    m = SUPPORT_MINIMA
+    pairs = (
+        (m["probe_positives"], ppg),
+        (m["reverse_positives"], rpg),
+        (m["probe_goals"], gpos),
+        (m["reverse_goals"], grev),
+    )
+    need = max(math.inf if d <= 0 else k / d for k, d in pairs)
+    per_goal = float(s_goal_arm) * int(n_arms)
+    if per_goal <= 0:
+        raise ValueError(f"plan_n_goals: s_goal_arm * n_arms must be positive, got {per_goal}")
+    cap = 20 * math.floor((remaining_s - bootstrap_s - margin_s - setup_s) / per_goal / 20)
+    cap = max(cap, 0)
+    want = math.inf if math.isinf(need) else 20 * math.ceil(1.25 * need / 20)
+    n_goals = 0 if cap < 20 else int(min(want, cap))
+    return {
+        "n_goals": n_goals,
+        "need": None if math.isinf(need) else float(need),
+        "cap": int(cap),
+        "capped": bool(want > cap),
+    }
+
+
+def check_disjoint(tuning: Sequence[Any], evaluation: Sequence[Any]) -> None:
+    """Raises ``ValueError`` when an evaluation episode's ``(start, goal_xy)`` equals a tuning one (positions,
+    never the goal index)."""
+
+    def key(e: Any) -> tuple[float, ...]:
+        return (*(float(x) for x in e.start), *(float(x) for x in e.goal_xy))
+
+    seen = {key(e) for e in tuning if e is not None}
+    hit = [int(e.goal) for e in evaluation if e is not None and key(e) in seen]
+    if hit:
+        raise ValueError(f"evaluation episodes {hit} repeat a tuning (start, goal): the sets must be disjoint")
+
+
+def _resolve_pull(pull: Path) -> Path:
+    if (pull / "eval_result.json").is_file():
+        return pull
+    found = sorted(pull.rglob("eval_result.json"))
+    if len(found) != 1:
+        raise ValueError(f"{pull}: expected one eval_result.json, found {len(found)}")
+    return found[0].parent
+
+
+def _verify_hashes(d: Path) -> None:
+    from world2.common.io import sha256_file
+
+    hashes = json.loads((d / "artifact_hashes.json").read_text())
+    for name, h in sorted(hashes.items()):
+        got = sha256_file(d / name) if (d / name).is_file() else None
+        if got != h:
+            raise ValueError(f"{d / name}: sha256 {got} does not match artifact_hashes.json ({h})")
+
+
+def _launch(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        "rollouts": {"suffix": args.rollouts_suffix, "version": args.rollouts_version},
+        "jepa_features": {"suffix": args.features_suffix, "version": args.features_version},
+        "jepa_train": {"suffix": args.train_suffix, "version": args.train_version},
+        "kernel_suffix": args.kernel_suffix,
+    }
+
+
+def freeze(
+    pull: Path, remaining_s: int, push_timeout_s: float, rel: str, launch: dict[str, Any], repo_root: Path
+) -> BlockedProfile:
+    """Fill the unfrozen profile at ``repo_root/rel`` from the tuning pull ``pull`` (plan Task 8 ruling 6) and write
+    it with ``frozen: true``. Raises ``ValueError`` on every refusal; the file is written only when all pass."""
+    import numpy as np
+
+    from world2.common.io import sha256_bytes
+    from world2.eval.planning_eval import sample_episodes
+    from world2.kaggle.cli import stage_kaggle_config
+    from world2.sim.occupancy import OccupancyGrid
+
+    prof = load_blocked_profile(repo_root, rel)
+    if prof.values["frozen"]:
+        raise ValueError(f"{rel} is already frozen; a frozen profile is never overwritten")
+    d = _resolve_pull(Path(pull))
+    _verify_hashes(d)
+    ev = json.loads((d / "eval_result.json").read_text())
+    if ev.get("mode") != "tune":
+        raise ValueError(f"{d}: mode is {ev.get('mode')!r}; freeze takes a tuning pull only")
+    if ev.get("scene") != prof.values["scene"]:
+        raise ValueError(f"{d}: scene {ev.get('scene')!r} is not the profile's {prof.values['scene']!r}")
+    cfg = ev.get("config")
+    if not isinstance(cfg, dict) or sha256_bytes(canonical_json(cfg)) != ev.get("config_sha256"):
+        raise ValueError(f"{d}: config does not hash to config_sha256")
+    if int(ev["seed"]) != SEEDS["tuning"]:
+        raise ValueError(f"{d}: tuning seed {ev['seed']} is not {SEEDS['tuning']}")
+    cand = ev.get("retire_candidate")
+    if cand is None:
+        raise ValueError(f"{d}: no retire candidate (nohead incomplete on tuning)")
+    arms = ["head", "nohead"] + (["posterior"] if cand == "posterior" else [])
+    trace = load_trace(d / "trace.npz")["arms"]
+    ev_complete = {a["arm"]: bool(a["complete"]) for a in ev["arms"]}
+    bad = [a for a in arms if not (ev_complete.get(a) and trace.get(a, {}).get("complete"))]
+    if bad:
+        raise ValueError(f"{d}: evaluation arms {bad} are incomplete on tuning")
+    rows = [r for a in arms for r in trace[a]["per_goal"]]
+    tune_n = int(ev["n_goals"])
+    sup = support_inputs(rows, tune_n)
+    measured = {k: sup.get(k) for k in ("ppg", "rpg", "gpos", "grev")}
+    if any(x is None for x in measured.values()):
+        raise ValueError(f"{d}: support inputs {sup} not measured")
+    ppg, rpg, gpos, grev = (float(measured[k] or 0.0) for k in ("ppg", "rpg", "gpos", "grev"))
+    means = [sum(float(r["seconds"]) for r in trace[a]["per_goal"]) / len(trace[a]["per_goal"]) for a in arms]
+    timing = ev.get("timing") or {}
+    budget_timeout = timing.get("budget_timeout_s")
+    if budget_timeout is None or float(budget_timeout) <= 600:
+        raise ValueError(f"{d}: timing.budget_timeout_s {budget_timeout!r} must be set and above 600 s")
+    bootstrap = float(push_timeout_s) - float(budget_timeout)
+    if bootstrap < 0:
+        raise ValueError(f"bootstrap_s = push_timeout_s - budget_timeout_s = {bootstrap} is negative")
+    margin_s = float(stage_kaggle_config("blocked_motion")["margin_s"])
+    setup_s = float(timing["setup_s"])
+    plan_in = {
+        "ppg": ppg,
+        "rpg": rpg,
+        "gpos": gpos,
+        "grev": grev,
+        "remaining_s": float(int(remaining_s)),
+        "s_goal_arm": max(means),
+        "n_arms": len(arms),
+        "bootstrap_s": bootstrap,
+        "margin_s": margin_s,
+        "setup_s": setup_s,
+    }
+    out = plan_n_goals(
+        ppg,
+        rpg,
+        gpos,
+        grev,
+        remaining_s=float(int(remaining_s)),
+        s_goal_arm=max(means),
+        n_arms=len(arms),
+        bootstrap_s=bootstrap,
+        margin_s=margin_s,
+        setup_s=setup_s,
+    )
+    if out["n_goals"] == 0:
+        raise ValueError(f"n_goals is 0 (cap {out['cap']}): the remaining time does not fit 20 goals")
+    n_goals = int(out["n_goals"])
+
+    g = np.load(d / "grid.npz")
+    res = float(np.asarray(g["resolution"], np.float64).reshape(-1)[0])  # a 0-d array is saved with shape (1,)
+    grid = OccupancyGrid(np.asarray(g["origin"], np.float64), res, np.asarray(g["occupied"], bool))
+    yaw_noise = float(cfg.get("yaw_noise", DEFAULTS["yaw_noise"]))
+    tuning_eps = sample_episodes(grid, tune_n, SEEDS["tuning"], yaw_noise, MIN_DIST, MAX_DIST)
+    if sha256_bytes(episodes_json(tuning_eps)) != ev["tuning_episodes_sha256"]:
+        raise ValueError(f"{d}: the tuning episodes redrawn from grid.npz do not hash to tuning_episodes_sha256")
+    check_disjoint(tuning_eps, sample_episodes(grid, n_goals, SEEDS["evaluation"], yaw_noise, MIN_DIST, MAX_DIST))
+
+    speed = float(ev["fix_d"]["backoff_speed_used"])
+    margin = ev["fix_b"].get("margin") if cand == "posterior" else None
+    if cand == "posterior" and margin is None:
+        raise ValueError(f"{d}: candidate posterior without a fix-B margin")
+    eval_cfg = {
+        **cfg,
+        "mode": "eval",
+        "budget_s": None,
+        "arms": arms,
+        "seed": SEEDS["evaluation"],
+        "n_goals": n_goals,
+        "backoff_speed": speed,
+    }
+    v = blank_profile(prof.values["scene"])
+    v.update(
+        frozen=True,
+        config=eval_cfg,
+        arms=arms,
+        retire_candidate=cand,
+        posterior_margin=None if margin is None else float(margin),
+        backoff_speed=speed,
+        n_goals=n_goals,
+        tuning={"seed": int(ev["seed"]), "n_goals": tune_n},
+        tuning_episodes_sha256=ev["tuning_episodes_sha256"],
+        identity={k: ev["identity"][k] for k in IDENTITY_KEYS},
+        launch=launch,
+        plan={
+            **plan_in,
+            "push_timeout_s": float(push_timeout_s),
+            "budget_timeout_s": float(budget_timeout),
+            "s_goal_arm_all": ev.get("s_goal_arm"),
+            **out,
+        },
+    )
+    v["plan"] = {k: v["plan"][k] for k in PLAN_KEYS}
+    data = render_profile(v)
+    text = data.decode("utf-8")
+    if str(Path(repo_root).resolve()) in text or str(d.resolve()) in text:
+        raise ValueError("the profile would hold a local absolute path")
+    _parse_profile(data, rel)  # the frozen checks pass before anything is written
+    atomic_write_bytes(Path(repo_root) / rel, data)
+    return load_blocked_profile(repo_root, rel)
+
+
+def print_push_args(src_version: int, rel: str, repo_root: Path) -> str:
+    """The ``world2 kaggle push`` arguments of the R2 launch, from the frozen profile; raises when it is not
+    frozen."""
+    v = load_blocked_profile(repo_root, rel).values
+    if not v["frozen"]:
+        raise ValueError(f"{rel} is not frozen; run freeze first")
+    up = ",".join(f"{k}={v['launch'][k]['suffix']}" for k in LAUNCH_UPSTREAM)
+    return (
+        f"--stage blocked_motion --scene {v['scene']} --suffix {v['launch']['kernel_suffix']} --upstream-suffix {up}"
+        f" --pin world2-src={int(src_version)} --timeout {int(v['plan']['remaining_s'])} -o mode=eval"
+    )
+
+
 def _run_config(trace: Path) -> dict[str, Any]:
     man = trace.parent / "manifest.json"
     cfg = json.loads(man.read_text()).get("config", {}) if man.exists() else {}
@@ -790,6 +1285,8 @@ def replay_check(trace: Path, sha256: str, seed: int, n_goals: int, proxy: Path)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from world2.common import paths
+
     ap = argparse.ArgumentParser(prog="python -m world2.eval.blocked_motion", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     rc = sub.add_parser("replay-check", help="re-draw a recorded plan-eval run's episodes and compare")
@@ -803,8 +1300,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         required=True,
         help="the proxy artifact dir the run planned on",
     )
+    fz = sub.add_parser("freeze", help="fill the unfrozen evaluation profile from a tuning pull (D10-D13)")
+    fz.add_argument("--pull", type=Path, required=True, help="the pulled blocked_motion tuning output")
+    fz.add_argument("--remaining-s", type=int, required=True, help="the push timeout the R2 launch will use")
+    fz.add_argument("--push-timeout-s", type=float, required=True, help="the push timeout the tuning run had")
+    fz.add_argument("--profile", default=PROFILE_PATH, help="repository-relative profile path")
+    for up, flag in (("rollouts", "rollouts"), ("jepa_features", "features"), ("jepa_train", "train")):
+        fz.add_argument(f"--{flag}-suffix", required=True, help=f"kernel suffix of the mounted {up} output")
+        fz.add_argument(f"--{flag}-version", type=int, required=True, help=f"version of the mounted {up} output")
+    fz.add_argument("--kernel-suffix", required=True, help="suffix of the R2 eval kernel")
+    pp = sub.add_parser("print-push-args", help="the world2 kaggle push arguments of the R2 launch")
+    pp.add_argument("--src-version", type=int, required=True, help="the world2-src dataset version to pin")
+    pp.add_argument("--profile", default=PROFILE_PATH, help="repository-relative profile path")
     a = ap.parse_args(argv)
-    return replay_check(a.trace, a.sha256, a.seed, a.n_goals, a.proxy)
+    if a.cmd == "replay-check":
+        return replay_check(a.trace, a.sha256, a.seed, a.n_goals, a.proxy)
+    try:
+        if a.cmd == "freeze":
+            prof = freeze(a.pull, a.remaining_s, a.push_timeout_s, a.profile, _launch(a), paths.repo_root())
+            v = prof.values
+            print(f"froze {prof.path}: n_goals {v['n_goals']}, arms {v['arms']}, candidate {v['retire_candidate']}")
+            print(f"sha256 {prof.sha256}")
+            return 0
+        print(print_push_args(a.src_version, a.profile, paths.repo_root()))
+        return 0
+    except ValueError as e:
+        print(f"{a.cmd}: refused: {e}")
+        return 2
 
 
 if __name__ == "__main__":

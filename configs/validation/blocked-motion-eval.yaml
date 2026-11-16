@@ -1,0 +1,65 @@
+# Frozen blocked-motion evaluation profile (S2 §6.1/§6.2, S2-R5; plan D10–D13).
+#
+# Written by code only: `python -m world2.eval.blocked_motion freeze --pull <tuning pull> ...` fills it from a
+# tuning run of the stage `blocked_motion` (mode tune) and sets `frozen: true`; never edit a value by hand.
+# The committed file is the blank layout (`frozen: false`, every value only freeze can know is null).
+# The stage `blocked_motion` in mode eval reads this file and nothing else for its settings: it refuses an
+# unfrozen profile, another scene, or a launch that overrides any key but `mode` and `budget_s`, and records
+# this file's SHA-256 as `config_sha256`. `n_goals` follows the D13 rule (the `plan` block holds its inputs).
+schema: world2.blocked_profile/1
+name: blocked-motion-eval
+scene: mipnerf360_room
+frozen: false
+config: null
+arms: null
+retire_candidate: null
+posterior_margin: null
+backoff_speed: null
+pooling_population: complete_evaluation_arms
+support_minima:
+  probe_positives: 200
+  reverse_positives: 30
+  probe_goals: 10
+  reverse_goals: 5
+seeds:
+  tuning: 0
+  evaluation: 20261116
+n_goals: null
+tuning:
+  seed: null
+  n_goals: null
+tuning_episodes_sha256: null
+identity:
+  checkpoint_sha256: null
+  program_sha256: null
+  split_provenance_sha256: null
+  norm_sha256: null
+launch:
+  rollouts:
+    suffix: null
+    version: null
+  jepa_features:
+    suffix: null
+    version: null
+  jepa_train:
+    suffix: null
+    version: null
+  kernel_suffix: null
+plan:
+  remaining_s: null
+  push_timeout_s: null
+  budget_timeout_s: null
+  bootstrap_s: null
+  margin_s: null
+  setup_s: null
+  s_goal_arm: null
+  s_goal_arm_all: null
+  n_arms: null
+  ppg: null
+  rpg: null
+  gpos: null
+  grev: null
+  need: null
+  cap: null
+  capped: null
+  n_goals: null

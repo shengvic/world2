@@ -55,7 +55,12 @@ EVAL_KEYS = {
     "tuning_episodes_sha256",
     "config_sha256",
     "retire_candidate",
+    "config",
+    "resolved_config_sha256",
+    "timing",
 }
+EVAL_MODE_KEYS = EVAL_KEYS | {"identity_ok", "evaluation_episodes_sha256", "profile"}
+TIMING_KEYS = {"budget_timeout_s", "margin_s", "setup_s", "fix_b_s", "fix_d_s", "arms_s", "stage_s"}
 ARM_ROW_KEYS = {
     "arm",
     "policy",
@@ -68,6 +73,17 @@ ARM_ROW_KEYS = {
     "n_est_blocked",
 }
 HASHED = {"trace.npz", "grid.npz", "tuning_episodes.json", "eval_result.json"}
+EVAL_HASHED = HASHED | {"evaluation_episodes.json"}
+PROFILE = "configs/validation/blocked-motion-eval.yaml"
+LAUNCH = [
+    "--rollouts-suffix=-v6",
+    "--rollouts-version=6",
+    "--features-suffix=-v3",
+    "--features-version=3",
+    "--train-suffix=-v4",
+    "--train-version=4",
+    "--kernel-suffix=-eval1",
+]
 
 
 def _sha(p: Path) -> str:
@@ -103,22 +119,83 @@ def upstream(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
-def _run(upstream: Path, dest: Path, extra: list[str]) -> tuple[dict[str, Any], Path]:
-    """``blocked_motion`` on a copy of the upstream workspace; returns the stage's metrics and its folder."""
+def _run(
+    upstream: Path, dest: Path, extra: list[str], timeout_s: float | None = None, launch: list[str] | None = None
+) -> tuple[dict[str, Any], Path]:
+    """``blocked_motion`` on a copy of the upstream workspace; returns the stage's metrics and its folder. ``launch``
+    replaces the ``TINY`` overrides (an eval launch from a root whose committed config is already tiny);
+    ``timeout_s`` gives the run a runner budget (``TimeBudget.from_timeout(timeout_s, 300)``)."""
     from world2 import stages
     from world2.common.budget import TimeBudget
     from world2.common.paths import Workspace
 
     shutil.copytree(upstream, dest)
     ws = Workspace(dest)
-    cfg = stages.load_stage_config("blocked_motion", SCENE, [*TINY, *extra])
-    metrics = stages.run("blocked_motion", SCENE, cfg, ws, TimeBudget.unlimited())
+    cfg = stages.load_stage_config("blocked_motion", SCENE, [*TINY, *extra] if launch is None else launch)
+    budget = TimeBudget.unlimited() if timeout_s is None else TimeBudget.from_timeout(timeout_s, 300)
+    metrics = stages.run("blocked_motion", SCENE, cfg, ws, budget)
     return metrics, ws.stage_dir("blocked_motion", SCENE, create=False)
 
 
 @pytest.fixture(scope="module")
 def main_run(upstream: Path, tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Path]:
-    return _run(upstream, tmp_path_factory.mktemp("bm_main") / "ws", [])
+    """The tuning run every tuning test and the freeze read; under a 3600 s runner budget so its ``timing`` block
+    holds a ``budget_timeout_s`` (freeze needs one)."""
+    return _run(upstream, tmp_path_factory.mktemp("bm_main") / "ws", [], timeout_s=3600)
+
+
+def _tiny_root(root: Path) -> Path:
+    """A repository root for eval-mode tests: a copy of ``configs/`` whose committed ``blocked_motion.yaml`` is the
+    tiny resolved config (so the eval launch is ``-o mode=eval`` only) and whose profile is the blank SimRoom one.
+    Tests point ``world2.common.paths.repo_root`` at it."""
+    import yaml
+
+    from world2 import stages
+    from world2.eval.blocked_motion import blank_profile, render_profile
+
+    shutil.copytree(REPO / "configs", root / "configs")
+    cfg = stages.load_stage_config("blocked_motion", SCENE, TINY)
+    cfg.pop("scene_meta", None)
+    (root / "configs" / "blocked_motion.yaml").write_text(yaml.safe_dump(cfg, sort_keys=True))
+    (root / PROFILE).write_bytes(render_profile(blank_profile(SCENE)))
+    return root
+
+
+def _freeze_args(d: Path) -> list[str]:
+    """``freeze`` arguments for the tuning pull ``d``: a push timeout 100 s above the run's budget (bootstrap 100 s)
+    and a remaining time whose cap is 20 goals."""
+    from world2.eval.blocked_motion import load_trace
+
+    ev = json.loads((d / "eval_result.json").read_text())
+    arms = ["head", "nohead"] + (["posterior"] if ev["retire_candidate"] == "posterior" else [])
+    tr = load_trace(d / "trace.npz")["arms"]
+    s_max = max(sum(r["seconds"] for r in tr[a]["per_goal"]) / len(tr[a]["per_goal"]) for a in arms)
+    push = ev["timing"]["budget_timeout_s"] + 100
+    remaining = math.ceil(100 + 300 + ev["timing"]["setup_s"] + 30 * s_max * len(arms))
+    return ["--pull", str(d), f"--remaining-s={remaining}", f"--push-timeout-s={push}", f"--profile={PROFILE}"]
+
+
+@pytest.fixture(scope="module")
+def frozen(main_run: tuple[dict[str, Any], Path], tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A temporary root whose profile ``freeze`` wrote from the tuning run."""
+    import world2.common.paths as paths
+    from world2.eval.blocked_motion import main
+
+    root = _tiny_root(tmp_path_factory.mktemp("bm_root"))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: root)
+        assert main(["freeze", *_freeze_args(main_run[1]), *LAUNCH]) == 0
+    return root
+
+
+@pytest.fixture(scope="module")
+def eval_run(upstream: Path, frozen: Path, tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Path]:
+    """The one eval-mode run: launched with ``-o mode=eval`` only, from the frozen profile."""
+    import world2.common.paths as paths
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: frozen)
+        return _run(upstream, tmp_path_factory.mktemp("bm_eval") / "ws", [], launch=["mode=eval"])
 
 
 @pytest.mark.slow
@@ -152,7 +229,32 @@ def test_stage_writes_every_field(main_run: tuple[dict[str, Any], Path]) -> None
     assert str(d.parents[2]) not in text and "/tmp" not in text and "/private" not in text
     man = json.loads((d / "manifest.json").read_text())
     assert man["status"] == "done" and metrics["complete"] is True
-    assert man["metrics"]["config_sha256"] == ev["config_sha256"]  # the only hash among the manifest's scalars
+    assert man["metrics"]["config_sha256"] == ev["config_sha256"] == man["metrics"]["resolved_config_sha256"]
+    # tune mode: the resolved config is in the file, and both hashes are its canonical-JSON hash
+    assert ev["config"] == man["config"]
+    assert ev["resolved_config_sha256"] == ev["config_sha256"] == hashlib.sha256(canonical(ev["config"])).hexdigest()
+    t = ev["timing"]
+    assert set(t) == TIMING_KEYS and t["budget_timeout_s"] == 3600 and t["margin_s"] == 300
+    assert set(t["arms_s"]) == set(ARM_PRIORITY) and all(v > 0 for v in t["arms_s"].values())
+    assert 0 < t["setup_s"] < t["stage_s"] and t["fix_d_s"] >= 0 and t["fix_b_s"] > 0
+
+
+def canonical(obj: Any) -> bytes:
+    from world2.eval.blocked_motion import canonical_json
+
+    return canonical_json(obj)
+
+
+@pytest.mark.slow
+def test_arms_ran_the_tuning_episodes(main_run: tuple[dict[str, Any], Path]) -> None:
+    """Every arm's per-goal goal index and start equal ``tuning_episodes.json`` (the file is what ran)."""
+    metrics, d = main_run
+    eps = json.loads((d / "tuning_episodes.json").read_text())
+    want = [(e["goal"], [float(v) for v in e["start"]], [float(v) for v in e["goal_xy"]]) for e in eps if e]
+    assert want
+    for name, a in metrics["arms"].items():
+        got = [(r["goal"], list(r["start_full"]), list(r["goal_full"])) for r in a["per_goal"]]
+        assert got == want, name
 
 
 @pytest.mark.slow
@@ -206,8 +308,7 @@ def test_tuning_episodes_file_is_the_canonical_list(main_run: tuple[dict[str, An
 def test_posterior_rows_carry_posterior_trace(main_run: tuple[dict[str, Any], Path]) -> None:
     metrics, _d = main_run
     post = metrics["arms"]["posterior"]
-    if post.get("skipped") == "no_margin":
-        pytest.skip("SimRoom's validation rollouts gave no margin; the no_margin path is tested below")
+    assert "skipped" not in post and metrics["fix_b"]["margin"] is not None
     assert post["complete"] and post["per_goal"]
     assert all("posterior_trace" in r for r in post["per_goal"])
 
@@ -351,9 +452,7 @@ def test_unknown_arm_raises_before_any_episode(tmp_path: Path) -> None:
     assert not (tmp_path / "ws" / "artifacts" / "blocked_motion" / SCENE / "trace.npz").exists()
 
 
-def test_mode_eval_raises(tmp_path: Path) -> None:
-    with pytest.raises(NotImplementedError, match="Task 8"):
-        _run_empty(tmp_path / "a", ["mode=eval"])
+def test_unknown_mode_raises(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="mode"):
         _run_empty(tmp_path / "b", ["mode=other"])
 
@@ -370,6 +469,8 @@ def test_fix_d_replacement_speed_reaches_every_arm(upstream: Path, tmp_path: Pat
     ev = json.loads((d / "eval_result.json").read_text())
     assert [a["policy"]["backoff_speed"] for a in ev["arms"]] == [fd["replacement_speed"]] * 2
     assert ev["fix_b"] == {"skipped": "arm_not_requested"}
+    man = json.loads((d / "manifest.json").read_text())  # fix D works on a copy: the launched config is unchanged
+    assert man["config"]["backoff_speed"] == -0.5 and ev["config"]["backoff_speed"] == -0.5
 
 
 @pytest.mark.slow
@@ -470,3 +571,380 @@ def test_kernel_render_lists_the_four_upstreams(tmp_path: Path) -> None:
     assert meta["kernel_sources"] == want
     assert meta["machine_shape"] == "NvidiaTeslaT4"
     assert "--margin-s 300" in (folder / "run.py").read_text()
+
+
+# --- Task 8: the frozen profile (S2 §6.1), eval mode and the identity checks (S2 §6.2), the n_goals rule (D13) ---
+
+
+def test_committed_profile_is_the_generated_blank() -> None:
+    """``configs/validation/blocked-motion-eval.yaml`` is written by code (``render_profile(blank_profile(...))``),
+    unfrozen, and loads; its sha256 is that of the raw bytes."""
+    from world2.eval.blocked_motion import PROFILE_PATH, blank_profile, load_blocked_profile, render_profile
+
+    assert PROFILE_PATH == PROFILE
+    raw = (REPO / PROFILE).read_bytes()
+    assert raw == render_profile(blank_profile("mipnerf360_room"))
+    prof = load_blocked_profile(REPO)
+    assert prof.values["frozen"] is False and prof.path == PROFILE
+    assert prof.sha256 == hashlib.sha256(raw).hexdigest()
+
+
+def _write_profile(root: Path, values: dict[str, Any]) -> None:
+    from world2.eval.blocked_motion import render_profile
+
+    (root / PROFILE).parent.mkdir(parents=True, exist_ok=True)
+    (root / PROFILE).write_bytes(render_profile(values))
+
+
+def test_profile_loader_is_strict(tmp_path: Path) -> None:
+    from world2.eval.blocked_motion import blank_profile, load_blocked_profile
+
+    v = blank_profile(SCENE)
+    v["extra"] = 1
+    _write_profile(tmp_path, v)
+    with pytest.raises(ValueError, match="extra"):
+        load_blocked_profile(tmp_path)
+    v = blank_profile(SCENE)
+    del v["n_goals"]
+    _write_profile(tmp_path, v)
+    with pytest.raises(ValueError, match="n_goals"):
+        load_blocked_profile(tmp_path)
+    v = blank_profile(SCENE)
+    v["plan"]["bogus"] = 2
+    _write_profile(tmp_path, v)
+    with pytest.raises(ValueError, match="bogus"):
+        load_blocked_profile(tmp_path)
+    v = blank_profile(SCENE)
+    v["frozen"] = True
+    _write_profile(tmp_path, v)
+    with pytest.raises(ValueError, match="frozen"):
+        load_blocked_profile(tmp_path)
+    with pytest.raises(ValueError, match="relative"):
+        load_blocked_profile(tmp_path, str(tmp_path / PROFILE))
+
+
+def test_default_policy_arm_reads_the_profile_values() -> None:
+    """``default_policy_arm`` takes ``BlockedProfile.values`` as is (top-level ``backoff_speed`` and
+    ``posterior_margin``); a blank profile's nulls leave the stage's own values."""
+    from world2 import stages
+    from world2.eval.blocked_motion import blank_profile, default_policy_arm
+
+    cfg = stages.load_stage_config("jepa_plan_eval", "mipnerf360_room")
+    v = blank_profile("mipnerf360_room")
+    assert default_policy_arm(cfg, v) == "head"
+    v.update(backoff_speed=-0.5, posterior_margin=0.05)
+    assert default_policy_arm(cfg, v) == "head"
+    v["backoff_speed"] = -0.25  # the stage runs -0.5: no arm matches
+    with pytest.raises(ValueError, match="no arm matches"):
+        default_policy_arm(cfg, v)
+
+
+def test_unfrozen_profile_raises_before_any_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import world2.common.paths as paths
+
+    root = _tiny_root(tmp_path / "root")
+    monkeypatch.setattr(paths, "repo_root", lambda: root)
+    with pytest.raises(ValueError, match="frozen"):
+        _run_empty(tmp_path / "ws", ["mode=eval"])
+    assert not (tmp_path / "ws" / "artifacts" / "blocked_motion" / SCENE / "trace.npz").exists()
+
+
+def test_plan_n_goals_rule() -> None:
+    from world2.eval.blocked_motion import plan_n_goals, support_inputs
+
+    kw = {"s_goal_arm": 1.0, "n_arms": 2, "bootstrap_s": 100.0, "margin_s": 300.0, "setup_s": 600.0}
+    out = plan_n_goals(ppg=5.0, rpg=3.0, gpos=1.0, grev=0.5, remaining_s=10000, **kw)
+    assert out == {"n_goals": 60, "need": 40.0, "cap": 4500, "capped": False}  # need = max(40, 10, 10, 10)
+    out = plan_n_goals(ppg=5.0, rpg=3.0, gpos=1.0, grev=0.5, remaining_s=1100, **kw)
+    assert out == {"n_goals": 40, "need": 40.0, "cap": 40, "capped": True}  # 100 s / 2 arm-s per goal = 50 -> 40
+    out = plan_n_goals(ppg=0.0, rpg=3.0, gpos=1.0, grev=0.5, remaining_s=1100, **kw)
+    assert out == {"n_goals": 40, "need": None, "cap": 40, "capped": True}  # no positives: need is infinite
+    out = plan_n_goals(ppg=5.0, rpg=3.0, gpos=1.0, grev=0.5, remaining_s=1010, **kw)
+    assert out["n_goals"] == 0 and out["cap"] == 0
+    # 400 positives and 60 reverse positives, all on goal 0 of 20 tuning goals: gpos = grev = 1/20 -> need 200
+    rows = [
+        {
+            "goal": g,
+            "probe_classes": ["forward"] * 340 + ["reverse"] * 60,
+            "probe_trace": [{"probe_blocked_frac": [1.0] * 400}],
+        }
+        if g == 0
+        else {"goal": g}
+        for g in range(20)
+    ]
+    sup = support_inputs(rows, 20)
+    assert sup["gpos"] == sup["grev"] == 0.05
+    out = plan_n_goals(**{k: sup[k] for k in ("ppg", "rpg", "gpos", "grev")}, remaining_s=10**6, **kw)
+    assert out["need"] == pytest.approx(200.0) and out["n_goals"] == 260 and out["capped"] is False
+
+
+def test_verify_identity_names_the_field(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from world2.common.io import sha256_bytes
+    from world2.eval.blocked_motion import blank_profile, canonical_json, verify_identity
+    from world2.jepa.splits import data_signature
+
+    ck, prog = tmp_path / "predictor.pt", tmp_path / "scene_program.json"
+    ck.write_bytes(b"checkpoint")
+    prog.write_bytes(b"{}")
+    clips = [(np.zeros((2, 3), np.float32),), (np.ones((2, 3), np.float32),)]
+    names = ["r00000", "r00001"]
+    prov = {
+        "data_sha256": data_signature(clips, names),
+        "train_rollouts": ["r00000"],
+        "val_rollouts": ["r00001"],
+        "normalization": "training_frames",
+    }
+    norm = {"mean": [0.0], "std": [1.0], "scope": "training_frames"}
+    ds = SimpleNamespace(clips=clips, names=names)
+    v = blank_profile(SCENE)
+    v["identity"] = {
+        "checkpoint_sha256": hashlib.sha256(b"checkpoint").hexdigest(),
+        "program_sha256": hashlib.sha256(b"{}").hexdigest(),
+        "split_provenance_sha256": sha256_bytes(canonical_json(prov)),
+        "norm_sha256": sha256_bytes(canonical_json(norm)),
+    }
+    prof = SimpleNamespace(values=v)
+    verify_identity(prof, ck, prog, ds, prov, norm)  # passes
+    ck.write_bytes(b"checkpoinT")
+    with pytest.raises(ValueError, match="checkpoint_sha256"):
+        verify_identity(prof, ck, prog, ds, prov, norm)
+    ck.write_bytes(b"checkpoint")
+    with pytest.raises(ValueError, match="program_sha256"):
+        prog.write_bytes(b"{ }")
+        verify_identity(prof, ck, prog, ds, prov, norm)
+    prog.write_bytes(b"{}")
+    with pytest.raises(ValueError, match="norm_sha256"):
+        verify_identity(prof, ck, prog, ds, prov, {**norm, "std": [2.0]})
+    other = SimpleNamespace(clips=[clips[0], (np.full((2, 3), 2, np.float32),)], names=names)
+    with pytest.raises(ValueError, match="data_sha256"):  # the features changed under the same names
+        verify_identity(prof, ck, prog, other, prov, norm)
+    bad = {**prov, "val_rollouts": ["r00000"]}
+    v["identity"]["split_provenance_sha256"] = sha256_bytes(canonical_json(bad))
+    with pytest.raises(ValueError, match="train_rollouts"):
+        verify_identity(prof, ck, prog, ds, bad, norm)
+    bad = {**prov, "normalization": "all_frames"}
+    v["identity"]["split_provenance_sha256"] = sha256_bytes(canonical_json(bad))
+    with pytest.raises(ValueError, match="normalization"):
+        verify_identity(prof, ck, prog, ds, bad, norm)
+
+
+@pytest.mark.slow
+def test_freeze_writes_a_frozen_profile(frozen: Path, main_run: tuple[dict[str, Any], Path]) -> None:
+    from world2.eval.blocked_motion import load_blocked_profile
+
+    prof = load_blocked_profile(frozen)
+    v = prof.values
+    ev = json.loads((main_run[1] / "eval_result.json").read_text())
+    assert v["frozen"] is True and v["scene"] == SCENE
+    assert v["n_goals"] == v["plan"]["n_goals"] == 20 and v["plan"]["cap"] == 20
+    assert v["tuning"] == {"seed": 0, "n_goals": 2} and v["tuning_episodes_sha256"] == ev["tuning_episodes_sha256"]
+    assert v["identity"] == ev["identity"] and v["retire_candidate"] == ev["retire_candidate"]
+    assert v["backoff_speed"] == ev["fix_d"]["backoff_speed_used"]
+    if ev["retire_candidate"] == "posterior":
+        assert v["posterior_margin"] == ev["fix_b"]["margin"] and "posterior" in v["arms"]
+    assert v["launch"]["jepa_train"] == {"suffix": "-v4", "version": 4} and v["launch"]["kernel_suffix"] == "-eval1"
+    assert str(frozen) not in (frozen / PROFILE).read_text()  # no absolute path
+
+
+@pytest.mark.slow
+def test_freeze_refusals(frozen: Path, main_run: tuple[dict[str, Any], Path], tmp_path: Path) -> None:
+    import world2.common.paths as paths
+    from world2.eval.blocked_motion import main
+
+    d = main_run[1]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: frozen)
+        before = (frozen / PROFILE).read_bytes()
+        assert main(["freeze", *_freeze_args(d), *LAUNCH]) == 2  # a frozen profile is never overwritten
+        assert (frozen / PROFILE).read_bytes() == before
+    root = _tiny_root(tmp_path / "root")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: root)
+        args = _freeze_args(d)
+        too_short = [a if not a.startswith("--remaining-s") else "--remaining-s=500" for a in args]
+        assert main(["freeze", *too_short, *LAUNCH]) == 2  # cap < 20: n_goals 0
+        neg = [a if not a.startswith("--push-timeout-s") else "--push-timeout-s=10" for a in args]
+        assert main(["freeze", *neg, *LAUNCH]) == 2  # bootstrap_s negative
+        bad = tmp_path / "pull"
+        shutil.copytree(d, bad)
+        (bad / "tuning_episodes.json").write_bytes(b"[]")
+        assert main(["freeze", "--pull", str(bad), *args[2:], *LAUNCH]) == 2  # artifact hash mismatch
+        assert b"frozen: false" in (root / PROFILE).read_bytes()
+
+
+@pytest.mark.slow
+def test_freeze_refuses_short_budget_and_eval_pulls(
+    main_run: tuple[dict[str, Any], Path], eval_run: tuple[dict[str, Any], Path], tmp_path: Path
+) -> None:
+    import world2.common.paths as paths
+    from world2.eval.blocked_motion import main
+
+    root = _tiny_root(tmp_path / "root")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: root)
+        args = _freeze_args(main_run[1])
+        assert main(["freeze", "--pull", str(eval_run[1]), *args[2:], *LAUNCH]) == 2  # mode eval
+        short = tmp_path / "short"
+        shutil.copytree(main_run[1], short)
+        ev = json.loads((short / "eval_result.json").read_text())
+        ev["timing"]["budget_timeout_s"] = 600
+        (short / "eval_result.json").write_text(json.dumps(ev))
+        hashes = json.loads((short / "artifact_hashes.json").read_text())
+        hashes["eval_result.json"] = _sha(short / "eval_result.json")
+        (short / "artifact_hashes.json").write_text(json.dumps(hashes))
+        assert main(["freeze", "--pull", str(short), *args[2:], *LAUNCH]) == 2  # budget_timeout_s <= 600
+        ev["timing"]["budget_timeout_s"] = None
+        (short / "eval_result.json").write_text(json.dumps(ev))
+        hashes["eval_result.json"] = _sha(short / "eval_result.json")
+        (short / "artifact_hashes.json").write_text(json.dumps(hashes))
+        assert main(["freeze", "--pull", str(short), *args[2:], *LAUNCH]) == 2  # unlimited budget
+        inc = tmp_path / "incomplete"
+        shutil.copytree(main_run[1], inc)
+        ev = json.loads((inc / "eval_result.json").read_text())
+        for a in ev["arms"]:
+            if a["arm"] == "head":
+                a["complete"] = False
+        (inc / "eval_result.json").write_text(json.dumps(ev))
+        hashes = json.loads((inc / "artifact_hashes.json").read_text())
+        hashes["eval_result.json"] = _sha(inc / "eval_result.json")
+        (inc / "artifact_hashes.json").write_text(json.dumps(hashes))
+        assert main(["freeze", "--pull", str(inc), *args[2:], *LAUNCH]) == 2  # an evaluation arm incomplete
+    assert b"frozen: false" in (root / PROFILE).read_bytes()
+
+
+@pytest.mark.slow
+def test_print_push_args(frozen: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    import world2.common.paths as paths
+    from world2.eval.blocked_motion import main
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: frozen)
+        assert main(["print-push-args", "--src-version", "61"]) == 0
+    out = capsys.readouterr().out
+    assert "--stage blocked_motion" in out and f"--scene {SCENE}" in out and "--pin world2-src=61" in out
+    assert "rollouts=-v6,jepa_features=-v3,jepa_train=-v4" in out and "--suffix -eval1" in out
+    assert "-o mode=eval" in out and "--timeout " in out
+    root = _tiny_root(tmp_path / "root")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: root)
+        assert main(["print-push-args", "--src-version", "61"]) == 2  # unfrozen
+
+
+@pytest.mark.slow
+def test_eval_mode_runs_from_the_profile(eval_run: tuple[dict[str, Any], Path], frozen: Path) -> None:
+    from world2.eval.blocked_motion import load_blocked_profile
+
+    metrics, d = eval_run
+    prof = load_blocked_profile(frozen)
+    ev = json.loads((d / "eval_result.json").read_text())
+    assert set(ev) == EVAL_MODE_KEYS
+    assert ev["mode"] == "eval" and ev["identity_ok"] is True
+    assert ev["profile"] == {"path": PROFILE, "sha256": prof.sha256}
+    assert ev["config_sha256"] == prof.sha256 != ev["resolved_config_sha256"]
+    assert ev["resolved_config_sha256"] == hashlib.sha256(canonical(ev["config"])).hexdigest()
+    assert ev["seed"] == 20261116 and ev["n_goals"] == prof.values["n_goals"] == 20
+    assert [a["arm"] for a in ev["arms"]] == prof.values["arms"]
+    assert ev["tuning_episodes_sha256"] == prof.values["tuning_episodes_sha256"]
+    assert ev["evaluation_episodes_sha256"] == _sha(d / "evaluation_episodes.json")
+    assert ev["retire_candidate"] == prof.values["retire_candidate"]
+    assert ev["fix_b"]["source"] == ev["fix_d"]["source"] == "profile"
+    assert ev["fix_d"]["backoff_speed_used"] == prof.values["backoff_speed"]
+    for a in ev["arms"]:
+        assert a["policy"]["backoff_speed"] == prof.values["backoff_speed"]
+    t = ev["timing"]
+    assert set(t) == TIMING_KEYS and t["fix_b_s"] is None and t["fix_d_s"] is None
+    assert set(json.loads((d / "artifact_hashes.json").read_text())) == EVAL_HASHED
+    man = json.loads((d / "manifest.json").read_text())
+    assert man["status"] == "done" and man["metrics"]["config_sha256"] == prof.sha256
+    assert man["metrics"]["profile_path"] == PROFILE and man["metrics"]["profile_sha256"] == prof.sha256
+    assert man["metrics"]["resolved_config_sha256"] == ev["resolved_config_sha256"]
+
+
+@pytest.mark.slow
+def test_eval_mode_override_raises(upstream: Path, frozen: Path, tmp_path: Path) -> None:
+    import world2.common.paths as paths
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: frozen)
+        with pytest.raises(ValueError, match="max_steps"):
+            _run(upstream, tmp_path / "ws", [], launch=["mode=eval", "max_steps=7"])
+        metrics, d = _run(upstream, tmp_path / "ws_b", [], launch=["mode=eval", "budget_s=0"])  # a launch key
+    assert metrics["complete"] is False and all(a["skipped"] == "time_budget" for a in metrics["arms"].values())
+    assert json.loads((d / "eval_result.json").read_text())["config"]["budget_s"] == 0  # the launched value is used
+
+
+@pytest.mark.slow
+def test_eval_mode_scene_mismatch_raises(frozen: Path, tmp_path: Path) -> None:
+    import world2.common.paths as paths
+    from world2.eval.blocked_motion import load_blocked_profile, render_profile
+
+    root = tmp_path / "root"
+    shutil.copytree(frozen, root)
+    v = load_blocked_profile(frozen).values
+    v["scene"] = "mipnerf360_room"
+    (root / PROFILE).write_bytes(render_profile(v))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: root)
+        with pytest.raises(ValueError, match="scene"):
+            _run_empty(tmp_path / "ws", ["mode=eval"])  # never reaches the inputs: the workspace is empty
+
+
+@pytest.mark.slow
+def test_eval_mode_changed_tuning_seed_fails_the_hash(upstream: Path, frozen: Path, tmp_path: Path) -> None:
+    import world2.common.paths as paths
+    from world2.eval.blocked_motion import load_blocked_profile, render_profile
+
+    root = tmp_path / "root"
+    shutil.copytree(frozen, root)
+    v = load_blocked_profile(frozen).values
+    v["tuning"]["seed"] = 1
+    (root / PROFILE).write_bytes(render_profile(v))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: root)
+        with pytest.raises(ValueError, match="tuning_episodes_sha256"):
+            _run(upstream, tmp_path / "ws", [], launch=["mode=eval"])
+    man = json.loads((tmp_path / "ws" / "artifacts" / "blocked_motion" / SCENE / "manifest.json").read_text())
+    assert man["status"] == "failed"
+    assert not (tmp_path / "ws" / "artifacts" / "blocked_motion" / SCENE / "trace.npz").exists()
+
+
+@pytest.mark.slow
+def test_eval_mode_identity_mismatch_raises(upstream: Path, frozen: Path, tmp_path: Path) -> None:
+    import world2.common.paths as paths
+    from world2.eval.blocked_motion import load_blocked_profile, render_profile
+
+    root = tmp_path / "root"
+    shutil.copytree(frozen, root)
+    v = load_blocked_profile(frozen).values
+    v["identity"]["checkpoint_sha256"] = "0" * 64
+    (root / PROFILE).write_bytes(render_profile(v))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: root)
+        with pytest.raises(ValueError, match="checkpoint_sha256"):
+            _run(upstream, tmp_path / "ws", [], launch=["mode=eval"])
+    assert not (tmp_path / "ws" / "artifacts" / "blocked_motion" / SCENE / "trace.npz").exists()
+
+
+@pytest.mark.slow
+def test_eval_tuning_disjoint_raises(upstream: Path, frozen: Path, tmp_path: Path) -> None:
+    """An evaluation draw that repeats a tuning (start, goal) pair raises (positions compared, not goal indices)."""
+    import world2.common.paths as paths
+    import world2.eval.planning_eval as pe
+
+    orig = pe.sample_episodes
+
+    def same(grid: Any, n_goals: int, seed: int, *a: Any, **k: Any) -> Any:
+        if seed == 20261116:  # the evaluation draw: the tuning draw, padded to n_goals
+            eps = orig(grid, 2, 0, *a, **k)
+            return list(eps) + [None] * (n_goals - len(eps))
+        return orig(grid, n_goals, seed, *a, **k)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: frozen)
+        mp.setattr(pe, "sample_episodes", same)
+        with pytest.raises(ValueError, match="disjoint"):
+            _run(upstream, tmp_path / "ws", [], launch=["mode=eval"])
+    man = json.loads((tmp_path / "ws" / "artifacts" / "blocked_motion" / SCENE / "manifest.json").read_text())
+    assert man["status"] == "failed"

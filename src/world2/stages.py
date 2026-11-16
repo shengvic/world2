@@ -1189,15 +1189,31 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
 
 @stage("blocked_motion")
 def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
-    """S2 §6.3 outcome arms (plan Task 7), ``mode: tune``: fix D on the training reverse frames, fix B's margin
-    calibrated on the validation rollouts, then each requested arm (``eval.blocked_motion.ARMS``, priority order)
-    as one ``plan_protocol`` run on the same seed-``seed`` tuning episodes, with the counterfactual probe. Writes
-    ``trace.npz``, ``grid.npz``, ``tuning_episodes.json``, ``eval_result.json`` and ``artifact_hashes.json`` (in
-    that order, each atomic; the hashes cover the other four). The budget (the runner's, or ``budget_s`` seconds
-    from the start of this function) is checked before each arm and each episode: an arm cut short or never
-    started is ``complete: false`` and the stage returns ``complete: false`` (manifest ``partial``)."""
+    """S2 §6.3 outcome arms (plan Tasks 7–8) in two modes.
+
+    ``mode: tune``: fix D on the training reverse frames, fix B's margin calibrated on the validation rollouts, then
+    each requested arm (``eval.blocked_motion.ARMS``, priority order) as one ``plan_protocol`` run on the same
+    seed-``seed`` tuning episodes, with the counterfactual probe. Fix D works on a copy of the config.
+
+    ``mode: eval`` (S2 §6.1/§6.2): every setting comes from the frozen profile ``configs/validation/
+    blocked-motion-eval.yaml`` (``eval.blocked_motion.PROFILE_PATH`` under ``world2.common.paths.repo_root()``).
+    Before any input is read it refuses an unfrozen profile, another scene, and a launch that overrides any key of
+    the committed stage config but ``mode`` and ``budget_s``. Fix B and fix D are not re-run: the margin and the
+    back-off speed are the profile's. Before any episode it checks the inputs' identity (``verify_identity``),
+    regenerates the tuning episodes and checks their hash, and checks that the evaluation episodes (seed 20261116,
+    the profile's ``n_goals``) repeat no tuning ``(start, goal)``; each failure raises (a failed manifest).
+
+    Writes ``trace.npz``, ``grid.npz``, ``tuning_episodes.json``, (eval) ``evaluation_episodes.json``,
+    ``eval_result.json`` and ``artifact_hashes.json`` (in that order, each atomic; the hashes cover the others).
+    ``config_sha256`` is the canonical-JSON hash of the resolved config in tune mode and the profile's raw-bytes
+    hash in eval mode; ``resolved_config_sha256`` is the canonical-JSON hash of the effective config in both. The
+    budget (the runner's, or ``budget_s`` seconds from the start of this function) is checked before each arm and
+    each episode: an arm cut short or never started is ``complete: false`` and the stage returns ``complete: false``
+    (manifest ``partial``)."""
+    import copy
     import json
 
+    import world2.common.paths as paths
     import world2.eval.blocked_motion as bm
     from world2.common.io import sha256_bytes, sha256_file
     from world2.eval.planning_eval import planning_grid, sample_episodes
@@ -1208,12 +1224,24 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     from world2.render.compositor import SceneAssets
 
     t0 = time.time()
-    cfg = ctx.cfg
-    mode = cfg.get("mode", "tune")
-    if mode == "eval":
-        raise NotImplementedError("blocked_motion mode 'eval' is built in S2 plan Task 8")
-    if mode != "tune":
+    mode = ctx.cfg.get("mode", "tune")
+    if mode not in ("tune", "eval"):
         raise ValueError(f"blocked_motion mode must be 'tune' or 'eval', got {mode!r}")
+    prof: bm.BlockedProfile | None = None
+    if mode == "eval":  # before any input is read
+        prof = bm.load_blocked_profile(paths.repo_root())
+        if not prof.values["frozen"]:
+            raise ValueError(f"blocked_motion mode eval: {prof.path} is not frozen (run freeze on a tuning pull)")
+        if prof.values["scene"] != ctx.scene:
+            raise ValueError(
+                f"blocked_motion mode eval: the profile's scene {prof.values['scene']!r} is not {ctx.scene!r}"
+            )
+        bm.check_profile_overrides(load_stage_config(ctx.stage, ctx.scene), ctx.cfg)
+        cfg: dict[str, Any] = {**copy.deepcopy(prof.values["config"]), "budget_s": ctx.cfg.get("budget_s")}
+    else:
+        cfg = copy.deepcopy(ctx.cfg)
+    run_ctx = copy.copy(ctx)
+    run_ctx.cfg = cfg
     arms = [str(a) for a in (cfg.get("arms") or [])]
     unknown = sorted(set(arms) - set(bm.ARMS))
     if unknown or not arms:
@@ -1226,11 +1254,12 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     def stop() -> bool:
         return bool(ctx.budget.should_stop()) or (budget_s is not None and time.time() - t0 >= budget_s)
 
-    config_sha256 = sha256_bytes(bm.canonical_json(cfg))  # the resolved config as given, before fix D sets a speed
+    resolved_sha256 = sha256_bytes(bm.canonical_json(cfg))
+    config_sha256 = resolved_sha256 if prof is None else prof.sha256
     seed, n_goals = int(cfg.get("seed", 0)), int(cfg.get("n_goals", 20))
     prox, ro, trained = ctx.input("proxy"), ctx.input("rollouts"), ctx.input("jepa_train")
-    ctx.input("jepa_features")  # recorded upstream (the checkpoint's features); the planner encodes its own frames
-    assert prox is not None and ro is not None and trained is not None
+    feats = ctx.input("jepa_features")  # the checkpoint's features (eval: their fingerprint is checked)
+    assert prox is not None and ro is not None and trained is not None and feats is not None
     model, ck = load_predictor(trained / "predictor.pt", ctx.device())
     prov, norm = ck.get("split_provenance"), ck.get("norm")
     if not prov or not prov.get("train_rollouts") or not prov.get("val_rollouts"):
@@ -1243,16 +1272,33 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
         "norm_sha256": None if norm is None else sha256_bytes(bm.canonical_json(norm)),
         "split_provenance_sha256": sha256_bytes(bm.canonical_json(prov)),
     }
+    if prof is not None:  # S2 §6.2: the inputs are the ones the profile was tuned on, before any episode
+        from world2.jepa.data import LatentWindowDataset
+
+        tcfg = ck["train_cfg"]
+        ds = LatentWindowDataset(
+            feats / "latents", int(tcfg["context"]), int(tcfg["horizon"]), rollout_dir=ro / "rollouts"
+        )
+        bm.verify_identity(prof, trained / "predictor.pt", prox / "scene_program.json", ds, prov, norm)
 
     # fix D (S2 §6.4 D, plan D7) before any arm: the replacement speed, when it fires, is every arm's back-off
-    fd_cfg = {k: v for k, v in (cfg.get("fix_d") or {}).items() if k in ("near", "min_frac", "replacement")}
-    fix_d = bm.backoff_coverage(
-        ro / "rollouts", list(prov["train_rollouts"]), backoff_speed=float(cfg.get("backoff_speed", -0.5)), **fd_cfg
-    )
-    if fix_d["fires"]:
-        cfg["backoff_speed"] = float(fix_d["replacement_speed"])
-        log.info("fix D fires (near share %s): back-off speed %s", fix_d["near_frac"], cfg["backoff_speed"])
-    fix_d["backoff_speed_used"] = float(cfg.get("backoff_speed", -0.5))
+    fix_d: dict[str, Any]
+    fix_d_s: float | None = None
+    if prof is None:
+        t_fd = time.time()
+        fd_cfg = {k: v for k, v in (cfg.get("fix_d") or {}).items() if k in ("near", "min_frac", "replacement")}
+        speed = float(cfg.get("backoff_speed", -0.5))
+        fix_d = bm.backoff_coverage(ro / "rollouts", list(prov["train_rollouts"]), backoff_speed=speed, **fd_cfg)
+        if fix_d["fires"]:
+            speed = float(fix_d["replacement_speed"])
+            log.info("fix D fires (near share %s): back-off speed %s", fix_d["near_frac"], speed)
+        fix_d["backoff_speed_used"] = speed
+        fix_d_s = time.time() - t_fd
+    else:
+        speed = float(prof.values["backoff_speed"])
+        fix_d = {"source": "profile", "backoff_speed_used": speed}
+
+    run_ctx.cfg = {**cfg, "backoff_speed": speed}  # the arms' config: fix D's speed, never written into ``cfg``
 
     program = SceneProgram.load(prox / "scene_program.json")
     splats = GaussianSet.load_pt(prox / "splats.pt")
@@ -1263,17 +1309,35 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
 
         blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=float(cfg.get("coverage_min_frac", 0.1)))
     grid = planning_grid(program, blocked)
-    episodes = sample_episodes(grid, n_goals, seed, float(cfg.get("yaw_noise", 0.8)), bm.MIN_DIST, bm.MAX_DIST)
-    episodes_bytes = bm.episodes_json(episodes)
-    renderer, encoder = ctx.renderer(), _encoder(ctx)
+    yaw_noise = float(cfg.get("yaw_noise", 0.8))
+    episodes = sample_episodes(grid, n_goals, seed, yaw_noise, bm.MIN_DIST, bm.MAX_DIST)
+    eval_bytes: bytes | None = None
+    if prof is None:
+        tuning_bytes = bm.episodes_json(episodes)
+    else:
+        tun = prof.values["tuning"]
+        tuning_eps = sample_episodes(grid, int(tun["n_goals"]), int(tun["seed"]), yaw_noise, bm.MIN_DIST, bm.MAX_DIST)
+        tuning_bytes = bm.episodes_json(tuning_eps)
+        if sha256_bytes(tuning_bytes) != prof.values["tuning_episodes_sha256"]:
+            raise ValueError(
+                "blocked_motion mode eval: the regenerated tuning episodes do not hash to the profile's "
+                f"tuning_episodes_sha256 ({sha256_bytes(tuning_bytes)} vs {prof.values['tuning_episodes_sha256']})"
+            )
+        bm.check_disjoint(tuning_eps, episodes)
+        eval_bytes = bm.episodes_json(episodes)
+    renderer, encoder = run_ctx.renderer(), _encoder(run_ctx)
 
     # fix B (S2 §6.4 B, plan D8): the posterior arm's margin, calibrated causally on the validation rollouts
     fix_b: dict[str, Any]
-    if "posterior" not in arms:
+    fix_b_s: float | None = None
+    if prof is not None:
+        fix_b = {"source": "profile", "margin": prof.values["posterior_margin"]}
+    elif "posterior" not in arms:
         fix_b = {"skipped": "arm_not_requested"}
     elif stop():
         fix_b = {"skipped": "time_budget"}
     else:
+        t_fb = time.time()
         cal = bm.calibrate_posterior(
             model,
             encoder,
@@ -1289,13 +1353,17 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
         ch = bm.choose_margin(cal["d_cmd"], cal["d_rot"], cal["labels"])
         fix_b = {k: ch[k] for k in ("margin", "precision", "recall", "f1", "n_pos")}
         fix_b["n_steps"] = len(cal["labels"])
+        fix_b_s = time.time() - t_fb
         log.info(
             "fix B margin %s (F1 %s on %d steps, %d blocked)", ch["margin"], ch["f1"], fix_b["n_steps"], ch["n_pos"]
         )
 
-    base = {**headline_protocol(cfg), "backoff_speed": float(cfg.get("backoff_speed", -0.5))}
+    base = {**headline_protocol(cfg), "backoff_speed": speed}
     results: dict[str, dict[str, Any]] = {}
+    setup_s = time.time() - t0
+    arms_s: dict[str, float] = {}
     for arm in arms:
+        t_arm = time.time()
         p_in = dict(base)
         if arm == "posterior" and fix_b.get("margin") is not None:
             p_in["posterior_margin"] = float(fix_b["margin"])
@@ -1304,12 +1372,12 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
             policy = {"blocked_weight": float(cem.blocked_weight), "blocked_correction": "posterior"}
             policy.update(posterior_margin=None, backoff_speed=float(p["backoff_speed"]))
         else:
-            w, corr, margin, speed = bm._policy(p, cem)
+            w, corr, margin, arm_speed = bm._policy(p, cem)
             policy = {
                 "blocked_weight": w,
                 "blocked_correction": corr,
                 "posterior_margin": margin,
-                "backoff_speed": speed,
+                "backoff_speed": arm_speed,
             }
         res: dict[str, Any] = {"arm": arm, "policy": policy, "complete": False, "per_goal": []}
         if p["blocked_correction"] == "posterior" and "posterior_margin" not in p:
@@ -1319,7 +1387,7 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
         else:
             log.info("blocked_motion arm %s: %s", arm, policy)
             planning = plan_protocol(
-                ctx,
+                run_ctx,
                 program,
                 assets,
                 renderer,
@@ -1344,6 +1412,7 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
             log.warning("blocked_motion arm %s skipped: %s", arm, res["skipped"])
         res["summary"] = bm.arm_summary(res["per_goal"])
         results[arm] = res
+        arms_s[arm] = time.time() - t_arm
 
     done = {a: r for a, r in results.items() if r["complete"]}
     pairing = "not_checked"
@@ -1355,7 +1424,10 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     support = bm.support_inputs(pooled, n_goals)
     secs = [float(row["seconds"]) for row in pooled if "seconds" in row]
     s_goal_arm = sum(secs) / len(secs) if secs else None
-    candidate = bm.retire_candidate({a: {"complete": r["complete"], **r["summary"]} for a, r in results.items()})
+    if prof is None:
+        candidate = bm.retire_candidate({a: {"complete": r["complete"], **r["summary"]} for a, r in results.items()})
+    else:
+        candidate = prof.values["retire_candidate"]
 
     out_dir = ctx.out
     trace = {a: {"complete": r["complete"], "per_goal": r["per_goal"]} for a, r in results.items()}
@@ -1368,14 +1440,28 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
             "resolution": np.asarray(float(grid.resolution), np.float64),
         },
     )
-    bm.atomic_write_bytes(out_dir / "tuning_episodes.json", episodes_bytes)
-    episodes_sha256 = sha256_bytes(episodes_bytes)
+    bm.atomic_write_bytes(out_dir / "tuning_episodes.json", tuning_bytes)
+    tuning_sha256 = sha256_bytes(tuning_bytes)
+    episodes_sha256 = tuning_sha256
+    if eval_bytes is not None:
+        bm.atomic_write_bytes(out_dir / "evaluation_episodes.json", eval_bytes)
+        episodes_sha256 = sha256_bytes(eval_bytes)
     ev_arms = []
     for a, r in results.items():
         row = {"arm": a, "policy": r["policy"], "complete": r["complete"], **r["summary"]}
         if r.get("skipped"):
             row["skipped"] = r["skipped"]
         ev_arms.append(row)
+    deadline = ctx.budget.deadline
+    timing = {
+        "budget_timeout_s": None if deadline is None else round(float(deadline - ctx.budget.started), 3),
+        "margin_s": float(ctx.budget.margin_s),
+        "setup_s": setup_s,
+        "fix_b_s": fix_b_s,
+        "fix_d_s": fix_d_s,
+        "arms_s": arms_s,
+        "stage_s": time.time() - t0,
+    }
     ev = {
         "schema": bm.EVAL_RESULT_SCHEMA,
         "mode": mode,
@@ -1390,10 +1476,19 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
         "fix_b": fix_b,
         "fix_d": fix_d,
         "identity": identity,
-        "tuning_episodes_sha256": episodes_sha256,
+        "tuning_episodes_sha256": tuning_sha256,
+        "config": cfg,
         "config_sha256": config_sha256,
+        "resolved_config_sha256": resolved_sha256,
+        "timing": timing,
         "retire_candidate": candidate,
     }
+    if prof is not None:
+        ev.update(
+            identity_ok=True,
+            evaluation_episodes_sha256=episodes_sha256,
+            profile={"path": prof.path, "sha256": prof.sha256},
+        )
     ev_text = json.dumps(bm.json_safe(ev), sort_keys=True, indent=1, allow_nan=False) + "\n"
     bm.atomic_write_bytes(out_dir / "eval_result.json", ev_text.encode("utf-8"))
     skip = {"artifact_hashes.json", "metrics.json", "manifest.json"}
@@ -1406,7 +1501,7 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     bm.atomic_write_bytes(out_dir / "artifact_hashes.json", hashes_text.encode("utf-8"))
 
     complete = all(r["complete"] for r in results.values())
-    return {
+    out: dict[str, Any] = {
         "mode": mode,
         "arms": results,
         "probe": probe,
@@ -1417,10 +1512,15 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
         "episodes": {"n": sum(1 for e in episodes if e is not None), "sha256": episodes_sha256},
         "identity": identity,
         "config_sha256": config_sha256,
+        "resolved_config_sha256": resolved_sha256,
+        "timing": timing,
         "pairing": pairing,
         "retire_candidate": candidate,
         "complete": complete,
     }
+    if prof is not None:
+        out.update(identity_ok=True, profile_path=prof.path, profile_sha256=prof.sha256)
+    return out
 
 
 @stage("eval")

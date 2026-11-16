@@ -1,4 +1,4 @@
-# S2 blocked motion (docs/specs/S2-blocked-motion.md). Later tasks add the arms, tuning and evaluation profiles.
+# S2 blocked motion (docs/specs/S2-blocked-motion.md): the probe panel, fix D, the arms and the tune / eval stage.
 probe:
   # the counterfactual panel (S2 §6.1, plan ruling D4): K = 14 actions [v, w] in the planner's normalised
   # action space, scored by the blocked head from the current context and labelled by the executor's grid at
@@ -28,7 +28,9 @@ fix_d:
   min_frac: 0.01   # [estimate]
   replacement: p90
 
-# stage `blocked_motion` (S2 §6.3, plan Task 7). mode: tune runs the arms on seed-0 tuning goals; eval is Task 8.
+# stage `blocked_motion` (S2 §6.3, plan Task 7). mode: tune runs the arms on seed-0 tuning goals. mode: eval
+# (S2 §6.1/§6.2, plan Task 8) reads every setting from the frozen profile configs/validation/blocked-motion-eval.yaml
+# (`python -m world2.eval.blocked_motion freeze` writes it); only mode and budget_s may be launched.
 mode: tune
 # budget_s: optional cap (s) on the stage's own work, checked before each arm and episode; null = the runner's only
 budget_s: null
