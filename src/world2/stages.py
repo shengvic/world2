@@ -1372,9 +1372,12 @@ def _write_orbit(d: Path, program: Any, splats: Any, cams: list[Any], renderer: 
 
 
 def _drive_rollout(program: Any, route: list[np.ndarray], cam: Any, rcfg: Any, settle_s: float) -> Any:
-    """Ruling 16: settle, place the robot at the route start facing its first segment, follow the route."""
+    """Ruling 16: settle, place the robot at the route start facing its first segment, follow the route.
+
+    ``cam`` is the fixed camera of every frame; ``None`` uses ``camera_fn_for(rcfg, program, rng(rcfg.seed))``
+    (the follow camera of the critic pair clips, Task 6)."""
     from world2.sim.actions import FollowPath, Timeline
-    from world2.sim.rollout import robot_grid, run_rollout
+    from world2.sim.rollout import camera_fn_for, robot_grid, run_rollout
     from world2.sim.world import World
 
     world = World.from_program(program)
@@ -1383,7 +1386,10 @@ def _drive_rollout(program: Any, route: list[np.ndarray], cam: Any, rcfg: Any, s
     start = np.asarray(route[0], dtype=np.float64)
     world.set_robot_pose(np.array([start[0], start[1], 0.0]), float(np.arctan2(seg[1], seg[0])))
     timeline = Timeline().add(0.0, FollowPath([np.asarray(p, dtype=np.float64) for p in route]))
-    return run_rollout(world, timeline, rcfg, lambda w, k: cam, grid=robot_grid(program))
+    camera_fn = (
+        camera_fn_for(rcfg, program, np.random.default_rng(int(rcfg.seed))) if cam is None else (lambda w, k: cam)
+    )
+    return run_rollout(world, timeline, rcfg, camera_fn, grid=robot_grid(program))
 
 
 DRIVE_STEPS = ("unreachable", "no_route", "no_camera", "missed")  # furthest step a site reached, in order
@@ -1411,8 +1417,15 @@ def _plan_drive(
     ccfg: Any,
     rcfg: Any,
     settle_s: float,
+    *,
+    follow: bool = False,
+    require_cross: bool = True,
 ) -> tuple[str | None, dict[str, Any] | None, Any]:
     """The first (site, candidate) pair, in op order, passing route, camera and crossing (rulings 16, 16a, 16b).
+
+    Critic pair clips (Task 6) pass ``follow=True``: no fixed camera is searched, ``cam`` is ``None`` (each clip
+    uses the follow camera) and ``camera_free`` is ``None``. ``require_cross=False`` drops the waypoint: each world
+    plans ``start -> goal`` directly and the first candidate passing the route is used (crossing is only recorded).
 
     Returns ``(reason, drive record, {"before": Rollout, "after": Rollout, "routes": ..., "cam": ...})``. When no
     pair passes, the clip data are those of the last pair that passed route and camera (``drive_missed_site``),
@@ -1451,28 +1464,39 @@ def _plan_drive(
         footprint = ec.site_target(before, after, site)
         cross_side = ec.absent_side(kind)
         other = "before" if cross_side == "after" else "after"
-        w = ec.site_waypoint(grids[cross_side], footprint, pos[:2], rr)
+        w = ec.site_waypoint(grids[cross_side], footprint, pos[:2], rr) if require_cross else None
         step = "unreachable"
-        if w is not None:
+        if w is not None or not require_cross:
             step = "no_route"
-            site_rec = {"site_id": int(oid), "site_kind": kind, "waypoint": [float(w[0]), float(w[1])]}
+            site_rec = {
+                "site_id": int(oid),
+                "site_kind": kind,
+                "waypoint": None if w is None else [float(w[0]), float(w[1])],
+            }
             for i, pair in enumerate(ec.drive_endpoints((grids["before"], grids["after"]), pos[:2], int(rcfg.seed))):
                 if pair is None:
                     continue
                 start, goal = pair
-                leg1 = planner.plan_path(grids[cross_side], start, w)
-                leg2 = planner.plan_path(grids[cross_side], w, goal)
-                direct = planner.plan_path(grids[other], start, goal)
-                if leg1 is None or leg2 is None or direct is None:
-                    continue
-                routes = {cross_side: [*leg1, *leg2[1:]], other: direct}  # joined without repeating w
+                if w is not None:
+                    leg1 = planner.plan_path(grids[cross_side], start, w)
+                    leg2 = planner.plan_path(grids[cross_side], w, goal)
+                    direct = planner.plan_path(grids[other], start, goal)
+                    if leg1 is None or leg2 is None or direct is None:
+                        continue
+                    routes = {cross_side: [*leg1, *leg2[1:]], other: direct}  # joined without repeating w
+                else:
+                    r_cross = planner.plan_path(grids[cross_side], start, goal)
+                    r_other = planner.plan_path(grids[other], start, goal)
+                    if r_cross is None or r_other is None:
+                        continue
+                    routes = {cross_side: r_cross, other: r_other}
                 if any(len(r) < 2 for r in routes.values()):
                     continue
                 route_found = True
                 step = max(step, "no_camera", key=DRIVE_STEPS.index)
-                cam = ec.drive_camera(before, after, pos, start, goal, radius, height, ccfg)
+                cam = None if follow else ec.drive_camera(before, after, pos, start, goal, radius, height, ccfg)
                 # the eye as the saved camera gives it back (-R^T t) can fall in the next grid cell
-                if cam is None or not all(g.is_free(cam.position[:2]) for g in cam_grids):
+                if not follow and (cam is None or not all(g.is_free(cam.position[:2]) for g in cam_grids)):
                     continue
                 step = "missed"
                 ros = {cross_side: _drive_rollout(programs[cross_side], routes[cross_side], cam, rcfg, settle_s)}
@@ -1487,11 +1511,11 @@ def _plan_drive(
                     "routes": {s: [[float(p[0]), float(p[1])] for p in r] for s, r in sorted(routes.items())},
                     "crosses_edit_site": bool(len(frames) > 0),
                     "crossing_frames": [int(f) for f in frames],
-                    "camera_free": True,
+                    "camera_free": None if follow else True,
                     "route_found": True,
                 }
                 last = (rec, {**ros, "routes": routes, "cam": cam})
-                if len(frames) > 0:
+                if len(frames) > 0 or not require_cross:
                     return None, {**rec, "sites_skipped": skipped}, last[1]
         skipped.append({"id": int(oid), "kind": kind, "reason": step})
     reason = drive_failure_reason([e["reason"] for e in skipped])
@@ -1752,6 +1776,10 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
             frames = _compare_frames(orbit, d, label)
             if frames:
                 io.write_mp4(d / "compare.mp4", frames, fps)
+        # 13. critic pairs (S3 §5.6, Task 6; off by default) ------------------------------------------
+        if not stopped and bool(cfg.get("critic_enabled", False)):
+            m["critic"] = _edit_critic(ctx, before, splats, renderer, d / "critic", inputs)
+            stopped = bool(m["critic"].pop("stopped"))
         if stopped:
             reasons.append("time_budget")
     # 12. source check --------------------------------------------------------------------------
@@ -1792,6 +1820,41 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     if "scan" in old:
         index["scan"] = old["scan"]
     return index
+
+
+def _edit_critic(
+    ctx: StageContext, program: Any, splats: Any, renderer: Any, out_dir: Path, inputs: dict[str, Any]
+) -> dict[str, Any]:
+    """The critic pairs of S3 §5.6 on the unedited program: rollouts config, encoder and predictor from upstream."""
+    from world2.eval.edit_critic import run_pairs
+    from world2.jepa.encoder import get_encoder
+    from world2.jepa.train import load_predictor
+
+    ups: dict[str, Path] = {}
+    for name in ("rollouts", "jepa_features", "jepa_train"):
+        p = ctx.input(name)
+        if p is None:
+            raise ValueError(f"edit: critic_enabled needs the upstream {name}")
+        ups[name] = p
+        inputs[name] = _input_record(ctx, name)
+    ro_cfg = dict((read_manifest(ups["rollouts"]) or {}).get("config") or {})
+    feat_cfg = dict((read_manifest(ups["jepa_features"]) or {}).get("config") or {})
+    kind, kw = str(feat_cfg.get("encoder", "auto")), dict(feat_cfg.get("encoder_kwargs") or {})
+    clip_len = int(feat_cfg.get("clip_len", 16))
+    enc_conf: dict[str, Any] = {"encoder": kind, "encoder_kwargs": kw, "clip_len": clip_len}
+    enc = get_encoder(kind, **kw)
+    pred = ups["jepa_train"] / "predictor.pt"
+    model, ck = load_predictor(pred, ctx.device())
+    scan_path = ctx.out / "scan.json"
+    pcfg = {
+        **ctx.cfg,
+        "scan": load_json(scan_path) if scan_path.is_file() else None,
+        "predictor_path": str(pred),
+        "encoder_config": enc_conf,
+        "clip_len": clip_len,
+        "device": ctx.device(),
+    }
+    return run_pairs(program, splats, renderer, model, ck, enc, ro_cfg, out_dir, pcfg, ctx.budget)
 
 
 SCAN_RINGS_M = (0.5, 0.75, 1.0, 1.25)

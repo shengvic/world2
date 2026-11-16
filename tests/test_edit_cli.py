@@ -190,6 +190,25 @@ def test_both_or_neither_flag_exits_2(tmp_path: Path, src: Src) -> None:
     assert not (tmp_path / "artifacts" / "edit").exists()
 
 
+def test_edit_mode_overrides_end_with_scan_false(tmp_path: Path, src: Src, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Task 6 ruling 5: in edit mode a user ``-o scan=true`` cannot win (no real stage run)."""
+    program, splats, write = src
+    write(tmp_path, program, splats, SCENE)
+    path = tmp_path / "a.json"
+    EditFile.model_validate(_raw(program, "a", [BOX_MOVE])).save(path)
+    seen: list[dict[str, Any]] = []
+
+    def fake_run(stage: str, scene: str, cfg: dict[str, Any], ws: Any, budget: Any) -> dict[str, Any]:
+        seen.append(cfg)
+        raise RuntimeError("captured")
+
+    monkeypatch.setattr(stages, "run", fake_run)
+    res = _edit(tmp_path, path, [*EDIT_O, "scan=true"])
+    assert res.exit_code == 1, res.output
+    assert len(seen) == 1 and seen[0]["scan"] is False
+    assert seen[0]["edits"] == str(path.resolve())
+
+
 def test_missing_proxy_exits_2(tmp_path: Path, src: Src) -> None:
     program = src[0]
     path = EditFile.model_validate(_raw(program, "a", [BOX_MOVE]))

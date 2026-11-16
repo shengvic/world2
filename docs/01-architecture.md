@@ -334,6 +334,18 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   (`world2.eval.edit_pick`) writes the demo file against the program's own hash: move the top-ranked object to
   its `move_target`, remove the second; it exits 1 and writes nothing when the scan is not demo-ready, and prints
   the pass count when fewer than two objects pass 40 dB (the owner may veto).
+- Critic pairs (S3 §5.6, `world2.eval.edit_critic`; `critic_enabled: true`, off by default) run in the edit
+  stage on the unedited program and write `<edits.name>/critic/<index:02d>/`: `possible/` and `impossible/`
+  (each `rollout.npz`, `cameras.json`, `rgb.mp4`, `latents.npz`) and `pair.json`, written last (`pair_id`,
+  `index`, `slot`, `object_id`, `seed`, `cls`, `valid`, `reason`, `e_possible`, `e_impossible`, `s`,
+  `window_frames`, `crossing_frames`, per-side `sim_program_sha`, `render_program_sha` and `clip_sha256`, plus
+  `predictor_sha256` and `encoder_config_sha256`). `critic/energies.json` holds one row per try. A rerun reuses
+  a record only when `pair_id`, the predictor and encoder-config SHAs and every clip file's SHA on disk match;
+  any other pair, including one whose latents were written before a crash, is rendered, encoded and scored
+  again. The edit's `metrics.json` `critic` holds counts per class, `a11_met` (at least 20 valid pairs) and
+  `bootstrap_auroc` (`world2.jepa.critic`, impossible positive) overall and per class, with `threshold: null`.
+  `world2 edit-critic-recompute --dir … --predictor … --out NEW` re-scores the saved latents on CPU, exits 1 on
+  any energy off by more than 1e-4, and writes `NEW/recomputed.json`.
 
 ## 7. One-call compositor (ADR-002)
 

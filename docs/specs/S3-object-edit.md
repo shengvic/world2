@@ -283,6 +283,22 @@ The question: does prediction energy rise when the video shows something that ca
 - **What the product promises meanwhile.** Physical validity of an edit is carried by `placement`
   and `settle`, which are geometric and exact. The critic result is a research finding and is
   published as such, whatever it is.
+- *Amended 2026-11-17 (j, Task 6; no threshold or gate changes):* the build (`world2.eval.edit_critic`) fixes
+  what the text above leaves open:
+  - **Objects.** The top 8 `ranked` IDs of `scan.json` when the stage folder holds one; otherwise every object
+    with at least `critic_min_gaussians` (500 `[estimate]`) Gaussians, by ID. Slot `s` takes class `s mod 3` and
+    object `s mod len(objects)`; try `k` uses seed `s + k·critic_pairs` and folder index `s·tries + k`
+    (`tries = critic_max_tries // critic_pairs`). A slot stops at its first valid try.
+  - **Clips.** Pair clips follow the training rollouts (fps, size, duration, `follow` camera, read from the
+    rollouts manifest `config`), not 64 frames. They reuse the drive planner of §5.4 with two keyword options
+    (`follow`, `require_cross`): the ghost route must cross the new footprint in the world that keeps the object
+    at its old place; the other classes need no crossing. Pair clips render `rgb` only, through
+    `SceneAssets.from_program(..., proxy=False)`, which skips the proxy Gaussians.
+  - **Records.** `pair.json` stores the program SHAs and clip SHAs per clip side (`possible`, `impossible`). An
+    invalid try writes its record (reason, `clip_sha256: null`) without rendering; a valid pair's `reason` is
+    `null`. Saved latents are never reused: a pair without a matching `pair.json` is re-encoded.
+  - **Stage.** The critic runs in the `edit` stage after `compare.mp4` and only when the edit has a site; it
+    needs the upstreams `rollouts`, `jepa_features` and `jepa_train`, recorded under `inputs`.
 
 ### 5.7 Compute
 

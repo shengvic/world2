@@ -561,7 +561,7 @@ def edit(
     except (OSError, ValueError) as e:
         typer.echo(f"world2 edit: {e}")
         raise typer.Exit(2) from None
-    extra = [f"edits={edits}"] if edits is not None else ["scan=true"]
+    extra = [f"edits={edits}", "scan=false"] if edits is not None else ["scan=true"]  # last: wins
     try:
         cfg = stages.load_stage_config("edit", scene, [*(override or []), *extra])
         index = stages.run("edit", scene, cfg, ws, TimeBudget.from_timeout(timeout))
@@ -628,6 +628,35 @@ def edit_pick(
     n_pass = int(s.get("n_pass", 0))
     if n_pass < 2:
         typer.echo(f"only {n_pass} object(s) pass the locality threshold: the owner may veto before R2")
+
+
+@app.command("edit-critic-recompute")
+def edit_critic_recompute(
+    critic_dir: Annotated[Path, typer.Option("--dir", help="critic/ folder of a pulled edit run")],
+    predictor: Annotated[Path, typer.Option("--predictor", help="predictor.pt the pairs were scored with")],
+    out: Annotated[Path, typer.Option("--out", help="new folder for recomputed.json (not inside --dir)")],
+) -> None:
+    """Re-score the saved pair latents on CPU and compare with the remote energies (S3-A11)."""
+    from world2.common.io import save_json
+    from world2.eval.edit_critic import recompute
+
+    d, o = critic_dir.resolve(), out.resolve()
+    if o.exists() or o == d or d in o.parents:
+        typer.echo(f"world2 edit-critic-recompute: --out {out} exists or is inside --dir")
+        raise typer.Exit(2)
+    try:
+        summary, bad = recompute(d, predictor)
+    except (OSError, KeyError, ValueError) as e:
+        typer.echo(f"world2 edit-critic-recompute: {e}")
+        raise typer.Exit(2) from None
+    if bad:
+        typer.echo(f"{len(bad)} energy mismatch(es):")
+        for line in bad:
+            typer.echo(f"  {line}")
+        raise typer.Exit(1)
+    o.mkdir(parents=True)
+    save_json(o / "recomputed.json", summary)
+    typer.echo(f"wrote {o / 'recomputed.json'}: auroc {summary['auroc']['overall']}")
 
 
 if __name__ == "__main__":
