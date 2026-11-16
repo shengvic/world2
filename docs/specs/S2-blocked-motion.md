@@ -162,7 +162,9 @@ Each arm is two settings: `cem.blocked_weight` (the planner cost) and the protoc
 `world2.eval.blocked_motion` holds the arms (`ARMS`; `head` 2.0/`head`, `nohead` 0/`none`, `posterior`
 0/`posterior`, `costonly` 2.0/`none`), `build_arm` (unknown keys raise), `check_pairing` (equal goals,
 starts, goal poses and initial yaw, else it raises) and `default_policy_arm` (which arm the committed
-config runs). In `jepa_plan_eval` the key applies to the headline and every ablation. Until fix B is
+config runs). In `jepa_plan_eval` the key applies to the headline and every ablation. `plan_protocol` takes the correction only
+from its `correction` argument and the back-off speed only from the stage config; a protocol holding
+`blocked_correction` or `backoff_speed` with another value raises before any episode runs. Until fix B is
 built, an episode with `blocked_correction: posterior` raises.
 
 ### 6.4 Candidate fixes, cheapest first

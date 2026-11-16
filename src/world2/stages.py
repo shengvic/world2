@@ -938,7 +938,9 @@ def plan_protocol(
     it) and ``blocked`` the coverage grid. ``probe`` (the ``probe`` block of ``configs/blocked_motion.yaml``)
     adds the counterfactual blocked probe to the trace (S2 §6.1). ``correction`` is the ``blocked_correction``
     protocol key (S2 plan D6: ``head`` = today, ``none``, ``posterior`` = fix B, not implemented before Task 5),
-    passed to ``planning_success`` as ``blocked_correction``."""
+    passed to ``planning_success`` as ``blocked_correction``. ``correction`` and ``cfg.backoff_speed`` are the only
+    carriers of those two settings: a ``protocol`` that holds ``blocked_correction`` or ``backoff_speed`` (a
+    ``build_arm`` result, a merged ablation) with another value raises ``ValueError`` before any episode runs."""
     from world2.eval.planning_eval import BLOCKED_CORRECTIONS, planning_success, probe_panel
 
     if correction not in BLOCKED_CORRECTIONS:
@@ -946,6 +948,12 @@ def plan_protocol(
 
     if probe is not None:
         probe_panel(probe)  # a malformed panel fails before any episode runs
+    # `correction` and the stage config are the only carriers; a protocol that says otherwise would be ignored
+    backoff_speed = float(ctx.cfg.get("backoff_speed", -0.5))
+    if protocol.get("blocked_correction", correction) != correction:
+        raise ValueError(f"protocol blocked_correction {protocol['blocked_correction']!r} != correction {correction!r}")
+    if float(protocol.get("backoff_speed", backoff_speed)) != backoff_speed:
+        raise ValueError(f"protocol backoff_speed {float(protocol['backoff_speed'])} != config {backoff_speed}")
     from world2.eval.relocalize import RelocConfig
 
     cfg = ctx.cfg
@@ -975,7 +983,7 @@ def plan_protocol(
         yaw_source=str(protocol["yaw_source"]),
         backoff_after=int(protocol["backoff_after"]),
         backoff_steps=int(cfg.get("backoff_steps", 2)),
-        backoff_speed=float(cfg.get("backoff_speed", -0.5)),
+        backoff_speed=backoff_speed,
         reloc=RelocConfig(**{**reloc_cfg, "every": int(protocol["reloc_every"])}),
         probe=probe,
         blocked_correction=correction,

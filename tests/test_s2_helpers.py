@@ -275,6 +275,31 @@ def test_plan_protocol_rejects_an_unknown_correction() -> None:
         plan_protocol(None, None, None, None, None, None, None, {}, None, probe={"actions": []}, **kw)  # type: ignore[arg-type]
 
 
+def test_plan_protocol_refuses_a_protocol_that_disagrees() -> None:
+    """``correction`` is the only carrier of the correction and ``cfg`` of the back-off speed: a protocol (a
+    ``build_arm`` result or a merged ablation) that says otherwise raises before any episode runs."""
+    from types import SimpleNamespace
+
+    from world2.eval import blocked_motion as bm
+    from world2.stages import plan_protocol
+
+    kw: dict[str, Any] = dict(seed=0, n_goals=1, context=2)
+    ctx = SimpleNamespace(cfg={"backoff_speed": -0.5})
+    args: tuple[Any, ...] = (None, None, None, None, None, None)
+    with pytest.raises(ValueError, match=r"blocked_correction.*'none'.*'head'"):
+        plan_protocol(ctx, *args, {"blocked_correction": "none"}, None, **kw)  # type: ignore[arg-type]
+    proto, _ = bm.build_arm({"localization": "deadreckon"}, {}, "nohead")
+    with pytest.raises(ValueError, match="blocked_correction"):
+        plan_protocol(ctx, *args, proto, None, **kw)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=r"backoff_speed.*-0\.25.*-0\.5"):
+        plan_protocol(ctx, *args, {"backoff_speed": -0.25}, None, **kw)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="backoff_speed"):  # absent from cfg: the stage's default -0.5
+        plan_protocol(SimpleNamespace(cfg={}), *args, {"backoff_speed": -0.25}, None, **kw)  # type: ignore[arg-type]
+    # agreeing keys pass the check (and fail later, on the missing protocol keys, not on the check)
+    with pytest.raises(KeyError, match="image"):
+        plan_protocol(ctx, *args, {"blocked_correction": "none", "backoff_speed": -0.5}, None, correction="none", **kw)  # type: ignore[arg-type]
+
+
 def _replay_fixture(tmp_path: Path) -> tuple[Path, Path, str]:
     """A recorded run's trace (metrics.json + manifest.json) whose goals come from the plain golden,
     and the SimRoom proxy it was drawn on."""
