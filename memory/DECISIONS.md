@@ -822,3 +822,55 @@ validation runs fit the T4 (ADR-027, Evidence).
   a case-1 shortfall; whether a release may depend on a paid GPU is the part still to decide,
   because NFR-1 keeps every GPU stage on one free T4 session.
 - Docs only.
+
+## ADR-032 — Viewer bundle format `world2.viewer-bundle/1`, track matching by accepted hashes with named legacy forms, and the label overlay (proposed, 2026-11-16)
+
+**Context.** S5 §5.1 sketched a bundle layout and a rule that refuses a rollout whose
+`meta.program_sha` differs from the program's hash. Building the exporter (S5 build slice 1)
+showed three gaps. The sketch did not say what makes two bundles the same, so a bundle could not
+be cited. Rollouts recorded before ADR-015 hash a program whose objects had no `cls_source` /
+`cls_confidence`; the current model fills those keys, so the plain rule would refuse rollouts
+that were recorded in exactly this world. The CLIP names of the name_objects stage live in a
+second program whose hash differs from the proxy's, so the names and the tracks could not both
+attach. The exporter also needed a rule for where it may write, so it can never overwrite an
+input, an artifact, `data/` or a tracked file.
+
+**Decision.**
+- **Format.** A bundle is one folder: `bundle.json`, `program.json` (byte copy of the proxy
+  program), `labels.json` (only when the overlay applies), `pieces/background.ply` and
+  `pieces/obj_<id>.ply` (3DGS binary `.ply`; objects in their own frame), `tracks/<name>.json`
+  (`world2.viewer-track/1`, an exact float64 copy of the float32 rollout), `media/<name>.mp4`
+  (optional) and, unless `--data-only`, the built viewer. `bundle.json` lists every data file with
+  its sha256 in `files` and every viewer file in `viewer.files`, and holds no timestamp and no
+  absolute path. The **bundle hash** is `sha256` of `bundle.json`; it is written last, after the
+  folder is assembled beside the destination and renamed into place.
+- **Matching.** A rollout attaches when its recorded `program_sha` equals one accepted hash of the
+  proxy program: `current` (`SceneProgram.sha()`) first, then each named **legacy hash form**
+  whose object defaults hold. The one form today is `pre-adr015`: drop `cls_source` and
+  `cls_confidence` from every object, accepted only when every object holds `cls_source: "prior"`
+  and `cls_confidence: null`. Each track records the hash it carried and the form that matched.
+  A rollout with no match or no `program_sha` refuses the whole export before any write; the
+  message names the rollout, the recorded hash and every accepted hash with its form. A new
+  legacy form is added only by name, with its defaults, in `world2.viewer.programs.LEGACY_FORMS`.
+- **Label overlay.** The name_objects program supplies `name`, `cls`, `cls_source` and
+  `cls_confidence` only when it equals the proxy program after those four object fields are
+  removed. Then `labels_status` is `applied` and `labels.json` carries the names; otherwise it is
+  `refused: <first differing path>`, the proxy names stay and the export still succeeds. Tracks
+  always match the proxy program.
+- **Output guard.** The exporter refuses a destination that is, contains or lies inside a folder
+  it reads, the workspace `artifacts/`, an input root (and the folder of a root named
+  `artifacts`), or a `data/` folder; inside a git repository the destination must be ignored by
+  git, and any git failure refuses. `--force` replaces only an empty folder or a bundle.
+
+**Alternatives.** Re-hashing every rollout against the program at export time (rejected: it
+would hide a real mismatch). Rewriting old rollouts' `meta.json` (rejected: upstream artifacts
+are read only). Accepting any hash that matches after dropping arbitrary keys (rejected: it would
+attach a rollout to a world that differs in a field the drop hides). Exporting the name_objects
+program as the bundle program (rejected: the tracks would no longer match it).
+
+**Consequences.**
+- S5 §5.1 is amended to this layout, `docs/01-architecture.md` gains §6.6 and the glossary the
+  terms "Bundle hash", "Legacy hash form" and "Label overlay".
+- The exporter, its CLI (`world2 viewer export`, hidden `world2 viewer synth-workspace`) and CPU
+  tests land in build slice 1; edited-world bundles (`EditSource`) arrive with a later slice.
+- Proposed: the owner may still change the format before v1.0; a change bumps the schema name.

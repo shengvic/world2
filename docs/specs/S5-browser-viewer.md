@@ -1,6 +1,6 @@
 # S5 — Browser viewer (roadmap step 5)
 
-- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S5-R12 in v1.1 (ADR-022); not started. Hosting is bounded by the owner's decisions of 2026-11-14 (ADR-025, ADR-026). Thresholds tagged `[estimate]` await the owner
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S5-R12 in v1.1 (ADR-022); in progress (build slice 1, the exporter, ADR-032). Hosting is bounded by the owner's decisions of 2026-11-14 (ADR-025, ADR-026). Thresholds tagged `[estimate]` await the owner
 - **Last updated:** 2026-11-16
 - **Related:** `docs/05-prd.md` (FR-G1 … FR-G5, NFR-2, NFR-4), `docs/01-architecture.md` (§5 conventions, §6 contracts, §7 compositor), `docs/specs/S3-object-edit.md` (edit file `world2.edits/1`), `docs/specs/S8-single-image-worlds.md` (provenance view, v2.0), `memory/DECISIONS.md` (ADR-025, ADR-026), `src/world2/recon/gaussians.py`, `src/world2/sim/rollout.py`, `src/world2/proxy/program.py`
 
@@ -80,58 +80,107 @@ All rows belong to release v1.0 unless the Pri cell names another release (PRD �
 ### 5.1 Bundle
 
 ```
-uv run world2 viewer export --scene mipnerf360_room [--rollouts 3] [--max-gaussians N] [--out out/viewer]
+uv run world2 viewer export --scene mipnerf360_room [--workspace DIR] [--rollouts 3] [--max-gaussians N]
+    [--sh-degree D] [--data-only] [--no-media] [--force] [--out out/viewer/<scene>]
 ```
 
-- New module `src/world2/viewer/bundle.py`. Reads the program and labelled splat from the proxy
-  stage and rollouts from the rollouts stage, through `find_input`. Reads only.
-- Output, never in git:
+- Module `src/world2/viewer/bundle.py` (built in slice 1, ADR-032). Reads, through `find_input`
+  with `require_done`, the program and labelled splat of the proxy stage (`scene_program.json`,
+  `splats.pt`), the rollouts of the rollouts stage and, when present, the name_objects program
+  (the label overlay). Reads only; `Workspace.stage_dir` is never called.
+- Output, never in git. The bundle is assembled in a sibling `.<name>.tmp-<pid>` folder and
+  renamed into place; `bundle.json` is written last:
 
 ```
 out/viewer/<scene>/
-  bundle.json                 schema world2.viewer-bundle/1
-  scene_program.json          copy of the program
-  splats/background.ply       Gaussians with ID -1, world frame
-  splats/obj_<id>.ply         one per object, in the object's own frame
-  rollouts/<name>.json        pose tracks
-  media/<name>.mp4            optional: the compositor's video of that rollout
-  index.html  assets/         the built viewer, copied in unless --data-only
+  bundle.json                 schema world2.viewer-bundle/1; its sha256 is the bundle hash
+  program.json                byte copy of the proxy scene_program.json
+  labels.json                 {id: {name, cls, cls_source, cls_confidence}}, only when the overlay applies
+  pieces/background.ply       every Gaussian not owned by a program object, world frame
+  pieces/obj_<id>.ply         one per object with Gaussians after the cap, in the object's own frame
+  tracks/<name>.json          world2.viewer-track/1
+  media/<name>.mp4            the rollout's rgb.mp4 when it has one, unless --no-media
+  index.html  assets/  build-info.json   the built viewer (viewer/dist), unless --data-only
 ```
+
+Pieces are binary little-endian 3DGS `.ply` as `GaussianSet.save_ply` writes them.
 
 ```json
 {
   "schema": "world2.viewer-bundle/1",
   "scene": "mipnerf360_room",
-  "program_sha": "<SceneProgram.sha()>",
-  "source": {"commit": "<git commit>", "proxy_manifest": "<hash>", "rollouts_manifest": "<hash>"},
-  "frame": {"up": "z", "units": "m", "quat": "wxyz", "camera": "opencv"},
-  "splat": {"format": "ply", "sh_degree": 0, "count": 598211, "bytes": 38400000},
-  "pieces": [
-    {"id": -1, "file": "splats/background.ply", "count": 512004},
-    {"id": 7, "name": "chair", "mobility": "static", "file": "splats/obj_7.ply", "count": 9120}
-  ],
-  "rollouts": [{"name": "r000", "file": "rollouts/r000.json", "frames": 64, "fps": 12,
-                "video": "media/r000.mp4"}],
-  "edits": {"schema": "world2.edits/1"}
+  "program": "program.json",
+  "program_sha": "<SceneProgram.sha() of the proxy program>",
+  "labels": {"file": "labels.json", "labels_program_sha": "<sha of the name_objects program>"},
+  "labels_status": "applied | no_naming_stage | refused: <first differing path>",
+  "splat": {"source_count": 1100000, "count": 600000, "max_gaussians": 600000,
+            "sh_degree": 0, "sh_degree_source": 3},
+  "pieces": [{"id": -1, "file": "pieces/background.ply", "count": 512004},
+             {"id": 7, "file": "pieces/obj_7.ply", "count": 9120}],
+  "objects": [{"id": 7, "name": "chair", "cls": "chair", "cls_source": "clip", "cls_confidence": 0.61,
+               "mobility": "static", "source_count": 9120, "count": 9120, "drawn": true,
+               "movable": true, "not_movable_reason": null}],
+  "rollouts": [{"name": "r00000", "file": "tracks/r00000.json", "frames": 64, "blocked_steps": 0,
+                "program_sha_recorded": "<meta.program_sha>", "program_sha_form": "current",
+                "media": "media/r00000.mp4", "origin": "rollouts"}],
+  "rollouts_note": null,
+  "edit_enabled": true, "edit_disabled_reason": null,
+  "files": {"program.json": "<sha256>", "pieces/background.ply": "<sha256>"},
+  "viewer": {"files": {"index.html": "<sha256>"}, "lock_sha256": "<sha256>",
+             "build_commit": "<commit>", "build_dirty": false},
+  "source": {"proxy_manifest_sha": "<sha256>", "rollouts_manifest_sha": "<sha256>",
+             "name_objects_manifest_sha": null, "edit": null, "commit": "<git commit>"}
 }
 ```
 
+`bundle.json` holds no timestamp and no absolute path, so two exports of the same inputs are
+byte-identical. `files` hashes the data files only; `viewer` is null with `--data-only`, else it
+hashes every copied dist file and copies `commit`, `dirty` and `lock_sha256` from
+`viewer/dist/build-info.json` (as `build_commit`, `build_dirty`, `lock_sha256`). Without
+`--data-only` the export exits 2 when the dist has no `index.html` or no `build-info.json`.
+
 Rules:
 
-- **Pieces.** Every object that owns at least one Gaussian becomes a piece, static or dynamic,
-  moved into its own frame with `subset(...).transformed(T⁻¹)`. This differs from the compositor,
-  which splits out dynamic objects only: the viewer must be able to move any object.
+- **Pieces.** Every object that owns at least one Gaussian after the cap becomes a piece, static or
+  dynamic, moved into its own frame with `by_object(id).transformed(T⁻¹)` (the inverse taken in
+  float64). This differs from the compositor, which splits out dynamic objects only: the viewer
+  must be able to move any object. The background piece always comes first.
+- **Objects.** One entry per program object, in program order. `source_count` counts the source
+  splat, `count` the export. `movable` is false for an articulated object (`articulated`) and
+  for an object with no Gaussians in the source (`no_gaussians`); an object emptied by the cap
+  only is `drawn: false` and stays movable. The export refuses a program whose `name` is not the
+  scene.
 - **Frame.** Everything is in the world frame the compositor consumes (z-up, floor at z=0). The
   bundle keeps the repo's conventions; the viewer converts (§5.3).
 - **Colour.** Constant colour per Gaussian (`sh_degree: 0`) by default: smaller files, and no
-  view-dependent colour that would turn wrongly with a rotated object. `--sh-degree` keeps more.
-- **Size.** `--max-gaussians` drops the least opaque Gaussians first and records the count kept.
-  A room splat capped at 600 000 Gaussians is about 37 MB as plain `.ply` at degree 0
-  `[estimate]`; a denser format is the builder's choice after the bake-off (§5.2).
-- **Rollout tracks.** JSON with `t`, `object_ids`, `obj_pose`, `robot_base`, `blocked`, the
-  per-frame cameras and the events, copied from the recorded rollout without resampling.
-- **Consistency.** Export refuses a rollout whose `meta.program_sha` differs from the program's
-  hash. A replay against a different world would look plausible and be wrong.
+  view-dependent colour that would turn wrongly with a rotated object. `--sh-degree D` keeps SH
+  bands up to D and is refused above the source degree.
+- **Size.** `--max-gaussians N` keeps the N highest opacity logits over the whole splat: a stable
+  descending sort, so the lower index wins a tie, then the kept rows in source order. A room
+  splat capped at 600 000 Gaussians is about 37 MB as plain `.ply` at degree 0 `[estimate]`; a
+  denser format is the builder's choice after the bake-off (§5.2).
+- **Rollout tracks.** `--rollouts N` takes the first N complete rollout folders
+  (`rollout.npz`, `cameras.json`, `meta.json`) in name order. A track holds `t`, `object_ids`,
+  `obj_pose`, `robot_base`, `action`, `blocked`, the per-frame cameras (`Camera.to_dict`), the
+  events and the meta, copied without resampling; every float is the float64 value of the
+  recorded float32.
+- **Consistency.** A rollout attaches only when its `meta.program_sha` equals one accepted hash of
+  the proxy program: `current` (`SceneProgram.sha()`) or a named legacy form whose object
+  defaults hold. Today the one legacy form is `pre-adr015` (the hash without `cls_source` /
+  `cls_confidence`, accepted only when every object holds `cls_source: "prior"` and
+  `cls_confidence: null`). A rollout with no match, or with no `program_sha`, refuses the whole
+  export before any write, naming the rollout, the recorded hash and every accepted hash. A
+  replay against a different world would look plausible and be wrong.
+- **Label overlay.** The name_objects program is applied only when it differs from the proxy
+  program in the naming fields (`cls`, `name`, `cls_source`, `cls_confidence`) of its objects
+  alone; tracks still match the proxy program. Otherwise `labels_status` is `refused: <first
+  differing path>`, the proxy names stay, the export succeeds and the command prints the status.
+- **Output guard.** The export refuses (exit 2) an `--out` that is, contains or lies inside any
+  folder it reads, the workspace `artifacts/`, an existing input root (and the folder of a root
+  named `artifacts`), or the repository's or workspace's `data/`. Inside a git repository the
+  path must be ignored (`git check-ignore`); any git failure refuses. An existing `--out` is
+  refused without `--force`; with it, only an empty folder or a `world2.viewer-bundle/1` bundle is
+  replaced.
 
 ### 5.2 Rendering library: a one-day bake-off
 

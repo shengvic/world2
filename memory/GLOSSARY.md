@@ -39,7 +39,10 @@
 | **Edit file** | JSON in schema `world2.edits/1`: ordered move / remove / duplicate / add operations against a named program hash. Written by hand or by the viewer, applied by `world2 edit`. Proposed in S3; not built. |
 | **Pre-flight check** | `world2 capture-check`: CPU checks on a capture (format, sharpness, overlap, parallax, loop) before GPU time is spent. Proposed in S4; not built. |
 | **Registered fraction** | Frames in the largest COLMAP model ÷ frames ingested. Proposed in S4 as the capture stage's pass condition for own captures. |
-| **Viewer bundle** | Static files from `world2 viewer export` (`world2.viewer-bundle/1`): one splat piece per object, the program, rollout tracks and the built viewer. Proposed in S5; not built. |
+| **Viewer bundle** | Static folder from `world2 viewer export` (`world2.viewer-bundle/1`, ADR-032): the program, one splat piece per object in its own frame plus the background, rollout tracks, optional label overlay and media, and the built viewer unless `--data-only`. Exporter built in S5 slice 1; the viewer is not built. |
+| **Bundle hash** | `sha256` of a bundle's `bundle.json`, which lists every file with its hash and holds no timestamp or absolute path; it identifies a bundle (ADR-032). |
+| **Legacy hash form** | A named historical way a scene program was hashed, with the object defaults that must hold for it to apply (today `pre-adr015`: without `cls_source` / `cls_confidence`). A rollout attaches to a program only through `current` or such a form (ADR-032). |
+| **Label overlay** | The object names of the name_objects program applied to a viewer bundle, only when that program differs from the proxy program in `name`, `cls`, `cls_source`, `cls_confidence` alone (ADR-032). |
 | **Reference device** | The one named machine on which viewer speed is judged (PRD §11 Q8). |
 | **Release** | A named set of roadmap steps with its own definition of done (PRD §4, §8; ADR-022). v1.0 = steps 1–5, v1.1 = step 6 and carried items, v2.0 = steps 7–8. Each includes the one before and never weakens its gates. |
 | **Spinoff** | Work recorded in the PRD (§6) that is no release, has no step and no gate, and sits outside every definition of done. Today: real-robot execution. No requirement may be justified by the spinoff alone. |

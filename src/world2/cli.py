@@ -467,5 +467,63 @@ def kaggle_render_all(user: User = None, source: str = "dataset") -> None:
         typer.echo(str(p))
 
 
+# ---- S5 browser viewer: the bundle exporter (ADR-032) --------------------------------------------
+viewer_app = typer.Typer(help="Browser viewer: export a world as a viewer bundle", no_args_is_help=True)
+app.add_typer(viewer_app, name="viewer")
+
+
+@viewer_app.command("export")
+def viewer_export(
+    scene: Scene,
+    out: Annotated[Path | None, typer.Option("--out", help="bundle folder (default: out/viewer/<scene>)")] = None,
+    workspace: Workspace_ = None,
+    rollouts: Annotated[int, typer.Option("--rollouts", help="export the first N rollouts")] = 3,
+    max_gaussians: Annotated[
+        int | None, typer.Option("--max-gaussians", help="keep the N highest-opacity Gaussians")
+    ] = None,
+    sh_degree: Annotated[int, typer.Option("--sh-degree", help="SH bands to keep (<= the source degree)")] = 0,
+    data_only: Annotated[bool, typer.Option("--data-only", help="write the data without the built viewer")] = False,
+    no_media: Annotated[bool, typer.Option("--no-media", help="do not copy rollout rgb.mp4 files")] = False,
+    force: Annotated[bool, typer.Option("--force", help="replace an existing bundle folder")] = False,
+) -> None:
+    """Export proxy + rollouts (+ name_objects labels) as a world2.viewer-bundle/1 folder."""
+    from world2.common.io import load_json, sha256_file
+    from world2.viewer.bundle import BundleError, export_bundle
+
+    ws = Workspace(workspace) if workspace else Workspace.default()
+    try:
+        path = export_bundle(
+            scene,
+            ws,
+            out if out is not None else Path("out/viewer") / scene,
+            rollouts=rollouts,
+            max_gaussians=max_gaussians,
+            sh_degree=sh_degree,
+            data_only=data_only,
+            media=not no_media,
+            force=force,
+        )
+    except BundleError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from e
+    status = load_json(path / "bundle.json")["labels_status"]
+    if status.startswith("refused:"):
+        typer.echo(f"label overlay {status}", err=True)
+    typer.echo(f"{path}  bundle sha256 {sha256_file(path / 'bundle.json')}")
+
+
+@viewer_app.command("synth-workspace", hidden=True)
+def viewer_synth_workspace(
+    out: Annotated[Path, typer.Option("--out", help="workspace root to create")],
+    image_w: Annotated[int, typer.Option("--image-w")] = 32,
+    image_h: Annotated[int, typer.Option("--image-h")] = 24,
+) -> None:
+    """Write a small SimRoom workspace (proxy + 2 rollouts) for viewer tests and demos."""
+    from world2.viewer.workspace import make_simroom_workspace
+
+    ws = make_simroom_workspace(out, image_w=image_w, image_h=image_h)
+    typer.echo(str(ws.root))
+
+
 if __name__ == "__main__":
     app()

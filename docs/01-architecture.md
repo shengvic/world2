@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-13
+- **Last updated:** 2026-11-16
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -241,6 +241,35 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `jepa/metrics.json` (horizon curve + pose-head held-out error + blocked-head AUROC / precision /
   recall), `jepa/plan_eval.json`.
 - `eval/report.json`, `eval/report.md`.
+
+### 6.6 Viewer bundle (S5, ADR-032)
+`world2 viewer export` reads proxy, rollouts and (optionally) name_objects through `find_input` and
+writes one folder, never in git (`docs/specs/S5-browser-viewer.md` §5.1):
+- Layout: `bundle.json`, `program.json` (byte copy of the proxy `scene_program.json`), `labels.json`
+  (only when the label overlay applies), `pieces/background.ply` (every Gaussian not owned by a
+  program object, world frame), `pieces/obj_<id>.ply` (the object's Gaussians after the cap, in its own
+  frame: `by_object(id).transformed(T⁻¹)`), `tracks/<name>.json`, `media/<name>.mp4` (optional), and
+  the built viewer (`index.html`, `assets/`, `build-info.json`) unless `--data-only`.
+- `bundle.json` (`world2.viewer-bundle/1`): `schema`, `scene`, `program`, `program_sha`, `labels`
+  (`{file, labels_program_sha}` or null), `labels_status` (`applied` | `no_naming_stage` |
+  `refused: <path>`), `splat {source_count, count, max_gaussians, sh_degree, sh_degree_source}`,
+  `pieces [{id, file, count}]` (background first), `objects [{id, name, cls, cls_source,
+  cls_confidence, mobility, source_count, count, drawn, movable, not_movable_reason}]`, `rollouts
+  [{name, file, frames, blocked_steps, program_sha_recorded, program_sha_form, media, origin}]`,
+  `rollouts_note`, `edit_enabled`, `edit_disabled_reason`, `files {relpath: sha256}` (data files),
+  `viewer` (null, or `{files, lock_sha256, build_commit, build_dirty}`), `source {proxy_manifest_sha,
+  rollouts_manifest_sha, name_objects_manifest_sha, edit, commit}`. No timestamp, no absolute path.
+- **Bundle hash** = `sha256(bundle.json)`; `bundle.json` is written last and the folder is renamed
+  into place from a sibling `.<name>.tmp-<pid>`.
+- Track (`world2.viewer-track/1`): `t`, `object_ids`, `obj_pose`, `robot_base`, `action`, `blocked`,
+  `cameras` (`Camera.to_dict` per frame), `events`, `meta`; floats are the float64 values of the
+  recorded float32 numbers, nothing resampled.
+- Matching: a rollout attaches when `meta.program_sha` equals an accepted hash of the proxy program,
+  `current` or a named legacy form whose object defaults hold (today `pre-adr015`: without
+  `cls_source` / `cls_confidence`, when every object holds `prior` / null). Otherwise the export is
+  refused before any write.
+- Label overlay: the name_objects program supplies `name`, `cls`, `cls_source`, `cls_confidence`
+  only when it equals the proxy program without those object fields; tracks still match the proxy.
 
 ## 7. One-call compositor (ADR-002)
 
