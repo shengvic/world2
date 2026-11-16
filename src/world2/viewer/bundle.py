@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -34,8 +35,8 @@ from world2.proxy.program import SceneProgram
 from world2.recon.gaussians import GaussianSet
 from world2.sim.rollout import Rollout
 from world2.viewer.guard import BUNDLE_SCHEMA, BundleError, check_out_path
-from world2.viewer.programs import NAMING_FIELDS, accepted_program_hashes, labels_compatible, match_program
-from world2.viewer.tracks import rollout_dirs, rollout_to_track, write_track
+from world2.viewer.programs import NAMING_FIELDS, labels_compatible
+from world2.viewer.tracks import attach_tracks, rollout_dirs, rollout_to_track, write_track
 
 __all__ = [
     "BUNDLE_SCHEMA",
@@ -48,9 +49,12 @@ __all__ = [
     "RolloutEntry",
     "SourceBlock",
     "SplatBlock",
+    "Track",
     "ViewerBlock",
+    "World",
     "cap_indices",
     "export_bundle",
+    "write_bundle",
 ]
 
 DATA_NAMES = ("program.json", "labels.json", "pieces", "tracks", "media", "bundle.json")
@@ -122,7 +126,7 @@ class EditSource(_Strict):
 
 class SourceBlock(_Strict):
     proxy_manifest_sha: str
-    rollouts_manifest_sha: str
+    rollouts_manifest_sha: str | None  # None: an edited bundle, which reads no rollouts stage
     name_objects_manifest_sha: str | None
     edit: EditSource | None
     commit: str
@@ -182,29 +186,15 @@ def _check_dist(dist: Path) -> tuple[list[Path], dict[str, Any]]:
     return files, info
 
 
-def _match_rollouts(dirs: list[Path], program: SceneProgram) -> list[tuple[Path, str, str]]:
-    out = []
-    for d in dirs:
-        recorded = load_json(d / "meta.json").get("program_sha")
-        if not recorded:
-            raise BundleError(f"rollout {d.name} ({d}): program_sha is missing in meta.json; it cannot be matched")
-        form = match_program(str(recorded), program)
-        if form is None:
-            accepted = ", ".join(f"{f}={s}" for f, s in accepted_program_hashes(program).items())
-            raise BundleError(
-                f"rollout {d.name} ({d}) records program_sha {recorded}, which matches no accepted hash of the "
-                f"proxy program ({accepted})"
-            )
-        out.append((d, str(recorded), form))
-    return out
-
-
 def _object_entries(
     program: SceneProgram, names: SceneProgram, src_ids: torch.Tensor, kept_ids: torch.Tensor
 ) -> list[ObjectEntry]:
+    """One entry per program object; naming fields come from ``names`` by ID, or from the object itself when
+    ``names`` has no such ID (an object an edit created)."""
+    by_id = {o.id: o for o in names.objects}
     entries = []
     for o in program.objects:
-        n = names.object_by_id(o.id)
+        n = by_id.get(o.id, o)
         source_count = int((src_ids == o.id).sum())
         count = int((kept_ids == o.id).sum())
         reason: Literal["articulated", "no_gaussians"] | None = None
@@ -256,52 +246,75 @@ def _install(tmp: Path, out: Path) -> None:
         shutil.rmtree(old)
 
 
-def export_bundle(
-    scene: str,
-    ws: Workspace,
-    out: Path | str,
-    rollouts: int = 3,
-    max_gaussians: int | None = None,
-    sh_degree: int = 0,
-    data_only: bool = False,
-    media: bool = True,
-    force: bool = False,
-    viewer_dist: Path | None = None,
-    edit: Any = None,
-) -> Path:
-    """Write the bundle for ``scene`` to ``out`` and return the resolved folder. Every refusal is a
-    ``BundleError`` raised before anything is written."""
-    if edit is not None:
-        raise NotImplementedError("edited-world bundles arrive with the S5 edit slice")
+@dataclass(frozen=True)
+class Track:
+    """One rollout folder matched to the bundle program (``attach_tracks``), with its bundle name."""
+
+    folder: Path
+    recorded: str
+    form: str
+    name: str
+    origin: Literal["rollouts", "edit-drive-after"]
+    media_src: Path | None  # the clip to copy into media/, when one is exported
+
+
+@dataclass(frozen=True)
+class World:
+    """What one bundle shows: the plain export (proxy world) and the edited export (after world) both build one
+    and hand it to ``write_bundle``, which does every writing step."""
+
+    scene: str
+    program_file: Path  # copied byte for byte to program.json
+    program: SceneProgram
+    label_base: SceneProgram  # the program the name_objects overlay must match (labels_compatible)
+    splat: GaussianSet
+    tracks: list[Track]
+    empty_note: str  # rollouts_note when no track is exported
+    edit_disabled_reason: str | None  # None: edit enabled
+    proxy_manifest_sha: str
+    rollouts_manifest_sha: str | None
+    edit: EditSource | None
+
+
+def check_export_options(rollouts: int, max_gaussians: int | None) -> None:
     if rollouts < 0:
         raise BundleError(f"--rollouts must be >= 0, got {rollouts}")
     if max_gaussians is not None and max_gaussians <= 0:
         raise BundleError(f"--max-gaussians must be positive, got {max_gaussians}")
 
-    proxy = _need("proxy", scene, ws)
-    rollouts_dir = _need("rollouts", scene, ws)
-    named_dir = find_input("name_objects", scene, ws, require_done=True)
-    dist = None if data_only else Path(viewer_dist) if viewer_dist else repo_root() / "viewer" / "dist"
-    reads = [p for p in (proxy, rollouts_dir, named_dir, dist) if p is not None]
-    out = check_out_path(out, reads, ws, force)
 
-    program = SceneProgram.load(proxy / "scene_program.json")
-    if program.name != scene:
-        raise BundleError(f"the proxy program is named {program.name!r}, not {scene!r}")
-    splat = GaussianSet.load_pt(proxy / "splats.pt")
+def resolve_dist(data_only: bool, viewer_dist: Path | None) -> Path | None:
+    return None if data_only else Path(viewer_dist) if viewer_dist else repo_root() / "viewer" / "dist"
+
+
+def check_sh_degree(splat: GaussianSet, sh_degree: int) -> None:
     if sh_degree < 0 or sh_degree > splat.sh_degree:
         raise BundleError(f"--sh-degree {sh_degree} is outside the source splat's sh degree 0..{splat.sh_degree}")
-    matched = _match_rollouts(rollout_dirs(rollouts_dir)[:rollouts], program)
+
+
+def write_bundle(
+    world: World,
+    out: Path,
+    named_dir: Path | None,
+    dist: Path | None,
+    max_gaussians: int | None,
+    sh_degree: int,
+) -> Path:
+    """Every writing step both exports share: labels, the cap and SH cut, pieces, tracks, the ``files`` map, the
+    viewer files, ``bundle.json`` last, install by rename. ``out`` has passed ``check_out_path``; the refusals
+    left here (the viewer dist) are raised before anything is written."""
+    program, splat = world.program, world.splat
     dist_files, build_info = _check_dist(dist) if dist is not None else ([], {})
 
     names, labels_block, labels_status, labels_doc = program, None, "no_naming_stage", None
     if named_dir is not None:
         named = SceneProgram.load(named_dir / "scene_program.json")
-        check = labels_compatible(program, named)
+        check = labels_compatible(world.label_base, named)
         if check:
             names, labels_status = named, "applied"
             labels_block = LabelsBlock(file="labels.json", labels_program_sha=named.sha())
-            labels_doc = {str(o.id): {k: getattr(o, k) for k in NAMING_FIELDS} for o in named.objects}
+            ids = {o.id for o in program.objects}
+            labels_doc = {str(o.id): {k: getattr(o, k) for k in NAMING_FIELDS} for o in named.objects if o.id in ids}
         else:
             labels_status = f"refused: {check.reason}"
 
@@ -317,29 +330,29 @@ def export_bundle(
         shutil.rmtree(tmp)
     tmp.mkdir()
     try:
-        shutil.copyfile(proxy / "scene_program.json", tmp / "program.json")
+        shutil.copyfile(world.program_file, tmp / "program.json")
         if labels_doc is not None:
             save_json(tmp / "labels.json", labels_doc)
         pieces = _write_pieces(tmp, kept, program)
         entries = []
-        for d, recorded, form in matched:
-            ro = Rollout.load(d)
-            write_track(tmp / "tracks" / f"{d.name}.json", rollout_to_track(ro))
+        for tr in world.tracks:
+            ro = Rollout.load(tr.folder)
+            write_track(tmp / "tracks" / f"{tr.name}.json", rollout_to_track(ro))
             media_rel = None
-            if media and (d / "rgb.mp4").is_file():
-                media_rel = f"media/{d.name}.mp4"
+            if tr.media_src is not None:
+                media_rel = f"media/{tr.name}.mp4"
                 (tmp / "media").mkdir(exist_ok=True)
-                shutil.copyfile(d / "rgb.mp4", tmp / media_rel)
+                shutil.copyfile(tr.media_src, tmp / media_rel)
             entries.append(
                 RolloutEntry(
-                    name=d.name,
-                    file=f"tracks/{d.name}.json",
+                    name=tr.name,
+                    file=f"tracks/{tr.name}.json",
                     frames=ro.n_frames,
                     blocked_steps=int(ro.blocked_flags().sum()),
-                    program_sha_recorded=recorded,
-                    program_sha_form=form,
+                    program_sha_recorded=tr.recorded,
+                    program_sha_form=tr.form,
                     media=media_rel,
-                    origin="rollouts",
+                    origin=tr.origin,
                 )
             )
         files = {p.relative_to(tmp).as_posix(): sha256_file(p) for p in sorted(tmp.rglob("*")) if p.is_file()}
@@ -361,7 +374,7 @@ def export_bundle(
         bundle = Bundle.model_validate(
             {
                 "schema": BUNDLE_SCHEMA,
-                "scene": scene,
+                "scene": world.scene,
                 "program": "program.json",
                 "program_sha": program.sha(),
                 "labels": labels_block,
@@ -376,16 +389,16 @@ def export_bundle(
                 "pieces": pieces,
                 "objects": _object_entries(program, names, splat.object_ids, kept.object_ids),
                 "rollouts": entries,
-                "rollouts_note": None if entries else f"no rollouts exported (--rollouts {rollouts})",
-                "edit_enabled": True,
-                "edit_disabled_reason": None,
+                "rollouts_note": None if entries else world.empty_note,
+                "edit_enabled": world.edit_disabled_reason is None,
+                "edit_disabled_reason": world.edit_disabled_reason,
                 "files": files,
                 "viewer": viewer,
                 "source": SourceBlock(
-                    proxy_manifest_sha=sha256_file(proxy / "manifest.json"),
-                    rollouts_manifest_sha=sha256_file(rollouts_dir / "manifest.json"),
+                    proxy_manifest_sha=world.proxy_manifest_sha,
+                    rollouts_manifest_sha=world.rollouts_manifest_sha,
                     name_objects_manifest_sha=sha256_file(named_manifest) if named_manifest else None,
-                    edit=None,
+                    edit=world.edit,
                     commit=git_commit(),
                 ),
             }
@@ -396,3 +409,57 @@ def export_bundle(
         shutil.rmtree(tmp, ignore_errors=True)
         raise
     return out
+
+
+def export_bundle(
+    scene: str,
+    ws: Workspace,
+    out: Path | str,
+    rollouts: int = 3,
+    max_gaussians: int | None = None,
+    sh_degree: int = 0,
+    data_only: bool = False,
+    media: bool = True,
+    force: bool = False,
+    viewer_dist: Path | None = None,
+    edit: str | None = None,
+) -> Path:
+    """Write the bundle for ``scene`` to ``out`` and return the resolved folder. Every refusal is a
+    ``BundleError`` raised before anything is written. With ``edit``, the bundle shows the after world of that
+    ``world2 edit`` output (``world2.viewer.edited``) and ``rollouts`` and ``media`` are not used."""
+    check_export_options(rollouts, max_gaussians)
+    if edit is not None:
+        from world2.viewer.edited import export_edited
+
+        return export_edited(scene, ws, out, edit, max_gaussians, sh_degree, data_only, force, viewer_dist)
+
+    proxy = _need("proxy", scene, ws)
+    rollouts_dir = _need("rollouts", scene, ws)
+    named_dir = find_input("name_objects", scene, ws, require_done=True)
+    dist = resolve_dist(data_only, viewer_dist)
+    reads = [p for p in (proxy, rollouts_dir, named_dir, dist) if p is not None]
+    out = check_out_path(out, reads, ws, force)
+
+    program = SceneProgram.load(proxy / "scene_program.json")
+    if program.name != scene:
+        raise BundleError(f"the proxy program is named {program.name!r}, not {scene!r}")
+    splat = GaussianSet.load_pt(proxy / "splats.pt")
+    check_sh_degree(splat, sh_degree)
+    tracks = [
+        Track(d, recorded, form, d.name, "rollouts", d / "rgb.mp4" if media and (d / "rgb.mp4").is_file() else None)
+        for d, recorded, form in attach_tracks(rollout_dirs(rollouts_dir)[:rollouts], program)
+    ]
+    world = World(
+        scene=scene,
+        program_file=proxy / "scene_program.json",
+        program=program,
+        label_base=program,
+        splat=splat,
+        tracks=tracks,
+        empty_note=f"no rollouts exported (--rollouts {rollouts})",
+        edit_disabled_reason=None,
+        proxy_manifest_sha=sha256_file(proxy / "manifest.json"),
+        rollouts_manifest_sha=sha256_file(rollouts_dir / "manifest.json"),
+        edit=None,
+    )
+    return write_bundle(world, out, named_dir, dist, max_gaussians, sh_degree)

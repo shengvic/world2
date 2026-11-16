@@ -72,7 +72,7 @@ export interface EditSource {
 
 export interface SourceBlock {
   proxy_manifest_sha: string;
-  rollouts_manifest_sha: string;
+  rollouts_manifest_sha: string | null; // null: an edited bundle (reads no rollouts stage)
   name_objects_manifest_sha: string | null;
   edit: EditSource | null;
   commit: string;

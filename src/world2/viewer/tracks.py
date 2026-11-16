@@ -12,7 +12,11 @@ from typing import Any
 
 import numpy as np
 
+from world2.common.io import load_json
+from world2.proxy.program import SceneProgram
 from world2.sim.rollout import Rollout
+from world2.viewer.guard import BundleError
+from world2.viewer.programs import accepted_program_hashes, match_program
 
 TRACK_SCHEMA = "world2.viewer-track/1"
 ROLLOUT_FILES = ("rollout.npz", "cameras.json", "meta.json")
@@ -27,6 +31,28 @@ def rollout_dirs(stage_dir: Path) -> list[Path]:
         (d for d in root.glob("r*") if d.is_dir() and all((d / f).is_file() for f in ROLLOUT_FILES)),
         key=lambda d: d.name,
     )
+
+
+def attach_tracks(dirs: list[Path], program: SceneProgram, what: str = "proxy program") -> list[tuple[Path, str, str]]:
+    """Match each rollout folder to ``program`` by the ``program_sha`` its ``meta.json`` records (rulings 8–9).
+
+    Returns ``(folder, recorded hash, form)`` per folder; a folder with no recorded hash, or one that matches no
+    accepted hash of ``program``, is a ``BundleError``. ``what`` names the program in that message.
+    """
+    out = []
+    for d in dirs:
+        recorded = load_json(d / "meta.json").get("program_sha")
+        if not recorded:
+            raise BundleError(f"rollout {d.name} ({d}): program_sha is missing in meta.json; it cannot be matched")
+        form = match_program(str(recorded), program)
+        if form is None:
+            accepted = ", ".join(f"{f}={s}" for f, s in accepted_program_hashes(program).items())
+            raise BundleError(
+                f"rollout {d.name} ({d}) records program_sha {recorded}, which matches no accepted hash of the "
+                f"{what} ({accepted})"
+            )
+        out.append((d, str(recorded), form))
+    return out
 
 
 def _f64(a: np.ndarray) -> list[Any]:

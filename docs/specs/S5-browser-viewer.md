@@ -81,8 +81,15 @@ All rows belong to release v1.0 unless the Pri cell names another release (PRD Â
 
 ```
 uv run world2 viewer export --scene mipnerf360_room [--workspace DIR] [--rollouts 3] [--max-gaussians N]
-    [--sh-degree D] [--data-only] [--no-media] [--force] [--out out/viewer/<scene>]
+    [--sh-degree D] [--data-only] [--no-media] [--force] [--out out/viewer/<scene>] [--edit NAME]
 ```
+
+- `--edit NAME` exports the after world of a `world2 edit` output as an ordinary bundle; tracks attach
+  only when recorded under it (`src/world2/viewer/edited.py`, plan ruling 30). The program is
+  `program_after.json`, the splat `splats_after.pt`; the only track is the edit's drive clip
+  `drive/after/` (`edit-<NAME>-drive-after`, origin `edit-drive-after`), and proxy rollouts are never
+  attached. The edit must be `complete` and `source_unchanged` in the stage index; `edit_enabled` is
+  false; `source.rollouts_manifest_sha` is null. Default `--out` is `out/viewer/<scene>-edit-<NAME>`.
 
 - Module `src/world2/viewer/bundle.py` (built in slice 1, ADR-032). Reads, through `find_input`
   with `require_done`, the program and labelled splat of the proxy stage (`scene_program.json`,

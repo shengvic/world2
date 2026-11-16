@@ -365,6 +365,27 @@ writes one folder, never in git (`docs/specs/S5-browser-viewer.md` §5.1):
   refused before any write.
 - Label overlay: the name_objects program supplies `name`, `cls`, `cls_source`, `cls_confidence`
   only when it equals the proxy program without those object fields; tracks still match the proxy.
+- `source.rollouts_manifest_sha` is a string for a plain bundle and null for an edited bundle, which
+  reads no rollouts stage. `source.edit` is null for a plain bundle.
+- **Edited world** (`world2 viewer export --edit NAME`, `src/world2/viewer/edited.py`): reads
+  `artifacts/edit/<scene>/<NAME>/` (§6.6) through `find_input("edit", …)` without `require_done` (the
+  stage manifest is `partial` when any edit is). The stage index `metrics.json` must hold
+  `edits[NAME]` with `complete` and `source_unchanged` true, and `NAME` must match `EditFile`'s name
+  rule. Same layout as above, with `program.json` = byte copy of `program_after.json` and the pieces
+  cut from `splats_after.pt` (`--max-gaussians`, `--sh-degree` apply to it). `source.edit` =
+  `{name, edits_sha, base_program_sha, program_before_sha, program_after_sha,
+  program_after_sha_recorded}`: `edits_sha` is `EditFile.load(edits.json).sha()` and must equal the
+  recorded one, the two `program_*_sha` are today's `sha()` of the files, and the last is the edit
+  metrics' `edit.program_after_sha`. `source.proxy_manifest_sha` is the edit metrics'
+  `inputs.proxy.manifest_sha256`. `edit_enabled` is false.
+- Edited-world tracks: proxy rollouts never attach (they were recorded under the before world). The
+  only track is `drive/after/` as `edit-<NAME>-drive-after` (origin `edit-drive-after`, `media` null),
+  matched to `program_after` by the rule above. A complete edit whose `drive/after/` is absent, lacks
+  a rollout file, or records a hash that `program_after` does not accept is refused; an edit with
+  `clips_skipped_reason: "no_edit_site"` and no `drive/after/` exports no track, with
+  `rollouts_note` "this edit has no edit site, so S3 recorded no drive clip". `orbit/` is never a
+  track. Labels apply when the name_objects program matches `program_before`; they attach by ID, and
+  objects the edit created keep their `program_after` names.
 
 ## 7. One-call compositor (ADR-002)
 

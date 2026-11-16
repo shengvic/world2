@@ -43,6 +43,10 @@ mkdir -p out/s5/room-ws
 uv run world2 viewer export --scene mipnerf360_room --workspace out/s5/room-ws --out out/viewer/mipnerf360_room
 ```
 
+Edited world (the after world of a `world2 edit` output, with its own drive clip only):
+`uv run world2 viewer export --scene simroom --workspace out/s5/sim-ws --edit NAME` (default
+`--out out/viewer/<scene>-edit-<NAME>`).
+
 Add `--data-only` to leave the built viewer out, `--no-media` to leave out `media/`. A bundle
 carries the place: it is not hosted, not committed, not shared and not uploaded (ADR-025, ADR-026).
 `out/` is outside git.

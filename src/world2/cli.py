@@ -530,9 +530,12 @@ app.add_typer(viewer_app, name="viewer")
 @viewer_app.command("export")
 def viewer_export(
     scene: Scene,
-    out: Annotated[Path | None, typer.Option("--out", help="bundle folder (default: out/viewer/<scene>)")] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="bundle folder (default: out/viewer/<scene>, or out/viewer/<scene>-edit-<NAME>)"),
+    ] = None,
     workspace: Workspace_ = None,
-    rollouts: Annotated[int, typer.Option("--rollouts", help="export the first N rollouts")] = 3,
+    rollouts: Annotated[int, typer.Option("--rollouts", help="export the first N rollouts (not used with --edit)")] = 3,
     max_gaussians: Annotated[
         int | None, typer.Option("--max-gaussians", help="keep the N highest-opacity Gaussians")
     ] = None,
@@ -540,8 +543,17 @@ def viewer_export(
     data_only: Annotated[bool, typer.Option("--data-only", help="write the data without the built viewer")] = False,
     no_media: Annotated[bool, typer.Option("--no-media", help="do not copy rollout rgb.mp4 files")] = False,
     force: Annotated[bool, typer.Option("--force", help="replace an existing bundle folder")] = False,
+    edit: Annotated[
+        str | None,
+        typer.Option(
+            "--edit",
+            help="export the after world of this `world2 edit` output; its only track is the edit's own drive "
+            "clip, and proxy rollouts are never attached",
+        ),
+    ] = None,
 ) -> None:
-    """Export proxy + rollouts (+ name_objects labels) as a world2.viewer-bundle/1 folder."""
+    """Export proxy + rollouts (+ name_objects labels) as a world2.viewer-bundle/1 folder; with --edit NAME, the
+    after world of that edit instead."""
     from world2.common.io import load_json, sha256_file
     from world2.viewer.bundle import BundleError, export_bundle
 
@@ -550,13 +562,14 @@ def viewer_export(
         path = export_bundle(
             scene,
             ws,
-            out if out is not None else Path("out/viewer") / scene,
+            out if out is not None else Path("out/viewer") / (scene if edit is None else f"{scene}-edit-{edit}"),
             rollouts=rollouts,
             max_gaussians=max_gaussians,
             sh_degree=sh_degree,
             data_only=data_only,
             media=not no_media,
             force=force,
+            edit=edit,
         )
     except BundleError as e:
         typer.echo(f"refused: {e}", err=True)
