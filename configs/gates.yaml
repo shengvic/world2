@@ -1,0 +1,303 @@
+# Gate register (spec S1 §5.1; loaded by world2.eval.gates.load_register).
+#
+# One entry per separately checkable condition of docs/03-eval-plan.md §2; the `ID` column of that
+# table lists the same IDs, and tests/test_gates.py fails when the two differ (S1-A2). Thresholds
+# and comparators are copied from docs/03 §2 and do not change here.
+#
+# Fields:
+#   id, milestone, text   the gate; text is the condition as docs/03 §2 states it
+#   scope                 scene (each scene) | synthetic (SimRoom, shown in every report) | repo (CI, local checks)
+#   requires_stage        the gate applies only if the scene declares this stage; otherwise not_in_scope
+#   comparator, threshold one of >=  >  <=  <  (numeric threshold) or == (boolean threshold)
+#   binding               true = counts for the status and exit code; false = logged only
+#   learned_model         true = the value comes from a learned model; the report records its split
+#                         (rollout, or legacy for a window split; S1-R6)
+#   evidence              source = a symbolic name resolved by the per-scene evidence map; key = the value read
+#
+# Attestation gates (a condition a person checks, with no number in docs/03 §2) read
+# `source: attestations`, `key: <gate id>`, `== true`: an entry recording who, when and the hash of
+# the file checked. Without that entry the gate is pending (spec §5.1).
+
+# --- M0 ---------------------------------------------------------------------------------------------
+- id: M0.smoke_ok
+  milestone: M0
+  text: "smoke report: gsplat / SAM 2 / V-JEPA 2 / MuJoCo-EGL / pycolmap all OK with timings and peak memory"
+  scope: repo
+  comparator: "=="
+  threshold: true
+  binding: true
+  evidence: {source: smoke_report, key: all_ok}
+
+- id: M0.smoke_minutes
+  milestone: M0
+  text: "smoke report in < 10 min"
+  scope: repo
+  comparator: "<"
+  threshold: 10.0
+  binding: true
+  evidence: {source: smoke_report, key: total_minutes}
+
+- id: M0.check_green
+  milestone: M0
+  text: "`make check` green locally and on CI (3.11 + 3.13)"
+  scope: repo
+  comparator: "=="
+  threshold: true
+  binding: true
+  evidence: {source: check_results, key: all_green}
+
+# --- M1 ---------------------------------------------------------------------------------------------
+- id: M1.psnr
+  milestone: M1
+  text: "held-out (every 8th view) PSNR >= 24 on Mip-NeRF 360 room at 7k iterations"
+  scope: scene
+  requires_stage: recon
+  comparator: ">="
+  threshold: 24.0
+  binding: true
+  evidence: {source: recon_metrics, key: psnr}
+
+- id: M1.ssim
+  milestone: M1
+  text: "held-out (every 8th view) SSIM >= 0.80 [estimate] on Mip-NeRF 360 room at 7k iterations"
+  scope: scene
+  requires_stage: recon
+  comparator: ">="
+  threshold: 0.80
+  binding: true
+  evidence: {source: recon_metrics, key: ssim}
+
+- id: M1.ply_opens
+  milestone: M1
+  text: "splats.ply opens in SuperSplat"
+  scope: scene
+  requires_stage: recon
+  comparator: "=="
+  threshold: true
+  binding: true
+  evidence: {source: attestations, key: M1.ply_opens}
+
+- id: M1.colmap_position
+  milestone: M1
+  text: "COLMAP pose error on SimRoom renders < 2 cm translation after Sim(3) alignment to GT"
+  scope: synthetic
+  comparator: "<"
+  threshold: 0.02
+  binding: true
+  evidence: {source: synthetic_acceptance, key: gates.camera_pose.details.translation_m}
+
+- id: M1.colmap_rotation
+  milestone: M1
+  text: "COLMAP pose error on SimRoom renders < 1 degree rotation after Sim(3) alignment to GT"
+  scope: synthetic
+  comparator: "<"
+  threshold: 1.0
+  binding: true
+  evidence: {source: synthetic_acceptance, key: gates.camera_pose.details.rotation_deg}
+
+- id: M1.resume_steps
+  milestone: M1
+  text: "kill at 2k steps, re-run: identical final step count"
+  scope: scene
+  requires_stage: recon
+  comparator: "=="
+  threshold: true
+  binding: true
+  evidence: {source: recon_resume, key: final_steps_identical}
+
+- id: M1.resume_psnr
+  milestone: M1
+  text: "kill at 2k steps, re-run: PSNR within 0.1 dB"
+  scope: scene
+  requires_stage: recon
+  comparator: "<="
+  threshold: 0.1
+  binding: true
+  evidence: {source: recon_resume, key: psnr_difference_db}
+
+# --- M2 ---------------------------------------------------------------------------------------------
+- id: M2.simroom_recovery
+  milestone: M2
+  text: ">= 80 % of SimRoom GT objects recovered with 3D IoU >= 0.5"
+  scope: synthetic
+  comparator: ">="
+  threshold: 0.8
+  binding: true
+  evidence: {source: synthetic_acceptance, key: gates.object_recovery.value}
+
+- id: M2.named_objects
+  milestone: M2
+  text: "real-scene proxy: >= 6 named objects"
+  scope: scene
+  requires_stage: name_objects
+  comparator: ">="
+  threshold: 6.0
+  binding: true
+  evidence: {source: name_objects_metrics, key: n_named}
+
+- id: M2.mask_iou
+  milestone: M2
+  text: "real-scene proxy: median proxy-vs-mask IoU >= 0.5 across views"
+  scope: scene
+  requires_stage: proxy
+  comparator: ">="
+  threshold: 0.5
+  binding: true
+  evidence: {source: proxy_metrics, key: median_mask_iou}
+
+- id: M2.mjcf_settles
+  milestone: M2
+  text: "program -> MJCF: scene.xml loads; settle() ends with all dynamic objects at rest"
+  scope: scene
+  requires_stage: proxy
+  comparator: "=="
+  threshold: true
+  binding: true
+  evidence: {source: sim_sanity, key: at_rest}
+
+# --- M3 ---------------------------------------------------------------------------------------------
+- id: M3.determinism
+  milestone: M3
+  text: "same seed -> byte-identical rollout.npz"
+  scope: scene
+  requires_stage: rollouts
+  comparator: "=="
+  threshold: true
+  binding: true
+  evidence: {source: sim_sanity, key: deterministic}
+
+- id: M3.penetration
+  milestone: M3
+  text: "max penetration <= 2 cm after a 2 s settle; velocities approximately 0"
+  scope: scene
+  requires_stage: proxy
+  comparator: "<="
+  threshold: 0.02
+  binding: true
+  evidence: {source: sim_sanity, key: max_penetration}
+
+- id: M3.silhouette_alignment
+  milestone: M3
+  text: "object silhouettes in seg.npz match the proxy render"
+  scope: synthetic
+  comparator: "=="
+  threshold: true
+  binding: true
+  evidence: {source: attestations, key: M3.silhouette_alignment}
+
+- id: M3.depth_alignment
+  milestone: M3
+  text: "depth consistent with rasterized depth: median abs diff < 2 cm on SimRoom"
+  scope: synthetic
+  comparator: "<"
+  threshold: 0.02
+  binding: true
+  evidence: {source: render_alignment, key: worst_view_median_m}
+
+- id: M3.throughput
+  milestone: M3
+  text: "1000 rollouts x 64 frames rendered within the 4 GPU-h budget"
+  scope: scene
+  requires_stage: rollouts
+  comparator: "<="
+  threshold: 4.0
+  binding: true
+  evidence: {source: throughput_verification, key: allocated_gpu_hours}
+
+# --- M4 ---------------------------------------------------------------------------------------------
+- id: M4.latent_gain
+  milestone: M4
+  text: "latent prediction error at horizon 4 beats the copy-last baseline by >= 30 %"
+  scope: scene
+  requires_stage: jepa_train
+  comparator: ">="
+  threshold: 0.30
+  binding: true
+  learned_model: true
+  evidence: {source: jepa_metrics, key: improvement_at_h4}
+
+- id: M4.pose_error
+  milestone: M4
+  text: "held-out position error of the predictor's pose head at the planning horizon < 0.3 m"
+  scope: scene
+  requires_stage: jepa_plan_eval
+  comparator: "<"
+  threshold: 0.3
+  binding: true
+  learned_model: true
+  evidence: {source: jepa_plan_eval, key: pose_error_m}
+
+- id: M4.planning
+  milestone: M4
+  text: "planning success >= 50 % on 20 navigation goals (reach within 0.5 m), dead-reckoned"
+  scope: scene
+  requires_stage: jepa_plan_eval
+  comparator: ">="
+  threshold: 0.5
+  binding: true
+  learned_model: true
+  evidence: {source: jepa_plan_eval, key: dead_reckoned_success_rate}
+
+- id: M4.critic_auroc
+  milestone: M4
+  text: "critic AUROC >= 0.8 separating real rollouts from corrupted ones"
+  scope: scene
+  requires_stage: jepa_train
+  comparator: ">="
+  threshold: 0.8
+  binding: true
+  learned_model: true
+  evidence: {source: jepa_metrics, key: critic_auroc}
+
+- id: M4.blocked_auroc
+  milestone: M4
+  text: "blocked-step head held-out AUROC >= 0.8 (logged; planning runs anyway, ADR-013)"
+  scope: scene
+  requires_stage: jepa_train
+  comparator: ">="
+  threshold: 0.8
+  binding: false
+  learned_model: true
+  evidence: {source: jepa_metrics, key: blocked_auroc}
+
+# --- M5 ---------------------------------------------------------------------------------------------
+- id: M5.probe_memory
+  milestone: M5
+  text: "refiner probe peak memory < 14 GB at 16x256x256 fp16"
+  scope: scene
+  requires_stage: refiner_probe
+  comparator: "<"
+  threshold: 14.0
+  binding: true
+  evidence: {source: refiner_probe, key: peak_memory_gb}
+
+- id: M5.probe_step_time
+  milestone: M5
+  text: "refiner probe < 8 s/step at 16x256x256 fp16"
+  scope: scene
+  requires_stage: refiner_probe
+  comparator: "<"
+  threshold: 8.0
+  binding: true
+  evidence: {source: refiner_probe, key: seconds_per_step}
+
+- id: M5.lpips
+  milestone: M5
+  text: "LPIPS(refined, splat target) < LPIPS(proxy, target) on held-out camera paths"
+  scope: scene
+  requires_stage: refiner_eval
+  comparator: "=="
+  threshold: true
+  binding: true
+  evidence: {source: refiner_eval, key: gate_pass}
+
+# --- M6 ---------------------------------------------------------------------------------------------
+- id: M6.report_regenerated
+  milestone: M6
+  text: "eval/report.md regenerated from scratch by one `make kaggle-push STAGE=eval`"
+  scope: scene
+  requires_stage: eval
+  comparator: "=="
+  threshold: true
+  binding: true
+  evidence: {source: attestations, key: M6.report_regenerated}

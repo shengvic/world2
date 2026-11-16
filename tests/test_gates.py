@@ -1,0 +1,449 @@
+"""Gate register, exceptions and status logic (S1-A2; the logic behind S1-A3, S1-A4, S1-A5)."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from world2.eval.gates import (
+    EvidenceRef,
+    Gate,
+    GateException,
+    GateRegisterError,
+    Measurement,
+    accepted_adrs,
+    check_exceptions,
+    evaluate_gate,
+    load_exceptions,
+    load_register,
+    overall_status,
+    sha256_file,
+    verify_hashes,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+ENTRY: dict[str, Any] = {
+    "id": "M1.resume_psnr",
+    "milestone": "M1",
+    "text": "PSNR within 0.1 dB after a resume",
+    "scope": "scene",
+    "requires_stage": "recon",
+    "comparator": "<=",
+    "threshold": 0.1,
+    "binding": True,
+    "evidence": {"source": "resume_independent", "key": "psnr_difference_db"},
+}
+
+
+def _gate(**overrides: Any) -> Gate:
+    fields: dict[str, Any] = {
+        "id": "M1.resume_psnr",
+        "milestone": "M1",
+        "text": "PSNR within 0.1 dB after a resume",
+        "scope": "scene",
+        "comparator": "<=",
+        "threshold": 0.1,
+        "binding": True,
+        "evidence": EvidenceRef("resume_independent", "psnr_difference_db"),
+    }
+    fields.update(overrides)
+    return Gate(**fields)
+
+
+def _exception(**overrides: Any) -> GateException:
+    fields: dict[str, Any] = {
+        "gate": "M1.resume_psnr",
+        "adr": "ADR-023",
+        "protocol": "shared-prefix",
+        "evidence": EvidenceRef("gpu_diagnostic_audit", "max_restart_difference_db"),
+        "comparator": "<=",
+        "threshold": 0.1,
+    }
+    fields.update(overrides)
+    return GateException(**fields)
+
+
+def _measured(value: float | bool, path: str = "validation/a.json", key: str = "k") -> Measurement:
+    return Measurement(value=value, path=path, sha256="0" * 64, key=key)
+
+
+def _write_yaml(path: Path, data: Any) -> Path:
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    return path
+
+
+# --- status rules ---------------------------------------------------------------------------------
+
+
+def test_missing_default_measurement_is_pending() -> None:
+    result = evaluate_gate(_gate(), None)
+    assert result["status"] == "pending"
+    assert result["default"]["passes"] is None
+    missing = Measurement.missing("file not found", path="validation/a.json", key="k")
+    result = evaluate_gate(_gate(), missing)
+    assert result["status"] == "pending"
+    assert result["default"]["reason"] == "file not found"
+    assert result["default"]["evidence"] == {"path": "validation/a.json", "sha256": None, "key": "k"}
+
+
+def test_unreadable_values_are_pending_never_pass() -> None:
+    assert evaluate_gate(_gate(), _measured(float("nan")))["status"] == "pending"
+    assert evaluate_gate(_gate(), _measured(True))["status"] == "pending"  # a bool is not a number
+    boolean = _gate(id="M3.determinism", milestone="M3", comparator="==", threshold=True)
+    assert evaluate_gate(boolean, _measured(1.0))["status"] == "pending"  # a number is not a bool
+
+
+def test_passing_default_is_pass_with_evidence_record() -> None:
+    result = evaluate_gate(_gate(), _measured(0.05, path="validation/r.json", key="psnr_difference_db"))
+    assert result["status"] == "pass"
+    assert result["id"] == "M1.resume_psnr"
+    assert result["binding"] is True
+    assert result["default"] == {
+        "value": 0.05,
+        "comparator": "<=",
+        "threshold": 0.1,
+        "passes": True,
+        "evidence": {"path": "validation/r.json", "sha256": "0" * 64, "key": "psnr_difference_db"},
+    }
+    assert result["exception"] is None
+    assert result["split"] is None
+
+
+def test_failing_default_without_exception_is_fail() -> None:
+    result = evaluate_gate(_gate(), _measured(0.1535))
+    assert result["status"] == "fail"
+    assert result["default"]["passes"] is False
+
+
+@pytest.mark.parametrize(
+    ("comparator", "threshold", "value", "passes"),
+    [
+        (">=", 24.0, 24.0, True),
+        (">=", 24.0, 23.9, False),
+        (">", 0.0, 0.0, False),
+        ("<", 0.02, 0.0199, True),
+        ("<", 0.02, 0.02, False),
+        ("<=", 0.1, 0.1, True),
+        ("==", True, True, True),
+        ("==", True, False, False),
+    ],
+)
+def test_comparators(comparator: str, threshold: float | bool, value: float | bool, passes: bool) -> None:
+    gate = _gate(comparator=comparator, threshold=threshold)
+    assert evaluate_gate(gate, _measured(value))["status"] == ("pass" if passes else "fail")
+
+
+def test_failing_default_with_passing_exception_is_exception_and_shows_both() -> None:
+    result = evaluate_gate(
+        _gate(),
+        _measured(0.1535, path="validation/independent.json"),
+        exception=_exception(),
+        exception_measurement=_measured(0.0746, path="validation/gpu-diagnostic-audit.json"),
+    )
+    assert result["status"] == "exception"
+    assert result["default"]["value"] == 0.1535
+    assert result["default"]["passes"] is False
+    assert result["exception"]["adr"] == "ADR-023"
+    assert result["exception"]["protocol"] == "shared-prefix"
+    assert result["exception"]["value"] == 0.0746
+    assert result["exception"]["passes"] is True
+    assert result["exception"]["evidence"]["path"] == "validation/gpu-diagnostic-audit.json"
+
+
+def test_exception_with_missing_measurement_is_pending() -> None:
+    result = evaluate_gate(_gate(), _measured(0.1535), exception=_exception())
+    assert result["status"] == "pending"
+    assert result["exception"]["passes"] is None
+    missing = Measurement.missing("no record that the committed profile was read")
+    result = evaluate_gate(_gate(), _measured(0.1535), exception=_exception(), exception_measurement=missing)
+    assert result["status"] == "pending"
+    assert result["exception"]["reason"] == "no record that the committed profile was read"
+
+
+def test_exception_with_failing_measurement_is_fail() -> None:
+    result = evaluate_gate(_gate(), _measured(0.1535), exception=_exception(), exception_measurement=_measured(0.2))
+    assert result["status"] == "fail"
+    assert result["exception"]["passes"] is False
+
+
+def test_passing_default_stays_pass_when_an_exception_exists() -> None:
+    result = evaluate_gate(_gate(), _measured(0.05), exception=_exception(), exception_measurement=_measured(0.07))
+    assert result["status"] == "pass"
+
+
+def test_missing_default_stays_pending_even_with_a_passing_exception() -> None:
+    result = evaluate_gate(_gate(), None, exception=_exception(), exception_measurement=_measured(0.07))
+    assert result["status"] == "pending"
+
+
+def test_exception_for_another_gate_is_rejected() -> None:
+    with pytest.raises(ValueError, match=r"M3\.depth_alignment"):
+        evaluate_gate(_gate(), _measured(0.2), exception=_exception(gate="M3.depth_alignment"))
+
+
+def test_learned_model_gate_records_split_and_window_is_legacy() -> None:
+    learned = _gate(id="M4.critic_auroc", milestone="M4", comparator=">=", threshold=0.8, learned_model=True)
+    assert evaluate_gate(learned, _measured(0.86), split="rollout")["split"] == "rollout"
+    assert evaluate_gate(learned, _measured(0.86), split="window")["split"] == "legacy"
+    assert evaluate_gate(learned, _measured(0.86))["split"] == "unknown"
+    with pytest.raises(ValueError, match="split"):
+        evaluate_gate(learned, _measured(0.86), split="random")
+    assert evaluate_gate(_gate(), _measured(0.05), split="window")["split"] is None
+
+
+# --- overall status and exit codes ----------------------------------------------------------------
+
+
+def _result(status: str, binding: bool = True) -> dict[str, Any]:
+    return {"id": "x", "status": status, "binding": binding}
+
+
+def test_overall_status_and_exit_codes() -> None:
+    assert overall_status([_result("pass"), _result("exception")]) == ("pass", 0)
+    assert overall_status([_result("pass"), _result("pending")]) == ("pending", 2)
+    assert overall_status([_result("pending"), _result("fail"), _result("pass")]) == ("fail", 1)
+
+
+def test_logged_gates_never_change_the_exit_code() -> None:
+    assert overall_status([_result("pass"), _result("fail", binding=False)]) == ("pass", 0)
+    assert overall_status([_result("pass"), _result("pending", binding=False)]) == ("pass", 0)
+
+
+def test_no_binding_gate_is_not_a_pass() -> None:
+    assert overall_status([]) == ("pending", 2)
+    assert overall_status([_result("pass", binding=False)]) == ("pending", 2)
+
+
+def test_unknown_status_is_rejected() -> None:
+    with pytest.raises(ValueError, match="skipped"):
+        overall_status([_result("skipped")])
+
+
+# --- register and exceptions loaders --------------------------------------------------------------
+
+
+def test_load_register_reads_entries(tmp_path: Path) -> None:
+    learned = {**ENTRY, "id": "M4.critic_auroc", "milestone": "M4", "learned_model": True}
+    gates = load_register(_write_yaml(tmp_path / "gates.yaml", [ENTRY, learned]))
+    assert [g.id for g in gates] == ["M1.resume_psnr", "M4.critic_auroc"]
+    assert gates[0].evidence == EvidenceRef("resume_independent", "psnr_difference_db")
+    assert gates[0].requires_stage == "recon"
+    assert gates[0].learned_model is False
+    assert gates[1].learned_model is True
+
+
+def _without(entry: dict[str, Any], field: str) -> dict[str, Any]:
+    return {k: v for k, v in entry.items() if k != field}
+
+
+@pytest.mark.parametrize(
+    ("entries", "match"),
+    [
+        ([_without(ENTRY, "threshold")], "M1.resume_psnr"),
+        ([_without(ENTRY, "evidence")], "M1.resume_psnr"),
+        ([{**ENTRY, "evidence": {"source": "x"}}], "M1.resume_psnr"),
+        ([{**ENTRY, "comparator": "~="}], "M1.resume_psnr"),
+        ([{**ENTRY, "scope": "planet"}], "M1.resume_psnr"),
+        ([ENTRY, ENTRY], "duplicate.*M1.resume_psnr"),
+        ([{**ENTRY, "milestone": "M2"}], "M1.resume_psnr"),
+        ([{**ENTRY, "threshold": "0.1"}], "M1.resume_psnr"),
+        ([{**ENTRY, "comparator": "==", "threshold": 1.0}], "M1.resume_psnr"),
+        ([{**ENTRY, "binding": "yes"}], "M1.resume_psnr"),
+        ([{**ENTRY, "thresold": 0.2}], "M1.resume_psnr"),
+        ([_without(ENTRY, "id")], "entry 0"),
+        ([], "empty"),
+        ({"gates": []}, "list"),
+    ],
+)
+def test_malformed_register_raises(tmp_path: Path, entries: Any, match: str) -> None:
+    with pytest.raises(GateRegisterError, match=match):
+        load_register(_write_yaml(tmp_path / "gates.yaml", entries))
+
+
+EXCEPTION_ENTRY: dict[str, Any] = {
+    "gate": "M1.resume_psnr",
+    "adr": "ADR-023",
+    "protocol": "shared-prefix",
+    "evidence": {"source": "gpu_diagnostic_audit", "key": "max_restart_difference_db"},
+    "comparator": "<=",
+    "threshold": 0.1,
+}
+
+
+def test_load_exceptions_reads_entries_against_the_register_beside_it(tmp_path: Path) -> None:
+    _write_yaml(tmp_path / "gates.yaml", [ENTRY])
+    dense = {**EXCEPTION_ENTRY, "profile": "configs/validation/synthetic-dense.yaml"}
+    exceptions = load_exceptions(_write_yaml(tmp_path / "gate_exceptions.yaml", [dense]))
+    assert exceptions == [
+        GateException(
+            gate="M1.resume_psnr",
+            adr="ADR-023",
+            protocol="shared-prefix",
+            evidence=EvidenceRef("gpu_diagnostic_audit", "max_restart_difference_db"),
+            comparator="<=",
+            threshold=0.1,
+            profile="configs/validation/synthetic-dense.yaml",
+        )
+    ]
+
+
+def test_empty_exceptions_file_is_an_empty_list(tmp_path: Path) -> None:
+    _write_yaml(tmp_path / "gates.yaml", [ENTRY])
+    (tmp_path / "gate_exceptions.yaml").write_text("# no exceptions yet\n[]\n")
+    assert load_exceptions(tmp_path / "gate_exceptions.yaml") == []
+
+
+@pytest.mark.parametrize(
+    ("entries", "match"),
+    [
+        ([{**EXCEPTION_ENTRY, "gate": "M9.unknown"}], "M9.unknown"),
+        ([EXCEPTION_ENTRY, EXCEPTION_ENTRY], "duplicate.*M1.resume_psnr"),
+        ([_without(EXCEPTION_ENTRY, "adr")], "M1.resume_psnr"),
+        ([{**EXCEPTION_ENTRY, "comparator": "!="}], "M1.resume_psnr"),
+        ([{**EXCEPTION_ENTRY, "adr": "023"}], "M1.resume_psnr"),
+    ],
+)
+def test_malformed_exceptions_raise(tmp_path: Path, entries: Any, match: str) -> None:
+    gates = [load_register(_write_yaml(tmp_path / "gates.yaml", [ENTRY]))[0]]
+    path = _write_yaml(tmp_path / "gate_exceptions.yaml", entries)
+    with pytest.raises(GateRegisterError, match=match):
+        load_exceptions(path, gates)
+
+
+# --- ADR check (S1-A4 logic) ----------------------------------------------------------------------
+
+DECISIONS = """# Architecture Decision Records
+
+## ADR-001 — Something old (accepted, 2026-11-02)
+**Decision.** Text that mentions (accepted, 2026-11-02) in prose.
+
+## ADR-021 — Product requirements (proposed, 2026-11-13)
+**Decision.** Reports use four statuses; this ADR is accepted once the owner says so.
+
+## ADR-023 — M1 resume gate (accepted, 2026-11-14)
+"""
+
+
+def test_accepted_adrs_reads_the_status_in_each_heading(tmp_path: Path) -> None:
+    path = tmp_path / "DECISIONS.md"
+    path.write_text(DECISIONS)
+    assert accepted_adrs(path) == {"ADR-001", "ADR-023"}
+
+
+def test_accepted_adrs_on_the_committed_decisions_file() -> None:
+    accepted = accepted_adrs(ROOT / "memory" / "DECISIONS.md")
+    assert {"ADR-023", "ADR-024"} <= accepted
+    assert not {"ADR-021", "ADR-022"} & accepted
+
+
+def test_check_exceptions_accepts_an_accepted_adr() -> None:
+    check_exceptions([_exception()], {"ADR-023"})
+
+
+def test_exception_citing_a_missing_adr_raises() -> None:
+    with pytest.raises(GateRegisterError, match="ADR-099"):
+        check_exceptions([_exception(adr="ADR-099")], {"ADR-023"})
+
+
+def test_exception_citing_a_proposed_adr_raises(tmp_path: Path) -> None:
+    path = tmp_path / "DECISIONS.md"
+    path.write_text(DECISIONS)
+    with pytest.raises(GateRegisterError, match="ADR-021"):
+        check_exceptions([_exception(adr="ADR-021")], accepted_adrs(path))
+
+
+# --- hashing (S1-A5 logic) ------------------------------------------------------------------------
+
+
+def test_sha256_file(tmp_path: Path) -> None:
+    path = tmp_path / "a.json"
+    path.write_bytes(b"abc")
+    assert sha256_file(path) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+
+def test_verify_hashes_reports_changed_and_deleted_files(tmp_path: Path) -> None:
+    (tmp_path / "validation").mkdir()
+    for name in ("same.json", "changed.json", "deleted.json", "exc.json"):
+        (tmp_path / "validation" / name).write_text('{"v": 1}')
+
+    def entry(gate_id: str, name: str, exception: str | None = None) -> dict[str, Any]:
+        rel = f"validation/{name}"
+        result: dict[str, Any] = {
+            "id": gate_id,
+            "status": "pass",
+            "default": {"evidence": {"path": rel, "sha256": sha256_file(tmp_path / rel), "key": "v"}},
+            "exception": None,
+        }
+        if exception is not None:
+            erel = f"validation/{exception}"
+            result["exception"] = {"evidence": {"path": erel, "sha256": sha256_file(tmp_path / erel), "key": "v"}}
+        return result
+
+    pending = {"id": "M5.lpips", "status": "pending", "default": {"evidence": {"path": None, "sha256": None}}}
+    report = {
+        "gates": [
+            entry("M1.psnr", "same.json"),
+            entry("M1.ssim", "changed.json"),
+            entry("M2.mask_iou", "deleted.json"),
+            entry("M1.resume_psnr", "same.json", exception="exc.json"),
+            pending,
+        ]
+    }
+    (tmp_path / "validation" / "changed.json").write_text('{"v": 2}')
+    (tmp_path / "validation" / "deleted.json").unlink()
+    (tmp_path / "validation" / "exc.json").write_text('{"v": 3}')
+    problems = verify_hashes(report, tmp_path)
+    assert {(p["id"], p["part"], p["problem"]) for p in problems} == {
+        ("M1.ssim", "default", "changed"),
+        ("M2.mask_iou", "default", "missing"),
+        ("M1.resume_psnr", "exception", "changed"),
+    }
+    assert verify_hashes({"gates": [entry("M1.psnr", "same.json")]}, tmp_path) == []
+
+
+# --- the committed register against docs/03 §2 (S1-A2) --------------------------------------------
+
+
+def _doc_gate_ids() -> list[str]:
+    text = (ROOT / "docs" / "03-eval-plan.md").read_text()
+    section = text.split("## 2. Gates per milestone", 1)[1].splitlines()
+    first = next(i for i, line in enumerate(section) if line.startswith("|"))
+    rows: list[str] = []
+    for line in section[first:]:
+        if not line.startswith("|"):
+            break  # the gates table is the first contiguous table of the section
+        rows.append(line)
+    header = [cell.strip() for cell in rows[0].strip("|").split("|")]
+    column = header.index("ID")
+    ids: list[str] = []
+    for row in rows[2:]:
+        cell = row.strip("|").split("|")[column].strip()
+        for part in cell.split("<br>"):
+            gate_id = part.strip().strip("`")
+            assert re.fullmatch(r"M\d\.[a-z0-9_]+", gate_id), f"malformed gate ID {part!r} in docs/03 §2"
+            ids.append(gate_id)
+    return ids
+
+
+def test_docs03_table_and_committed_register_list_the_same_gates() -> None:
+    doc_ids = _doc_gate_ids()
+    register = load_register(ROOT / "configs" / "gates.yaml")
+    register_ids = [g.id for g in register]
+    assert len(doc_ids) == len(set(doc_ids)), "a gate ID appears twice in docs/03 §2"
+    assert sorted(set(doc_ids) - set(register_ids)) == [], "gates in docs/03 §2 without a register entry"
+    assert sorted(set(register_ids) - set(doc_ids)) == [], "register entries without a row in docs/03 §2"
+
+
+def test_committed_register_and_exceptions_load() -> None:
+    register = load_register(ROOT / "configs" / "gates.yaml")
+    by_id = {g.id: g for g in register}
+    assert by_id["M4.blocked_auroc"].binding is False
+    assert all(g.binding for g in register if g.id != "M4.blocked_auroc")
+    assert by_id["M1.psnr"].threshold == 24.0
+    exceptions = load_exceptions(ROOT / "configs" / "gate_exceptions.yaml", register)
+    check_exceptions(exceptions, accepted_adrs(ROOT / "memory" / "DECISIONS.md"))

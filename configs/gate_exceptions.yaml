@@ -1,0 +1,16 @@
+# Gate exceptions (spec S1 §5.2; loaded by world2.eval.gates.load_exceptions against gates.yaml beside it).
+#
+# Each entry binds one gate of gates.yaml to the protocol an accepted ADR names. The threshold of the
+# gate does not change; the default-protocol value stays in the report beside the exception's own.
+#
+#   - gate: M1.resume_psnr          # a gate id in gates.yaml; at most one exception per gate
+#     adr: ADR-023                  # must be marked accepted in memory/DECISIONS.md, or the report refuses to run
+#     protocol: shared-prefix       # the protocol the ADR names
+#     profile: <path>               # optional: the committed configuration the measurement must read
+#     evidence: {source: <name>, key: <key>}   # symbolic source, resolved by the per-scene evidence map
+#     comparator: "<="              # >=  >  <=  <  (numeric threshold) or == (boolean threshold)
+#     threshold: 0.1
+#
+# Status: the exception's measurement passes -> exception; it fails -> fail; it is missing -> pending.
+# Entries are added by later S1 tasks.
+[]
