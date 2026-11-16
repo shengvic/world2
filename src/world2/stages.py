@@ -923,13 +923,15 @@ def plan_protocol(
     ``yaw_source``, ``reloc_every``, ``backoff_after``, ``image``: the headline merged with an
     ablation's overrides); every other ``planning_success`` argument comes from the stage config.
     ``context`` is the predictor's training context (``cfg.context`` other than ``auto`` overrides
-    it) and ``blocked`` the coverage grid. Only ``correction="head"`` (the blocked head decides) and
-    no ``probe`` are implemented so far (S2)."""
+    it) and ``blocked`` the coverage grid. ``probe`` (the ``probe`` block of ``configs/blocked_motion.yaml``)
+    adds the counterfactual blocked probe to the trace (S2 §6.1). Only ``correction="head"`` (the blocked
+    head decides) is implemented so far (S2)."""
     if correction != "head":
         raise ValueError(f"correction must be 'head' (the only one implemented), got {correction!r}")
+    from world2.eval.planning_eval import planning_success, probe_panel
+
     if probe is not None:
-        raise ValueError("probe is not implemented yet; pass probe=None")
-    from world2.eval.planning_eval import planning_success
+        probe_panel(probe)  # a malformed panel fails before any episode runs
     from world2.eval.relocalize import RelocConfig
 
     cfg = ctx.cfg
@@ -961,6 +963,7 @@ def plan_protocol(
         backoff_steps=int(cfg.get("backoff_steps", 2)),
         backoff_speed=float(cfg.get("backoff_speed", -0.5)),
         reloc=RelocConfig(**{**reloc_cfg, "every": int(protocol["reloc_every"])}),
+        probe=probe,
     )
 
 

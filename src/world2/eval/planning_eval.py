@@ -17,7 +17,7 @@ from world2.eval.navigation_baseline import execute_astar
 from world2.eval.relocalize import RelocConfig, relocalize
 from world2.jepa.encoder import VideoEncoder
 from world2.jepa.features import frames_to_tensor
-from world2.jepa.planner import CemConfig, cem_plan, evaluate_sequence
+from world2.jepa.planner import CemConfig, cem_plan, evaluate_sequence, probe_first_step
 from world2.jepa.predictor import ActionConditionedPredictor
 from world2.jepa.train import binary_scores
 from world2.proxy.program import SceneProgram
@@ -33,6 +33,53 @@ from world2.sim.world import World
 log = get_logger("world2.eval")
 
 LOCALIZATIONS = ("deadreckon", "gt")
+PROBE_CLASSES = ("forward", "turn", "reverse")
+
+
+def probe_classes(panel: np.ndarray | Sequence[Sequence[float]]) -> list[str]:
+    """The class of each probe action [v, w] (S2 §6.1, plan ruling D4): ``forward`` for v > 0, ``turn``
+    for v = 0 (in place), ``reverse`` for v < 0."""
+    return [PROBE_CLASSES[0] if v > 0 else PROBE_CLASSES[1] if v == 0 else PROBE_CLASSES[2] for v, _w in panel]
+
+
+def probe_panel(probe: dict[str, Any]) -> np.ndarray:
+    """``probe["actions"]`` as a (K, 2) float64 panel of normalised actions in [-1, 1]."""
+    panel = np.asarray(probe.get("actions"), np.float64)
+    if panel.ndim != 2 or panel.shape[0] == 0 or panel.shape[1] != 2:
+        raise ValueError(f"probe.actions must be a non-empty list of [v, w] pairs, got shape {panel.shape}")
+    if not np.isfinite(panel).all() or (np.abs(panel) > 1).any():
+        raise ValueError("probe.actions must be finite and inside the normalised range [-1, 1]")
+    return panel
+
+
+def step_blocked_fraction(
+    grid: OccupancyGrid,
+    pos: np.ndarray,
+    yaw: float,
+    v: float,
+    w: float,
+    tb: int,
+    dt: float,
+    ctrl: DiffDriveController | None = None,
+) -> float:
+    """Simulator truth for one planner step of the normalised action (``v``, ``w``) from the true pose
+    (``pos``, ``yaw``): the executor of ``planning_success`` repeated without the world (scale by
+    ``max_v`` / ``max_w``, ``tb`` sub-steps of ``integrate(pos, yaw, v, w, dt)``, a sub-step whose end
+    is not ``grid.is_free`` keeps the position and applies the rotation). Returns the fraction of the
+    sub-steps refused; ``> 0.5`` is the majority label, ``> 0`` the any-blocked label (plan ruling D5)."""
+    c = ctrl or DiffDriveController()
+    vv, ww = float(v) * c.max_v, float(w) * c.max_w
+    p = np.array([float(pos[0]), float(pos[1]), float(pos[2]) if len(pos) > 2 else 0.0], np.float64)
+    y = float(yaw)
+    refused = 0
+    for _ in range(tb):
+        p2, y2 = DiffDriveController.integrate(p, y, vv, ww, dt)
+        if grid.is_free(p2[:2]):
+            p = p2
+        else:
+            refused += 1
+        y = y2
+    return refused / tb
 
 
 def _observe_at(
@@ -325,6 +372,7 @@ def planning_success(
     backoff_steps: int = 2,
     backoff_speed: float = -0.5,
     reloc: RelocConfig | None = None,
+    probe: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
@@ -383,7 +431,16 @@ def planning_success(
     Per goal ``reloc_trace`` records the drift before and after each correction; ``drift_m`` / the
     drift trace are the corrected estimate's. The observation is itself a splat render here, so the
     photometric match is at its best case: the number measures what re-localisation does to the
-    dead-reckoning drift, not camera-to-splat robustness."""
+    dead-reckoning drift, not camera-to-splat robustness.
+
+    **Counterfactual probe (S2 §6.1).** With ``probe`` (``{"actions": [[v, w], …]}``, the K-action panel
+    of ``configs/blocked_motion.yaml``) every planner step, back-off steps included, scores each panel
+    action with the blocked head from the current context (``probe_first_step``, one batched call)
+    and labels it from the simulator's true pose (``step_blocked_fraction``). It runs after the plan
+    and before the executor, draws from no rng and writes only to the trace: per goal ``probe_panel``
+    (K, 2), ``probe_classes`` (K) and ``probe_trace``, one record per step with ``probe_p`` (K, float64,
+    unrounded), ``probe_blocked_frac`` (K), ``is_backoff`` and ``true_pose`` (x, y, yaw). Without
+    ``probe`` the output is unchanged."""
     if max_steps <= 0 or fps <= 0 or goal_radius <= 0:
         raise ValueError("max_steps, fps and goal_radius must be positive")
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
@@ -392,6 +449,10 @@ def planning_success(
     if yaw_source not in ("head", "command"):
         raise ValueError(f"yaw_source must be 'head' or 'command', got {yaw_source!r}")
     deadreckon = localization == "deadreckon"
+    panel = probe_panel(probe) if probe is not None else None
+    if panel is not None and model.blocked_head is None:
+        raise ValueError("the probe needs a blocked head; this checkpoint has none")
+    panel_classes = probe_classes(panel) if panel is not None else None
     use_reloc = deadreckon and reloc is not None and reloc.every > 0
     use_pose = model.pose_head is not None and (cem.pose_weight > 0 or cem.heading_weight > 0)
     use_coll = model.pose_head is not None and cem.collision_weight > 0
@@ -467,6 +528,7 @@ def planning_success(
         blk_true_trace: list[float] = []  # fraction of the executed step's frames the grid refused
         n_est_blocked = 0  # dead-reckoning steps integrated as rotation-only on the head's say-so
         reloc_trace: list[dict[str, float]] = []  # re-localisation: drift before / after, shift, renders
+        probe_trace: list[dict[str, Any]] = []  # counterfactual probe (S2 §6.1): scores and truth per step
         last_est_frame = 0
         t_goal = time.time()
         pos, yaw = world.robot_pose()
@@ -517,6 +579,7 @@ def planning_success(
                 backoff_left = backoff_steps
                 n_backoffs += 1
                 consec_blocked = 0
+            is_backoff = backoff_left > 0
             if backoff_left > 0:  # back off: reverse straight, no planning this step
                 backoff_left -= 1
                 override = torch.tensor([[float(backoff_speed), 0.0]] * cem.horizon, dtype=torch.float32)
@@ -526,6 +589,20 @@ def planning_success(
                     force_replan = True
             else:
                 plan = cem_plan(model, z_ctx, z_goal, cem, prev, past, goal_pose=goal_pose, collision=collision)
+            if panel is not None:  # after the plan, before the executor; reads truth, writes the trace only
+                probe_p, _z1 = probe_first_step(model, z_ctx, panel, past)
+                probe_trace.append(
+                    {
+                        "step": step,
+                        "probe_p": [float(x) for x in probe_p],
+                        "probe_blocked_frac": [
+                            step_blocked_fraction(grid, pos, yaw, float(pa[0]), float(pa[1]), tb, 1.0 / fps, ctrl)
+                            for pa in panel
+                        ],
+                        "is_backoff": is_backoff,
+                        "true_pose": [float(pos[0]), float(pos[1]), float(yaw)],
+                    }
+                )
             seq = plan.actions
             if goal_pose is not None and plan.pose is not None:
                 plan_trace.append(round(float((plan.pose[-1, :2] - goal_pose[:2]).norm()), 3))
@@ -629,8 +706,14 @@ def planning_success(
         drift_deg = float(
             np.degrees(abs((est[last_est_frame][2] - poses[last_est_frame][2] + np.pi) % (2 * np.pi) - np.pi))
         )
+        probe_rows: dict[str, Any] = (
+            {"probe_panel": panel.tolist(), "probe_classes": panel_classes, "probe_trace": probe_trace}
+            if panel is not None
+            else {}
+        )
         results.append(
             {
+                **probe_rows,
                 "goal": g,
                 "success": success,
                 "steps": steps_used,
@@ -717,7 +800,13 @@ def planning_success(
             time.time() - t_goal,
         )
     n = len(results)
+    probe_out: dict[str, Any] = (
+        {"probe": {"k": int(panel.shape[0]), "panel": panel.tolist(), "classes": panel_classes}}
+        if panel is not None
+        else {}
+    )
     return {
+        **probe_out,
         "blocked_head_available": model.blocked_head is not None,
         "blocked_trace_precision": "float32_unrounded",
         "n_goals": n,

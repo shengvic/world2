@@ -223,5 +223,41 @@ def evaluate_sequence(
     )
 
 
+@torch.no_grad()
+def probe_first_step(
+    model: ActionConditionedPredictor,
+    z_ctx: torch.Tensor,
+    panel: np.ndarray,
+    past_actions: np.ndarray | torch.Tensor | None,
+) -> tuple[np.ndarray, torch.Tensor]:
+    """The blocked head's probability for the first step of each of the K actions of ``panel`` (K, A)
+    from the context ``z_ctx`` (C, N, D) and the C-1 context actions ``past_actions`` (zeros in front
+    when shorter, all zeros for ``None``, as ``evaluate_sequence``), in one batched model call (S2 §6.1,
+    plan ruling D3). The predictor is block-causal, so this equals ``evaluate_sequence(...).blocked[0]``
+    for each action at any horizon. Returns the probabilities (K,) float64 and the predicted first
+    latents (K, N, D). Draws from no rng."""
+    if model.blocked_head is None:
+        raise ValueError("the probe needs a blocked head; this checkpoint has none")
+    a_dim = model.cfg.action_dim
+    pan = torch.as_tensor(np.asarray(panel, np.float32))
+    if pan.ndim != 2 or pan.shape[1] != a_dim:
+        raise ValueError(f"panel must be (K, {a_dim}), got {tuple(pan.shape)}")
+    k = pan.shape[0]
+    c, n, d = z_ctx.shape
+    past_one = torch.zeros(c - 1, a_dim)
+    if past_actions is not None and c > 1:
+        pa = (
+            past_actions.detach().cpu().float()
+            if isinstance(past_actions, torch.Tensor)
+            else torch.as_tensor(np.asarray(past_actions, np.float32))
+        )[-(c - 1) :]
+        past_one[c - 1 - pa.shape[0] :] = pa
+    acts = torch.cat([past_one[None].expand(k, c - 1, a_dim), pan[:, None]], 1).to(z_ctx.device)
+    pred, _pose, blk_logit = model.rollout_heads(z_ctx[None].expand(k, c, n, d), acts)
+    assert blk_logit is not None
+    p = torch.sigmoid(blk_logit[:, 0].float()).cpu().numpy().astype(np.float64)
+    return p, pred[:, 0]
+
+
 def to_numpy_actions(seq: torch.Tensor) -> np.ndarray:
     return seq.detach().cpu().numpy().astype(np.float32)

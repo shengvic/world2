@@ -1,0 +1,20 @@
+# S2 blocked motion (docs/specs/S2-blocked-motion.md). Later tasks add the arms, tuning and evaluation profiles.
+probe:
+  # the counterfactual panel (S2 §6.1, plan ruling D4): K = 14 actions [v, w] in the planner's normalised
+  # action space, scored by the blocked head from the current context and labelled by the executor's grid at
+  # every planner step. Class by v: > 0 forward, = 0 turn, < 0 reverse (eval.planning_eval.probe_classes).
+  actions:
+    - [0.33, 0.0]   # forward: v ∈ {0.33, 0.67, 1.0} × w ∈ {0, +0.5, -0.5}
+    - [0.33, 0.5]
+    - [0.33, -0.5]
+    - [0.67, 0.0]
+    - [0.67, 0.5]
+    - [0.67, -0.5]
+    - [1.0, 0.0]
+    - [1.0, 0.5]
+    - [1.0, -0.5]
+    - [0.0, 1.0]    # turn in place, left and right
+    - [0.0, -1.0]
+    - [-0.5, 0.0]   # reverse at the back-off speed: w ∈ {0, +0.5, -0.5}
+    - [-0.5, 0.5]
+    - [-0.5, -0.5]

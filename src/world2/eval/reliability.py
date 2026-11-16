@@ -103,3 +103,167 @@ def paired_navigation(baseline: dict[str, Any], candidate: dict[str, Any]) -> di
             ]
         },
     }
+
+
+# ---------------------------------------------------------------- counterfactual probe (S2 §6.1, plan ruling D11)
+
+PROBE_METRICS = ("auroc", "ap", "recall", "precision")
+
+
+def _avg_ranks(x: np.ndarray) -> np.ndarray:
+    """1-based ranks of ``x``, ties sharing their average rank."""
+    _, inv, cnt = np.unique(x, return_inverse=True, return_counts=True)
+    top = np.cumsum(cnt)
+    return (top - (cnt - 1) / 2.0)[inv]
+
+
+def _probe_point(p: np.ndarray, y: np.ndarray, threshold: float) -> dict[str, float | None]:
+    """AUROC (rank form, ties count half), average precision (step-wise over the distinct scores, as
+    scikit-learn), and recall / precision of ``p > threshold``; ``None`` where undefined: AUROC and AP
+    without both classes, recall without a positive, precision without a predicted positive."""
+    n_pos = int(y.sum())
+    n_neg = int(y.size - n_pos)
+    pred = p > threshold
+    tp = int((pred & y).sum())
+    auroc = ap = None
+    if n_pos and n_neg:
+        auroc = float((_avg_ranks(p)[y].sum() - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg))
+        order = np.argsort(-p, kind="mergesort")
+        ps, ys = p[order], y[order]
+        last = np.r_[np.nonzero(np.diff(ps))[0], ps.size - 1]  # the last pair at each distinct score
+        ctp, cfp = np.cumsum(ys)[last], np.cumsum(~ys)[last]
+        rec = ctp / n_pos
+        ap = float(np.sum(np.diff(np.r_[0.0, rec]) * ctp / (ctp + cfp)))
+    return {
+        "auroc": auroc,
+        "ap": ap,
+        "recall": tp / n_pos if n_pos else None,
+        "precision": tp / int(pred.sum()) if pred.any() else None,
+    }
+
+
+def _probe_pairs(traces: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Every (step, panel action) pair of every episode: goal id, probability, blocked fraction, class."""
+    goals: list[int] = []
+    probs: list[float] = []
+    fracs: list[float] = []
+    classes: list[str] = []
+    for ep in traces:
+        cls = list(ep["probe_classes"])
+        for step in ep["probe_trace"]:
+            p, f = step["probe_p"], step["probe_blocked_frac"]
+            if len(p) != len(cls) or len(f) != len(cls):
+                raise ValueError("probe trace length differs from the panel's")
+            goals.extend([int(ep["goal"])] * len(cls))
+            probs.extend(float(x) for x in p)
+            fracs.extend(float(x) for x in f)
+            classes.extend(cls)
+    prob, frac = np.asarray(probs, np.float64), np.asarray(fracs, np.float64)
+    if not np.isfinite(prob).all() or not np.isfinite(frac).all() or ((prob < 0) | (prob > 1)).any():
+        raise ValueError("probe probabilities must be finite and in [0, 1]")
+    if ((frac < 0) | (frac > 1)).any():
+        raise ValueError("probe blocked fractions must be in [0, 1]")
+    return np.asarray(goals, np.int64), prob, frac, np.asarray(classes, dtype=object)
+
+
+def _probe_block(
+    goal: np.ndarray,
+    prob: np.ndarray,
+    y: np.ndarray,
+    threshold: float,
+    replicates: np.ndarray,
+    goal_ids: np.ndarray,
+    min_pos: int,
+    min_goals: int,
+) -> dict[str, Any]:
+    point = _probe_point(prob, y, threshold)
+    n_pos = int(y.sum())
+    n_goals_pos = len(np.unique(goal[y]))
+    # goal-cluster bootstrap: each replicate takes the pairs of its resampled goals (with repeats)
+    members = [np.nonzero(goal == g)[0] for g in goal_ids]
+    vals: dict[str, list[float]] = {k: [] for k in PROBE_METRICS}
+    n_invalid = dict.fromkeys(PROBE_METRICS, 0)
+    for rep in replicates:
+        idx = np.concatenate([members[i] for i in rep]) if len(rep) else np.zeros(0, np.int64)
+        m = _probe_point(prob[idx], y[idx], threshold)
+        for k in PROBE_METRICS:
+            v = m[k]
+            if v is None:
+                n_invalid[k] += 1
+            else:
+                vals[k].append(v)
+    n_boot = len(replicates)
+    ci95: dict[str, list[float] | None] = {}
+    for k in PROBE_METRICS:
+        ok = n_boot > 0 and vals[k] and n_invalid[k] <= 0.05 * n_boot
+        ci95[k] = [float(q) for q in np.percentile(vals[k], [2.5, 97.5])] if ok else None
+    shortfall: dict[str, Any] = {}
+    if n_pos < min_pos:
+        shortfall["n_pos"] = {"have": n_pos, "need": min_pos}
+    if n_goals_pos < min_goals:
+        shortfall["n_goals_pos"] = {"have": n_goals_pos, "need": min_goals}
+    undefined = [k for k in PROBE_METRICS if point[k] is None]
+    if undefined:
+        shortfall["undefined"] = undefined
+    return {
+        **point,
+        "n_pairs": int(y.size),
+        "n_pos": n_pos,
+        "n_goals_pos": n_goals_pos,
+        "ci95": ci95,
+        "n_invalid": n_invalid,
+        "status": "pending" if shortfall else "measured",
+        "shortfall": shortfall or None,
+    }
+
+
+def probe_metrics(
+    traces: list[dict[str, Any]],
+    threshold: float = 0.5,
+    n_boot: int = 2000,
+    seed: int = 0,
+    min_pos: int = 200,
+    min_goals: int = 10,
+    min_rev_pos: int = 30,
+    min_rev_goals: int = 5,
+) -> dict[str, Any]:
+    """Score the counterfactual probe of ``planning_success(..., probe=...)`` over ``traces`` (its
+    ``per_goal`` rows: ``goal``, ``probe_classes``, ``probe_trace``) on majority labels (blocked fraction
+    > 0.5): AUROC, AP, and recall / precision of ``probe_p > threshold``, each ``None`` when undefined,
+    pooled and per action class (``by_class``), with 95 % percentile intervals from ``n_boot`` goal-cluster
+    bootstrap replicates (``seed``; the replicates depend only on the sorted goal ids, so arms over the
+    same goals are resampled jointly). A replicate with an undefined metric is dropped and counted in
+    ``n_invalid``; an interval with more than 5 % invalid replicates is ``None``. ``status`` is
+    ``pending`` (with ``shortfall``) below ``min_pos`` positives or ``min_goals`` goals with a positive,
+    or with an undefined metric, else ``measured``; each class uses ``min_rev_pos`` / ``min_rev_goals``
+    (the decision reads only ``reverse``). ``any_blocked`` holds the point metrics on fraction > 0."""
+    if not np.isfinite(threshold) or not 0 <= threshold <= 1:
+        raise ValueError("threshold must be in [0, 1]")
+    if n_boot < 0:
+        raise ValueError("n_boot must be >= 0")
+    goal, prob, frac, cls = _probe_pairs(traces)
+    goal_ids = np.unique(goal)
+    rng = np.random.default_rng(seed)
+    replicates = (
+        rng.integers(0, len(goal_ids), (n_boot, len(goal_ids))) if len(goal_ids) else np.zeros((n_boot, 0), np.int64)
+    )
+    y = frac > 0.5
+    out = _probe_block(goal, prob, y, threshold, replicates, goal_ids, min_pos, min_goals)
+    by_class: dict[str, Any] = {}
+    for c in dict.fromkeys(str(x) for ep in traces for x in ep["probe_classes"]):
+        sel = cls == c
+        by_class[c] = _probe_block(
+            goal[sel], prob[sel], y[sel], threshold, replicates, goal_ids, min_rev_pos, min_rev_goals
+        )
+    any_y = frac > 0
+    return {
+        **out,
+        "by_class": by_class,
+        "any_blocked": {**_probe_point(prob, any_y, threshold), "n_pos": int(any_y.sum())},
+        "label": "probe_blocked_frac > 0.5",
+        "threshold": threshold,
+        "n_goals": len(goal_ids),
+        "n_boot": n_boot,
+        "seed": seed,
+        "minima": {"pos": min_pos, "goals": min_goals, "rev_pos": min_rev_pos, "rev_goals": min_rev_goals},
+    }

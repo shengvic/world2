@@ -1,7 +1,7 @@
 # S2 — Blocked motion and the scene-reliability exit (roadmap step 2)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0 (ADR-022); naming and re-localisation parts are audited, blocked motion is open. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-14
+- **Last updated:** 2026-11-17
 - **Related:** `docs/05-prd.md` (FR-C3, FR-C5, FR-C6, FR-A5), `docs/runbooks/scene-reliability.md` (evidence), `docs/superpowers/plans/2026-11-12-scene-reliability.md`, `memory/DECISIONS.md` (ADR-013, ADR-014), `src/world2/eval/planning_eval.py`, `src/world2/eval/reliability.py`, `src/world2/jepa/planner.py`, `configs/jepa_plan_eval.yaml`, `configs/rollouts.yaml`
 
 ## 1. Intent
@@ -102,12 +102,14 @@ serve FR-C6 (v1.1) if it is taken up.
 
 At every planning step of a closed-loop episode, in addition to what the planner does:
 
-- Take a fixed panel of K actions in the planner's normalised action space. Proposed K = 12
-  `[estimate]`: forward at three speeds × straight / left / right, turn in place left and right,
-  and reverse at the back-off speed. The panel is configuration (`probe.actions`), recorded in the
-  trace.
+- Take a fixed panel of K actions in the planner's normalised action space. K = 14 `[estimate]`:
+  forward at three speeds (v 0.33, 0.67, 1.0) × straight / left / right (w 0, ±0.5), turn in place
+  left and right (w ±1), and reverse at the back-off speed (v −0.5) × straight / left / right. The
+  panel is configuration (`probe.actions` in `configs/blocked_motion.yaml`), recorded in the trace.
+  Amended 2026-11-17 from the proposed K = 12 by plan ruling D4 (9 forward + 2 turn + 3 reverse).
 - **Score** each action with the head from the current context, through
-  `planner.evaluate_sequence` (first-step probability). One batched call; no rendering.
+  `planner.probe_first_step`, which equals the first-step probability of
+  `planner.evaluate_sequence` (the predictor is block-causal). One batched call; no rendering.
 - **Label** each action with truth: from the true pose, integrate the same number of sub-steps the
   executor would (`DiffDriveController.integrate`, `grid.is_free`), and record the fraction
   refused. Keep both existing definitions: majority-blocked (> 0.5) and any-blocked (> 0).
@@ -122,7 +124,7 @@ episode. `eval.reliability` gains `probe_metrics(trace)`:
 - the number of positives. Fewer than 200 positives `[estimate]` in the evaluation set makes the
   result `pending`, not a verdict.
 
-Expected size: 20 goals × up to 40 steps × 12 actions ≈ 9,600 labelled pairs per arm. The
+Expected size: 20 goals × up to 40 steps × 14 actions ≈ 11,200 labelled pairs per arm. The
 existing executed-action metrics stay in the report, labelled "selection-biased; diagnostic only".
 
 ### 6.2 Data hygiene
