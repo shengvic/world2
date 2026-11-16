@@ -33,7 +33,9 @@ This focused run does not replace the full suite or prove the pipeline gates.
 `world2 acceptance` measures every gate of `configs/gates.yaml` against one scene's evidence and
 writes `<out>/<scene>.json` and `.md` (schema `world2.acceptance/1`, spec S1 §5.3). The evidence
 map `configs/evidence/<scene>.yaml` names each source file relative to the evidence root (default
-`out/`) or the repository; every value is recorded with the file's path, SHA-256 and key.
+`out/`) or the repository; every value is recorded with the file's path, SHA-256 and key. A key is a dotted path; a
+`*` segment (with a `reduce`) takes every child, and a numeric segment such as `attempts.0` indexes a
+list (out of range means missing, so the gate is pending).
 
 ```bash
 uv run world2 acceptance --scene simroom                # out/acceptance/simroom.{json,md} + docs/results copy

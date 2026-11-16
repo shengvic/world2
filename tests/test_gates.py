@@ -21,6 +21,7 @@ from world2.eval.gates import (
     load_exceptions,
     load_register,
     overall_status,
+    parse_evidence_ref,
     sha256_file,
     verify_hashes,
 )
@@ -641,3 +642,17 @@ def test_committed_register_and_exceptions_load() -> None:
     assert by_id["M1.psnr"].threshold == 24.0
     exceptions = load_exceptions(ROOT / "configs" / "gate_exceptions.yaml", register)
     check_exceptions(exceptions, accepted_adrs(ROOT / "memory" / "DECISIONS.md"))
+
+
+# --- list-index segments in dotted keys (fix round 1: probe gates read the primary attempt) ----------
+
+
+@pytest.mark.parametrize("key", ["attempts.0.peak_gb", "views.12.m", "attempts.0"])
+def test_numeric_list_index_segment_is_a_valid_key(key: str) -> None:
+    assert parse_evidence_ref({"source": "s", "key": key}, "g") == EvidenceRef("s", key)
+
+
+def test_committed_probe_gates_read_the_primary_attempt() -> None:
+    gates = {g.id: g for g in load_register(ROOT / "configs" / "gates.yaml")}
+    assert gates["M5.probe_memory"].evidence == EvidenceRef("refiner_probe", "attempts.0.peak_gb")
+    assert gates["M5.probe_step_time"].evidence == EvidenceRef("refiner_probe", "attempts.0.s_per_step")

@@ -17,7 +17,8 @@
 #   learned_model         true = the value comes from a learned model; the report records its split
 #                         (rollout, or legacy for a window split; S1-R6)
 #   evidence              source = a symbolic name resolved by the evidence map configs/evidence/<scene>.yaml;
-#                         key = the dotted key read (it may hold one `*` segment, which then needs `reduce`),
+#                         key = the dotted key read (it may hold one `*` segment, which then needs `reduce`;
+#                         a numeric segment such as `attempts.0` indexes a list, out of range = missing),
 #                         or keys = [k1, k2, ...] with reduce. reduce: max (numbers) | all_equal (true when
 #                         every selected value is equal) | distinct (sorted list of distinct values).
 #                         A missing file, source or key is pending, never pass.
@@ -29,6 +30,10 @@
 # Keys below are the ones the stage metrics.json files write (out/e2e/artifacts/<stage>/<scene>/).
 # Keys of files only real scenes have (the resume audit, the throughput verification, the depth
 # alignment) are settled with the real evidence maps (S1 plan, task 3).
+# The refiner probe gates read `attempts.0`, the primary configuration (src/world2/refiner/probe.py tries
+# it first). The top-level peak_gb / s_per_step copy whichever attempt completed, so a run that fell back
+# to a smaller configuration would read as a pass; when the primary ran out of memory, attempts.0 has no
+# peak_gb / s_per_step and both gates are pending.
 
 # --- M0 ---------------------------------------------------------------------------------------------
 - id: M0.smoke_ok
@@ -288,7 +293,7 @@
   comparator: "<"
   threshold: 14.0
   binding: true
-  evidence: {source: refiner_probe, key: peak_gb}
+  evidence: {source: refiner_probe, key: attempts.0.peak_gb}
 
 - id: M5.probe_step_time
   milestone: M5
@@ -298,7 +303,7 @@
   comparator: "<"
   threshold: 8.0
   binding: true
-  evidence: {source: refiner_probe, key: s_per_step}
+  evidence: {source: refiner_probe, key: attempts.0.s_per_step}
 
 - id: M5.lpips
   milestone: M5

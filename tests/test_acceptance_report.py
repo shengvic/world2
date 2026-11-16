@@ -206,6 +206,18 @@ def test_star_key_over_a_mapping_with_distinct() -> None:
         ar.read_value({"flags": {"x": None}}, EvidenceRef("s", "flags.*", reduce="distinct"))
 
 
+def test_numeric_segment_indexes_a_list() -> None:
+    data = {"attempts": [{"tag": "primary", "peak_gb": 3.3}, {"tag": "fallback", "peak_gb": 2.0}], "n": 5}
+    assert ar.read_value(data, EvidenceRef("s", "attempts.0.peak_gb")) == 3.3
+    assert ar.read_value(data, EvidenceRef("s", "attempts.1.tag")) == "fallback"
+    for key in ("attempts.2.peak_gb", "n.0", "attempts.x.peak_gb"):  # out of range, not a list, not an index
+        with pytest.raises(LookupError, match="absent"):
+            ar.read_value(data, EvidenceRef("s", key))
+    with pytest.raises(LookupError, match="absent"):
+        ar.read_value({"attempts": []}, EvidenceRef("s", "attempts.0.peak_gb"))
+    assert ar.read_value(data, EvidenceRef("s", "attempts.*.peak_gb", reduce="max")) == 3.3  # '*' unchanged
+
+
 def test_threshold_key_is_read_from_the_same_source(setup: dict[str, Path]) -> None:
     room = {**ROOM_MAP, "stages": ["refiner_eval"],
             "sources": {"refiner_eval": _source("kaggle/refiner_eval/room/metrics.json")}}  # fmt: skip
@@ -570,3 +582,54 @@ def test_markdown_lists_every_gate_and_the_out_of_scope_ones(setup: dict[str, Pa
     for entry in report["not_in_scope"]:
         assert entry["id"] in text
     assert "pending" in text and "abc123" in text
+
+
+# --- refiner probe gates rest on the primary configuration (fix round 1) --------------------------
+
+# Shaped like src/world2/refiner/probe.py: attempts[0] is the primary configuration; a completed attempt
+# carries tag, frames, size, peak_gb and s_per_step; an attempt that ran out of memory carries tag, frames,
+# size, status "oom: ..." and peak_gb_at_oom / reserved_gb_at_oom; the top level copies the final attempt.
+PROBE_PRIMARY = {
+    "frames": 16, "size": 256, "max_gb": 14.0, "max_s_per_step": 8.0, "go": True, "status": "ok",
+    "peak_gb": 3.3, "s_per_step": 1.07,
+    "attempts": [{"tag": "primary", "frames": 16, "size": 256, "status": "ok", "peak_gb": 3.3, "s_per_step": 1.07}],
+}  # fmt: skip
+PROBE_FALLBACK = {
+    "frames": 16, "size": 256, "max_gb": 14.0, "max_s_per_step": 8.0, "go": False, "status": "ok(fallback)",
+    "peak_gb": 9.5, "s_per_step": 4.2,
+    "attempts": [
+        {"tag": "primary", "frames": 16, "size": 256, "status": "oom: CUDA out of memory",
+         "peak_gb_at_oom": 14.6, "reserved_gb_at_oom": 14.9},
+        {"tag": "fallback", "frames": 9, "size": 256, "status": "ok", "peak_gb": 9.5, "s_per_step": 4.2},
+    ],
+}  # fmt: skip
+
+
+def _probe_report(tmp_path: Path, probe: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    evidence = tmp_path / "out"
+    _write(evidence / "kaggle" / "refiner_probe" / "probe.json", probe)
+    gates = [g for g in load_register(ROOT / "configs" / "gates.yaml") if g.id.startswith("M5.probe_")]
+    emap = ar.load_evidence_map(_write(tmp_path / "room.yaml", {
+        "scene": "room", "kind": "real", "stages": ["refiner_probe"], "synthetic": "simroom",
+        "sources": {"refiner_probe": _source("kaggle/refiner_probe/probe.json")},
+    }))  # fmt: skip
+    context = ar.Context(evidence_root=evidence, repo_root=tmp_path, attestations=[], attestations_path="a.yaml")
+    return _by_id(ar.build_report(gates, [], emap, context, generated=CLEAN))
+
+
+def test_probe_gates_judge_the_primary_attempt(tmp_path: Path) -> None:
+    gates = _probe_report(tmp_path, PROBE_PRIMARY)
+    memory, step = gates["M5.probe_memory"], gates["M5.probe_step_time"]
+    assert memory["status"] == "pass" and memory["default"]["value"] == 3.3
+    assert memory["default"]["evidence"]["key"] == "attempts.0.peak_gb"
+    assert step["status"] == "pass" and step["default"]["value"] == 1.07
+    assert step["default"]["evidence"]["key"] == "attempts.0.s_per_step"
+
+
+def test_probe_gates_do_not_pass_on_the_fallback_configuration(tmp_path: Path) -> None:
+    gates = _probe_report(tmp_path, PROBE_FALLBACK)
+    for gate_id, key in (("M5.probe_memory", "attempts.0.peak_gb"), ("M5.probe_step_time", "attempts.0.s_per_step")):
+        result = gates[gate_id]
+        assert result["status"] == "pending", result
+        assert result["default"]["value"] is None
+        assert key in result["default"]["reason"] and "absent" in result["default"]["reason"]
