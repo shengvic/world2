@@ -666,16 +666,20 @@ def test_room_resume_psnr_is_an_exception_that_keeps_the_default(tmp_path: Path)
     assert gates["M1.resume_steps"]["status"] == "pass"
 
 
-def test_garden_learned_gates_read_legacy(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("trained_split", "label"), [("window", "legacy"), ("rollout", "rollout")])
+def test_garden_learned_gates_read_their_split_from_the_evidence_file(
+    tmp_path: Path, trained_split: str, label: str
+) -> None:
     plan = (
         "reliability/results/garden/artifacts/reliability/garden/artifacts/jepa_plan_eval/"
         "mipnerf360_garden/metrics.json"
     )
-    gates = _committed_report(tmp_path, "mipnerf360_garden", {plan: {"pose_err_m": 0.028, "success_rate": 1.0}},
-                              "M4.p")  # fmt: skip
+    files = {plan: {"pose_err_m": 0.028, "success_rate": 1.0, "held_out": {"trained_split": trained_split}}}
+    gates = _committed_report(tmp_path, "mipnerf360_garden", files, "M4.p")
     assert set(gates) == {"M4.pose_error", "M4.planning"}
     for gate in gates.values():
-        assert gate["status"] == "pass" and gate["split"] == "legacy", gate["id"]
+        assert gate["status"] == "pass" and gate["split"] == label, gate["id"]
+        assert not gate.get("split_declared"), gate["id"]  # read from the file, not declared by the map
 
 
 def test_simroom_e2e_report_on_a_fixture_evidence_root_passes(tmp_path: Path) -> None:

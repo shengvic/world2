@@ -433,7 +433,6 @@
       "exception": null,
       "id": "M4.pose_error",
       "split": "legacy",
-      "split_declared": true,
       "status": "pass"
     },
     {
@@ -453,7 +452,6 @@
       "exception": null,
       "id": "M4.planning",
       "split": "legacy",
-      "split_declared": true,
       "status": "pass"
     },
     {
@@ -473,7 +471,6 @@
       "exception": null,
       "id": "M4.critic_auroc",
       "split": "legacy",
-      "split_declared": true,
       "status": "pass"
     },
     {
@@ -526,9 +523,9 @@
     }
   ],
   "generated": {
-    "commit": "b781051c8814a1fe2224d8a8246f5c3600746701",
+    "commit": "8c2fd665313aba156971d7fd04a1077cdebc137a",
     "dirty": true,
-    "when": "2026-11-16T11:24:11+00:00"
+    "when": "2026-11-16T11:32:25+00:00"
   },
   "not_in_scope": [
     {

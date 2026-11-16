@@ -9,10 +9,11 @@
 # `sources.<stage>.kernel`. It gives M1, M2, M3, M6 and the latent gain; overrides move the register's
 # keys under `stages.<stage>`.
 #
-# Pose, planning and critic come from the re-localisation run world2-reliability-garden-1112. Neither file
-# states a split for its predictor (the reliability file has no checkpoint_split), so both declare
-# `split: window`: the garden predictor is the legacy window-split one, and every learned gate reads legacy.
-# Its weights have no blocked head, so M4.blocked_auroc stays pending (no blocked_auroc in either file).
+# Pose, planning and critic come from the re-localisation run world2-reliability-garden-1112, whose file
+# states the predictor's split (`held_out.trained_split` = window): the split is read from it. The results
+# page's jepa_train metrics state no split, so that source declares `split: window`: the garden predictor
+# is the legacy window-split one, and every learned gate reads legacy. Its weights have no blocked head,
+# so M4.blocked_auroc stays pending (no blocked_auroc in either file).
 #
 # No garden run exists for the resume test, its shared-prefix diagnostic or the throughput verification:
 # those sources are not in this map and their gates (M1.resume_*, M3.throughput) stay pending.
@@ -61,8 +62,7 @@ sources:
       artifacts/jepa_plan_eval/mipnerf360_garden/metrics.json"
     base: evidence
     kernel: shengruan/world2-reliability-garden-1112
-    split_key: checkpoint_split
-    split: window
+    split_key: held_out.trained_split
 overrides:
   M1.psnr: {source: recon_metrics, key: stages.recon.psnr}
   M1.ssim: {source: recon_metrics, key: stages.recon.ssim}
