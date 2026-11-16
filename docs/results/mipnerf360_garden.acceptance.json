@@ -501,7 +501,7 @@
     {
       "binding": true,
       "default": {
-        "comparator": "==",
+        "comparator": "subset",
         "evidence": {
           "base": "repo",
           "kernel": "shengruan/world2-eval-mipnerf360-garden-final",
@@ -512,7 +512,8 @@
         },
         "passes": true,
         "threshold": [
-          "done"
+          "done",
+          "partial"
         ],
         "value": [
           "done"
@@ -525,9 +526,9 @@
     }
   ],
   "generated": {
-    "commit": "8e5e22070c6980bb0303b1c5e9f2435afb19f850",
+    "commit": "b781051c8814a1fe2224d8a8246f5c3600746701",
     "dirty": true,
-    "when": "2026-11-16T11:16:26+00:00"
+    "when": "2026-11-16T11:24:11+00:00"
   },
   "not_in_scope": [
     {

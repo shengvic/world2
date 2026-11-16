@@ -268,6 +268,31 @@ def test_load_register_reads_entries(tmp_path: Path) -> None:
     assert gates[1].learned_model is True
 
 
+# --- subset: every measured string is one the gate accepts (M6.report_regenerated) -------------------
+
+STATUSES_OK = ("done", "partial")
+
+
+def _list_measured(value: Any) -> Measurement:
+    return Measurement(value=value, path="docs/results/room.json", sha256="0" * 64, key="sources.*.status")
+
+
+@pytest.mark.parametrize(
+    ("value", "status"),
+    [(["done"], "pass"), (["done", "partial"], "pass"), (["partial", "done"], "pass"), (["done", "failed"], "fail")],
+)
+def test_subset_passes_when_every_value_is_accepted(value: list[str], status: str) -> None:
+    gate = _gate(comparator="subset", threshold=STATUSES_OK)
+    assert evaluate_gate(gate, _list_measured(value))["status"] == status
+
+
+@pytest.mark.parametrize("value", [[], "done", ["done", 1], 1.0, True])
+def test_subset_on_an_empty_or_wrong_typed_value_does_not_pass(value: Any) -> None:
+    result = evaluate_gate(_gate(comparator="subset", threshold=STATUSES_OK), _list_measured(value))
+    assert result["status"] == "pending"
+    assert result["default"]["passes"] is None and result["default"]["reason"]
+
+
 def _without(entry: dict[str, Any], field: str) -> dict[str, Any]:
     return {k: v for k, v in entry.items() if k != field}
 
@@ -284,6 +309,11 @@ def _without(entry: dict[str, Any], field: str) -> dict[str, Any]:
         ([{**ENTRY, "milestone": "M2"}], "M1.resume_psnr"),
         ([{**ENTRY, "threshold": "0.1"}], "M1.resume_psnr"),
         ([{**ENTRY, "comparator": "==", "threshold": 1.0}], "M1.resume_psnr"),
+        ([{**ENTRY, "comparator": "subset", "threshold": "done"}], "subset"),
+        ([{**ENTRY, "comparator": "subset", "threshold": []}], "subset"),
+        ([{**ENTRY, "comparator": "subset", "threshold": True}], "subset"),
+        ([{**ENTRY, "comparator": "subset", "threshold": ["done", 1]}], "subset"),
+        ([{**_without(ENTRY, "threshold"), "comparator": "subset", "threshold_key": "k"}], "subset"),
         ([{**ENTRY, "binding": "yes"}], "M1.resume_psnr"),
         ([{**ENTRY, "thresold": 0.2}], "M1.resume_psnr"),
         ([_without(ENTRY, "id")], "entry 0"),

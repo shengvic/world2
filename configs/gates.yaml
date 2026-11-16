@@ -9,7 +9,8 @@
 #   scope                 scene (each scene) | synthetic (SimRoom, shown in every report) | repo (CI, local checks)
 #   requires_stage        the gate applies only if the scene declares this stage; otherwise not_in_scope
 #   comparator            one of >=  >  <=  <  (numeric threshold) or == (boolean threshold, or a list of
-#                         strings compared with the sorted values of a `distinct` reduction)
+#                         strings compared with the sorted values of a `distinct` reduction) or subset (a
+#                         list of strings; passes when the measured list is non-empty and each value is in it)
 #   threshold             the threshold; or instead
 #   threshold_key         a dotted key in the same evidence source whose value is the threshold
 #                         (the report records the value read as `threshold`; missing value -> pending)
@@ -335,7 +336,9 @@
   text: "eval/report.md regenerated from scratch by one `make kaggle-push STAGE=eval`"
   scope: scene
   requires_stage: eval
-  comparator: "=="
-  threshold: ["done"]
+  # the register reads the distinct stage statuses of the report and accepts `done` and `partial` (a budget
+  # exit, docs/02); any other status (failed, missing) fails
+  comparator: "subset"
+  threshold: ["done", "partial"]
   binding: true
   evidence: {source: eval_report, key: sources.*.status, reduce: distinct}

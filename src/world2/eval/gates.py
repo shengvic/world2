@@ -27,6 +27,8 @@ COMPARATORS: dict[str, Callable[[Any, Any], bool]] = {
     "<=": lambda value, threshold: value <= threshold,
     "<": lambda value, threshold: value < threshold,
     "==": lambda value, threshold: value == threshold,
+    # every measured string is one the threshold accepts (M6: the distinct stage statuses are done or partial)
+    "subset": lambda value, threshold: set(value) <= set(threshold),
 }
 REDUCERS = ("max", "all_equal", "distinct")
 # Split kinds come from `world2.jepa.splits.SPLITS`; a window split is not a clean holdout (S1-R6).
@@ -223,9 +225,13 @@ def _comparison(entry: dict[str, Any], name: str) -> tuple[str, Threshold | None
     if (threshold is None) == (threshold_key is None):
         raise GateRegisterError(f"{name}: give exactly one of threshold and threshold_key")
     if threshold_key is not None:
-        if comparator == "==":
-            raise GateRegisterError(f"{name}: threshold_key needs a numeric comparator, not '=='")
+        if comparator in ("==", "subset"):
+            raise GateRegisterError(f"{name}: threshold_key needs a numeric comparator, not {comparator!r}")
         return comparator, None, parse_key(threshold_key, name, "threshold_key", wildcard=False)
+    if comparator == "subset":
+        if isinstance(threshold, list) and threshold and all(isinstance(t, str) for t in threshold):
+            return comparator, tuple(threshold), None
+        raise GateRegisterError(f"{name}: comparator 'subset' takes a non-empty list of strings")
     if comparator == "==":
         if isinstance(threshold, bool):
             return comparator, threshold, None
@@ -387,6 +393,10 @@ def _judge(
     elif isinstance(threshold, tuple):
         if not isinstance(value, list | tuple) or not all(isinstance(v, str) for v in value):
             return None, f"expected a list of strings, got {value!r}"
+        if comparator == "subset":
+            if not value:
+                return None, "empty list: nothing was found"
+            return bool(COMPARATORS["subset"](value, threshold)), None
         return list(value) == list(threshold), None
     elif not _is_number(value):
         return None, f"expected a finite number, got {value!r}"

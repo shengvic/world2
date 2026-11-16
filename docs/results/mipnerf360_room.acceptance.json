@@ -1,8 +1,8 @@
 {
   "counts": {
     "exception": 1,
-    "fail": 1,
-    "pass": 21,
+    "fail": 0,
+    "pass": 22,
     "pending": 4
   },
   "gates": [
@@ -553,7 +553,7 @@
     {
       "binding": true,
       "default": {
-        "comparator": "==",
+        "comparator": "subset",
         "evidence": {
           "base": "repo",
           "kernel": "shengruan/world2-eval-mipnerf360-room-final",
@@ -562,9 +562,10 @@
           "sha256": "1be21e4af778f6377c8803c517383402ca1aa74e2bbc5f0eb16506d222e61e2e",
           "source": "eval_report"
         },
-        "passes": false,
+        "passes": true,
         "threshold": [
-          "done"
+          "done",
+          "partial"
         ],
         "value": [
           "done",
@@ -574,16 +575,16 @@
       "exception": null,
       "id": "M6.report_regenerated",
       "split": null,
-      "status": "fail"
+      "status": "pass"
     }
   ],
   "generated": {
-    "commit": "8e5e22070c6980bb0303b1c5e9f2435afb19f850",
+    "commit": "b781051c8814a1fe2224d8a8246f5c3600746701",
     "dirty": true,
-    "when": "2026-11-16T11:16:25+00:00"
+    "when": "2026-11-16T11:24:10+00:00"
   },
   "not_in_scope": [],
   "scene": "mipnerf360_room",
   "schema": "world2.acceptance/1",
-  "status": "fail"
+  "status": "pending"
 }

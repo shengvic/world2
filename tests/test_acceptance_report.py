@@ -776,3 +776,20 @@ def test_probe_gates_do_not_pass_on_the_fallback_configuration(tmp_path: Path) -
         assert result["status"] == "pending", result
         assert result["default"]["value"] is None
         assert key in result["default"]["reason"] and "absent" in result["default"]["reason"]
+
+
+@pytest.mark.parametrize(("statuses", "status"), [(["done", "partial", "done"], "pass"), (["done", "failed"], "fail")])
+def test_report_regenerated_accepts_done_and_partial_and_fails_on_failed(
+    tmp_path: Path, statuses: list[str], status: str
+) -> None:
+    repo = tmp_path / "repo"
+    _write(repo / "results" / "room.json", {"sources": {f"s{i}": {"status": s} for i, s in enumerate(statuses)}})
+    gates = [g for g in load_register(ROOT / "configs" / "gates.yaml") if g.id == "M6.report_regenerated"]
+    emap = ar.load_evidence_map(_write(tmp_path / "room.yaml", {
+        "scene": "room", "kind": "real", "stages": ["eval"], "synthetic": "simroom",
+        "sources": {"eval_report": _source("results/room.json", base="repo")},
+    }))  # fmt: skip
+    context = ar.Context(evidence_root=tmp_path / "out", repo_root=repo, attestations=[], attestations_path="a.yaml")
+    gate = _by_id(ar.build_report(gates, [], emap, context, generated=CLEAN))["M6.report_regenerated"]
+    assert gate["status"] == status
+    assert gate["default"]["value"] == sorted(set(statuses))
