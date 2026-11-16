@@ -11,7 +11,7 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -22,6 +22,15 @@ from world2.common.io import load_json, load_npz, read_image, save_json, write_i
 from world2.common.log import get_logger
 from world2.common.paths import Workspace
 from world2.kaggle.artifacts import find_input, read_manifest
+
+if TYPE_CHECKING:
+    from world2.jepa.encoder import VideoEncoder
+    from world2.jepa.planner import CemConfig
+    from world2.jepa.predictor import ActionConditionedPredictor
+    from world2.proxy.program import SceneProgram
+    from world2.render.backend import SplatRenderer
+    from world2.render.compositor import SceneAssets
+    from world2.sim.occupancy import OccupancyGrid
 
 log = get_logger("world2.stages")
 
@@ -892,6 +901,69 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
     return metrics
 
 
+def plan_protocol(
+    ctx: StageContext,
+    program: SceneProgram,
+    assets: SceneAssets,
+    renderer: SplatRenderer,
+    encoder: VideoEncoder,
+    model: ActionConditionedPredictor,
+    norm: dict[str, Any] | None,
+    protocol: dict[str, Any],
+    cem: CemConfig,
+    *,
+    seed: int,
+    n_goals: int,
+    probe: dict[str, Any] | None = None,
+    correction: str = "head",
+    context: int,
+    blocked: OccupancyGrid | None = None,
+) -> dict[str, Any]:
+    """One closed-loop planning run of ``jepa_plan_eval`` under ``protocol`` (``localization``,
+    ``yaw_source``, ``reloc_every``, ``backoff_after``, ``image``: the headline merged with an
+    ablation's overrides); every other ``planning_success`` argument comes from the stage config.
+    ``context`` is the predictor's training context (``cfg.context`` other than ``auto`` overrides
+    it) and ``blocked`` the coverage grid. Only ``correction="head"`` (the blocked head decides) and
+    no ``probe`` are implemented so far (S2)."""
+    if correction != "head":
+        raise ValueError(f"correction must be 'head' (the only one implemented), got {correction!r}")
+    if probe is not None:
+        raise ValueError("probe is not implemented yet; pass probe=None")
+    from world2.eval.planning_eval import planning_success
+    from world2.eval.relocalize import RelocConfig
+
+    cfg = ctx.cfg
+    reloc_cfg = {k: v for k, v in (cfg.get("reloc", {}) or {}).items() if k in RelocConfig.__dataclass_fields__}
+    return planning_success(
+        program,
+        assets,
+        renderer,
+        encoder,
+        model,
+        norm,
+        n_goals=n_goals,
+        max_steps=int(cfg.get("max_steps", 40)),
+        image=(int(protocol["image"][0]), int(protocol["image"][1])),
+        cem=cem,
+        seed=seed,
+        goal_radius=float(cfg.get("goal_radius", 0.5)),
+        blocked=blocked,
+        yaw_noise=float(cfg.get("yaw_noise", 0.8)),
+        context=context if cfg.get("context", "auto") in ("auto", None) else int(cfg["context"]),
+        goal_clip=bool(cfg.get("goal_clip", True)),
+        clip_len=int(cfg.get("clip_len", 16)),
+        waypoints=bool(cfg.get("waypoints", True)),
+        lookahead_m=float(cfg.get("lookahead_m", 0.9)),
+        localization=str(protocol["localization"]),
+        collision_margin_m=float(cfg.get("collision_margin_m", 0.1)),
+        yaw_source=str(protocol["yaw_source"]),
+        backoff_after=int(protocol["backoff_after"]),
+        backoff_steps=int(cfg.get("backoff_steps", 2)),
+        backoff_speed=float(cfg.get("backoff_speed", -0.5)),
+        reloc=RelocConfig(**{**reloc_cfg, "every": int(protocol["reloc_every"])}),
+    )
+
+
 @stage("jepa_plan_eval")
 def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     from world2.eval.jepa_metrics import (
@@ -901,8 +973,6 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         pose_metrics,
         predictor_metrics,
     )
-    from world2.eval.planning_eval import planning_success
-    from world2.eval.relocalize import RelocConfig
     from world2.jepa.planner import CemConfig
     from world2.jepa.train import load_predictor
     from world2.proxy.program import SceneProgram
@@ -1036,7 +1106,6 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         )
     renderer, encoder = ctx.renderer(), _encoder(ctx)
     # the protocol: every planning_success argument a protocol ablation may override (ADR-014)
-    reloc_cfg = {k: v for k, v in (ctx.cfg.get("reloc", {}) or {}).items() if k in RelocConfig.__dataclass_fields__}
     protocol: dict[str, Any] = {
         "localization": str(ctx.cfg.get("localization", "deadreckon")),
         "yaw_source": str(ctx.cfg.get("yaw_source", "command")),
@@ -1045,43 +1114,16 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         "image": [int(v) for v in ctx.cfg.get("image", [64, 48])],
     }
 
-    def _plan(**over: Any) -> dict[str, Any]:
-        p = {**protocol, **over}
-        return planning_success(
-            program,
-            assets,
-            renderer,
-            encoder,
-            model,
-            ck.get("norm"),
-            n_goals=int(ctx.cfg.get("n_goals", 5)),
-            max_steps=int(ctx.cfg.get("max_steps", 40)),
-            image=(int(p["image"][0]), int(p["image"][1])),
-            cem=cem,
-            seed=int(ctx.cfg.get("seed", 0)),
-            goal_radius=float(ctx.cfg.get("goal_radius", 0.5)),
-            blocked=blocked,
-            yaw_noise=float(ctx.cfg.get("yaw_noise", 0.8)),
-            context=context if ctx.cfg.get("context", "auto") in ("auto", None) else int(ctx.cfg["context"]),
-            goal_clip=bool(ctx.cfg.get("goal_clip", True)),
-            clip_len=int(ctx.cfg.get("clip_len", 16)),
-            waypoints=bool(ctx.cfg.get("waypoints", True)),
-            lookahead_m=float(ctx.cfg.get("lookahead_m", 0.9)),
-            localization=str(p["localization"]),
-            collision_margin_m=float(ctx.cfg.get("collision_margin_m", 0.1)),
-            yaw_source=str(p["yaw_source"]),
-            backoff_after=int(p["backoff_after"]),
-            backoff_steps=int(ctx.cfg.get("backoff_steps", 2)),
-            backoff_speed=float(ctx.cfg.get("backoff_speed", -0.5)),
-            reloc=RelocConfig(**{**reloc_cfg, "every": int(p["reloc_every"])}),
-        )
-
     # headline: the planner localises itself by dead reckoning — translation from the pose head,
     # heading from the commanded rotation, re-localised against the explicit world every
     # `reloc_every` steps (ADR-010, ADR-013, ADR-014); the ablations each change one thing
     # (`protocol_ablations`: name → overrides, written as planning_<name>; the ground-truth-pose
     # protocol isolates the localisation error and may still be listed as `localization_ablations`)
-    out["planning"] = _plan()
+    plan_kw: dict[str, Any] = dict(
+        seed=int(ctx.cfg.get("seed", 0)), n_goals=int(ctx.cfg.get("n_goals", 5)), context=context, blocked=blocked
+    )
+    norm = ck.get("norm")
+    out["planning"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, protocol, cem, **plan_kw)
     out["success_rate"] = out["planning"]["success_rate"]
     out["protocol"] = dict(protocol)
     ablations: dict[str, dict[str, Any]] = {}
@@ -1098,7 +1140,8 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             out[f"skipped_{name}"] = True
             continue
         log.info("planning ablation %s: %s", name, over)
-        out[f"planning_{name}"] = _plan(**over)
+        p = {**protocol, **over}
+        out[f"planning_{name}"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, p, cem, **plan_kw)
         out[f"success_rate_{name}"] = out[f"planning_{name}"]["success_rate"]
     out["auroc_mean"] = out["critic"]["auroc_mean"]
     return out

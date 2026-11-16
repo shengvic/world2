@@ -1,0 +1,179 @@
+"""S2 shared helpers (B13, B16): the episode sampler, the context encoder and ``plan_protocol`` are
+extracted from the closed-loop planning eval without changing its output (goldens recorded at base
+``1d4d1d7``, see ``tests/s2_golden.py``), and ``replay-check`` re-draws a recorded run's episodes."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import torch
+
+sys.path.insert(0, str(Path(__file__).parent))
+import s2_golden as golden
+
+NEW_PER_GOAL = {"start_full", "goal_full", "yaw0_full"}
+
+
+def _new_keys_only_per_goal(old: Any, new: Any) -> None:
+    extra = golden.extra_keys(old, new)
+    assert extra, "the three per-goal keys are missing"
+    for path in extra:
+        head, _, key = path.rpartition("/")
+        assert key in NEW_PER_GOAL and head.endswith("/per_goal[*]"), f"unexpected new key {path}"
+
+
+@pytest.fixture(scope="module")
+def plain_run() -> dict[str, Any]:
+    return golden.strip_timing(golden.simroom_plan_eval(weighted=False))
+
+
+@pytest.mark.slow
+def test_plan_eval_unchanged(plain_run: dict[str, Any]) -> None:
+    old = json.loads(golden.GOLDEN_PLAIN.read_text())
+    golden.assert_matches(old, plain_run)
+    _new_keys_only_per_goal(old, plain_run)
+    assert {p for p in golden.extra_keys(old, plain_run)} == {f"/per_goal[*]/{k}" for k in NEW_PER_GOAL}
+
+
+@pytest.mark.slow
+def test_plan_eval_unchanged_weighted() -> None:
+    new = golden.strip_timing(golden.simroom_plan_eval(weighted=True))
+    old = json.loads(golden.GOLDEN_WEIGHTED.read_text())
+    assert old["cem"]["collision_weight"] == 4.0 and old["metric_goal"]  # the production weights were on
+    golden.assert_matches(old, new)
+    assert golden.extra_keys(old, new) == {f"/per_goal[*]/{k}" for k in NEW_PER_GOAL}
+
+
+@pytest.mark.slow
+def test_jepa_plan_eval_stage_unchanged(tmp_path: Path) -> None:
+    new = golden.strip_timing(golden.simroom_stage_metrics(tmp_path))
+    old = json.loads(golden.GOLDEN_STAGE.read_text())
+    golden.assert_matches(old, new)
+    _new_keys_only_per_goal(old, new)
+    blocks = sorted(k for k in old if k == "planning" or k.startswith("planning_"))
+    assert len(blocks) >= 2  # the headline and at least one ablation went through plan_protocol
+    assert golden.extra_keys(old, new) == {f"/{b}/per_goal[*]/{k}" for b in blocks for k in NEW_PER_GOAL}
+
+
+@pytest.mark.slow
+def test_start_full_rounds_to_start(plain_run: dict[str, Any]) -> None:
+    for g in plain_run["per_goal"]:
+        assert [round(v, 3) for v in g["start_full"]] == g["start"]
+        assert [round(v, 3) for v in g["goal_full"]] == g["goal_xy"]
+        heading = float(np.arctan2(g["goal_full"][1] - g["start_full"][1], g["goal_full"][0] - g["start_full"][0]))
+        assert round(g["yaw0_full"] - heading, 3) == g["yaw_off"]
+
+
+def _simroom_grid() -> Any:
+    from world2.capture.synthetic import SimRoomSpec, make_simroom
+    from world2.eval.planning_eval import planning_grid
+
+    room = make_simroom(SimRoomSpec(spacing=0.25, image_w=32, image_h=24, n_ring=4, n_corner=0))
+    return planning_grid(room.program)
+
+
+def test_sample_episodes_matches_the_golden_draws() -> None:
+    from world2.eval.planning_eval import Episode, sample_episodes
+
+    eps = sample_episodes(_simroom_grid(), 2, 0, 0.8, 1.0, 3.0)
+    old = json.loads(golden.GOLDEN_PLAIN.read_text())["per_goal"]
+    assert len(eps) == 2 and all(isinstance(e, Episode) for e in eps)
+    for e, g in zip(eps, old, strict=True):
+        assert e is not None and e.goal == g["goal"]
+        assert [round(float(v), 3) for v in e.start] == g["start"]
+        assert [round(float(v), 3) for v in e.goal_xy] == g["goal_xy"]
+        assert round(e.yaw0 - e.heading, 3) == g["yaw_off"] and len(e.path) >= 2
+    with pytest.raises(AttributeError):
+        eps[0].yaw0 = 0.0  # type: ignore[misc,union-attr]  # frozen
+
+
+def test_sample_episodes_with_goals_draws_only_the_yaw() -> None:
+    from world2.eval.planning_eval import sample_episodes
+
+    grid = _simroom_grid()
+    free = sample_episodes(grid, 2, 3, 0.0, 1.0, 3.0)
+    pairs = [(e.start, e.goal_xy) for e in free if e is not None]
+    walled = (np.array([-50.0, -50.0]), np.array([50.0, 50.0]))  # off the grid: no A* path, skipped
+    eps = sample_episodes(grid, 99, 7, 0.8, 1.0, 3.0, goals=[pairs[0], walled, pairs[1]])
+    assert len(eps) == 3 and eps[1] is None
+    rng = np.random.default_rng(7)  # one draw per kept episode, nothing for the pair or the skipped goal
+    for e, (s, g) in zip((eps[0], eps[2]), (pairs[0], pairs[1]), strict=True):
+        assert e is not None and np.array_equal(e.start, s) and np.array_equal(e.goal_xy, g)
+        heading = float(np.arctan2(g[1] - s[1], g[0] - s[0]))
+        assert e.heading == heading and e.yaw0 == heading + float(rng.uniform(-0.8, 0.8))
+    assert [e.goal for e in eps if e is not None] == [0, 2]
+
+
+def test_encode_context_pads_short_history_and_normalises() -> None:
+    from world2.eval.planning_eval import encode_context
+    from world2.jepa.encoder import TinyEncoder
+    from world2.jepa.features import frames_to_tensor
+
+    enc = TinyEncoder()
+    rng = np.random.default_rng(0)
+    frames = [rng.integers(0, 255, (48, 64, 3), dtype=np.uint8) for _ in range(3)]
+    acts = [np.array([0.5, -0.25], np.float32), np.array([1.0, 0.0], np.float32)]
+    norm = {"mean": [0.1] * 64, "std": [2.0] * 64}
+    out = encode_context(enc, frames, acts, 2, enc.tubelet, 8, norm)
+    clip = np.stack([frames[0]] * 5 + frames)  # the first view at rest fills the clip
+    want = (enc.encode(frames_to_tensor(clip)[None])[0][-2:] - 0.1) / 2.0
+    assert torch.equal(out.z_ctx, want)
+    assert out.info["observed_frames"] == 3 and out.info["padded_frames"] == 5
+    assert out.info["normalized_rms"] == float(want.float().square().mean().sqrt())
+    # context 2, tubelet 2: one past step = the mean of the first tubelet's actions (zero-padded)
+    assert out.past is not None and out.past.shape == (1, 2)
+    assert torch.allclose(out.past[0], torch.tensor([0.25, -0.125]))
+    one = encode_context(enc, frames, acts, 1, enc.tubelet, 8, None)
+    assert one.past is None and one.z_ctx.shape[0] == 1
+
+
+def test_plan_protocol_accepts_only_the_head_correction() -> None:
+    from world2.stages import plan_protocol
+
+    kw: dict[str, Any] = dict(seed=0, n_goals=1, context=2)
+    with pytest.raises(ValueError, match="correction"):
+        plan_protocol(None, None, None, None, None, None, None, {}, None, correction="posterior", **kw)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="probe"):
+        plan_protocol(None, None, None, None, None, None, None, {}, None, probe={"actions": []}, **kw)  # type: ignore[arg-type]
+
+
+def _replay_fixture(tmp_path: Path) -> tuple[Path, Path, str]:
+    """A recorded run's trace (metrics.json + manifest.json) whose goals come from the plain golden,
+    and the SimRoom proxy it was drawn on."""
+    from world2.common.paths import Workspace
+
+    ws = Workspace(tmp_path / "ws")
+    golden._write_proxy(ws, "simroom")
+    old = json.loads(golden.GOLDEN_PLAIN.read_text())
+    trace = tmp_path / "trace"
+    trace.mkdir()
+    keep = ("goal", "start", "goal_xy", "yaw_off")
+    metrics = {"planning": {"per_goal": [{k: g[k] for k in keep} for g in old["per_goal"]]}}
+    (trace / "metrics.json").write_text(json.dumps(metrics))
+    (trace / "manifest.json").write_text(json.dumps({"config": {"yaw_noise": 0.8, "coverage_mask": False}}))
+    sha = hashlib.sha256((trace / "metrics.json").read_bytes()).hexdigest()
+    return trace / "metrics.json", ws.stage_dir("proxy", "simroom", create=False), sha
+
+
+def test_replay_check_reproduces_and_rejects(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from world2.eval.blocked_motion import main
+
+    trace, proxy, sha = _replay_fixture(tmp_path)
+    base = ["replay-check", "--trace", str(trace), "--seed", "0", "--n-goals", "2", "--proxy", str(proxy)]
+    assert main([*base, "--sha256", sha]) == 0
+    assert "2 / 2 goals match" in capsys.readouterr().out
+    assert main([*base, "--sha256", "0" * 64]) != 0  # the trace is not the audited one
+    assert "sha256" in capsys.readouterr().out
+    assert main([*base[:4], "1", *base[5:], "--sha256", sha]) == 1  # another seed draws other episodes
+    data = json.loads(trace.read_text())
+    data["planning"]["per_goal"][1]["yaw_off"] += 0.001
+    trace.write_text(json.dumps(data))
+    sha2 = hashlib.sha256(trace.read_bytes()).hexdigest()
+    assert main([*base, "--sha256", sha2]) != 0
+    assert "goal 1" in capsys.readouterr().out

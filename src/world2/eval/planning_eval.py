@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
 
@@ -163,6 +164,136 @@ def carrot(path: Sequence[np.ndarray], xy: np.ndarray, lookahead_m: float) -> tu
     return pts[-1], float(np.arctan2(last[1], last[0])), True
 
 
+def planning_grid(program: SceneProgram, blocked: OccupancyGrid | None = None) -> OccupancyGrid:
+    """The robot's inflated planning grid (0.1 m cells, robot radius + 5 cm, ``blocked`` cells such as
+    the ``coverage_grid`` added): the grid ``planning_success`` samples episodes and plans A* on."""
+    return occupancy_from_program(
+        program, 0.1, inflate=(program.robots[0].radius if program.robots else 0.3) + 0.05, blocked=blocked
+    )
+
+
+@dataclass(frozen=True)
+class Episode:
+    """One start/goal pair of the planning eval: ``path`` is the A* path on the planning grid,
+    ``heading`` the bearing from start to goal and ``yaw0`` the start yaw (``heading`` + noise)."""
+
+    goal: int
+    start: np.ndarray
+    goal_xy: np.ndarray
+    path: list[Any]
+    heading: float
+    yaw0: float
+
+
+def sample_episodes(
+    grid: OccupancyGrid,
+    n_goals: int,
+    seed: int,
+    yaw_noise: float,
+    min_dist: float,
+    max_dist: float,
+    goals: Sequence[tuple[np.ndarray, np.ndarray]] | None = None,
+) -> list[Episode | None]:
+    """The episodes of ``planning_success`` in its rng order: per goal up to 50 tries of two
+    ``random_free_point`` draws (``min_dist``–``max_dist`` apart, A* reachable), then one yaw draw
+    ``uniform(-yaw_noise, yaw_noise)``. With ``goals`` only the yaw is drawn; a pair without an A*
+    path is skipped without a draw. ``None`` marks a goal index that produced no episode."""
+    rng = np.random.default_rng(seed)
+    out: list[Episode | None] = []
+    for g in range(len(goals) if goals is not None else n_goals):
+        path = None
+        if goals is not None:
+            start, goal = np.asarray(goals[g][0], np.float64)[:2], np.asarray(goals[g][1], np.float64)[:2]
+            path = plan_path(grid, start, goal)
+            if path is None:
+                log.warning("goal %d: no A* path from %s to %s, skipped", g, start, goal)
+                out.append(None)
+                continue
+        else:
+            for _ in range(50):
+                start, goal = random_free_point(grid, rng), random_free_point(grid, rng)
+                dist = float(np.linalg.norm(goal - start))
+                if min_dist <= dist <= max_dist:
+                    path = plan_path(grid, start, goal)
+                    if path is not None:
+                        break
+            else:
+                out.append(None)
+                continue
+        assert path is not None
+        heading = float(np.arctan2(goal[1] - start[1], goal[0] - start[0]))
+        yaw0 = heading + float(rng.uniform(-yaw_noise, yaw_noise))
+        out.append(Episode(g, start, goal, list(path), heading, yaw0))
+    return out
+
+
+@dataclass(frozen=True)
+class ContextOut:
+    """The planner's context at one step: ``z_ctx`` the last ``context`` normalised latents, ``past``
+    the per-step actions between them (``None`` for ``context`` 1), ``info`` the ``context_trace`` row."""
+
+    z_ctx: torch.Tensor
+    past: torch.Tensor | None
+    info: dict[str, Any]
+
+
+def _normalizer(norm: dict[str, Any] | None) -> Callable[[torch.Tensor], torch.Tensor]:
+    mean = torch.tensor(norm["mean"]) if norm and norm.get("mean") else None
+    std = torch.tensor(norm["std"]) if norm and norm.get("std") else None
+
+    def _norm(z: torch.Tensor) -> torch.Tensor:
+        return (z - mean.to(z.device)) / std.to(z.device) if mean is not None and std is not None else z
+
+    return _norm
+
+
+def encode_context(
+    encoder: VideoEncoder,
+    frames: Sequence[np.ndarray],
+    actions: Sequence[np.ndarray],
+    context: int,
+    tb: int,
+    clip_len: int,
+    norm: dict[str, Any] | None,
+) -> ContextOut:
+    """Encode the last ``max(context · tb, clip_len)`` observed ``frames`` as one clip (the first view
+    repeated in front while the history is short), keep its last ``context`` latents normalised with
+    ``norm``, and average the ``actions`` between the context frames over each tubelet (zeros in front
+    while the history is short), as ``jepa.features`` does."""
+    return _encode_context(encoder, frames, actions, context, tb, clip_len, _normalizer(norm))
+
+
+def _encode_context(
+    encoder: VideoEncoder,
+    frames: Sequence[np.ndarray],
+    acts: Sequence[np.ndarray],
+    context: int,
+    tb: int,
+    clip_len: int,
+    _norm: Callable[[torch.Tensor], torch.Tensor],
+) -> ContextOut:
+    need = context * tb
+    n_clip = max(need, clip_len)
+    ctx_frames = np.stack(frames[-n_clip:])
+    hist = acts[-(need - 1) :] if need > 1 else []  # actions between the context frames
+    ctx_acts = np.stack(hist) if len(hist) else np.zeros((0, 2), np.float32)
+    if len(acts) < need - 1:  # not enough history yet: the first view at rest fills in
+        ctx_acts = np.concatenate([np.zeros((need - 1 - len(acts), 2), np.float32), ctx_acts])
+    if ctx_frames.shape[0] < n_clip:
+        ctx_frames = np.concatenate([np.repeat(ctx_frames[:1], n_clip - ctx_frames.shape[0], 0), ctx_frames])
+    assert ctx_acts.shape[0] == need - 1, (ctx_acts.shape, need)
+    z_ctx = _norm(encoder.encode(frames_to_tensor(ctx_frames)[None])[0][-context:])
+    info = {
+        "observed_frames": min(len(frames), n_clip),
+        "padded_frames": max(0, n_clip - len(frames)),
+        "normalized_rms": float(z_ctx.float().square().mean().sqrt()),
+        "normalized_abs_max": float(z_ctx.float().abs().max()),
+    }
+    # per-step action of the context transitions = mean over each tubelet (as in features.py)
+    past = torch.from_numpy(ctx_acts[: (context - 1) * tb].reshape(context - 1, tb, 2).mean(1)) if context > 1 else None
+    return ContextOut(z_ctx, past, info)
+
+
 def planning_success(
     program: SceneProgram,
     assets: SceneAssets,
@@ -264,50 +395,28 @@ def planning_success(
     use_reloc = deadreckon and reloc is not None and reloc.every > 0
     use_pose = model.pose_head is not None and (cem.pose_weight > 0 or cem.heading_weight > 0)
     use_coll = model.pose_head is not None and cem.collision_weight > 0
-    rng = np.random.default_rng(seed)
-    grid = occupancy_from_program(
-        program, 0.1, inflate=(program.robots[0].radius if program.robots else 0.3) + 0.05, blocked=blocked
-    )
+    grid = planning_grid(program, blocked)
     coll_grid = grid.inflated(collision_margin_m) if collision_margin_m > 0 else grid
     anchor_current = cem.pose_anchor == "current"
-    mean = torch.tensor(norm["mean"]) if norm and norm.get("mean") else None
-    std = torch.tensor(norm["std"]) if norm and norm.get("std") else None
+    _norm = _normalizer(norm)
     ctrl = DiffDriveController()
     tb = encoder.tubelet
     context = max(1, int(context))
     clip_len = max(tb, (int(clip_len) // tb) * tb)
     results: list[dict[str, Any]] = []
 
-    def _norm(z: torch.Tensor) -> torch.Tensor:
-        return (z - mean.to(z.device)) / std.to(z.device) if mean is not None and std is not None else z
-
-    n_episodes = len(goals) if goals is not None else n_goals
-    for g in range(n_episodes):
+    # the only draws of the eval's rng: every episode is sampled up front in the same order
+    episodes = sample_episodes(grid, n_goals, seed, yaw_noise, min_dist, max_dist, goals=goals)
+    n_episodes = len(episodes)
+    for ep in episodes:
+        if ep is None:
+            continue
+        g, start, goal, path, heading, yaw0 = ep.goal, ep.start, ep.goal_xy, ep.path, ep.heading, ep.yaw0
         world = World.from_program(program)
-        path = None
-        if goals is not None:
-            start, goal = np.asarray(goals[g][0], np.float64)[:2], np.asarray(goals[g][1], np.float64)[:2]
-            dist = float(np.linalg.norm(goal - start))
-            path = plan_path(grid, start, goal)
-            if path is None:
-                log.warning("goal %d: no A* path from %s to %s, skipped", g, start, goal)
-                continue
-        else:
-            for _ in range(50):
-                start, goal = random_free_point(grid, rng), random_free_point(grid, rng)
-                dist = float(np.linalg.norm(goal - start))
-                if min_dist <= dist <= max_dist:
-                    path = plan_path(grid, start, goal)
-                    if path is not None:
-                        break
-            else:
-                continue
-        assert path is not None
+        dist = float(np.linalg.norm(goal - start))
         pts = [np.asarray(q, dtype=np.float64) for q in path]
         astar_m = float(sum(np.linalg.norm(b - a) for a, b in pairwise(pts)))
         path_corners = max(0, len(pts) - 2)  # vertices of the simplified A* path besides start and goal
-        heading = float(np.arctan2(goal[1] - start[1], goal[0] - start[0]))
-        yaw0 = heading + float(rng.uniform(-yaw_noise, yaw_noise))
         baseline = execute_astar(
             program, grid, start, goal, yaw0, fps=fps, max_frames=max_steps * tb, goal_radius=goal_radius
         )
@@ -371,32 +480,10 @@ def planning_success(
             if success or np.linalg.norm(pos[:2] - goal) < goal_radius:
                 success = True
                 break
-            need = context * tb
-            n_clip = max(need, clip_len)
-            ctx_frames = np.stack(frames[-n_clip:])
-            hist = acts[-(need - 1) :] if need > 1 else []  # actions between the context frames
-            ctx_acts = np.stack(hist) if hist else np.zeros((0, 2), np.float32)
-            if len(acts) < need - 1:  # not enough history yet: the first view at rest fills in
-                ctx_acts = np.concatenate([np.zeros((need - 1 - len(acts), 2), np.float32), ctx_acts])
-            if ctx_frames.shape[0] < n_clip:
-                ctx_frames = np.concatenate([np.repeat(ctx_frames[:1], n_clip - ctx_frames.shape[0], 0), ctx_frames])
-            assert ctx_acts.shape[0] == need - 1, (ctx_acts.shape, need)
-            z_ctx = _norm(encoder.encode(frames_to_tensor(ctx_frames)[None])[0][-context:])
-            context_trace.append(
-                {
-                    "observed_frames": min(len(frames), n_clip),
-                    "padded_frames": max(0, n_clip - len(frames)),
-                    "normalized_rms": float(z_ctx.float().square().mean().sqrt()),
-                    "normalized_abs_max": float(z_ctx.float().abs().max()),
-                }
-            )
+            ctx = _encode_context(encoder, frames, acts, context, tb, clip_len, _norm)
+            z_ctx, past = ctx.z_ctx, ctx.past
+            context_trace.append(ctx.info)
             trace.append(round(float((z_ctx[-1] - z_goal).pow(2).mean()), 4))
-            # per-step action of the context transitions = mean over each tubelet (as in features.py)
-            past = (
-                torch.from_numpy(ctx_acts[: (context - 1) * tb].reshape(context - 1, tb, 2).mean(1))
-                if context > 1
-                else None
-            )
             # the pose head's reference: the first context step = the first frame of its tubelet
             ref_idx = max(0, len(frames) - context * tb)
             cur = est[last_est_frame]  # the latest estimate (the first frame of the last executed step)
@@ -593,6 +680,9 @@ def planning_success(
                 "start": [round(float(start[0]), 3), round(float(start[1]), 3)],
                 "goal_xy": [round(float(goal[0]), 3), round(float(goal[1]), 3)],
                 "yaw_off": round(yaw0 - heading, 3),
+                "start_full": [float(start[0]), float(start[1])],
+                "goal_full": [float(goal[0]), float(goal[1])],
+                "yaw0_full": float(yaw0),
                 "latent_dist_first": trace[0] if trace else None,
                 "latent_dist_min": min(trace) if trace else None,
                 "latent_dist_last": trace[-1] if trace else None,
