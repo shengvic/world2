@@ -164,8 +164,9 @@ Each arm is two settings: `cem.blocked_weight` (the planner cost) and the protoc
 starts, goal poses and initial yaw, else it raises) and `default_policy_arm` (which arm the committed
 config runs). In `jepa_plan_eval` the key applies to the headline and every ablation. `plan_protocol` takes the correction only
 from its `correction` argument and the back-off speed only from the stage config; a protocol holding
-`blocked_correction` or `backoff_speed` with another value raises before any episode runs. Until fix B is
-built, an episode with `blocked_correction: posterior` raises.
+`blocked_correction` or `backoff_speed` with another value raises before any episode runs. Under
+`blocked_correction: posterior` the top-level `posterior_margin` (default `null`) is required: a protocol
+without one raises, and a protocol holding another `posterior_margin` raises like the other keys.
 
 ### 6.4 Candidate fixes, cheapest first
 
@@ -174,8 +175,18 @@ built, an episode with `blocked_correction: posterior` raises.
   latent with two predictions from the same context: the predictor's output for the commanded
   action, and its output for "rotation only". If the observation is closer to "rotation only" by a
   margin, treat the step as blocked. The margin is calibrated on validation rollouts, which carry
-  per-frame blocked labels, so calibration costs no GPU beyond predictor passes on cached features
-  `[verify]`. This replaces use 2 of the head with evidence instead of a forecast.
+  per-frame blocked labels. This replaces use 2 of the head with evidence instead of a forecast.
+  As built (`planner.posterior_check`): one batched predictor pass over the commanded action and its
+  rotation-only twin `(0, a_yaw)` from the step's context; each distance is the mean square over
+  tokens and channels against the observed next latent (the post-step context's last latent), and the
+  step stayed when `d_cmd − d_rot > posterior_margin`. The planner records `posterior_trace`
+  (`posterior_stayed`, `d_cmd`, `d_rot` per executed step) and encodes the context after every step,
+  so an episode makes 2 + S encoder calls instead of 1 + S. Calibration is causal on the validation
+  rollouts (`blocked_motion.calibrate_posterior`): step s uses the planner's rolling window before and
+  after the tubelet, the tubelet-mean action and the label "more than half the tubelet's frames
+  blocked"; the cached `jepa_features` latents come from whole clips, not that window, so they serve
+  only diagnostics (`calibrate_posterior_cached`). Calibration costs encoder passes, about one per
+  scored step; `choose_margin` takes the margin with the best F1 (ties to the smaller margin).
 - **C. Coverage and one retrain.** Raise reverse and pressing coverage in `configs/rollouts.yaml`
   (for example `reverse_prob` 0.1 → 0.25 and pressing segments that end in a reverse at the
   back-off speed `[estimate]`), regenerate rollouts, features and the predictor once. Cost of one
@@ -250,7 +261,7 @@ reads it for `M4.blocked_motion`.
 1. Probe panel, trace fields and `probe_metrics`, with S2-A1 … S2-A3.
 2. Arms `nohead` and `costonly`; pairing and failure checks (S2-A4).
 3. Fix B offline on the 30 validation rollouts: calibrate the margin, report its precision and
-   recall there. No GPU launch needed if cached features suffice `[verify]`.
+   recall there. Causal calibration encodes the rollouts' frames, so it needs encoder passes (§6.4 B).
 4. Fix D check against the training action distribution.
 5. Package and run tuning episodes; choose thresholds; apply the stop rule for fix C.
 6. Freeze, run evaluation episodes, download, verify, recompute.

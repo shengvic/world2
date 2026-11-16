@@ -464,14 +464,44 @@ def test_correction_switch_turns_the_head_correction_off() -> None:
     assert head["per_goal"][0]["blocked_pred_trace"] and costonly["per_goal"][0]["blocked_pred_trace"]
 
 
-def test_posterior_correction_waits_for_task_5() -> None:
+def test_posterior_correction_needs_a_margin() -> None:
+    """Fix B (S2 §6.4 B): ``posterior`` without ``posterior_margin`` raises before any episode runs."""
     from world2.eval.planning_eval import planning_success
 
     args: list[Any] = [None] * 6
-    with pytest.raises(NotImplementedError, match="Task 5"):
+    with pytest.raises(ValueError, match="posterior_margin"):
         planning_success(*args, blocked_correction="posterior")
+    with pytest.raises(ValueError, match="posterior_margin"):
+        planning_success(*args, blocked_correction="posterior", posterior_margin=None)
     with pytest.raises(ValueError, match="blocked_correction"):
         planning_success(*args, blocked_correction="maybe")
+
+
+def test_plan_protocol_carries_the_posterior_margin() -> None:
+    """``plan_protocol`` needs a margin under ``posterior`` and refuses a protocol whose ``posterior_margin``
+    differs from its keyword (a ``build_arm`` protocol carries it), as for ``blocked_correction``."""
+    from types import SimpleNamespace
+
+    from world2.stages import plan_protocol
+
+    kw: dict[str, Any] = dict(seed=0, n_goals=1, context=2)
+    ctx = SimpleNamespace(cfg={"backoff_speed": -0.5})
+    args: tuple[Any, ...] = (None, None, None, None, None, None)
+    with pytest.raises(ValueError, match="posterior_margin"):
+        plan_protocol(ctx, *args, {}, None, correction="posterior", **kw)  # type: ignore[arg-type]
+    proto, _ = bm.build_arm({"localization": "deadreckon", "posterior_margin": 0.05}, {}, "posterior")
+    with pytest.raises(ValueError, match=r"posterior_margin.*0\.05.*0\.1"):
+        plan_protocol(ctx, *args, proto, None, correction="posterior", posterior_margin=0.1, **kw)  # type: ignore[arg-type]
+    # agreeing keys pass the check (and fail later, on the missing protocol keys, not on the check)
+    with pytest.raises(KeyError, match="image"):
+        plan_protocol(ctx, *args, proto, None, correction="posterior", posterior_margin=0.05, **kw)  # type: ignore[arg-type]
+    with pytest.raises(KeyError, match="image"):  # no margin key in the protocol: the keyword is the carrier
+        plan_protocol(ctx, *args, {}, None, correction="posterior", posterior_margin=0.05, **kw)  # type: ignore[arg-type]
+
+
+def test_stage_config_carries_a_null_margin() -> None:
+    cfg = load_stage_config("jepa_plan_eval", "mipnerf360_room")
+    assert "posterior_margin" in cfg and cfg["posterior_margin"] is None
 
 
 # ---------------------------------------------------------------- the next-encoding cache (B10, D8 step 1)
@@ -546,3 +576,200 @@ def test_cached_context_equals_a_fresh_encode() -> None:
     assert (first.past is None) == (fresh.past is None) and torch.equal(first.past, fresh.past)  # type: ignore[arg-type]
     encode_context(enc, frames + frames[:1], acts + acts[:1], 2, 2, 8, None, cache=cache)
     assert enc.calls == 3 and sorted(cache) == [5, 6]  # a new length is a new key
+
+
+# ---------------------------------------------------------------- fix B: posterior check and calibration (D8)
+
+
+def test_choose_margin_literal() -> None:
+    """S2-R8: the margin maximises F1 of ``d_cmd - d_rot > margin`` against the labels; it is a value of the
+    difference (stayed = strictly above it), so a literal case has a hand-picked answer."""
+    # diff = d_cmd - d_rot = [0.5, 0.1, 0.3, -0.2]; stayed steps are the 1st and 3rd
+    d_rot = np.array([0.1, 0.2, 0.2, 0.4])
+    d_cmd = d_rot + np.array([0.5, 0.1, 0.3, -0.2])
+    m = bm.choose_margin(d_cmd, d_rot, [True, False, True, False])
+    # margin 0.1 keeps {0.5, 0.3}: precision 1, recall 1; -0.2 would also take 0.1 (F1 0.8)
+    assert m["margin"] == pytest.approx(0.1)
+    assert (m["precision"], m["recall"], m["f1"], m["n_pos"]) == (1.0, 1.0, 1.0, 2)
+
+
+def test_choose_margin_ties_take_the_smallest_margin() -> None:
+    # diff [0.3, 0.2, 0.1, 0.0], stayed = 1st and 4th. margin 0.2 -> {0.3}: P 1, R 1/2, F1 2/3.
+    # every step (a margin just below 0.0) -> P 1/2, R 1, F1 2/3: the tie goes to the smaller margin
+    diff = np.array([0.3, 0.2, 0.1, 0.0])
+    m = bm.choose_margin(diff, np.zeros(4), [True, False, False, True])
+    assert m["margin"] < 0.0 and m["margin"] == np.nextafter(0.0, -np.inf)
+    assert (m["precision"], m["recall"], m["n_pos"]) == (0.5, 1.0, 2)
+    assert m["f1"] == pytest.approx(2 / 3)
+    json.dumps(m)
+
+
+def test_choose_margin_without_positives() -> None:
+    m = bm.choose_margin([0.2, 0.1], [0.0, 0.0], [False, False])
+    assert m == {"margin": None, "precision": None, "recall": None, "f1": None, "n_pos": 0}
+    with pytest.raises(ValueError, match="length"):
+        bm.choose_margin([0.2, 0.1], [0.0], [False, False])
+
+
+def test_posterior_check_compares_the_command_with_its_rotation() -> None:
+    from world2.jepa.planner import posterior_check
+
+    _room, _assets, _enc, model = golden._tiny_world()
+    g = torch.Generator().manual_seed(3)
+    z_ctx = torch.randn(2, 16, 64, generator=g)
+    past = np.array([[0.4, -0.2]], np.float32)
+    a = np.array([0.8, 0.5], np.float32)
+    acts = torch.tensor([[[0.4, -0.2], [0.8, 0.5]], [[0.4, -0.2], [0.0, 0.5]]])
+    pred, _pose, _blk = model.rollout_heads(z_ctx[None].expand(2, 2, 16, 64), acts)
+    z_next = pred[1, 0].clone()  # the observation is exactly the rotation-only prediction
+    stayed, d_cmd, d_rot = posterior_check(model, z_ctx, z_next, a, past, margin=0.0)
+    assert d_rot == pytest.approx(0.0, abs=1e-12)
+    assert d_cmd == pytest.approx(float((pred[0, 0] - z_next).pow(2).mean()))
+    assert d_cmd > 0 and stayed
+    assert posterior_check(model, z_ctx, z_next, a, past, margin=d_cmd + 1e-6)[0] is False
+    z_moved = pred[0, 0].clone()  # the observation is the commanded prediction: it moved
+    stayed2, d_cmd2, d_rot2 = posterior_check(model, z_ctx, z_moved, torch.from_numpy(a), past, margin=0.0)
+    assert not stayed2 and d_cmd2 == pytest.approx(0.0, abs=1e-12) and d_rot2 == pytest.approx(d_cmd)
+    with pytest.raises(ValueError, match="action"):
+        posterior_check(model, z_ctx, z_next, np.zeros(3), past, margin=0.0)
+
+
+class _RecordingEncoder(TinyEncoder):
+    """A ``TinyEncoder`` that records, per ``encode`` call, the frame indices of its clip (frame ``i`` of the
+    fixture has the constant value ``3 i``)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.clips: list[list[int]] = []
+
+    def encode(self, frames: torch.Tensor) -> torch.Tensor:
+        self.clips.append([round(float(v) * 255 / 3) for v in frames[0, :, 0, 0, 0]])
+        return super().encode(frames)
+
+
+def _calib_fixture(root: Path, name: str = "r0", n_frames: int = 9) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A rollout dir ``root/name`` with ``rgb/`` PNG frames (frame i = 3 i everywhere) and ``rollout.npz``.
+    Tubelet 2: step 1 (frames 2-3) is blocked, step 3 is half blocked (label False)."""
+    import imageio.v3 as iio
+
+    d = root / name / "rgb"
+    d.mkdir(parents=True)
+    frames = np.stack([np.full((48, 64, 3), 3 * i, np.uint8) for i in range(n_frames)])
+    for i, f in enumerate(frames):
+        iio.imwrite(d / f"{i:05d}.png", f)
+    rng = np.random.default_rng(0)
+    action = rng.uniform(-1, 1, (n_frames, 2)).astype(np.float32)
+    blocked = np.zeros(n_frames, bool)
+    blocked[[2, 3, 6]] = True
+    np.savez(root / name / "rollout.npz", action=action, blocked=blocked)
+    return frames, action, blocked
+
+
+def _clip(length: int, n_clip: int = 4) -> list[int]:
+    """The frame indices ``encode_context`` feeds the encoder for the first ``length`` frames."""
+    idx = list(range(length))[-n_clip:]
+    return [idx[0]] * (n_clip - len(idx)) + idx
+
+
+def test_calibration_windows_are_causal(tmp_path: Path) -> None:
+    """D8: step s is scored from the pre-context of ``frames[: s·tb + 1]`` and the post-context of
+    ``frames[: (s+1)·tb + 1]`` with the planner's ``encode_context`` and ``posterior_check``; the post-context
+    is reused as the next step's pre-context (one cache per rollout)."""
+    from world2.eval.planning_eval import encode_context
+    from world2.jepa.planner import posterior_check
+
+    frames, action, _blocked = _calib_fixture(tmp_path)
+    _room, _assets, _e, model = golden._tiny_world()
+    enc = _RecordingEncoder()
+    norm = {"mean": [0.1] * 64, "std": [2.0] * 64}
+    out = bm.calibrate_posterior(model, enc, tmp_path, ["r0"], norm, 2, 2, None, 0, clip_len=4)
+    assert out["n_steps"] == 4 and out["labels"] == [False, True, False, False] and out["n_pos"] == 1
+    assert out["steps"] == [["r0", s] for s in range(4)]
+    # pre of step 0 (1 frame), then the post of each step = 3, 5, 7, 9 frames
+    assert enc.clips == [_clip(n) for n in (1, 3, 5, 7, 9)]
+    ref = TinyEncoder()
+    for s in range(4):
+        pre = encode_context(ref, list(frames[: s * 2 + 1]), list(action[: s * 2]), 2, 2, 4, norm)
+        post = encode_context(ref, list(frames[: (s + 1) * 2 + 1]), list(action[: (s + 1) * 2]), 2, 2, 4, norm)
+        a = action[s * 2 : (s + 1) * 2].mean(0)
+        _st, d_cmd, d_rot = posterior_check(model, pre.z_ctx, post.z_ctx[-1], a, pre.past, 0.0)
+        assert (out["d_cmd"][s], out["d_rot"][s]) == (d_cmd, d_rot)
+    json.dumps(out)
+
+
+def test_calibration_subsample_keeps_every_blocked_step(tmp_path: Path) -> None:
+    _calib_fixture(tmp_path, "r0", 13)
+    _calib_fixture(tmp_path, "r1", 13)
+    _room, _assets, _e, model = golden._tiny_world()
+    enc = _RecordingEncoder()
+    a = bm.calibrate_posterior(model, enc, tmp_path, ["r0", "r1"], None, 2, 2, 3, 7, clip_len=4)
+    b = bm.calibrate_posterior(model, TinyEncoder(), tmp_path, ["r0", "r1"], None, 2, 2, 3, 7, clip_len=4)
+    assert a["n_steps"] == 5 and a["n_pos"] == 2 and sum(a["labels"]) == 2  # both blocked steps + 3 others
+    assert a["steps"] == b["steps"] and a["d_cmd"] == b["d_cmd"]  # seeded
+    assert ["r0", 1] in a["steps"] and ["r1", 1] in a["steps"]
+    full = bm.calibrate_posterior(model, TinyEncoder(), tmp_path, ["r0", "r1"], None, 2, 2, None, 0, clip_len=4)
+    assert full["n_steps"] == 12 and full["n_pos"] == 2
+    big = bm.calibrate_posterior(model, TinyEncoder(), tmp_path, ["r0", "r1"], None, 2, 2, 100, 0, clip_len=4)
+    assert big["steps"] == full["steps"]  # more others asked than exist: every step
+    for k, (name, s) in enumerate(a["steps"]):
+        j = full["steps"].index([name, s])
+        assert (a["d_cmd"][k], a["d_rot"][k], a["labels"][k]) == (full["d_cmd"][j], full["d_rot"][j], full["labels"][j])
+
+
+def test_calibration_on_cached_features(tmp_path: Path) -> None:
+    """The cached-feature path (CPU tests and diagnostics only) scores latent step k from the cached
+    latents ``z[k-C+1 : k+1]`` and ``z[k+1]`` with the same ``posterior_check``."""
+    from world2.jepa.planner import posterior_check
+
+    _room, _assets, _e, model = golden._tiny_world()
+    g = torch.Generator().manual_seed(5)
+    z = torch.randn(6, 16, 64, generator=g).numpy()
+    action = np.linspace(-1, 1, 12, dtype=np.float32).reshape(6, 2)
+    blocked = np.array([0.0, 1.0, 0.5, 0.0, 1.0, 0.0], np.float32)
+    np.savez(tmp_path / "r0.npz", z=z, action=action, blocked=blocked)
+    out = bm.calibrate_posterior_cached(model, tmp_path, ["r0"], None, 2, None, 0)
+    assert out["n_steps"] == 4 and out["labels"] == [True, False, False, True]  # k = 1 … 4
+    zt = torch.from_numpy(z)
+    _st, d_cmd, d_rot = posterior_check(model, zt[1:3], zt[3], action[2], action[1:2], 0.0)
+    assert (out["d_cmd"][1], out["d_rot"][1]) == (d_cmd, d_rot)
+    sub = bm.calibrate_posterior_cached(model, tmp_path, ["r0"], None, 2, 1, 0)
+    assert sub["n_steps"] == 3 and sub["n_pos"] == 2
+
+
+def test_posterior_arm_records_the_check_and_encodes_two_plus_steps() -> None:
+    """D8: under ``posterior`` the post-step context is encoded after every executed step (the last one too):
+    goal latent + first context + one per step = 2 + S. Per goal ``posterior_trace`` holds one record per
+    executed step and ``n_est_blocked`` counts the stayed ones. The ``head`` arm, on the same episode, which uses
+    all its steps, encodes nothing after the last step (1 + S) and records no ``posterior_trace``."""
+    out, enc = _counted_run("posterior", posterior_margin=0.0)
+    row = out["per_goal"][0]
+    s = len(row["action_trace"])
+    assert s == row["steps"] == 4 and not row["success"]  # the episode runs to max_steps
+    assert enc.calls == 2 + s
+    trace = row["posterior_trace"]
+    assert len(trace) == s and all(set(r) == {"posterior_stayed", "d_cmd", "d_rot"} for r in trace)
+    assert all(r["posterior_stayed"] == (r["d_cmd"] - r["d_rot"] > 0.0) for r in trace)
+    assert row["n_est_blocked"] == sum(r["posterior_stayed"] for r in trace)
+    head, henc = _counted_run("head")
+    hrow = head["per_goal"][0]
+    assert len(hrow["action_trace"]) == hrow["steps"] == 4 and not hrow["success"]
+    assert henc.calls == 1 + 4  # no encode after the last allowed step
+    assert "posterior_trace" not in hrow
+    nohead, _ = _counted_run("nohead")
+    assert "posterior_trace" not in nohead["per_goal"][0]
+
+
+@pytest.mark.parametrize("margin", [math.inf, -math.inf])
+def test_posterior_margin_extremes(margin: float) -> None:
+    """An infinite margin never holds a step: the run equals ``nohead`` (same planner weight, no correction)
+    but for ``posterior_trace``; a margin of -inf holds every dead-reckoning step."""
+    post, _ = _counted_run("posterior", posterior_margin=margin)
+    prow = post["per_goal"][0]
+    stayed = [r["posterior_stayed"] for r in prow["posterior_trace"]]
+    if margin > 0:
+        nohead, _ = _counted_run("nohead")
+        nrow = nohead["per_goal"][0]
+        assert not any(stayed) and prow["n_est_blocked"] == 0
+        assert {k: v for k, v in prow.items() if k != "posterior_trace"} == nrow
+    else:
+        assert all(stayed) and prow["n_est_blocked"] == len(stayed) > 0

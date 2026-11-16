@@ -928,6 +928,7 @@ def plan_protocol(
     n_goals: int,
     probe: dict[str, Any] | None = None,
     correction: str = "head",
+    posterior_margin: float | None = None,
     context: int,
     blocked: OccupancyGrid | None = None,
 ) -> dict[str, Any]:
@@ -937,14 +938,18 @@ def plan_protocol(
     ``context`` is the predictor's training context (``cfg.context`` other than ``auto`` overrides
     it) and ``blocked`` the coverage grid. ``probe`` (the ``probe`` block of ``configs/blocked_motion.yaml``)
     adds the counterfactual blocked probe to the trace (S2 §6.1). ``correction`` is the ``blocked_correction``
-    protocol key (S2 plan D6: ``head`` = today, ``none``, ``posterior`` = fix B, not implemented before Task 5),
-    passed to ``planning_success`` as ``blocked_correction``. ``correction`` and ``cfg.backoff_speed`` are the only
-    carriers of those two settings: a ``protocol`` that holds ``blocked_correction`` or ``backoff_speed`` (a
-    ``build_arm`` result, a merged ablation) with another value raises ``ValueError`` before any episode runs."""
+    protocol key (S2 plan D6: ``head`` = today, ``none``, ``posterior`` = fix B, S2 §6.4 B), passed to
+    ``planning_success`` as ``blocked_correction``; ``posterior_margin`` (the stage config's top-level key) is fix
+    B's margin and is required under ``posterior`` (``None`` raises ``ValueError``). ``correction``,
+    ``posterior_margin`` and ``cfg.backoff_speed`` are the only carriers of those three settings: a ``protocol``
+    that holds ``blocked_correction``, ``posterior_margin`` or ``backoff_speed`` (a ``build_arm`` result, a merged
+    ablation) with another value raises ``ValueError`` before any episode runs."""
     from world2.eval.planning_eval import BLOCKED_CORRECTIONS, planning_success, probe_panel
 
     if correction not in BLOCKED_CORRECTIONS:
         raise ValueError(f"correction must be one of {BLOCKED_CORRECTIONS}, got {correction!r}")
+    if correction == "posterior" and posterior_margin is None:
+        raise ValueError("correction 'posterior' (fix B) needs a posterior_margin; got None")
 
     if probe is not None:
         probe_panel(probe)  # a malformed panel fails before any episode runs
@@ -954,6 +959,10 @@ def plan_protocol(
         raise ValueError(f"protocol blocked_correction {protocol['blocked_correction']!r} != correction {correction!r}")
     if float(protocol.get("backoff_speed", backoff_speed)) != backoff_speed:
         raise ValueError(f"protocol backoff_speed {float(protocol['backoff_speed'])} != config {backoff_speed}")
+    if "posterior_margin" in protocol:
+        pm = protocol["posterior_margin"]
+        if (None if pm is None else float(pm)) != (None if posterior_margin is None else float(posterior_margin)):
+            raise ValueError(f"protocol posterior_margin {pm} != posterior_margin {posterior_margin}")
     from world2.eval.relocalize import RelocConfig
 
     cfg = ctx.cfg
@@ -987,6 +996,7 @@ def plan_protocol(
         reloc=RelocConfig(**{**reloc_cfg, "every": int(protocol["reloc_every"])}),
         probe=probe,
         blocked_correction=correction,
+        posterior_margin=posterior_margin,
     )
 
 
@@ -1147,6 +1157,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         context=context,
         blocked=blocked,
         correction=str(ctx.cfg.get("blocked_correction", "head")),
+        posterior_margin=None if ctx.cfg.get("posterior_margin") is None else float(ctx.cfg["posterior_margin"]),
     )
     norm = ck.get("norm")
     out["planning"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, protocol, cem, **plan_kw)

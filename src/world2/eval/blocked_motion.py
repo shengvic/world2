@@ -15,7 +15,11 @@ defaults otherwise). Exit status: 0 all goals match, 1 a goal differs, 2 the tra
 
 The experiment arms (S2 plan D6) are overrides of the headline protocol and its ``cem`` block: ``ARMS``,
 ``build_arm`` (strict about keys), ``check_pairing`` (the arms ran the same episodes) and
-``default_policy_arm`` (which arm the committed ``jepa_plan_eval`` config runs)."""
+``default_policy_arm`` (which arm the committed ``jepa_plan_eval`` config runs).
+
+Fix B (S2 §6.4 B, plan D8): ``calibrate_posterior`` scores ``planner.posterior_check`` causally on the
+validation rollouts, ``choose_margin`` picks the margin with the best F1; ``calibrate_posterior_cached`` does the
+same on cached latents, for CPU tests and diagnostics only."""
 
 from __future__ import annotations
 
@@ -158,6 +162,235 @@ def default_policy_arm(stage_cfg: dict[str, Any], profile: Mapping[str, Any]) ->
         f"no arm matches the stage's policy {want} (blocked_weight, correction, margin, backoff_speed); "
         f"arms resolve to {tried}"
     )
+
+
+def choose_margin(d_cmd: Sequence[float], d_rot: Sequence[float], labels: Sequence[bool]) -> dict[str, Any]:
+    """Fix B's margin (S2 §6.4 B, plan D8): the ``margin`` for which ``stayed = d_cmd - d_rot > margin`` has the
+    highest F1 against ``labels`` (True = the step was blocked). The candidates are the distinct values of the
+    difference (a margin equal to one leaves that step "moved") and the double just below the smallest (every step
+    "stayed"); F1 is compared exactly (as a fraction), and a tie goes to the smallest margin. Returns ``margin``,
+    ``precision``, ``recall``, ``f1`` at it and ``n_pos``; with no positive label ``margin`` and the scores are
+    ``None`` and ``n_pos`` is 0. Pure numpy."""
+    from fractions import Fraction
+
+    import numpy as np
+
+    dc, dr = np.asarray(d_cmd, np.float64).reshape(-1), np.asarray(d_rot, np.float64).reshape(-1)
+    y = np.asarray(labels, bool).reshape(-1)
+    if not dc.shape == dr.shape == y.shape:
+        raise ValueError(f"d_cmd, d_rot and labels must have one length, got {dc.shape}, {dr.shape}, {y.shape}")
+    n_pos = int(y.sum())
+    if n_pos == 0:
+        return {"margin": None, "precision": None, "recall": None, "f1": None, "n_pos": 0}
+    diff = dc - dr
+    values = np.unique(diff)  # sorted ascending: the first best F1 found is the smallest margin
+    best: tuple[Fraction, float, int, int] | None = None
+    for m in [float(np.nextafter(values[0], -np.inf)), *(float(v) for v in values)]:
+        pred = diff > m
+        tp, fp = int((pred & y).sum()), int((pred & ~y).sum())
+        f1 = Fraction(2 * tp, 2 * tp + fp + (n_pos - tp))
+        if best is None or f1 > best[0]:
+            best = (f1, m, tp, fp)
+    assert best is not None
+    f1, m, tp, fp = best
+    return {
+        "margin": m,
+        "precision": tp / (tp + fp) if tp + fp else None,
+        "recall": tp / n_pos,
+        "f1": float(f1),
+        "n_pos": n_pos,
+    }
+
+
+def _pick_steps(labels: Sequence[bool], subsample: int | None, seed: int) -> list[int]:
+    """Indices into ``labels``: all of them for ``subsample`` None, else every positive plus ``subsample`` others
+    drawn without replacement with ``seed`` (all of them when fewer exist), in their original order."""
+    import numpy as np
+
+    if subsample is None:
+        return list(range(len(labels)))
+    pos = [i for i, b in enumerate(labels) if b]
+    neg = [i for i, b in enumerate(labels) if not b]
+    k = min(max(0, int(subsample)), len(neg))
+    drawn: list[int] = np.random.default_rng(seed).choice(len(neg), size=k, replace=False).tolist() if k else []
+    return sorted(pos + [neg[j] for j in drawn])
+
+
+def calibrate_posterior(
+    model: Any,
+    encoder: Any,
+    rollouts_dir: Path | str,
+    val_names: Sequence[str],
+    norm: dict[str, Any] | None,
+    context: int,
+    tb: int,
+    subsample: int | None,
+    seed: int,
+    *,
+    clip_len: int = 16,
+) -> dict[str, Any]:
+    """Fix B's causal calibration data (S2 §6.4 B, plan D8): ``posterior_check``'s distances for the steps of the
+    validation rollouts ``val_names`` under ``rollouts_dir``, computed as the planner does in closed loop. Step
+    ``s`` of a rollout (frames from ``rgb.mp4`` via ``read_mp4``, the ``rgb/`` PNG folder otherwise; ``action``
+    and ``blocked`` from ``rollout.npz``, ``action[t]`` / ``blocked[t]`` the move from frame t to t+1) has the
+    pre-context ``encode_context(frames[: s·tb + 1], action[: s·tb])``, the post-context
+    ``encode_context(frames[: (s+1)·tb + 1], action[: (s+1)·tb])`` (the planner's rolling window: ``context``,
+    ``tb``, ``clip_len``, ``norm``), the tubelet-mean action ``action[s·tb : (s+1)·tb].mean(0)`` and the label
+    ``mean(blocked[s·tb : (s+1)·tb]) > 0.5``. One context cache per rollout, so a post-context is reused as the
+    next step's pre-context. ``subsample`` None scores every step; an integer ``k`` every blocked step plus ``k``
+    others drawn with ``seed`` (over all rollouts' steps). Costs encoder passes (about one per scored step plus
+    one per gap in the subsample). Returns ``d_cmd``, ``d_rot``, ``labels`` (lists, one per scored step, in
+    rollout then step order), ``steps`` ([name, s] per scored step), ``n_steps``, ``n_pos`` and ``seconds``."""
+    import time
+
+    import numpy as np
+
+    from world2.common.io import load_npz
+    from world2.eval.planning_eval import ContextOut, encode_context
+    from world2.jepa.planner import posterior_check
+
+    t0 = time.time()
+    root = Path(rollouts_dir)
+    meta: list[tuple[str, np.ndarray, int]] = []  # name, action, n_steps
+    cand: list[tuple[int, int]] = []  # (rollout index, step)
+    labels_all: list[bool] = []
+    for name in val_names:
+        d = root / name
+        r = load_npz(d / "rollout.npz")
+        if "blocked" not in r:
+            raise ValueError(f"{d}: rollout.npz has no blocked labels; fix B cannot be calibrated on it")
+        action = np.asarray(r["action"], np.float32)
+        blocked = np.asarray(r["blocked"], np.float32).reshape(-1)
+        n_frames = int(_rollout_frames(d).shape[0])  # decoded again below; encoder passes dominate
+        n_steps = max(0, min((n_frames - 1) // tb, action.shape[0] // tb, blocked.shape[0] // tb))
+        ri = len(meta)
+        meta.append((name, action, n_steps))
+        for s in range(n_steps):
+            cand.append((ri, s))
+            labels_all.append(bool(blocked[s * tb : (s + 1) * tb].mean() > 0.5))
+    keep = _pick_steps(labels_all, subsample, seed)
+    d_cmd: list[float] = []
+    d_rot: list[float] = []
+    labels: list[bool] = []
+    steps: list[list[Any]] = []
+    by_rollout: dict[int, list[int]] = {}
+    for i in keep:
+        by_rollout.setdefault(cand[i][0], []).append(i)
+    for ri in sorted(by_rollout):
+        name, action, _n = meta[ri]
+        d = root / name
+        frames = _rollout_frames(d)
+        cache: dict[int, ContextOut] = {}
+        for i in by_rollout[ri]:
+            s = cand[i][1]
+            pre = encode_context(
+                encoder, frames[: s * tb + 1], list(action[: s * tb]), context, tb, clip_len, norm, cache=cache
+            )
+            post = encode_context(
+                encoder,
+                frames[: (s + 1) * tb + 1],
+                list(action[: (s + 1) * tb]),
+                context,
+                tb,
+                clip_len,
+                norm,
+                cache=cache,
+            )
+            a = action[s * tb : (s + 1) * tb].mean(0)
+            _stayed, dc, dr = posterior_check(model, pre.z_ctx, post.z_ctx[-1], a, pre.past, 0.0)
+            d_cmd.append(dc)
+            d_rot.append(dr)
+            labels.append(labels_all[i])
+            steps.append([name, s])
+    return {
+        "d_cmd": d_cmd,
+        "d_rot": d_rot,
+        "labels": labels,
+        "steps": steps,
+        "n_steps": len(labels),
+        "n_pos": int(sum(labels)),
+        "seconds": time.time() - t0,
+    }
+
+
+def _rollout_frames(rollout_dir: Path) -> Any:
+    """A rollout's frames, uint8 (T, H, W, 3): ``rgb.mp4``, else the ``rgb/`` PNG folder ``write_mp4`` falls back to."""
+    from world2.common.io import read_mp4
+
+    mp4 = rollout_dir / "rgb.mp4"
+    return read_mp4(mp4 if mp4.exists() else rollout_dir / "rgb")
+
+
+def calibrate_posterior_cached(
+    model: Any,
+    latents_dir: Path | str,
+    val_names: Sequence[str],
+    norm: dict[str, Any] | None,
+    context: int,
+    subsample: int | None,
+    seed: int,
+    *,
+    rollouts_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """For CPU tests and diagnostics only; no stage calls it. ``calibrate_posterior`` on the cached
+    ``jepa_features`` latents ``<latents_dir>/<name>.npz`` (``z`` (T, N, D), ``action`` (T, A), ``blocked`` or,
+    without it, the labels from ``<rollouts_dir>/<name>/rollout.npz``) instead of the planner's rolling window:
+    latent step ``k`` (``context - 1 ≤ k ≤ T - 2``) is scored from ``z[k-C+1 : k+1]``, the past actions
+    ``action[k-C+1 : k]``, the action ``action[k]`` and the next latent ``z[k+1]`` (normalised with ``norm``);
+    label ``blocked[k] > 0.5``. These latents come from whole clips, not the planner's causal window (plan B11),
+    so a margin from here is a diagnostic, not fix B's margin. Same return keys and ``subsample`` rule."""
+    import time
+
+    import numpy as np
+    import torch
+
+    from world2.common.io import load_npz
+    from world2.eval.planning_eval import _normalizer
+    from world2.jepa.data import rollout_blocked
+    from world2.jepa.planner import posterior_check
+
+    t0 = time.time()
+    _norm = _normalizer(norm)
+    clips: list[tuple[str, torch.Tensor, np.ndarray]] = []
+    cand: list[tuple[int, int]] = []
+    labels_all: list[bool] = []
+    for name in val_names:
+        f = load_npz(Path(latents_dir) / f"{name}.npz")
+        z = _norm(torch.as_tensor(np.asarray(f["z"], np.float32)))
+        action = np.asarray(f["action"], np.float32)
+        blocked = f.get("blocked")
+        if blocked is None and rollouts_dir is not None:
+            blocked = rollout_blocked(Path(rollouts_dir) / name, z.shape[0])
+        if blocked is None:
+            raise ValueError(f"{name}: no blocked labels in the latents or the rollout")
+        b = np.asarray(blocked, np.float32).reshape(-1)
+        ci = len(clips)
+        clips.append((name, z, action))
+        for k in range(context - 1, z.shape[0] - 1):
+            cand.append((ci, k))
+            labels_all.append(bool(b[k] > 0.5))
+    keep = _pick_steps(labels_all, subsample, seed)
+    d_cmd: list[float] = []
+    d_rot: list[float] = []
+    steps: list[list[Any]] = []
+    for i in keep:
+        ci, k = cand[i]
+        name, z, action = clips[ci]
+        past = action[k - context + 1 : k] if context > 1 else None
+        _stayed, dc, dr = posterior_check(model, z[k - context + 1 : k + 1], z[k + 1], action[k], past, 0.0)
+        d_cmd.append(dc)
+        d_rot.append(dr)
+        steps.append([name, k])
+    labels = [labels_all[i] for i in keep]
+    return {
+        "d_cmd": d_cmd,
+        "d_rot": d_rot,
+        "labels": labels,
+        "steps": steps,
+        "n_steps": len(labels),
+        "n_pos": int(sum(labels)),
+        "seconds": time.time() - t0,
+    }
 
 
 def _run_config(trace: Path) -> dict[str, Any]:

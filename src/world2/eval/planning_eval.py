@@ -17,7 +17,7 @@ from world2.eval.navigation_baseline import execute_astar
 from world2.eval.relocalize import RelocConfig, relocalize
 from world2.jepa.encoder import VideoEncoder
 from world2.jepa.features import frames_to_tensor
-from world2.jepa.planner import CemConfig, cem_plan, evaluate_sequence, probe_first_step
+from world2.jepa.planner import CemConfig, cem_plan, evaluate_sequence, posterior_check, probe_first_step
 from world2.jepa.predictor import ActionConditionedPredictor
 from world2.jepa.train import binary_scores
 from world2.proxy.program import SceneProgram
@@ -387,6 +387,8 @@ def planning_success(
     reloc: RelocConfig | None = None,
     probe: dict[str, Any] | None = None,
     blocked_correction: str = "head",
+    *,
+    posterior_margin: float | None = None,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
@@ -426,7 +428,14 @@ def planning_success(
     ``blocked_correction`` (S2, one of ``BLOCKED_CORRECTIONS``) says what corrects the dead-reckoning
     step: ``"head"`` (the default; the rotation-only rule above), ``"none"`` (the head's prediction is
     recorded but never holds the estimate; ``cem.blocked_weight`` is independent of it) or ``"posterior"``
-    (fix B: not implemented yet, raises ``NotImplementedError``).
+    (fix B, S2 §6.4 B: after every executed step the post-step context is encoded, and ``posterior_check``
+    compares its last latent with the predictor's first-step predictions under the commanded action and under its
+    rotation only; when ``d_cmd - d_rot > posterior_margin`` the robot is taken to have stayed and the
+    dead-reckoning step is rotation-only, the head's probability playing no part; ``posterior_margin`` is
+    required, a ``None`` margin raises ``ValueError``). Only under ``posterior`` the per-goal row carries
+    ``posterior_trace``: one record per executed step, ``{"posterior_stayed", "d_cmd", "d_rot"}`` (floats
+    unrounded, as ``blocked_pred_trace``). Encoder calls per episode: 1 + S under ``head`` / ``none`` (goal
+    latent, one context per step), 2 + S under ``posterior`` (the post-step encode also follows the last step).
 
     ``yaw_source`` (dead reckoning only): ``"command"`` (the headline since ADR-014) integrates the
     commanded rotation of the executed frames (ω · max_w · dt, which the executor applies in full
@@ -468,8 +477,10 @@ def planning_success(
         raise ValueError(f"yaw_source must be 'head' or 'command', got {yaw_source!r}")
     if blocked_correction not in BLOCKED_CORRECTIONS:
         raise ValueError(f"blocked_correction must be one of {BLOCKED_CORRECTIONS}, got {blocked_correction!r}")
-    if blocked_correction == "posterior":
-        raise NotImplementedError("blocked_correction 'posterior' (fix B) is S2 Task 5's work; not implemented yet")
+    if blocked_correction == "posterior" and posterior_margin is None:
+        raise ValueError("blocked_correction 'posterior' (fix B) needs a posterior_margin; got None")
+    use_posterior = blocked_correction == "posterior"
+    margin = 0.0 if posterior_margin is None else float(posterior_margin)  # used only when use_posterior
     deadreckon = localization == "deadreckon"
     panel = probe_panel(probe) if probe is not None else None
     if panel is not None and model.blocked_head is None:
@@ -552,6 +563,7 @@ def planning_success(
         n_est_blocked = 0  # dead-reckoning steps integrated as rotation-only on the head's say-so
         reloc_trace: list[dict[str, float]] = []  # re-localisation: drift before / after, shift, renders
         probe_trace: list[dict[str, Any]] = []  # counterfactual probe (S2 §6.1): scores and truth per step
+        posterior_trace: list[dict[str, Any]] = []  # fix B (S2 §6.4 B): moved-or-stayed check per executed step
         last_est_frame = 0
         t_goal = time.time()
         pos, yaw = world.robot_pose()
@@ -661,7 +673,14 @@ def planning_success(
                 k2, ky = DiffDriveController.integrate(kin, float(kin[2]), v, w, 1.0 / fps)
                 kin = np.array([k2[0], k2[1], ky], np.float64)
             pos, yaw = world.robot_pose()
-            if not success and step + 1 < max_steps:  # the next iteration's context, encoded once and reused there
+            stayed = False
+            if use_posterior:  # the post-step context after every executed step, reused as the next context
+                post = _encode_context(encoder, frames, acts, context, tb, clip_len, _norm, cache=ctx_cache)
+                stayed, d_cmd, d_rot = posterior_check(
+                    model, z_ctx, post.z_ctx[-1], a.detach().cpu().numpy(), past, margin
+                )
+                posterior_trace.append({"posterior_stayed": stayed, "d_cmd": d_cmd, "d_rot": d_rot})
+            elif not success and step + 1 < max_steps:  # the next iteration's context, encoded once and reused there
                 _encode_context(encoder, frames, acts, context, tb, clip_len, _norm, cache=ctx_cache)
             consec_blocked = consec_blocked + 1 if last_step_blocked > 0 else 0
             if p_blk is not None:
@@ -671,7 +690,8 @@ def planning_success(
                 # (its estimate), composed into the world: that is all the planner knows of its motion
                 if plan.pose is not None:
                     rel = plan.pose[0].numpy()
-                    if blocked_correction == "head" and p_blk is not None and p_blk > cem.blocked_threshold:
+                    head_holds = blocked_correction == "head" and p_blk is not None and p_blk > cem.blocked_threshold
+                    if head_holds or (use_posterior and stayed):
                         rel = np.array([0.0, 0.0, rel[2], rel[3]], np.float32)  # blocked: rotation only
                         n_est_blocked += 1
                     if yaw_source == "command":
@@ -736,6 +756,8 @@ def planning_success(
             if panel is not None
             else {}
         )
+        if use_posterior:
+            probe_rows["posterior_trace"] = posterior_trace
         results.append(
             {
                 **probe_rows,
