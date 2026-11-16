@@ -401,6 +401,37 @@ def test_no_reachable_site(tmp_path: Path, src: Src) -> None:
     assert m["drive"]["sites_skipped"] == [{"id": pid, "kind": "add", "reason": "unreachable"}]
 
 
+def test_no_edit_site_needs_only_program_outputs(tmp_path: Path, src: Src) -> None:
+    """Spec §5.4 (g), ruling 27: an add removed again leaves no edit site; no clip, complete on the program outputs."""
+    program, splats, write = src
+    write(tmp_path, program, splats, SCENE)
+    transient = max(o.id for o in program.objects) + 1
+    _run(tmp_path, program, "r", [ADD_ON_TABLE, {"op": "remove", "id": transient}])
+    d = tmp_path / "artifacts" / "edit" / SCENE / "r"
+    m = load_json(d / "metrics.json")
+    assert m["transient"] == [transient]
+    assert m["site"] is None and m["clips"] is None and m["clips_skipped_reason"] == "no_edit_site"
+    assert m["complete"] is True and m["incomplete_reason"] == []
+    assert not (d / "orbit").exists() and not (d / "drive").exists() and not (d / "compare.mp4").exists()
+    assert sorted(p.name for p in d.iterdir()) == sorted([*stages.EDIT_SOURCE_FILES, "scene.xml", "metrics.json"])
+    assert m["locality_psnr_db"] is None and m["hole_fraction"] is None and m["order_check_psnr_db"] is None
+    gates = m["gates"]
+    assert gates["source_unchanged"] is True and gates["locality_psnr_min_db"] is None
+    assert "locality_psnr_min_db" in gates["not_measured"]
+
+
+def test_residue_measurable_reaches_the_gates(tmp_path: Path, src: Src, add_interior: Any) -> None:
+    """Ruling 28, measurable branch: interior Gaussians of the moved box make the residue a number in the gates."""
+    program, splats, write = src
+    write(tmp_path, program, add_interior(splats, program, 7, 200, 0), SCENE)
+    _run(tmp_path, program, "r", [BOX_MOVE], _StopAfterFirstCheck(), orbit_views=2, drive_frames=8, compare=False)
+    m = load_json(tmp_path / "artifacts" / "edit" / SCENE / "r" / "metrics.json")
+    res = m["residue_ratio"]
+    assert res["measurable"] is True and isinstance(res["max"], float) and isinstance(res["warn"], bool)
+    assert res["per_id"]["7"] == res["max"]
+    assert "residue_ratio" not in m["gates"]["not_measured"]
+
+
 def test_drive_no_camera(tmp_path: Path, src: Src, monkeypatch: pytest.MonkeyPatch) -> None:
     import world2.render.edit_clips as ec
 
