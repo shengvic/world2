@@ -255,30 +255,107 @@ def test_episodes_json_is_byte_stable() -> None:
         episodes_json([bad])
 
 
-@pytest.mark.slow
-def test_one_second_budget_leaves_arms_incomplete(upstream: Path, tmp_path: Path) -> None:
-    metrics, d = _run(upstream, tmp_path / "ws", ["budget_s=1"])
-    assert metrics["complete"] is False
-    assert all(a["complete"] is False for a in metrics["arms"].values())
-    ev = json.loads((d / "eval_result.json").read_text())
-    assert all(a["complete"] is False for a in ev["arms"])
-    assert ev["pairing"] == "not_checked" and ev["retire_candidate"] is None
-    assert json.loads((d / "manifest.json").read_text())["status"] == "partial"
+def _assert_every_file(d: Path) -> dict[str, Any]:
+    """Every output exists, the hashes match, the manifest reads ``partial``; returns ``eval_result.json``."""
     hashes = json.loads((d / "artifact_hashes.json").read_text())
     assert set(hashes) == HASHED and all(hashes[n] == _sha(d / n) for n in HASHED)
+    assert json.loads((d / "manifest.json").read_text())["status"] == "partial"
+    ev: dict[str, Any] = json.loads((d / "eval_result.json").read_text())
+    return ev
 
 
-def test_unknown_arm_raises_before_any_episode(upstream: Path, tmp_path: Path) -> None:
+@pytest.mark.slow
+def test_zero_budget_skips_every_arm_and_writes_every_file(upstream: Path, tmp_path: Path) -> None:
+    """``budget_s: 0``: the stop check is true before fix B and before every arm, deterministically."""
+    from world2.eval.blocked_motion import ARMS, load_trace
+
+    metrics, d = _run(upstream, tmp_path / "ws", ["budget_s=0"])
+    assert metrics["complete"] is False and metrics["fix_b"] == {"skipped": "time_budget"}
+    assert set(metrics["arms"]) == set(ARMS)
+    for a in metrics["arms"].values():
+        assert a["complete"] is False and a["per_goal"] == [] and a["skipped"] == "time_budget"
+    ev = _assert_every_file(d)
+    assert all(a["complete"] is False and a["skipped"] == "time_budget" for a in ev["arms"])
+    assert ev["pairing"] == "not_checked" and ev["retire_candidate"] is None
+    for k in ("ppg", "rpg", "gpos", "grev", "s_goal_arm"):  # not measured: null, not a measured zero
+        assert ev[k] is None and metrics[k] is None, k
+    assert load_trace(d / "trace.npz")["arms"] == {a: {"complete": False, "per_goal": []} for a in metrics["arms"]}
+
+
+@pytest.mark.slow
+def test_stop_after_one_episode_leaves_started_arms_incomplete(
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stop check that turns true after each arm's first episode: the arm started, stopped early, is incomplete."""
+    from world2 import stages
+    from world2.eval.blocked_motion import load_trace
+
+    orig = stages.plan_protocol
+
+    def cut(*a: Any, should_stop: Any = None, **k: Any) -> dict[str, Any]:
+        calls = [0]
+
+        def once() -> bool:
+            calls[0] += 1
+            return calls[0] > 1
+
+        return orig(*a, should_stop=once, **k)
+
+    monkeypatch.setattr(stages, "plan_protocol", cut)
+    metrics, d = _run(upstream, tmp_path / "ws", ["arms=[head,nohead]", "n_goals=2"])
+    assert metrics["complete"] is False
+    for a in metrics["arms"].values():
+        assert a["complete"] is False and "skipped" not in a and a["planning"]["stopped_early"] is True
+        assert len(a["per_goal"]) == 1
+    ev = _assert_every_file(d)
+    assert ev["pairing"] == "not_checked" and ev["retire_candidate"] is None and ev["ppg"] is None
+    tr = load_trace(d / "trace.npz")["arms"]
+    assert {a: (t["complete"], len(t["per_goal"])) for a, t in tr.items()} == {"head": (False, 1), "nohead": (False, 1)}
+
+
+@pytest.mark.slow
+def test_posterior_only_no_margin_writes_every_file(
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import world2.eval.blocked_motion as bm
+
+    none = {"margin": None, "precision": None, "recall": None, "f1": None, "n_pos": 0}
+    monkeypatch.setattr(bm, "choose_margin", lambda *_a, **_k: dict(none))
+    metrics, d = _run(upstream, tmp_path / "ws", ["arms=[posterior]", "n_goals=1"])
+    post = metrics["arms"]["posterior"]
+    assert post["complete"] is False and post["per_goal"] == [] and post["skipped"] == "no_margin"
+    ev = _assert_every_file(d)
+    assert ev["ppg"] is None and ev["s_goal_arm"] is None
+    assert bm.load_trace(d / "trace.npz")["arms"] == {"posterior": {"complete": False, "per_goal": []}}
+
+
+def _run_empty(dest: Path, extra: list[str]) -> None:
+    """``blocked_motion`` on an empty workspace: for checks that must raise before any input is read."""
+    from world2 import stages
+    from world2.common.budget import TimeBudget
+    from world2.common.paths import Workspace
+
+    ws = Workspace(dest)
+    stages.run(
+        "blocked_motion",
+        SCENE,
+        stages.load_stage_config("blocked_motion", SCENE, [*TINY, *extra]),
+        ws,
+        TimeBudget.unlimited(),
+    )
+
+
+def test_unknown_arm_raises_before_any_episode(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="bogus"):
-        _run(upstream, tmp_path / "ws", ["arms=[head,bogus]"])
+        _run_empty(tmp_path / "ws", ["arms=[head,bogus]"])
     assert not (tmp_path / "ws" / "artifacts" / "blocked_motion" / SCENE / "trace.npz").exists()
 
 
-def test_mode_eval_raises(upstream: Path, tmp_path: Path) -> None:
+def test_mode_eval_raises(tmp_path: Path) -> None:
     with pytest.raises(NotImplementedError, match="Task 8"):
-        _run(upstream, tmp_path / "a", ["mode=eval"])
+        _run_empty(tmp_path / "a", ["mode=eval"])
     with pytest.raises(ValueError, match="mode"):
-        _run(upstream, tmp_path / "b", ["mode=other"])
+        _run_empty(tmp_path / "b", ["mode=other"])
 
 
 @pytest.mark.slow

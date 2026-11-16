@@ -588,7 +588,7 @@ def support_inputs(rows: Sequence[Mapping[str, Any]], n_goals: int) -> dict[str,
     (``probe_blocked_frac > 0.5``) over every (step, panel action) pair of every arm, divided by the ``n_goals``
     tuning goals (summed over arms, per goal); ``rpg`` the same for the reverse class; ``gpos`` / ``grev`` the
     fraction of the ``n_goals`` tuning goals with at least one majority positive in any arm, pooled / reverse.
-    ``None`` each when ``n_goals`` is 0."""
+    ``None`` each when ``n_goals`` is 0 or no complete arm has a row (not measured, never a measured zero)."""
     pos = rev = 0
     goals_pos: set[int] = set()
     goals_rev: set[int] = set()
@@ -602,7 +602,7 @@ def support_inputs(rows: Sequence[Mapping[str, Any]], n_goals: int) -> dict[str,
                     if c == "reverse":
                         rev += 1
                         goals_rev.add(int(r["goal"]))
-    if n_goals <= 0:
+    if n_goals <= 0 or not rows:
         return {"ppg": None, "rpg": None, "gpos": None, "grev": None}
     return {
         "ppg": pos / n_goals,
@@ -671,8 +671,8 @@ def write_trace(path: Path, arms: Mapping[str, Mapping[str, Any]]) -> None:
         "seconds": np.asarray([float(r.get("seconds", 0.0)) for r in rows], np.float64),
         "probe_classes": cls,
         "step_offsets": np.asarray(step_off, np.int64),
-        "probe_p": np.asarray(p_steps, np.float64).reshape(-1, k),
-        "probe_blocked_frac": np.asarray(f_steps, np.float64).reshape(-1, k),
+        "probe_p": np.asarray(p_steps, np.float64).reshape(len(p_steps), k),  # (0, 0) when no arm has a row
+        "probe_blocked_frac": np.asarray(f_steps, np.float64).reshape(len(f_steps), k),
     }
     save_npz_stable(path, arrays)
 
