@@ -3,22 +3,35 @@
 The goldens in ``tests/goldens/s2_golden_simroom*.json`` were recorded with ``python tests/s2_golden.py``
 from the code before the S2 helper refactor (base ``1d4d1d7``); the tests run the same functions on
 the current code and compare. Timing keys (``seconds``, at any depth) are dropped before recording
-and comparing. Re-record only when a change of the planning output is intended."""
+and comparing. Re-record only when a change of the planning output is intended.
+
+The values are compared only on the platform the goldens were recorded on (``s2_golden_env.json`` names
+it: ``system`` and ``machine``); on any other platform the value tests skip and only the structure is
+checked (``assert_structure``). Measured on linux/arm64 and linux/amd64 (2026-11-16): the same code gives
+the same output on one platform, but across platforms the BLAS floats differ in the last digits and the
+CEM and the closed loop amplify them (floats up to rel 2, replan and blocked-move counts differ), so no
+honest cross-platform tolerance exists. The episode draws (goal, start, goal_xy, yaw_off) are equal on
+all three platforms."""
 
 from __future__ import annotations
 
 import json
 import math
+import platform
 import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import pytest
 import torch
 
 DATA = Path(__file__).parent / "goldens"  # not tests/data: `data/` is git-ignored (real data)
 GOLDEN_PLAIN = DATA / "s2_golden_simroom.json"
 GOLDEN_WEIGHTED = DATA / "s2_golden_simroom_weighted.json"
 GOLDEN_STAGE = DATA / "s2_golden_simroom_stage.json"
+ENV_FILE = DATA / "s2_golden_env.json"  # the platform and versions the goldens were recorded with
+BASE = "1d4d1d7"
 TIMING_KEYS = frozenset({"seconds"})
 # the production planner weights of configs/jepa_plan_eval.yaml:11–16
 PRODUCTION_WEIGHTS: dict[str, Any] = {
@@ -153,6 +166,61 @@ def assert_matches(golden: Any, new: Any, path: str = "") -> None:
         assert golden == new and type(golden) is type(new), f"{path}: {new!r} != {golden!r}"
 
 
+def current_env() -> dict[str, str]:
+    """The platform (``system``, ``machine``) and the ``python``, ``torch``, ``numpy`` versions."""
+    return {
+        "system": platform.system(),
+        "machine": platform.machine(),
+        "python": platform.python_version(),
+        "torch": torch.__version__,
+        "numpy": np.__version__,
+    }
+
+
+def env_label(env: dict[str, str]) -> str:
+    return f"{env['system']}/{env['machine']} (python {env['python']}, torch {env['torch']}, numpy {env['numpy']})"
+
+
+def compare_values(golden: Any, new: Any) -> None:
+    """``assert_matches`` on the recording platform; elsewhere ``pytest.skip`` naming both environments.
+    A version difference on the same platform does not skip; a failure then names both environments."""
+    rec, cur = json.loads(ENV_FILE.read_text()), current_env()
+    if (rec["system"], rec["machine"]) != (cur["system"], cur["machine"]):
+        pytest.skip(
+            f"S2 golden values recorded on {env_label(rec)}, this is {env_label(cur)}: "
+            "values compared on the recording platform only, structure checked by test_golden_structure"
+        )
+    try:
+        assert_matches(golden, new)
+    except AssertionError as e:
+        raise AssertionError(
+            f"{e}\ngolden recorded with {env_label(rec)}; current {env_label(cur)}. If the change is intended, "
+            f"re-record from base {BASE}: python tests/s2_golden.py <empty scratch dir>"
+        ) from e
+
+
+def _json_type(v: Any) -> str:
+    for t, name in ((bool, "bool"), (int, "int"), (float, "float"), (str, "str"), (dict, "dict"), (list, "list")):
+        if isinstance(v, t):
+            return name
+    return "null" if v is None else type(v).__name__
+
+
+def assert_structure(golden: Any, new: Any, path: str = "") -> None:
+    """Every dict key of ``golden`` is in ``new`` and each value has the same JSON type (float, int, str, bool,
+    null, dict, list); lists are walked pairwise over the shorter length (lengths are not compared: a trace can
+    be shorter on another platform); ``new`` may hold extra dict keys."""
+    tg, tn = _json_type(golden), _json_type(new)
+    assert tg == tn, f"{path}: {tn} != {tg}"
+    if isinstance(golden, dict):
+        for k, v in golden.items():
+            assert k in new, f"{path}/{k}: missing"
+            assert_structure(v, new[k], f"{path}/{k}")
+    elif isinstance(golden, list):
+        for i, (a, b) in enumerate(zip(golden, new, strict=False)):
+            assert_structure(a, b, f"{path}[{i}]")
+
+
 def extra_keys(golden: Any, new: Any, path: str = "") -> set[str]:
     """Dict keys present in ``new`` but not in ``golden``, as ``.../key`` paths with list indices
     replaced by ``[*]``."""
@@ -179,6 +247,7 @@ def record(scratch: Path) -> None:
     _dump(simroom_plan_eval(weighted=False), GOLDEN_PLAIN)
     _dump(simroom_plan_eval(weighted=True), GOLDEN_WEIGHTED)
     _dump(simroom_stage_metrics(scratch), GOLDEN_STAGE)
+    ENV_FILE.write_text(json.dumps(current_env(), indent=1, sort_keys=True) + "\n")
 
 
 if __name__ == "__main__":

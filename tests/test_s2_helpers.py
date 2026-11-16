@@ -4,8 +4,10 @@ extracted from the closed-loop planning eval without changing its output (golden
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -33,32 +35,115 @@ def plain_run() -> dict[str, Any]:
     return golden.strip_timing(golden.simroom_plan_eval(weighted=False))
 
 
+@pytest.fixture(scope="module")
+def weighted_run() -> dict[str, Any]:
+    return golden.strip_timing(golden.simroom_plan_eval(weighted=True))
+
+
+@pytest.fixture(scope="module")
+def stage_run(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    return golden.strip_timing(golden.simroom_stage_metrics(tmp_path_factory.mktemp("s2_stage")))
+
+
+# The values are compared only on the platform the goldens were recorded on (tests/goldens/s2_golden_env.json):
+# across platforms the BLAS floats differ and the closed loop amplifies them (see tests/s2_golden.py).
 @pytest.mark.slow
 def test_plan_eval_unchanged(plain_run: dict[str, Any]) -> None:
     old = json.loads(golden.GOLDEN_PLAIN.read_text())
-    golden.assert_matches(old, plain_run)
+    golden.compare_values(old, plain_run)
     _new_keys_only_per_goal(old, plain_run)
     assert {p for p in golden.extra_keys(old, plain_run)} == {f"/per_goal[*]/{k}" for k in NEW_PER_GOAL}
 
 
 @pytest.mark.slow
-def test_plan_eval_unchanged_weighted() -> None:
-    new = golden.strip_timing(golden.simroom_plan_eval(weighted=True))
+def test_plan_eval_unchanged_weighted(weighted_run: dict[str, Any]) -> None:
+    new = weighted_run
     old = json.loads(golden.GOLDEN_WEIGHTED.read_text())
     assert old["cem"]["collision_weight"] == 4.0 and old["metric_goal"]  # the production weights were on
-    golden.assert_matches(old, new)
+    golden.compare_values(old, new)
     assert golden.extra_keys(old, new) == {f"/per_goal[*]/{k}" for k in NEW_PER_GOAL}
 
 
 @pytest.mark.slow
-def test_jepa_plan_eval_stage_unchanged(tmp_path: Path) -> None:
-    new = golden.strip_timing(golden.simroom_stage_metrics(tmp_path))
+def test_jepa_plan_eval_stage_unchanged(stage_run: dict[str, Any]) -> None:
+    new = stage_run
     old = json.loads(golden.GOLDEN_STAGE.read_text())
-    golden.assert_matches(old, new)
+    golden.compare_values(old, new)
     _new_keys_only_per_goal(old, new)
     blocks = sorted(k for k in old if k == "planning" or k.startswith("planning_"))
     assert len(blocks) >= 2  # the headline and at least one ablation went through plan_protocol
     assert golden.extra_keys(old, new) == {f"/{b}/per_goal[*]/{k}" for b in blocks for k in NEW_PER_GOAL}
+
+
+_GOLDENS = {"plain": golden.GOLDEN_PLAIN, "weighted": golden.GOLDEN_WEIGHTED, "stage": golden.GOLDEN_STAGE}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", sorted(_GOLDENS))
+def test_golden_structure(name: str, request: pytest.FixtureRequest) -> None:
+    """On every platform: each golden key is in the new output with a leaf of the same JSON type."""
+    golden.assert_structure(json.loads(_GOLDENS[name].read_text()), request.getfixturevalue(f"{name}_run"))
+
+
+def _env(**over: str) -> dict[str, str]:
+    return {**json.loads(golden.ENV_FILE.read_text()), **over}
+
+
+@pytest.mark.slow
+def test_value_tests_skip_on_another_platform(
+    monkeypatch: pytest.MonkeyPatch,
+    plain_run: dict[str, Any],
+    weighted_run: dict[str, Any],
+    stage_run: dict[str, Any],
+) -> None:
+    recorded = golden.env_label(_env())
+    other = _env(system="Linux", machine="x86_64")
+    monkeypatch.setattr(golden, "current_env", lambda: other)
+    calls = [
+        lambda: test_plan_eval_unchanged(plain_run),
+        lambda: test_plan_eval_unchanged_weighted(weighted_run),
+        lambda: test_jepa_plan_eval_stage_unchanged(stage_run),
+    ]
+    for call in calls:
+        with pytest.raises(pytest.skip.Exception) as skip:
+            call()
+        assert recorded in str(skip.value) and golden.env_label(other) in str(skip.value)
+    runs = {"plain": plain_run, "weighted": weighted_run, "stage": stage_run}
+    for name, path in _GOLDENS.items():  # the structure check still runs and passes
+        golden.assert_structure(json.loads(path.read_text()), runs[name])
+
+
+@pytest.mark.slow
+def test_value_tests_compare_on_the_same_platform_with_other_versions(
+    monkeypatch: pytest.MonkeyPatch, plain_run: dict[str, Any]
+) -> None:
+    rec = _env()
+    cur = _env(torch="0.0.0+other")
+    monkeypatch.setattr(golden, "current_env", lambda: cur)
+    test_plan_eval_unchanged(plain_run)  # compared, not skipped, and equal
+    changed = copy.deepcopy(plain_run)
+    changed["per_goal"][0]["final_dist"] += 1e-3
+    with pytest.raises(AssertionError) as err:
+        test_plan_eval_unchanged(changed)
+    msg = str(err.value)
+    assert golden.env_label(rec) in msg and golden.env_label(cur) in msg and "tests/s2_golden.py" in msg
+
+
+def test_assert_structure_checks_keys_and_leaf_types() -> None:
+    gold = {"a": 1, "b": [0.5, {"c": None, "d": "x"}, True], "e": 2.0}
+    golden.assert_structure(gold, {"a": 7, "b": [0.25], "e": 3.5, "extra": 1})  # shorter list, extra key: fine
+    golden.assert_structure(gold, {"a": 7, "b": [0.25, {"c": None, "d": "y"}, False, 9], "e": 0.0})
+    with pytest.raises(AssertionError, match="/b\\[1\\]/d: missing"):
+        golden.assert_structure(gold, {"a": 1, "b": [0.5, {"c": None}], "e": 2.0})
+    for bad, where in (
+        ({"a": 1.0}, "/a"),
+        ({"e": 2}, "/e"),
+        ({"b": [0.5, {"c": 0.0, "d": "x"}]}, "/b[1]/c"),
+        ({"b": [False]}, "/b[0]"),
+        ({"b": {"0": 0.5}}, "/b"),
+    ):
+        with pytest.raises(AssertionError, match=re.escape(where) + ":"):
+            golden.assert_structure(gold, {**gold, **bad})
 
 
 @pytest.mark.slow

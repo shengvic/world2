@@ -4,7 +4,7 @@
 `plan-check-codex.md`; patched in place after `plan-review-2.md` R-a…R-d and findings 1–15; scoped re-check
 passed 2026-11-16; accepted for the build). The review, check and notes files named here are in the git-ignored
 workspace `.superpowers/sdd/2026-11-16-s2-blocked-motion/` of the main checkout.
-**Last updated:** 2026-11-16
+**Last updated:** 2026-11-17 (Task 1 fix round 1: goldens per recording platform)
 **Related:** `docs/specs/S2-blocked-motion.md` (§6.1 :101, §6.2 :128, §6.3 :141, §6.4 :157, §6.5 :176,
 §6.6 :193, §7 :213), `docs/05-prd.md` (FR-C3, FR-C5, FR-D1, FR-D3), `docs/03-eval-plan.md` §2,
 `docs/runbooks/scene-reliability.md`, `configs/gates.yaml`, ADR-013, ADR-014, ADR-021…028,
@@ -408,8 +408,10 @@ worktree. Tiny settings for integration tests: 2 goals, `n_samples` 16, `n_elite
 - **Files:** `src/world2/eval/planning_eval.py` (`Episode`, `sample_episodes`, `encode_context`, per-goal
   `start_full`/`goal_full`/`yaw0_full`), `src/world2/stages.py` (`plan_protocol`, `_plan` removed),
   `src/world2/eval/blocked_motion.py` (new: `__main__` with `replay-check`), `tests/test_s2_helpers.py` (new),
-  `tests/data/s2_golden_simroom.json` and `tests/data/s2_golden_simroom_weighted.json` (new, numbers only; both
-  recorded from the code at base, before the refactor).
+  `tests/goldens/s2_golden_simroom.json`, `tests/goldens/s2_golden_simroom_weighted.json` and
+  `tests/goldens/s2_golden_simroom_stage.json` (new, numbers only; all recorded from the code at base, before the
+  refactor; `tests/goldens/`, not `tests/data/`, because `data/` is git-ignored), and the sidecar
+  `tests/goldens/s2_golden_env.json` naming the recording platform and versions.
 - **Interfaces:** as D1. `replay-check --trace <metrics.json> --sha256 <hex> --seed 0 --n-goals 20` recomputes the
   episodes and compares `start`, `goal_xy`, `yaw_off` at 3 decimals; it exits non-zero on any mismatch or on a
   sha256 mismatch.
@@ -428,6 +430,11 @@ worktree. Tiny settings for integration tests: 2 goals, `n_samples` 16, `n_elite
     `stage_jepa_plan_eval` at base;
   - `sample_episodes` with explicit `goals` draws only the yaw;
   - `start_full` rounds to `start`.
+  - The golden values are compared only on the recording platform named by the sidecar; elsewhere the value tests
+    skip, naming both environments, and only the structure is checked (keys and JSON leaf types). The reason is
+    measured: on linux/arm64 and linux/amd64 the same code reproduces itself exactly, but across platforms the BLAS
+    floats differ and the CEM and closed loop amplify them (floats up to rel 2, replan counts differ), so no honest
+    tolerance exists; the episode draws are equal on every platform and stay checked everywhere.
 - **Commands:** `uv run pytest tests/test_s2_helpers.py -q --durations=10`; `make check`; `make e2e-cpu`. The
   controller then runs `uv run python -m world2.eval.blocked_motion replay-check --trace
   out/reliability/results/room/artifacts/reliability/room/artifacts/jepa_plan_eval/mipnerf360_room/metrics.json
