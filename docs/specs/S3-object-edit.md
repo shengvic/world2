@@ -1,7 +1,7 @@
 # S3 — Object-edit demo (roadmap step 3)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); not started. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-14
+- **Last updated:** 2026-11-17
 - **Related:** `docs/05-prd.md` (FR-E1 … FR-E7), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
 
 ## 1. Intent
@@ -100,8 +100,14 @@ Rules:
 - `base_program_sha` must equal the source program's hash. A mismatch is an error that names both
   hashes: the edit was written against a different world.
 - New IDs (for `duplicate` and `add`) are `max(existing IDs) + 1`, assigned in operation order, so
-  the same file on the same program always gives the same IDs.
+  the same file on the same program always gives the same IDs. *Amended 2026-11-16 (b), ADR-029:*
+  "existing IDs" means every ID the lineage has used: new ID = `max(IDs in the input program,
+  meta.edit.max_id of the input if present, every ID assigned earlier in the same file) + 1`, and
+  `apply_edits` writes `meta.edit.max_id`, which counts IDs created and removed in the same file.
+  A removed or transient ID is never given out again, also not by a later file applied to the output.
 - The file carries no paths and no free-form code.
+- *Amended 2026-11-16 (a), ADR-029:* edit files live at `configs/edits/<scene>/<name>.json`; `name`
+  matches `^[a-z0-9][a-z0-9_-]{0,63}$` and names the output directory.
 
 ### 5.2 Program
 
@@ -112,11 +118,19 @@ New module `src/world2/proxy/edit.py`:
   not mutated. Untouched objects keep every field. Added and duplicated objects get
   `source: "edit"`. The result records its lineage in `meta.edit`:
   `{name, edits_sha, base_program_sha}`. The schema version stays 1 (only `meta` grows).
+  *Amended 2026-11-16 (b), ADR-029:* `meta.edit` also holds `max_id`, `ops` (per op `index`, `kind`,
+  `id`, `new_id`), `created` (survivors only: `{"<id>": {"from", "root"}}`) and `transient` (IDs
+  created and removed in the same file).
 - `placement_report(program, ids) -> dict` for the edited objects, computed from boxes alone:
   - overlap depth against every other object and every wall;
   - whether the footprint lies inside the floor polygon;
   - whether the object is supported (its underside within 2 cm of the floor or of another object's
     top face).
+  - *Amended 2026-11-16 (i), ADR-029:* boxes are compared with all 8 corners (15-axis SAT for
+    overlaps; floor, ceiling and inside-the-floor checks on every corner). A tilted object (box z
+    axis more than 1e-6 rad from world z) is never a supporter, since its top is not a plane at one
+    height. A tilted edited object is supported only by the floor; resting on any other object it is
+    unsupported, with `support_reason: "tilted_object_needs_floor"`, so the edit is not possible.
   The report describes; it does not reject. This matters because the simulator alone cannot be the
   judge: a static object pushed into a wall produces no contact between two static bodies
   `[verify]`, so `max_penetration` would read zero.
@@ -131,9 +145,12 @@ in `src/world2/render/edit.py`, working in the frame the compositor consumes:
 | pose changed | `subset` → `transformed(T_after · T_before⁻¹)` |
 | removed | dropped |
 | duplicated | copied, given the new ID, transformed to the new pose |
-| added (primitive or mesh) | sampled from the proxy shape with the palette colour (`mesh2splat`); reported as `appearance: proxy` |
+| added (path-free primitive: `box`) | sampled from the proxy shape with the palette colour (`mesh2splat`); reported as `appearance: proxy` |
 | untouched, and background (`-1`) | bit-identical |
 
+- *Amended 2026-11-16 (c), ADR-029:* `add` takes path-free primitives only, and the only one today
+  is `box`. A mesh needs file paths, which an edit file never carries, so a mesh `add` is an error;
+  mesh adds wait for a path-free asset reference.
 - The result is consistent with `program_after`, so `SceneAssets.from_program(program_after,
   splats_after)` and `compose` run unchanged for static and dynamic objects alike.
 - The quality of an edit is bounded by how well Gaussians were assigned to objects in the proxy
@@ -146,9 +163,20 @@ in `src/world2/render/edit.py`, working in the frame the compositor consumes:
 ### 5.4 Stage, command and outputs
 
 ```
-uv run world2 edit --scene mipnerf360_room --edits edits/chair-to-window.json
+uv run world2 edit --scene mipnerf360_room --edits configs/edits/mipnerf360_room/chair-to-window.json
 make kaggle-push STAGE=edit SCENE=mipnerf360_room -o edits=<path inside world2-src>
 ```
+
+- *Amended 2026-11-17 (e):* the Makefile forwards no overrides, so no Makefile variable is added and the
+  Kaggle form is
+  `uv run world2 kaggle push --stage edit --scene mipnerf360_room -o edits=configs/edits/mipnerf360_room/<name>.json`
+  plus the push options, `-o renderer=gsplat` among them (`configs/kaggle/edit.yaml`, `upstream: [proxy]`). The
+  command is `world2 edit --scene S (--edits PATH | --scan)`: exactly one flag, else exit 2; a missing proxy, a
+  missing or invalid edit file or an `EditError` in a dry `apply_edits` exits 2 before `artifacts/edit/` is
+  created; a raise, `complete: false` or `scan_no_evaluable` exits 1. `--scan` (`scan=true`) trial-removes every
+  object and writes `artifacts/edit/<scene>/scan.json`; `world2 edit-pick` turns a demo-ready scan into
+  `configs/edits/<scene>/demo.json` (move the top-ranked object, remove the second). Commands:
+  `docs/runbooks/kaggle-run.md` §4a; contract: `docs/01-architecture.md` §6.6.
 
 - A new `edit` stage in `stages.py`. It reads the program and labelled splat from the proxy stage,
   and the predictor weights when the critic part runs, only through `find_input`.
@@ -172,7 +200,39 @@ artifacts/edit/<scene>/<edit name>/
   metrics.json                                      schema world2.edit-metrics/1
 ```
 
-- `make e2e-cpu` gains one SimRoom edit (a move, a remove and an add) on the CPU renderer.
+- `make e2e-cpu` gains one SimRoom edit (a move, a remove and an add) on the CPU renderer. *Amended
+  2026-11-17 (ruling 16b):* the added crate stands at the clearance-maximising free cell of the before
+  robot grid (largest distance from its centre to the nearest occupied cell centre; ties to the lowest row,
+  then column), not in a doorway.
+- *Amended 2026-11-17 (g):* a file with no edit site (`primary_site` gives `None`, e.g. a file whose
+  only adds are removed again; Task 8's `set` ops) skips the orbit, drive, image metrics, settle and
+  `compare.mp4`. It writes `site: null`, `clips: null`, `locality_psnr_db: null` and
+  `clips_skipped_reason: "no_edit_site"`, and is complete with only the program, splat and placement
+  outputs (`edits.json`, `program_before.json`, `program_after.json`, `splats_after.pt`,
+  `splats_after.ply`, `scene.xml`) and `metrics.json`.
+- *Amended 2026-11-17 (h, ruling 16a; its site choice is replaced by (i)):* a site
+  is reachable when the robot grid of its *absent world* (`after` for a move or remove, `before` for an
+  add or duplicate) has a free cell whose centre lies in the target's xy hull inflated by the robot
+  radius; the nearest such cell to the site is the waypoint `w`. Each of the 24 candidates snaps its
+  start and goal to the nearest cell free in both robot grids and is rejected when a snap moves an
+  endpoint by more than half the candidate distance or both land in one cell. The absent world drives
+  `start → w → goal`; the other world replans `start → goal`. `drive` in `metrics.json` records
+  `site_id`, `site_kind`, `sites_skipped`, `waypoint`, the candidate, its endpoints and both routes.
+  Run-time reasons: `orbit_too_few_views`, `drive_site_unreachable` (sites, none with a waypoint),
+  `drive_no_route`, `drive_no_camera`, `drive_missed_site`, `time_budget`. Orbit, masks and image
+  metrics keep the primary site.
+- *Amended 2026-11-17 (i, ruling 16b):* the drive uses the first edit site, in op order, that admits a
+  route crossing it: sites in op order and, inside each site with a waypoint, the 24 candidates in
+  order; the drive is the first (site, candidate) pair that passes route, camera and the executed
+  crossing. The sites passed over (every site when no pair passes) are recorded in op order in
+  `drive.sites_skipped` as `{id, kind, reason}`, the reason being the furthest step the site reached:
+  `unreachable` (no waypoint), `no_route` (no candidate passes the routes), `no_camera` (routes, but no
+  camera) or `missed` (camera, but no executed crossing). With no pair, the stage reason is the furthest
+  step any site reached: `drive_missed_site` (the clip is that of the last pair that passed routes and
+  camera, and `site_id`/`site_kind` name its site), else `drive_no_camera`, else `drive_no_route`, else
+  `drive_site_unreachable`; in the last three `site_id` and `site_kind` are null and no clip is written.
+  `site_id`, `site_kind`, `waypoint`, `candidate`, `start`, `goal`, `routes` and `crossing_frames`
+  describe the chosen pair.
 
 ### 5.5 Metrics
 
@@ -190,8 +250,11 @@ artifacts/edit/<scene>/<edit name>/
 | `ops` | per operation: kind, ID, Gaussians affected, `appearance` | reported |
 | `critic`, `planning` | §5.6 and S3-R9, when run | reported |
 
-Masks come from the compositor's `seg` mode, so a Gaussian that sticks out of its proxy box and
-moves with the object lowers `locality_psnr_db`. That is the intended sensitivity.
+Masks are the rendered proxy geometry of the edited objects, before and after, joined and dilated, so
+Gaussians that stick out of the proxy box and move with the object lower the number. That is the intended
+sensitivity. `residue_ratio` is always an object; when no Gaussian lies inside the object's shrunk box
+before the edit, its `max` is `null` and its `measurable` is `false`, and the residue is reported as not
+measured, never as a pass.
 
 The four gated fields enter the gate register (S1) as `S3.source_unchanged`, `S3.locality_psnr`,
 `S3.settle_penetration` and `S3.determinism`, with `binding: false` until an ADR confirms them.

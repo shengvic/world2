@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-11-16 (§4: `report --acceptance` keeps the generated gate block)
+- **Last updated:** 2026-11-17 (§4a: the S3 edit scan and demo commands)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -149,6 +149,49 @@ number of upstream kernels, otherwise a mount is missing (check `kernel_sources`
 `make report SCENE=<scene>` still collects from a local `out/kaggle/<stage>/<scene>/` layout when every stage was pulled.
 
 Commit the regenerated page, update `docs/03-eval-plan.md` if a gate changed, and add a `memory/SESSION_LOG.md` entry.
+
+## 4a. Object edits (S3): the room scan (R1) and the demo with the critic (R2)
+
+`world2 edit` runs the `edit` stage locally (`uv run world2 edit --scene … --edits configs/edits/<scene>/<name>.json`
+or `--scan`); on Kaggle it is a GPU kernel with `upstream: [proxy]` (`configs/kaggle/edit.yaml`). Pass
+`-o renderer=gsplat` on every push. A suffix that starts with `-` is written with `=`; `<N>` is the `world2-src`
+version `make kaggle-src` prints, never typed from memory.
+
+R1, the scan (`scan.json`), then the demo file picked from it:
+
+```bash
+OUT=/Users/Sheng/2026VibeCode/Nov/World2/out
+make kaggle-src
+uv run world2 kaggle push --stage edit --scene mipnerf360_room --suffix=-s3scan-v1 --pin world2-src=<N> \
+  --timeout 1200 -o scan=true -o renderer=gsplat          # record "Kernel version <V>" from this output
+uv run world2 kaggle status --stage edit --scene mipnerf360_room --suffix=-s3scan-v1 --poll 60   # completion only
+uv run world2 kaggle output --stage edit --scene mipnerf360_room --suffix=-s3scan-v1 \
+  --dest $OUT/s3/r1-scan-<date>
+uv run world2 edit-pick --scan $OUT/s3/r1-scan-<date>/artifacts/edit/mipnerf360_room/scan.json \
+  --program $OUT/s5/room-inputs/proxy-v2/artifacts/proxy/mipnerf360_room/scene_program.json \
+  --scene mipnerf360_room --out configs/edits/mipnerf360_room/demo.json
+```
+
+`edit-pick` exits 1 and writes nothing when fewer than two objects are evaluable: R2 is then not pushed. When fewer
+than two objects pass 40 dB it prints the count; the owner may veto before R2.
+
+R2, the demo edit with the critic (commit `demo.json` first so `world2-src` carries it):
+
+```bash
+make kaggle-src     # world2-src now holds configs/edits/mipnerf360_room/demo.json
+uv run world2 kaggle push --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 --pin world2-src=<N+1> \
+  --timeout 2160 \
+  --upstream proxy,rollouts,jepa_features,jepa_train \
+  --upstream-suffix rollouts=-v6,jepa_features=-v6,jepa_train=-clean-20261109 \
+  -o edits=configs/edits/mipnerf360_room/demo.json -o critic_enabled=true -o renderer=gsplat
+  # record "Kernel version <V>" from this output
+uv run world2 kaggle status --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 --poll 60   # completion only
+uv run world2 kaggle output --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 \
+  --dest $OUT/s3/r2-demo-<date>
+```
+
+Both runs must report `renderer == "gsplat"` in their metrics. The Makefile targets forward no `-o` overrides, so
+these use `world2 kaggle push` directly.
 
 ## 5. Troubleshooting
 

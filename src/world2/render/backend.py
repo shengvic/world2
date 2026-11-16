@@ -133,7 +133,7 @@ class CpuSplatRenderer:
         idx = torch.nonzero(valid, as_tuple=False).flatten()
         if idx.numel() == 0:
             return bg.expand(H, W, D).clone(), torch.zeros(H, W, device=dev), torch.zeros(H, W, device=dev)
-        order = idx[torch.argsort(z[idx])]
+        order = idx[torch.argsort(z[idx], stable=True)]
         u, v, z = u[order], v[order], z[order]
         ca, cb, cc, radius = ca[order], cb[order], cc[order], radius[order]
         opac = gs.opacities[order]

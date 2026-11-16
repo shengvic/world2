@@ -823,6 +823,54 @@ validation runs fit the T4 (ADR-027, Evidence).
   because NFR-1 keeps every GPU stage on one free T4 session.
 - Docs only.
 
+## ADR-029 — Edit file format `world2.edits/1` (proposed, 2026-11-16)
+
+**Context.** S3 (object edit) needs a file that says which objects of a scene program move, go,
+are copied or are added, and that can be replayed exactly. S3 §5.1–§5.3 sketched it; the S3 build
+plan (rulings 5–10, 24) fixed the open points. The file goes in git, so it must carry no image and
+no path.
+
+**Decision.**
+- **Schema.** `world2.edits/1`: `{schema, name, scene, base_program_sha, ops[]}`, at least one op.
+  `name` matches `^[a-z0-9][a-z0-9_-]{0,63}$`. Ops: `move` (exactly one of `to` and `by`), `remove`,
+  `duplicate` (exactly one of `to` and `by`, optional `name`, default `<source name>_<new id>`) and
+  `add`. Validation is strict: unknown keys are errors, and every apply-time error names its op
+  index and kind (`op <i> <kind>: …`). Files live at `configs/edits/<scene>/<name>.json`
+  (amendment (a)).
+- **Hash binding.** `base_program_sha` must equal `SceneProgram.sha()` of the input, and `scene`
+  its name; otherwise the edit is refused, because it was written against a different world.
+- **Poses.** `to` (of `move` and `duplicate`) takes `pos` (2 numbers keep the height, 3 set it;
+  `add` needs 3) and either `yaw_deg` or a wxyz `quat` (norm within 1 %), and keeps the old
+  orientation when neither is given. `by` takes `dpos` (2 or 3 numbers) and `dyaw_deg`, applied
+  as a z rotation on the left of the old quaternion. Moving an articulated object is an error.
+- **New IDs (amendment (b)).** New ID = `max(IDs in the input program, meta.edit.max_id of the
+  input, IDs assigned earlier in the file) + 1`. `max_id` counts IDs that were created and then
+  removed in the same file, so no ID is given out twice along a lineage.
+- **`meta.edit`.** `{name, edits_sha, base_program_sha, max_id, ops[{index, kind, id, new_id}],
+  created{"<id>": {from, root}}, transient[]}`. `created` holds surviving new objects only; `root`
+  is the input-program ID the copy descends from (null for an `add` and for copies of added
+  objects). Lineage is computed by one replay pass before any object is built. The scene program
+  stays at version 1; only `meta` grows.
+- **`add` (amendment (c)).** Path-free primitives only; today that is `box`. A mesh needs file
+  paths, which an edit file never carries, so a mesh `add` is an error. Added and duplicated
+  objects get `source: "edit"` and confidence 1.0.
+- **Placement (amendment (i)).** Each named object is reported with: overlaps by 15-axis SAT on
+  oriented boxes (walls as boxes; overlap tolerance 0.005 m `[estimate]`); inside the floor
+  polygon and below the ceiling, tested on all 8 corners; support, measured from the lowest of the
+  8 corners, within 0.02 m of the floor or of the top face of a level object whose top overlaps the
+  footprint. A tilted object is never a supporter. A tilted edited object is supported only by
+  the floor; resting on another object it is unsupported with `support_reason:
+  "tilted_object_needs_floor"`. `possible` is no overlap above tolerance, inside, below the
+  ceiling and supported.
+- **Later in the same version.** The `set` op (S3-R10) joins `world2.edits/1` in S3 Task 8 under
+  ADR-031; it adds an op kind and changes nothing above.
+
+**Consequences.**
+- `src/world2/proxy/edit.py` holds `EditFile`, `apply_edits`, `lineage`, `edited_ids` and
+  `placement_report`; tests in `tests/test_edit_program.py`.
+- S3 §5.1–§5.4, `docs/01` §6.6 and the glossary row "Edit file" describe this format.
+- Thresholds stay `[estimate]`; the S3 gates are not changed by this ADR.
+
 ## ADR-032 — Viewer bundle format `world2.viewer-bundle/1`, track matching by accepted hashes with named legacy forms, and the label overlay (proposed, 2026-11-16)
 
 **Context.** S5 §5.1 sketched a bundle layout and a rule that refuses a rollout whose

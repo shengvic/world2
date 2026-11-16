@@ -36,7 +36,7 @@
 | **Acceptance report** | Output of `world2 acceptance` (`world2.acceptance/1`): one status per gate, `pass`, `fail`, `pending` (no inspected evidence yet) or `exception`. Proposed in S1; not built. |
 | **Gate exception** | A gate that passes only under an opt-in setting or a changed protocol. Valid only with its own accepted ADR; shown as `exception`, never as `pass`. |
 | **Counterfactual probe** | S2's test of the blocked-motion head: at each visited state, score a fixed panel of actions and label each with what the simulator does. Proposed; not built. |
-| **Edit file** | JSON in schema `world2.edits/1`: ordered move / remove / duplicate / add operations against a named program hash. Written by hand or by the viewer, applied by `world2 edit`. Proposed in S3; not built. |
+| **Edit file** | JSON in schema `world2.edits/1`: ordered move / remove / duplicate / add operations against a named program hash. Written by hand or by the viewer, applied by `world2 edit`. Format and `apply_edits` built in `src/world2/proxy/edit.py` (ADR-029). |
 | **Pre-flight check** | `world2 capture-check`: CPU checks on a capture (format, sharpness, overlap, parallax, loop) before GPU time is spent. Proposed in S4; not built. |
 | **Registered fraction** | Frames in the largest COLMAP model ÷ frames ingested. Proposed in S4 as the capture stage's pass condition for own captures. |
 | **Viewer bundle** | Static folder from `world2 viewer export` (`world2.viewer-bundle/1`, ADR-032): the program, one splat piece per object in its own frame plus the background, rollout tracks, optional label overlay and media, and the built viewer unless `--data-only`. Exporter built in S5 slice 1; the viewer is not built. |

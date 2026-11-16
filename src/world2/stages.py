@@ -1302,6 +1302,659 @@ def stage_fetch_data(ctx: StageContext) -> dict[str, Any]:
     return fetch_scene(ctx.scene, ctx.out, ctx.cfg, ctx.budget)
 
 
+# ---- edit (S3 §5.4–5.5, rulings 15–20, 16a, 16b, 26–28) --------------------------------------------------
+EDIT_ORBIT_FILES = ("rgb.mp4", "seg.npz", "alpha.npz", "cameras.json", "rollout.npz")
+EDIT_DRIVE_FILES = ("rgb.mp4", "seg.npz", "cameras.json", "rollout.npz")
+EDIT_SOURCE_FILES = ("edits.json", "program_before.json", "program_after.json", "splats_after.pt", "splats_after.ply")
+
+
+def edit_required(site: bool, compare: bool) -> list[str]:
+    """Every §5.4 path of one edit except ``metrics.json``; a file with no edit site needs no clip (ruling 27)."""
+    paths = [*EDIT_SOURCE_FILES, "scene.xml"]
+    if not site:
+        return paths
+    for clip, names in (("orbit", EDIT_ORBIT_FILES), ("drive", EDIT_DRIVE_FILES)):
+        paths += [f"{clip}/{side}/{n}" for side in ("before", "after") for n in names]
+    return paths + (["compare.mp4"] if compare else [])
+
+
+def _input_record(ctx: StageContext, stage: str) -> dict[str, Any] | None:
+    """``{commit, finished, status, manifest_sha256}`` of an upstream already read through ``ctx.input``."""
+    from world2.common.io import sha256_file
+
+    path = next((r["path"] for r in ctx.inputs if r["stage"] == stage), None)
+    if path is None:
+        return None
+    d = Path(path)
+    m = read_manifest(d)
+    if m is None or not (d / "manifest.json").is_file():
+        return None
+    return {
+        "commit": m.get("commit"),
+        "finished": m.get("finished"),
+        "status": m.get("status"),
+        "manifest_sha256": sha256_file(d / "manifest.json"),
+    }
+
+
+def _orbit_rollout(program: Any, cams: list[Any], fps: int) -> Any:
+    """A static rollout for an orbit clip: constant poses, zero actions, one frame per camera."""
+    from world2.sim.actions import Executor
+    from world2.sim.rollout import Rollout
+
+    n = len(cams)
+    poses = np.asarray([[*o.pose.pos, *o.pose.quat] for o in program.objects], dtype=np.float32).reshape(-1, 7)
+    robot = program.robots[0].pose if program.robots else None
+    base = np.asarray([*robot.pos, *robot.quat] if robot else [0, 0, 0, 1, 0, 0, 0], dtype=np.float32)
+    return Rollout(
+        np.arange(n, dtype=np.float32) / fps,
+        np.tile(poses[None], (n, 1, 1)),
+        np.tile(base[None], (n, 1)),
+        np.zeros((n, Executor.ACTION_DIM), dtype=np.float32),
+        list(cams),
+        [o.id for o in program.objects],
+        [],
+        {"fps": fps, "camera": "orbit", "program_sha": program.sha()},
+    )
+
+
+def _write_orbit(d: Path, program: Any, splats: Any, cams: list[Any], renderer: Any, fps: int) -> Any:
+    from world2.common import io
+    from world2.render import edit_clips as ec
+
+    views = ec.render_views(program, splats, cams, renderer, background=np.array([0.9, 0.9, 0.9]))
+    d.mkdir(parents=True, exist_ok=True)
+    io.write_mp4(d / "rgb.mp4", list(views.rgb), fps)
+    io.save_npz(d / "seg.npz", seg=views.seg)
+    io.save_npz(d / "alpha.npz", alpha=views.alpha)
+    _orbit_rollout(program, cams, fps).save(d)
+    return views
+
+
+def _drive_rollout(program: Any, route: list[np.ndarray], cam: Any, rcfg: Any, settle_s: float) -> Any:
+    """Ruling 16: settle, place the robot at the route start facing its first segment, follow the route."""
+    from world2.sim.actions import FollowPath, Timeline
+    from world2.sim.rollout import robot_grid, run_rollout
+    from world2.sim.world import World
+
+    world = World.from_program(program)
+    world.settle(settle_s)
+    seg = np.asarray(route[1], dtype=np.float64) - np.asarray(route[0], dtype=np.float64)
+    start = np.asarray(route[0], dtype=np.float64)
+    world.set_robot_pose(np.array([start[0], start[1], 0.0]), float(np.arctan2(seg[1], seg[0])))
+    timeline = Timeline().add(0.0, FollowPath([np.asarray(p, dtype=np.float64) for p in route]))
+    return run_rollout(world, timeline, rcfg, lambda w, k: cam, grid=robot_grid(program))
+
+
+DRIVE_STEPS = ("unreachable", "no_route", "no_camera", "missed")  # furthest step a site reached, in order
+_DRIVE_REASONS = {
+    "unreachable": "drive_site_unreachable",
+    "no_route": "drive_no_route",
+    "no_camera": "drive_no_camera",
+    "missed": "drive_missed_site",
+}
+
+
+def drive_failure_reason(steps: list[str]) -> str:
+    """Ruling 16b: with no (site, candidate) pair chosen, the stage reason is the furthest step any site reached."""
+    if not steps:
+        raise ValueError("drive_failure_reason: no site was visited")
+    return _DRIVE_REASONS[max(steps, key=DRIVE_STEPS.index)]
+
+
+def _plan_drive(
+    before: Any,
+    after: Any,
+    sites: list[tuple[np.ndarray, int, str]],
+    radius: float,
+    height: float,
+    ccfg: Any,
+    rcfg: Any,
+    settle_s: float,
+) -> tuple[str | None, dict[str, Any] | None, Any]:
+    """The first (site, candidate) pair, in op order, passing route, camera and crossing (rulings 16, 16a, 16b).
+
+    Returns ``(reason, drive record, {"before": Rollout, "after": Rollout, "routes": ..., "cam": ...})``. When no
+    pair passes, the clip data are those of the last pair that passed route and camera (``drive_missed_site``),
+    else ``None``. Every site visited before the chosen one, or every site when none is chosen, is listed in
+    ``sites_skipped`` as ``{id, kind, reason}``. The record is ``None`` only when there is no site.
+    """
+    from world2.render import edit_clips as ec
+    from world2.sim import planner
+    from world2.sim.rollout import camera_grid, robot_grid
+
+    if not sites:
+        return None, None, None
+    grids = {"before": robot_grid(before), "after": robot_grid(after)}
+    cam_grids = (camera_grid(before), camera_grid(after))
+    programs = {"before": before, "after": after}
+    robot = before.robots[0] if before.robots else None
+    rr = robot.radius if robot else 0.3
+    empty: dict[str, Any] = {
+        "site_id": None,
+        "site_kind": None,
+        "waypoint": None,
+        "candidate": None,
+        "start": None,
+        "goal": None,
+        "routes": None,
+        "crosses_edit_site": False,
+        "crossing_frames": [],
+        "camera_free": False,
+        "route_found": False,
+    }
+    skipped: list[dict[str, Any]] = []
+    route_found = False
+    last: tuple[dict[str, Any], dict[str, Any]] | None = None  # the last pair, in iteration order, passing 1-2
+    for site in sites:
+        pos, oid, kind = site
+        footprint = ec.site_target(before, after, site)
+        cross_side = ec.absent_side(kind)
+        other = "before" if cross_side == "after" else "after"
+        w = ec.site_waypoint(grids[cross_side], footprint, pos[:2], rr)
+        step = "unreachable"
+        if w is not None:
+            step = "no_route"
+            site_rec = {"site_id": int(oid), "site_kind": kind, "waypoint": [float(w[0]), float(w[1])]}
+            for i, pair in enumerate(ec.drive_endpoints((grids["before"], grids["after"]), pos[:2], int(rcfg.seed))):
+                if pair is None:
+                    continue
+                start, goal = pair
+                leg1 = planner.plan_path(grids[cross_side], start, w)
+                leg2 = planner.plan_path(grids[cross_side], w, goal)
+                direct = planner.plan_path(grids[other], start, goal)
+                if leg1 is None or leg2 is None or direct is None:
+                    continue
+                routes = {cross_side: [*leg1, *leg2[1:]], other: direct}  # joined without repeating w
+                if any(len(r) < 2 for r in routes.values()):
+                    continue
+                route_found = True
+                step = max(step, "no_camera", key=DRIVE_STEPS.index)
+                cam = ec.drive_camera(before, after, pos, start, goal, radius, height, ccfg)
+                # the eye as the saved camera gives it back (-R^T t) can fall in the next grid cell
+                if cam is None or not all(g.is_free(cam.position[:2]) for g in cam_grids):
+                    continue
+                step = "missed"
+                ros = {cross_side: _drive_rollout(programs[cross_side], routes[cross_side], cam, rcfg, settle_s)}
+                frames = ec.crosses(ros[cross_side].robot_base, footprint, rr)
+                ros[other] = _drive_rollout(programs[other], routes[other], cam, rcfg, settle_s)
+                rec = {
+                    **empty,
+                    **site_rec,
+                    "candidate": i,
+                    "start": [float(start[0]), float(start[1])],
+                    "goal": [float(goal[0]), float(goal[1])],
+                    "routes": {s: [[float(p[0]), float(p[1])] for p in r] for s, r in sorted(routes.items())},
+                    "crosses_edit_site": bool(len(frames) > 0),
+                    "crossing_frames": [int(f) for f in frames],
+                    "camera_free": True,
+                    "route_found": True,
+                }
+                last = (rec, {**ros, "routes": routes, "cam": cam})
+                if len(frames) > 0:
+                    return None, {**rec, "sites_skipped": skipped}, last[1]
+        skipped.append({"id": int(oid), "kind": kind, "reason": step})
+    reason = drive_failure_reason([e["reason"] for e in skipped])
+    if reason == "drive_missed_site" and last is not None:
+        return reason, {**last[0], "sites_skipped": skipped}, last[1]
+    return reason, {**empty, "route_found": route_found, "sites_skipped": skipped}, None
+
+
+def _compare_frames(orbit: dict[str, Any], d: Path, label: str) -> list[np.ndarray]:
+    """Ruling 26: before | after panels, orbit frames (after panel labelled) then drive frames."""
+    import cv2
+
+    from world2.common import io
+
+    frames: list[np.ndarray] = []
+    if orbit.get("before") is not None and len(orbit["before"].rgb):
+        for b, a in zip(orbit["before"].rgb, orbit["after"].rgb, strict=True):
+            a8 = np.ascontiguousarray(io.to_uint8(a))
+            h = a8.shape[0]
+            scale = max(0.2, h / 400)
+            cv2.putText(a8, label, (2, max(8, int(12 * scale * 2))), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 1)
+            frames.append(np.concatenate([io.to_uint8(b), a8], axis=1))
+    rb, ra = d / "drive" / "before" / "rgb.mp4", d / "drive" / "after" / "rgb.mp4"
+    if rb.exists() and ra.exists():
+        for b, a in zip(io.read_mp4(rb), io.read_mp4(ra), strict=False):
+            frames.append(np.concatenate([b, a], axis=1))
+    return frames
+
+
+def _edit_gates(m: dict[str, Any]) -> dict[str, Any]:
+    """Ruling 28: the four-gate block plus the sorted list of every check whose value is null."""
+    loc, settle = m["locality_psnr_db"], m["settle"]
+    gates: dict[str, Any] = {
+        "source_unchanged": m["source_unchanged"],
+        "locality_psnr_min_db": None if loc is None else loc["min"],
+        "settle_penetration_m": None if settle is None or not settle["gate_applies"] else settle["max_penetration_m"],
+        "determinism": None if m["determinism"] is None else m["determinism"]["pass"],
+    }
+    checks = {
+        **{k: v for k, v in gates.items() if k != "source_unchanged"},
+        "residue_ratio": m["residue_ratio"]["max"] if m["residue_ratio"]["measurable"] else None,
+        "hole_fraction": m["hole_fraction"],
+        "order_check_psnr_db": m["order_check_psnr_db"],
+    }
+    gates["not_measured"] = sorted(k for k, v in checks.items() if v is None)
+    return gates
+
+
+@stage("edit")
+def stage_edit(ctx: StageContext) -> dict[str, Any]:
+    """One edit file on the proxy world: edited program and splat, paired clips, metrics, gates (S3 §5.4–5.5).
+
+    Per-edit outputs go to ``<stage dir>/<edits.name>/``; ``metrics.json`` there is written last. The returned
+    dict is the stage index (ruling 20), which ``run`` writes as the stage ``metrics.json``.
+    """
+    import math
+    import shutil
+    import tempfile
+
+    from world2.common import io
+    from world2.common.paths import repo_root
+    from world2.eval import edit_metrics as em
+    from world2.proxy.compile_mjcf import compile_mjcf
+    from world2.proxy.edit import EditFile, apply_edits, edited_ids, placement_report
+    from world2.proxy.program import SceneProgram
+    from world2.recon.gaussians import GaussianSet
+    from world2.render import edit_clips as ec
+    from world2.render.compositor import SceneAssets, render_rollout
+    from world2.render.edit import edit_splats
+    from world2.sim.rollout import RolloutConfig
+    from world2.sim.world import World
+
+    cfg = ctx.cfg
+    if bool(cfg.get("scan", False)):
+        return _edit_scan(ctx)
+    # 1. source ----------------------------------------------------------------------------------
+    prox = ctx.input("proxy")
+    assert prox is not None
+    src_program, src_splats = prox / "scene_program.json", prox / "splats.pt"
+    sha_before = {"program": io.sha256_file(src_program), "splats": io.sha256_file(src_splats)}
+    inputs = {"proxy": _input_record(ctx, "proxy")}
+    before = SceneProgram.load(src_program)
+    splats = GaussianSet.load_pt(src_splats)
+    if cfg.get("edits") is None:
+        raise ValueError("edit: the config key `edits` (path of the edit file) is required")
+    edits_path = Path(str(cfg["edits"]))
+    if not edits_path.is_absolute():
+        edits_path = repo_root() / edits_path
+    # 2.–3. apply, edit the splat, placement -----------------------------------------------------
+    edits = EditFile.load(edits_path)
+    after = apply_edits(before, edits)
+    splats_after, report = edit_splats(splats, before, after)
+    ids = edited_ids(before, after)
+    placement = placement_report(after, [*ids["moved"], *ids["created"]])
+    # 4. edit files ------------------------------------------------------------------------------
+    d = ctx.out / edits.name
+    if d.exists():
+        shutil.rmtree(d)  # stale outputs of an earlier run of this name never count as present
+    d.mkdir(parents=True)
+    edits.save(d / "edits.json")
+    before.save(d / "program_before.json")
+    after.save(d / "program_after.json")
+    splats_after.save_pt(d / "splats_after.pt")
+    splats_after.save_ply(d / "splats_after.ply")
+    robot = after.robots[0] if after.robots else None
+    (d / "scene.xml").write_text(compile_mjcf(after, robot), encoding="utf-8")
+
+    renderer = ctx.renderer()
+    fps, settle_s, seed = int(cfg.get("fps", 12)), float(cfg.get("settle_s", 2.0)), int(cfg.get("seed", 0))
+    ccfg = ec.ClipConfig(
+        orbit_views=int(cfg.get("orbit_views", 24)),
+        image_w=int(cfg.get("image_w", 256)),
+        image_h=int(cfg.get("image_h", 192)),
+        fov_x_deg=float(cfg.get("fov_x_deg", 70.0)),
+        drive_frames=int(cfg.get("drive_frames", 64)),
+        fps=fps,
+        seed=seed,
+    )
+    reasons: list[str] = []
+    m: dict[str, Any] = {
+        "schema": "world2.edit-metrics/1",
+        "locality_psnr_db": None,
+        "hole_fraction": None,
+        "residue_ratio": em.residue_ratio(
+            splats,
+            splats_after,
+            before,
+            [*ids["moved"], *ids["removed"]],
+            threshold=float(cfg.get("residue_warn", 0.1)),
+        ),
+        "placement": placement,
+        "settle": None,
+        "determinism": None,
+        "order_check_psnr_db": None,
+        "ops": report["ops"],
+        "transient": report["transient"],
+        "site": None,
+        "clips": None,
+        "clips_skipped_reason": None,
+        "drive": None,
+        "edit": {
+            "name": edits.name,
+            "edits_sha": edits.sha(),
+            "base_program_sha": edits.base_program_sha,
+            "program_after_sha": after.sha(),
+        },
+        "inputs": inputs,
+        "renderer": ec.renderer_kind(renderer),
+        "device": ec.renderer_device(renderer),
+        "critic": None,
+        "planning": None,
+    }
+    # 5. site -----------------------------------------------------------------------------------
+    site = ec.primary_site(before, after)
+    stopped = False
+    orbit: dict[str, Any] = {}
+    cams: list[Any] = []
+    if site is None:
+        m["clips_skipped_reason"] = "no_edit_site"
+    else:
+        centre, radius, height = ec.edit_site(before, after, ids, ccfg)
+        m["site"] = {
+            "centre": [float(x) for x in centre],
+            "radius": radius,
+            "eye_height": height,
+            "primary_op": {"kind": site[2], "id": site[1], "pos": [float(x) for x in site[0]]},
+        }
+        # 6. orbit ------------------------------------------------------------------------------
+        cams, dropped = ec.orbit_cameras(before, after, centre, radius, height, ccfg)
+        m["clips"] = {
+            "orbit_views": ccfg.orbit_views,
+            "orbit_dropped": dropped,
+            "drive_frames": ccfg.drive_frames,
+            "fps": fps,
+            "w": ccfg.image_w,
+            "h": ccfg.image_h,
+        }
+        if len(cams) < math.ceil(ccfg.orbit_views / 2):
+            reasons.append("orbit_too_few_views")
+        if cams:
+            orbit["before"] = _write_orbit(d / "orbit" / "before", before, splats, cams, renderer, fps)
+            orbit["after"] = _write_orbit(d / "orbit" / "after", after, splats_after, cams, renderer, fps)
+        stopped = ctx.budget.should_stop()
+        # 7. drive ------------------------------------------------------------------------------
+        drive: dict[str, Any] | None = None
+        rcfg = RolloutConfig(
+            fps=fps,
+            duration_s=ccfg.drive_frames / fps,
+            camera="fixed",
+            image_w=ccfg.image_w,
+            image_h=ccfg.image_h,
+            fov_x_deg=ccfg.fov_x_deg,
+            settle_s=settle_s,
+            seed=seed,
+        )
+        if not stopped:
+            sites = ec.drive_sites(before, after)
+            reason, m["drive"], drive = _plan_drive(before, after, sites, radius, height, ccfg, rcfg, settle_s)
+            if reason is not None:
+                reasons.append(reason)
+            if drive is not None:
+                spacing = float(splats.meta.get("spacing", 0.1))
+                dev = getattr(renderer, "device", "cpu")
+                for side, prog, spl in (("before", before, splats), ("after", after, splats_after)):
+                    out = d / "drive" / side
+                    drive[side].save(out)
+                    assets = SceneAssets.from_program(prog, spl, spacing=spacing).to(dev)
+                    render_rollout(drive[side], assets, renderer, out, modes=("rgb", "seg"))
+                cb = (d / "drive" / "before" / "cameras.json").read_bytes()
+                assert cb == (d / "drive" / "after" / "cameras.json").read_bytes(), "drive cameras differ"
+            stopped = ctx.budget.should_stop()
+        # 8. metrics ----------------------------------------------------------------------------
+        if not stopped and cams:
+            spacing = float(splats.meta.get("spacing", 0.1))
+            mb = ec.proxy_masks(before, ids, cams, renderer, spacing)
+            ma = ec.proxy_masks(after, ids, cams, renderer, spacing)
+            masks = em.dilate(mb | ma, float(cfg.get("dilate_frac", em.DILATE_FRAC)))
+            m["locality_psnr_db"] = em.locality_psnr(
+                orbit["before"].rgb,
+                orbit["after"].rgb,
+                masks,
+                threshold_db=float(cfg.get("locality_min_db", em.LOCALITY_MIN_DB)),
+            )
+            m["hole_fraction"] = em.hole_fraction(mb, orbit["after"].alpha)
+            have = {int(i) for i in torch.unique(splats.object_ids).tolist()}
+            first = next((i for i in sorted({*ids["moved"], *ids["removed"]}) if i in have), None)
+            if first is not None:
+                m["order_check_psnr_db"] = em.order_check_psnr_db(splats, first, cams, renderer)
+            stopped = ctx.budget.should_stop()
+        # 9. settle (a copy of the edited world; ruling 17) ---------------------------------------
+        if not stopped:
+            rep = World.from_program(after).settle(settle_s)
+            applies = bool(placement["possible"])
+            gate_m = float(cfg.get("settle_gate_m", 0.02))
+            m["settle"] = {
+                "max_penetration_m": float(rep.max_penetration),
+                "max_displacement_m": float(max(rep.moved.values(), default=0.0)),
+                "moved": {str(k): float(v) for k, v in sorted(rep.moved.items())},
+                "gate_applies": applies,
+                "pass": bool(rep.max_penetration <= gate_m) if applies else None,
+            }
+            stopped = ctx.budget.should_stop()
+        # 10. determinism -----------------------------------------------------------------------
+        if not stopped and drive is not None:
+            with tempfile.TemporaryDirectory() as tmp:
+                again = _drive_rollout(after, drive["routes"]["after"], drive["cam"], rcfg, settle_s).save(tmp)
+                s1 = io.sha256_file(d / "drive" / "after" / "rollout.npz")
+                s2 = io.sha256_file(again / "rollout.npz")
+            m["determinism"] = {"sha_1": s1, "sha_2": s2, "pass": s1 == s2}
+            stopped = ctx.budget.should_stop()
+        # 11. compare.mp4 -----------------------------------------------------------------------
+        if not stopped and bool(cfg.get("compare", True)):
+            loc = m["locality_psnr_db"]
+            hole = m["hole_fraction"]
+            label = f"hole {'-' if hole is None else f'{hole:.3f}'} loc " + (
+                "-" if loc is None or loc["min"] is None else f"{loc['min']:.1f}"
+            )
+            frames = _compare_frames(orbit, d, label)
+            if frames:
+                io.write_mp4(d / "compare.mp4", frames, fps)
+        if stopped:
+            reasons.append("time_budget")
+    # 12. source check --------------------------------------------------------------------------
+    sha_after = {"program": io.sha256_file(src_program), "splats": io.sha256_file(src_splats)}
+    m["source_unchanged"] = sha_before == sha_after
+    # 14. finalise (ruling 19) ------------------------------------------------------------------
+    required = edit_required(site is not None, bool(cfg.get("compare", True)))
+    reasons += [f"missing:{p}" for p in required if not (d / p).exists()]
+    m["complete"] = not reasons
+    m["incomplete_reason"] = reasons
+    m["gates"] = _edit_gates(m)
+    io.save_json(d / "metrics.json", m)
+    if not (d / "metrics.json").is_file():
+        raise RuntimeError(f"edit: {d / 'metrics.json'} was not written")
+    # 15. the stage index (ruling 20) -----------------------------------------------------------
+    prev = ctx.out / "metrics.json"
+    old = load_json(prev) if prev.is_file() else {}
+    index_edits = dict(old.get("edits", {}))
+    index_edits[edits.name] = {
+        "complete": m["complete"],
+        "source_unchanged": m["source_unchanged"],
+        "gates": m["gates"],
+        "path": f"{edits.name}/metrics.json",
+    }
+    names = sorted(index_edits)
+    index: dict[str, Any] = {
+        "schema": "world2.edit-index/1",
+        "edits": index_edits,
+        "n_edits": len(names),
+        "edit_names": ",".join(names),
+        "last_edit": edits.name,
+        "complete": m["complete"],
+        "renderer": m["renderer"],
+        "device": m["device"],
+        "inputs": inputs,
+        "gates": m["gates"],
+    }
+    if "scan" in old:
+        index["scan"] = old["scan"]
+    return index
+
+
+SCAN_RINGS_M = (0.5, 0.75, 1.0, 1.25)
+SCAN_ANGLES = 16  # 22.5° apart
+
+
+def scan_offsets(n: int) -> list[tuple[float, float]]:
+    """The first ``n`` (dx, dy) placement candidates: rings 0.5…1.25 m, inner ring first, 16 angles each."""
+    import math
+
+    if not 1 <= n <= len(SCAN_RINGS_M) * SCAN_ANGLES:
+        raise ValueError(f"edit: scan_candidates must be in 1..{len(SCAN_RINGS_M) * SCAN_ANGLES}, got {n}")
+    out = [
+        (r * math.cos(2 * math.pi * k / SCAN_ANGLES), r * math.sin(2 * math.pi * k / SCAN_ANGLES))
+        for r in SCAN_RINGS_M
+        for k in range(SCAN_ANGLES)
+    ]
+    return out[:n]
+
+
+def _edit_scan(ctx: StageContext) -> dict[str, Any]:
+    """Scan mode (S3 §5.4, Task 5): a trial remove per object, ranked by locality; writes ``scan.json`` only.
+
+    The returned index carries the earlier one forward (``edits`` unchanged) with the scan summary under ``scan``;
+    its top-level ``complete`` is this scan's own, so a failed scan is never ``done``.
+    """
+    from world2.common import io
+    from world2.eval import edit_metrics as em
+    from world2.proxy.edit import EditFile, apply_edits, edited_ids, placement_report
+    from world2.proxy.program import SceneProgram
+    from world2.recon.gaussians import GaussianSet
+    from world2.render import edit as redit
+    from world2.render import edit_clips as ec
+
+    cfg = ctx.cfg
+    prox = ctx.input("proxy")
+    assert prox is not None
+    inputs = {"proxy": _input_record(ctx, "proxy")}
+    program = SceneProgram.load(prox / "scene_program.json")
+    splats = GaussianSet.load_pt(prox / "splats.pt")
+    renderer = ctx.renderer()
+    ccfg = ec.ClipConfig(
+        orbit_views=int(cfg.get("scan_views", 8)),
+        image_w=int(cfg.get("scan_w", 128)),
+        image_h=int(cfg.get("scan_h", 96)),
+        fov_x_deg=float(cfg.get("fov_x_deg", 70.0)),
+        seed=int(cfg.get("seed", 0)),
+    )
+    n_cand = int(cfg.get("scan_candidates", 64))
+    offsets = scan_offsets(n_cand)
+    threshold = float(cfg.get("locality_min_db", em.LOCALITY_MIN_DB))
+    dilate_frac = float(cfg.get("dilate_frac", em.DILATE_FRAC))
+    spacing = float(splats.meta.get("spacing", 0.1))
+    bg = np.full(3, 0.9, dtype=np.float32)
+    counts = {int(i): int((splats.object_ids == i).sum()) for i in torch.unique(splats.object_ids).tolist()}
+    reasons: list[str] = []
+    rows: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    scan_cams: dict[int, list[Any]] = {}
+    longest = 0.0
+    for obj in sorted(program.objects, key=lambda o: o.id):
+        if ctx.budget.should_stop() or ctx.budget.remaining() < longest:
+            reasons.append("time_budget")
+            break
+        t0 = time.time()
+        oid, n = obj.id, counts.get(obj.id, 0)
+        row: dict[str, Any] = {
+            "id": oid,
+            "name": obj.name,
+            "cls": obj.cls,
+            "n_gaussians": n,
+            "locality_min_db": None,
+            "residue": None,
+            "evaluable": False,
+            "reason": None,
+            "move_target": None,
+            "candidates_searched": 0,
+        }
+        rows.append(row)
+        if n == 0:  # never a trial remove: edit_splats raises for an object without Gaussians
+            row["reason"] = "no_gaussians"
+            skipped.append({"id": oid, "reason": "no_gaussians"})
+            continue
+        raw = {"schema": "world2.edits/1", "scene": program.name, "name": f"scan-{oid}"}
+        sha = program.sha()
+        trial = EditFile.model_validate({**raw, "base_program_sha": sha, "ops": [{"op": "remove", "id": oid}]})
+        after = apply_edits(program, trial)
+        splats_after, _ = redit.edit_splats(splats, program, after)
+        ids = edited_ids(program, after)
+        centre, radius, height = ec.edit_site(program, after, ids, ccfg)
+        cams, _ = ec.orbit_cameras(program, after, centre, radius, height, ccfg)
+        loc = None
+        if cams:
+            rb = ec.render_views(program, splats, cams, renderer, background=bg).rgb
+            ra = ec.render_views(after, splats_after, cams, renderer, background=bg).rgb
+            masks = ec.proxy_masks(program, ids, cams, renderer, spacing) | ec.proxy_masks(
+                after, ids, cams, renderer, spacing
+            )
+            loc = em.locality_psnr(rb, ra, em.dilate(masks, dilate_frac), threshold_db=threshold)["min"]
+        res = em.residue_ratio(splats, splats_after, program, [oid], threshold=float(cfg.get("residue_warn", 0.1)))
+        row["locality_min_db"], row["residue"] = loc, res["max"]
+        row["evaluable"] = loc is not None
+        if loc is None:
+            row["reason"] = "no_views"
+        else:
+            scan_cams[oid] = cams
+            if obj.mobility != "articulated":  # a move of an articulated object is an EditError
+                x, y, z = obj.pose.pos
+                for k, (dx, dy) in enumerate(offsets, start=1):
+                    row["candidates_searched"] = k
+                    target = [float(x + dx), float(y + dy), float(z)]
+                    op = {"op": "move", "id": oid, "to": {"pos": target}}
+                    move = EditFile.model_validate({**raw, "base_program_sha": sha, "ops": [op]})
+                    if placement_report(apply_edits(program, move), [oid])["possible"]:
+                        row["move_target"] = target
+                        break
+        longest = max(longest, time.time() - t0)
+    evaluable = [r for r in rows if r["evaluable"]]
+    ranked = [
+        r["id"]
+        for r in sorted(
+            evaluable, key=lambda r: (-r["locality_min_db"], r["residue"] is None, r["residue"] or 0.0, r["id"])
+        )
+    ]
+    n_pass = sum(1 for r in evaluable if r["locality_min_db"] >= threshold)
+    if not evaluable:
+        reasons.append("scan_no_evaluable")
+    top = next(r for r in rows if r["id"] == ranked[0]) if ranked else None
+    missing = sorted(o.id for o in program.objects if counts.get(o.id, 0) == 0)
+    order_check = None
+    if top is not None:
+        order_check = em.order_check_psnr_db(splats, top["id"], scan_cams[top["id"]], renderer)
+    scan: dict[str, Any] = {
+        "objects": rows,
+        "ranked": ranked,
+        "n_evaluable": len(evaluable),
+        "n_pass": n_pass,
+        "pass_rate": n_pass / len(evaluable) if evaluable else None,
+        "demo_ready": len(evaluable) >= 2 and top is not None and top["move_target"] is not None,
+        "missing": missing,
+        "zero_gaussians": missing,
+        "skipped": skipped,
+        "order_check_psnr_db": order_check,
+        "order_check_id": None if top is None else top["id"],
+        "candidates_per_object": n_cand,
+        "complete": not reasons,
+        "incomplete_reason": reasons,
+        "renderer": ec.renderer_kind(renderer),
+        "device": ec.renderer_device(renderer),
+    }
+    io.save_json(ctx.out / "scan.json", scan)
+    prev = ctx.out / "metrics.json"
+    old = load_json(prev) if prev.is_file() else {}
+    index: dict[str, Any] = dict(old) or {"schema": "world2.edit-index/1", "edits": {}, "n_edits": 0, "edit_names": ""}
+    index.pop("seconds", None)
+    index.setdefault("edits", {})
+    index["inputs"] = inputs
+    index["scan"] = {k: scan[k] for k in ("n_evaluable", "n_pass", "pass_rate", "demo_ready", "complete")}
+    index["scan"].update(renderer=scan["renderer"], device=scan["device"])
+    index.update(complete=scan["complete"], renderer=scan["renderer"], device=scan["device"])
+    return index
+
+
 def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget: TimeBudget) -> dict[str, Any]:
     from world2.kaggle.artifacts import write_manifest
 
