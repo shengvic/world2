@@ -257,6 +257,17 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
 - `placement_report(program, ids)` per object: overlaps (15-axis box SAT, objects and walls), inside the
   floor polygon, below the ceiling, support (floor or a level object's top within 0.02 m; a tilted object
   is never a supporter, and a tilted edited object needs the floor) and `possible`.
+- `world2.render.edit.edit_splats(splats, before, after) -> (splats_after, report)` works on net per-object
+  geometry: it reads `after.meta.edit` (`created`, `transient`) and never replays ops. Rows keep their input
+  order. A moved object's rows are rewritten in place by index under `T = after.pose · before.pose⁻¹` (a move
+  undone later leaves them bit-identical); a removed object's rows are dropped; created survivors only are
+  appended in ascending new-ID order (transient IDs are never materialised): with a `root`, the root's input
+  rows under root-before → survivor-after (`appearance: "splat"`); without one, sampled from the box in
+  `"proxy"` mode at the splat's `meta.spacing` (`appearance: "proxy"`). Untouched and background rows are taken
+  by index and stay bit-identical; SH coefficients are not rotated (`sh_rotated: false`). Zero Gaussians for a
+  moved, removed or root ID is an `EditError`. The report has one entry per op (`n_gaussians`, `appearance`,
+  `view_dependent`, `sh_rotated`, `transient`) plus `n_before`, `n_after`, `transient`. Callers save the result
+  with `save_pt`, which is authoritative (it keeps `object_ids`); a `.ply` export carries no object IDs.
 
 ## 7. One-call compositor (ADR-002)
 
