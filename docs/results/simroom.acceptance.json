@@ -1,9 +1,9 @@
 {
   "counts": {
-    "exception": 0,
+    "exception": 1,
     "fail": 0,
     "pass": 3,
-    "pending": 2
+    "pending": 1
   },
   "gates": [
     {
@@ -84,25 +84,40 @@
       "default": {
         "comparator": "<",
         "evidence": {
-          "key": "worst_view_median_m",
-          "sha256": null,
-          "source": "render_alignment"
+          "kernel": "shengruan/world2-synthetic-dense-alignment-simroom",
+          "key": "default.worst_view_median_m",
+          "sha256": "641e0ae7f11d47460d5bf8f11de6de5fe8807cf2d170a184d228e20507af6219",
+          "source": "synthetic_dense_alignment"
         },
-        "passes": null,
-        "reason": "source render_alignment is not in the evidence map of simroom",
+        "passes": false,
         "threshold": 0.02,
-        "value": null
+        "value": 0.02362477597948831
       },
-      "exception": null,
+      "exception": {
+        "adr": "ADR-024",
+        "comparator": "<",
+        "evidence": {
+          "kernel": "shengruan/world2-synthetic-dense-alignment-simroom",
+          "key": "dense.worst_view_median_m",
+          "sha256": "641e0ae7f11d47460d5bf8f11de6de5fe8807cf2d170a184d228e20507af6219",
+          "source": "synthetic_dense_alignment"
+        },
+        "passes": true,
+        "profile": "configs/validation/synthetic-dense.yaml",
+        "profile_sha256": "b4cd9169c36c91ff45a4c664fe011c78c2c8f55e804ef8e0a9575577a7ce609a",
+        "protocol": "dense-profile",
+        "threshold": 0.02,
+        "value": 0.017452187251176365
+      },
       "id": "M3.depth_alignment",
       "split": null,
-      "status": "pending"
+      "status": "exception"
     }
   ],
   "generated": {
-    "commit": "b781051c8814a1fe2224d8a8246f5c3600746701",
-    "dirty": true,
-    "when": "2026-11-16T11:24:10+00:00"
+    "commit": "4350654f964bfb1858710b2c9ded32bf9d089a3a",
+    "dirty": false,
+    "when": "2026-11-16T14:30:56+00:00"
   },
   "not_in_scope": [
     {
