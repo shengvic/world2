@@ -315,9 +315,10 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   a step as rotation only when the head's probability that the executed action is blocked exceeds
   `cem.blocked_threshold` (0.5) and the top-level `blocked_correction` is `head` (the default; `none`
   turns this correction off, `posterior` is S2 fix B: a step counts as rotation only when the observed next latent is
-  closer to the rotation-only prediction than to the commanded one by `posterior_margin`, S2 §6.4 B) — the pose head of the v6/v7 predictors predicted ≈ 0.07 m
-  of progress per blocked frame, so the estimate ran ahead of the robot; `cem.blocked_weight` (2.0) adds the mean
-  predicted blocked probability along a CEM sample to its cost (`Plan.blocked`, `parts["blocked"]`).
+  closer to the rotation-only prediction than to the commanded one by `posterior_margin`, S2 §6.4 B) — the pose
+  head of the v6/v7 predictors predicted ≈ 0.07 m of progress per blocked frame, so the estimate ran ahead of the
+  robot; `cem.blocked_weight` (2.0) adds the mean predicted blocked probability along a CEM sample to its cost
+  (`Plan.blocked`, `parts["blocked"]`).
   Per goal: `blocked_pred_trace` / `blocked_true_trace` (the head vs the executor per executed step),
   `n_est_blocked`, `blocked_head_acc`, `est_final` / `pose_final`; over all steps `blocked_head`
   (AUROC, precision, recall). `yaw_source` (`head` | `command`) says whether the dead-reckoned heading comes from the

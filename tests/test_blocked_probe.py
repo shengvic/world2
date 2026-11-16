@@ -491,12 +491,18 @@ def test_plan_protocol_carries_the_posterior_margin() -> None:
         plan_protocol(ctx, *args, {}, None, correction="posterior", **kw)  # type: ignore[arg-type]
     proto, _ = bm.build_arm({"localization": "deadreckon", "posterior_margin": 0.05}, {}, "posterior")
     with pytest.raises(ValueError, match=r"posterior_margin.*0\.05.*0\.1"):
-        plan_protocol(ctx, *args, proto, None, correction="posterior", posterior_margin=0.1, **kw)  # type: ignore[arg-type]
+        plan_protocol(  # type: ignore[arg-type]
+            ctx, *args, proto, None, correction="posterior", posterior_margin=0.1, **kw
+        )
     # agreeing keys pass the check (and fail later, on the missing protocol keys, not on the check)
     with pytest.raises(KeyError, match="image"):
-        plan_protocol(ctx, *args, proto, None, correction="posterior", posterior_margin=0.05, **kw)  # type: ignore[arg-type]
+        plan_protocol(  # type: ignore[arg-type]
+            ctx, *args, proto, None, correction="posterior", posterior_margin=0.05, **kw
+        )
     with pytest.raises(KeyError, match="image"):  # no margin key in the protocol: the keyword is the carrier
-        plan_protocol(ctx, *args, {}, None, correction="posterior", posterior_margin=0.05, **kw)  # type: ignore[arg-type]
+        plan_protocol(  # type: ignore[arg-type]
+            ctx, *args, {}, None, correction="posterior", posterior_margin=0.05, **kw
+        )
 
 
 def test_stage_config_carries_a_null_margin() -> None:
