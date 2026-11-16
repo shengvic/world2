@@ -874,3 +874,71 @@ program as the bundle program (rejected: the tracks would no longer match it).
 - The exporter, its CLI (`world2 viewer export`, hidden `world2 viewer synth-workspace`) and CPU
   tests land in build slice 1; edited-world bundles (`EditSource`) arrive with a later slice.
 - Proposed: the owner may still change the format before v1.0; a change bumps the schema name.
+
+## ADR-033 — Browser splat library: Spark (proposed, 2026-11-17)
+
+**Context.** S5 needs one WebGL Gaussian-splat library for the browser viewer: it must draw the
+room bundle (600,000 Gaussians) and SimRoom, move one object piece every frame, blend Gaussians of
+different pieces in one depth order, draw in a headless browser for the CI e2e, work offline under
+the ruling-17 CSP, and come under a licence that permits private use. Three candidates were
+measured with a throwaway harness (`viewer/bakeoff/`, git-ignored, not committed) on the
+`world2.viewer-bundle/1` pieces: Spark (`@sparkjsdev/spark` 2.4.0, MIT, released 2026-10-20),
+GaussianSplats3D (`@mkkellogg/gaussian-splats-3d` 0.4.7, MIT, last release 2025-01-25) and
+PlayCanvas (`playcanvas` 2.23.3, MIT, released 2026-10-15). Each run was a 10 s orbit at
+1280×720 in headed Chromium 156 (Playwright 1.64.1), paced by vsync. The candidates were
+interleaved, three repetitions per cell. "move 7" also rewrites the matrix of piece 7 every frame
+(room `object_7`, 6,457 Gaussians; SimRoom `trash_bin_7`).
+
+| Candidate | Scene | Path | Runs ok | Median fps | Slowest 1 % fps | First frame (ms) | Load (1 min) |
+|---|---|---|---|---|---|---|---|
+| Spark | SimRoom | orbit | 3/3 | 59.9 | 53.8 | 248 | 6.2–26.1 |
+| Spark | SimRoom | move 7 | 3/3 | 59.9 | 53.5 | 231 | 6.8–23.9 |
+| Spark | room | orbit | 3/3 | 59.9 | 53.5 | 417 | 12.4–31.2 |
+| Spark | room | move 7 | 3/3 | 59.9 | 53.8 | 388 | 5.3–11.0 |
+| GaussianSplats3D | SimRoom | orbit | 3/3 | 59.9 | 53.8 | 271 | 6.4–24.9 |
+| GaussianSplats3D | SimRoom | move 7 | 3/3 | 59.9 | 53.5 | 340 | 13.2–24.3 |
+| GaussianSplats3D | room | orbit | 0/3 | — | — | — (loader `RangeError`) | — |
+| GaussianSplats3D | room | move 7 | 0/3 | — | — | — (loader `RangeError`) | — |
+| PlayCanvas | SimRoom | orbit | 3/3 | 59.9 | 53.5 | 188 | 6.4–25.4 |
+| PlayCanvas | SimRoom | move 7 | 3/3 | 59.9 | 53.8 | 232 | 13.7–28.1 |
+| PlayCanvas | room | orbit | 3/3 | 59.9 | 53.5 | 502 | 5.6–12.0 |
+| PlayCanvas | room | move 7 | 3/3 | 59.9 | 53.8 | 538 | 6.5–10.0 |
+
+*The figures compare the candidates; they do not measure the reference device. They are medians
+of three runs on a shared development Mac (Apple silicon, 60 Hz display) under other people's
+load, with a 1-minute load average of 5.3–31.2 across runs (often above 8). Every candidate that
+drew held the 60 Hz vsync cap, so fps does not separate them; first-frame times move with load
+by up to ±30 % [estimate].*
+
+| Check | Spark | GaussianSplats3D | PlayCanvas |
+|---|---|---|---|
+| Blending across pieces (three overlapping α = 0.5 pieces, expected centre colour (128, 64, 32)) | correct: (128, 64, 32), still and moving | fails: (86, 0, 44), middle piece missing, clipped diagonally | correct: (128, 64, 32), still and moving |
+| Headless draw (SwiftShader) | yes, 3.2 s (load ≈ 21) | partial, 2.8 s, 66 % of frame drawn (load ≈ 21) | yes, 1.8 s (load ≈ 20) |
+| Room bundle (600,000 Gaussians) | loads | does not load (`RangeError: offset is out of bounds`) | loads |
+| Licence / last release | MIT / 2026-10-20 | MIT / 2025-01-25 | MIT / 2026-10-15 |
+| Offline under the ruling-17 CSP | yes (0 external requests, 0 violations) | yes | yes |
+| Shares the three.js scene graph | yes | yes | no (own engine) |
+
+**Decision.** The viewer renders with **Spark** (`@sparkjsdev/spark`, pinned exactly at 2.4.0,
+with `three` 0.187.0). The viewer reaches it only through `viewer/src/render/backend.ts`
+(`loadPiece`, `setPieceMatrix`, `render`, `gaussianCount`), and `viewer/src/render/spark.ts` is the
+only file that imports it. One `SparkRenderer` in the scene sorts all pieces together. Pieces are
+`SplatMesh` children of the z-up root with `matrixAutoUpdate = false`. Before each draw the adapter
+disables `updateProjectionMatrix` on the camera, so the off-centre OpenCV projection set by
+`applyOpenCvCamera` is never overwritten. The CSP is unchanged.
+
+**Alternatives.**
+- **PlayCanvas** (runner-up): correct and fast to a first frame, but it is a second engine with
+  its own scene graph. The camera and projection would need a bridge through a private field
+  (`_projMatDirty`), and it renders only on demand.
+- **GaussianSplats3D**: rejected. It cannot load the room bundle, fails the blending test across
+  pieces and has had no release since January 2025.
+
+**Consequences.**
+- `viewer/package.json` pins `@sparkjsdev/spark` 2.4.0 and `@playwright/test` 1.64.1 (dev);
+  packages install with `--ignore-scripts`, and `npm audit` reports 0 vulnerabilities.
+- The fps comparison is not a performance claim. Any S5 frame-rate criterion is measured separately on
+  the reference device.
+- Swapping the library means rewriting one adapter file against `RenderBackend` and rerunning
+  this bake-off.
+- Proposed: the owner may overrule it before v1.0.
