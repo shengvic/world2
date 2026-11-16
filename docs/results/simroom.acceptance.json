@@ -1,0 +1,204 @@
+{
+  "counts": {
+    "exception": 0,
+    "fail": 0,
+    "pass": 3,
+    "pending": 2
+  },
+  "gates": [
+    {
+      "binding": true,
+      "default": {
+        "comparator": "<",
+        "evidence": {
+          "key": "gates.camera_pose.details.translation_m",
+          "sha256": "0288dd18f2915c8eea67fe0df867317905f2863d59ff0d0e048475f9fbed94dd",
+          "source": "synthetic_acceptance"
+        },
+        "passes": true,
+        "threshold": 0.02,
+        "value": 0.0009841460356914324
+      },
+      "exception": null,
+      "id": "M1.colmap_position",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "<",
+        "evidence": {
+          "key": "gates.camera_pose.details.rotation_deg",
+          "sha256": "0288dd18f2915c8eea67fe0df867317905f2863d59ff0d0e048475f9fbed94dd",
+          "source": "synthetic_acceptance"
+        },
+        "passes": true,
+        "threshold": 1.0,
+        "value": 0.016677763367793592
+      },
+      "exception": null,
+      "id": "M1.colmap_rotation",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "key": "gates.object_recovery.value",
+          "sha256": "0288dd18f2915c8eea67fe0df867317905f2863d59ff0d0e048475f9fbed94dd",
+          "source": "synthetic_acceptance"
+        },
+        "passes": true,
+        "threshold": 0.8,
+        "value": 0.875
+      },
+      "exception": null,
+      "id": "M2.simroom_recovery",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "==",
+        "evidence": {
+          "key": "M3.silhouette_alignment",
+          "sha256": null,
+          "source": "attestations"
+        },
+        "passes": null,
+        "reason": "no attestation for M3.silhouette_alignment on simroom",
+        "threshold": true,
+        "value": null
+      },
+      "exception": null,
+      "id": "M3.silhouette_alignment",
+      "split": null,
+      "status": "pending"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "<",
+        "evidence": {
+          "key": "worst_view_median_m",
+          "sha256": null,
+          "source": "render_alignment"
+        },
+        "passes": null,
+        "reason": "source render_alignment is not in the evidence map of simroom",
+        "threshold": 0.02,
+        "value": null
+      },
+      "exception": null,
+      "id": "M3.depth_alignment",
+      "split": null,
+      "status": "pending"
+    }
+  ],
+  "generated": {
+    "commit": "8e5e22070c6980bb0303b1c5e9f2435afb19f850",
+    "dirty": true,
+    "when": "2026-11-16T11:16:25+00:00"
+  },
+  "not_in_scope": [
+    {
+      "id": "M0.smoke_ok",
+      "reason": "scope repo: measured in real-scene reports"
+    },
+    {
+      "id": "M0.smoke_minutes",
+      "reason": "scope repo: measured in real-scene reports"
+    },
+    {
+      "id": "M0.check_green",
+      "reason": "scope repo: measured in real-scene reports"
+    },
+    {
+      "id": "M1.psnr",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M1.ssim",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M1.ply_opens",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M1.resume_steps",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M1.resume_psnr",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M2.named_objects",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M2.mask_iou",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M2.mjcf_settles",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M3.determinism",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M3.penetration",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M3.throughput",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M4.latent_gain",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M4.pose_error",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M4.planning",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M4.critic_auroc",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M4.blocked_auroc",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M5.probe_memory",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M5.probe_step_time",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M5.lpips",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M6.report_regenerated",
+      "reason": "scope scene: measured in real-scene reports"
+    }
+  ],
+  "scene": "simroom",
+  "schema": "world2.acceptance/1",
+  "status": "pending"
+}

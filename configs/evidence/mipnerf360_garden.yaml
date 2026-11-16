@@ -1,0 +1,75 @@
+# Evidence map for Mip-NeRF 360 `garden` (spec S1 §5.2; S1 plan task 3). Paths are relative to their base:
+# `evidence` = the --evidence-root (default out/, never committed), `repo` = a committed file of this
+# repository. `kernel` names the Kaggle kernel that wrote the file (owner/slug; the version is the one
+# pulled). `world2 acceptance --scene mipnerf360_garden` reads this map. Garden has no refiner stages,
+# so the M5 gates are not in scope.
+#
+# docs/results/mipnerf360_garden.json is the committed results page of `world2-eval-mipnerf360-garden-final`
+# v1: it nests each stage's metrics.json under `stages.<stage>` and names the kernel of each under
+# `sources.<stage>.kernel`. It gives M1, M2, M3, M6 and the latent gain; overrides move the register's
+# keys under `stages.<stage>`.
+#
+# Pose, planning and critic come from the re-localisation run world2-reliability-garden-1112. Neither file
+# states a split for its predictor (the reliability file has no checkpoint_split), so both declare
+# `split: window`: the garden predictor is the legacy window-split one, and every learned gate reads legacy.
+# Its weights have no blocked head, so M4.blocked_auroc stays pending (no blocked_auroc in either file).
+#
+# No garden run exists for the resume test, its shared-prefix diagnostic or the throughput verification:
+# those sources are not in this map and their gates (M1.resume_*, M3.throughput) stay pending.
+scene: mipnerf360_garden
+kind: real
+stages: [recon, name_objects, proxy, rollouts, jepa_features, jepa_train, jepa_plan_eval, eval]
+synthetic: simroom
+sources:
+  # --- M0 (repo gates) ---
+  smoke_metrics:
+    path: kaggle/smoke/simroom/artifacts/smoke/simroom/metrics.json
+    base: evidence
+    kernel: shengruan/world2-smoke-simroom
+  check_record:
+    path: validation/check-record.json
+    base: evidence
+  # --- the committed results page, one source per stage ---
+  recon_metrics:
+    path: docs/results/mipnerf360_garden.json
+    base: repo
+    kernel: shengruan/world2-recon-mipnerf360-garden
+  name_objects_metrics:
+    path: docs/results/mipnerf360_garden.json
+    base: repo
+    kernel: shengruan/world2-name-objects-mipnerf360-garden
+  proxy_metrics:
+    path: docs/results/mipnerf360_garden.json
+    base: repo
+    kernel: shengruan/world2-proxy-mipnerf360-garden
+  rollouts_metrics:
+    path: docs/results/mipnerf360_garden.json
+    base: repo
+    kernel: shengruan/world2-rollouts-mipnerf360-garden
+  jepa_metrics:
+    path: docs/results/mipnerf360_garden.json
+    base: repo
+    kernel: shengruan/world2-jepa-train-mipnerf360-garden
+    split: window
+  eval_report:
+    path: docs/results/mipnerf360_garden.json
+    base: repo
+    kernel: shengruan/world2-eval-mipnerf360-garden-final
+  # --- the re-localisation run ---
+  jepa_plan_eval:
+    path: "reliability/results/garden/artifacts/reliability/garden/\
+      artifacts/jepa_plan_eval/mipnerf360_garden/metrics.json"
+    base: evidence
+    kernel: shengruan/world2-reliability-garden-1112
+    split_key: checkpoint_split
+    split: window
+overrides:
+  M1.psnr: {source: recon_metrics, key: stages.recon.psnr}
+  M1.ssim: {source: recon_metrics, key: stages.recon.ssim}
+  M2.named_objects: {source: name_objects_metrics, key: stages.name_objects.n_named}
+  M2.mask_iou: {source: proxy_metrics, key: stages.proxy.mask_agreement_median}
+  M2.mjcf_settles: {source: proxy_metrics, key: stages.proxy.sim_sanity.ok}
+  M3.determinism: {source: rollouts_metrics, key: stages.rollouts.sim_sanity.deterministic}
+  M3.penetration: {source: proxy_metrics, key: stages.proxy.sim_sanity.max_penetration}
+  M4.latent_gain: {source: jepa_metrics, key: stages.jepa_train.improvement_at_h4}
+  M4.blocked_auroc: {source: jepa_metrics, key: stages.jepa_train.blocked_auroc}

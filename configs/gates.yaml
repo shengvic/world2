@@ -27,9 +27,12 @@
 # `source: attestations`, `key: <gate id>`, `== true`: an entry of configs/attestations.yaml recording
 # who, when and the hash of the file checked. Without that entry the gate is pending (spec §5.1).
 #
-# Keys below are the ones the stage metrics.json files write (out/e2e/artifacts/<stage>/<scene>/).
-# Keys of files only real scenes have (the resume audit, the throughput verification, the depth
-# alignment) are settled with the real evidence maps (S1 plan, task 3).
+# Keys below are the ones the stage metrics.json files write (out/e2e/artifacts/<stage>/<scene>/) and,
+# for files only real scenes have, the keys of those files as read in S1 plan task 3: the smoke
+# kernel's metrics.json, out/validation/check-record.json (`make check-record`), the GPU resume run of
+# world2-validation-room-1111 and the throughput verification. A real scene's evidence map may point a
+# gate at another file or key (`overrides`), e.g. a stage nested under `stages.<stage>` in a committed
+# docs/results/<scene>.json.
 # The refiner probe gates read `attempts.0`, the primary configuration (src/world2/refiner/probe.py tries
 # it first). The top-level peak_gb / s_per_step copy whichever attempt completed, so a run that fell back
 # to a smaller configuration would read as a pass; when the primary ran out of memory, attempts.0 has no
@@ -43,16 +46,17 @@
   comparator: "=="
   threshold: true
   binding: true
-  evidence: {source: smoke_report, key: all_ok}
+  # ok: every check of the smoke kernel (mp4, MuJoCo-EGL, gsplat, V-JEPA 2, SAM 2, pycolmap) reported ok
+  evidence: {source: smoke_metrics, key: ok}
 
 - id: M0.smoke_minutes
   milestone: M0
   text: "smoke report in < 10 min"
   scope: repo
   comparator: "<"
-  threshold: 10.0
+  threshold: 600.0  # 10 min: the smoke metrics.json records seconds
   binding: true
-  evidence: {source: smoke_report, key: total_minutes}
+  evidence: {source: smoke_metrics, key: seconds}
 
 - id: M0.check_green
   milestone: M0
@@ -61,7 +65,9 @@
   comparator: "=="
   threshold: true
   binding: true
-  evidence: {source: check_results, key: all_green}
+  # all_green: true only for a clean tree whose local `make check` and CI run (3.11 + 3.13) both passed;
+  # null (pending) when CI could not be read, has not finished, or the tree was dirty
+  evidence: {source: check_record, key: all_green}
 
 # --- M1 ---------------------------------------------------------------------------------------------
 - id: M1.psnr
@@ -122,7 +128,11 @@
   comparator: "=="
   threshold: true
   binding: true
-  evidence: {source: recon_resume, keys: [full.final_step, resumed.final_step], reduce: all_equal}
+  # the uninterrupted run, the killed-and-resumed run and a no-op re-run of the finished one
+  evidence:
+    source: recon_resume
+    keys: [resume.full_steps, resume.resumed_steps, resume.noop_steps]
+    reduce: all_equal
 
 - id: M1.resume_psnr
   milestone: M1
@@ -132,7 +142,9 @@
   comparator: "<="
   threshold: 0.1
   binding: true
-  evidence: {source: recon_resume, key: psnr_difference_db}
+  # |full - resumed| PSNR (src/world2/eval/recon_resume.py); ADR-023 measures it on the shared-prefix
+  # protocol instead (configs/gate_exceptions.yaml), and this value stays in the report beside it
+  evidence: {source: recon_resume, key: resume.psnr_delta_db}
 
 # --- M2 ---------------------------------------------------------------------------------------------
 - id: M2.simroom_recovery
@@ -185,7 +197,9 @@
   comparator: "=="
   threshold: true
   binding: true
-  # [verify] sim_sanity.deterministic compares MuJoCo state hashes after two settles, not rollout.npz bytes
+  # the measure of docs/03 §2 is eval.sim_sanity (src/world2/eval/sim_sanity.py:18): two settles of the same
+  # program end in the same MuJoCo state hash; tests/test_sim_rollout_render.py compares two same-seed
+  # rollouts array for array on CPU
   evidence: {source: rollouts_metrics, key: sim_sanity.deterministic}
 
 - id: M3.penetration

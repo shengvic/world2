@@ -12,5 +12,17 @@
 #     threshold: 0.1
 #
 # Status: the exception's measurement passes -> exception; it fails -> fail; it is missing -> pending.
-# Entries are added by later S1 tasks.
-[]
+# Entries are added by the S1 tasks that settle their evidence.
+
+# ADR-023 (accepted 2026-11-14): the resume gate is measured on the shared-prefix protocol: one run
+# continued to the end and two restarts from a byte-identical copy of its step-2,000 checkpoint
+# (world2-validation-diagnose-room-1111, audited in out/validation/gpu-diagnostic-audit.json). The
+# largest of the pairwise |PSNR| differences (full vs resume-a, full vs resume-b, resume-a vs resume-b)
+# is held to the gate's own 0.1 dB. The exact state restoration the ADR also requires is recorded in
+# the same file (restore_state_reports) and is not read by this entry.
+- gate: M1.resume_psnr
+  adr: ADR-023
+  protocol: shared-prefix
+  evidence: {source: gpu_diagnostic_audit, key: paired_psnr_differences_db.*, reduce: max}
+  comparator: "<="
+  threshold: 0.1

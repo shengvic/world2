@@ -12,7 +12,15 @@ from typer.testing import CliRunner
 
 from world2.cli import app
 from world2.eval import acceptance_report as ar
-from world2.eval.gates import EvidenceRef, GateRegisterError, load_exceptions, load_register, sha256_file
+from world2.eval.gates import (
+    EvidenceRef,
+    GateRegisterError,
+    accepted_adrs,
+    check_exceptions,
+    load_exceptions,
+    load_register,
+    sha256_file,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CLEAN = {"commit": "abc123", "when": "2026-11-16T00:00:00+00:00", "dirty": False}
@@ -305,6 +313,36 @@ def test_override_replaces_the_register_reference(setup: dict[str, Path]) -> Non
     assert gain["default"]["evidence"]["source"] == "clean_eval"
 
 
+def test_override_may_move_the_threshold_key(setup: dict[str, Path]) -> None:
+    """A repo results file nests each stage's metrics, so the threshold key moves with the evidence key."""
+    room = json.loads(json.dumps(ROOM_MAP))
+    room["stages"].append("refiner_eval")
+    room["sources"]["results"] = _source("results/room.json", base="repo")
+    room["overrides"] = {"M5.lpips": {"source": "results", "key": "stages.refiner_eval.lpips_refined",
+                                      "threshold_key": "stages.refiner_eval.lpips_proxy"}}  # fmt: skip
+    _write(setup["room"], room)
+    _write(setup["repo"] / "results" / "room.json",
+           {"lpips_proxy": 0.1, "stages": {"refiner_eval": {"lpips_refined": 0.36, "lpips_proxy": 0.79}}})  # fmt: skip
+    lpips = _by_id(_report(setup))["M5.lpips"]
+    assert lpips["status"] == "pass", lpips
+    assert lpips["default"]["value"] == 0.36 and lpips["default"]["threshold"] == 0.79
+    assert lpips["default"]["threshold_key"] == "stages.refiner_eval.lpips_proxy"
+    assert ar.load_evidence_map(setup["room"]).threshold_keys == {"M5.lpips": "stages.refiner_eval.lpips_proxy"}
+
+
+def test_threshold_key_override_on_a_gate_with_a_fixed_threshold_is_a_configuration_error(
+    setup: dict[str, Path],
+) -> None:
+    room = {**ROOM_MAP, "overrides": {"M1.psnr": {"source": "recon_metrics", "key": "psnr", "threshold_key": "x"}}}
+    _write(setup["room"], room)
+    with pytest.raises(GateRegisterError, match=r"M1.psnr.*threshold_key"):
+        _report(setup)
+    room["overrides"]["M1.psnr"]["threshold_key"] = "a.*"
+    _write(setup["room"], room)
+    with pytest.raises(GateRegisterError, match="threshold_key"):
+        ar.load_evidence_map(setup["room"])
+
+
 # --- split -----------------------------------------------------------------------------------------
 
 
@@ -572,6 +610,72 @@ def test_committed_maps_and_attestations_load() -> None:
     assert e2e.stages == ("proxy",)
     assert full.sources["synthetic_acceptance"].path == "validation/synthetic-acceptance.json"
     assert "render_alignment" not in full.sources  # the depth sources come with the dense profile (task 5)
+
+
+@pytest.mark.parametrize("scene", ["mipnerf360_room", "mipnerf360_garden"])
+def test_committed_real_maps_name_only_known_gates_and_sources(scene: str) -> None:
+    gates = load_register(ROOT / "configs" / "gates.yaml")
+    ids = {g.id for g in gates}
+    emap = ar.load_evidence_map(ROOT / "configs" / "evidence" / f"{scene}.yaml", ids)
+    assert emap.scene == scene and emap.kind == "real" and emap.synthetic == "simroom"
+    assert set(emap.overrides) <= ids
+    for gate_id, ref in emap.overrides.items():
+        assert ref.source in emap.sources, gate_id
+    for source in emap.sources.values():
+        assert not Path(source.path).is_absolute() and source.base in {"evidence", "repo"}
+        if source.base == "repo":
+            assert (ROOT / source.path).is_file(), source.path
+    room = {"M5.lpips": "stages.refiner_eval.lpips_proxy"}
+    assert emap.threshold_keys == (room if scene == "mipnerf360_room" else {})
+    # build_report checks the threshold_key overrides against the register; it raises on a fixed threshold
+    context = ar.Context(evidence_root=Path("/nonexistent"), repo_root=ROOT, attestations=[], attestations_path="a")
+    ar.build_report(gates, [], emap, context, generated=CLEAN)
+
+
+def test_committed_exceptions_rest_on_accepted_adrs() -> None:
+    gates = load_register(ROOT / "configs" / "gates.yaml")
+    exceptions = load_exceptions(ROOT / "configs" / "gate_exceptions.yaml", gates)
+    check_exceptions(exceptions, accepted_adrs(ROOT / "memory" / "DECISIONS.md"))
+    assert [(e.gate, e.adr, e.protocol) for e in exceptions] == [("M1.resume_psnr", "ADR-023", "shared-prefix")]
+
+
+def _committed_report(tmp_path: Path, scene: str, files: dict[str, Any], prefix: str) -> dict[str, dict[str, Any]]:
+    """The committed map of `scene` and the committed exceptions over fixture evidence, for gates `prefix*`."""
+    evidence = tmp_path / "out"
+    for rel, data in files.items():
+        _write(evidence / rel, data)
+    register = load_register(ROOT / "configs" / "gates.yaml")
+    gates = [g for g in register if g.id.startswith(prefix)]
+    exceptions = load_exceptions(ROOT / "configs" / "gate_exceptions.yaml", register)
+    emap = ar.load_evidence_map(ROOT / "configs" / "evidence" / f"{scene}.yaml", {g.id for g in register})
+    context = ar.Context(evidence_root=evidence, repo_root=ROOT, attestations=[], attestations_path="a.yaml")
+    return _by_id(ar.build_report(gates, exceptions, emap, context, generated=CLEAN))
+
+
+def test_room_resume_psnr_is_an_exception_that_keeps_the_default(tmp_path: Path) -> None:
+    gates = _committed_report(tmp_path, "mipnerf360_room", {
+        "validation/remaining-gpu-results/artifacts/validation/mipnerf360_room/metrics.json":
+            {"resume": {"full_steps": 7000, "resumed_steps": 7000, "noop_steps": 7000, "psnr_delta_db": 0.1535}},
+        "validation/gpu-diagnostic-audit.json": {"paired_psnr_differences_db": {"a": 0.0108, "b": 0.0746}},
+    }, "M1.resume_")  # fmt: skip
+    resume = gates["M1.resume_psnr"]
+    assert resume["status"] == "exception"
+    assert resume["default"]["value"] == 0.1535 and resume["default"]["passes"] is False
+    assert resume["default"]["threshold"] == 0.1
+    assert resume["exception"]["value"] == 0.0746 and resume["exception"]["adr"] == "ADR-023"
+    assert gates["M1.resume_steps"]["status"] == "pass"
+
+
+def test_garden_learned_gates_read_legacy(tmp_path: Path) -> None:
+    plan = (
+        "reliability/results/garden/artifacts/reliability/garden/artifacts/jepa_plan_eval/"
+        "mipnerf360_garden/metrics.json"
+    )
+    gates = _committed_report(tmp_path, "mipnerf360_garden", {plan: {"pose_err_m": 0.028, "success_rate": 1.0}},
+                              "M4.p")  # fmt: skip
+    assert set(gates) == {"M4.pose_error", "M4.planning"}
+    for gate in gates.values():
+        assert gate["status"] == "pass" and gate["split"] == "legacy", gate["id"]
 
 
 def test_simroom_e2e_report_on_a_fixture_evidence_root_passes(tmp_path: Path) -> None:

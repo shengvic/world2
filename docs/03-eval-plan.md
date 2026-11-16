@@ -62,14 +62,14 @@ not independent predictor validation. See `docs/runbooks/scene-reliability.md`.
 
 | ID | M | Metric | Gate | Measured by |
 |---|---|---|---|---|
-| `M0.smoke_ok`<br>`M0.smoke_minutes`<br>`M0.check_green` | M0 | smoke report | gsplat / SAM 2 / V-JEPA 2 / MuJoCo-EGL / pycolmap all OK with timings and peak memory in < 10 min; `make check` green locally and on CI (3.11 + 3.13) | `smoke_report.json`, CI |
+| `M0.smoke_ok`<br>`M0.smoke_minutes`<br>`M0.check_green` | M0 | smoke report | gsplat / SAM 2 / V-JEPA 2 / MuJoCo-EGL / pycolmap all OK with timings and peak memory in < 10 min; `make check` green locally and on CI (3.11 + 3.13) | smoke `metrics.json` (kernel `world2-smoke-simroom`); `out/validation/check-record.json` (`make check-record`: local `make check` + CI run of the commit) |
 | `M1.psnr`<br>`M1.ssim`<br>`M1.ply_opens` | M1 | novel-view quality (held-out every 8th view) | PSNR ≥ 24, SSIM ≥ 0.80 `[estimate]` on Mip-NeRF 360 `room` at 7k iterations; `splats.ply` opens in SuperSplat | `recon/metrics.json` |
 | `M1.colmap_position`<br>`M1.colmap_rotation` | M1 | COLMAP accuracy on SimRoom renders | pose error < 2 cm translation / 1° rotation after Sim(3) alignment to GT | `eval.recon_metrics.pose_error` |
 | `M1.resume_steps`<br>`M1.resume_psnr` | M1 | resumability | kill at 2k steps, re-run, identical final step count and PSNR within 0.1 dB | `recon` resume test |
 | `M2.simroom_recovery` | M2 | SimRoom object recovery | ≥ 80 % of GT objects recovered with 3D IoU ≥ 0.5 | `eval.proxy_metrics` |
 | `M2.named_objects`<br>`M2.mask_iou` | M2 | real-scene proxy | ≥ 6 named objects; median proxy-vs-mask IoU ≥ 0.5 across views — **passed on mipnerf360_room (24 named of 67 by the CLIP pass, ADR-015; IoU 0.53) and mipnerf360_garden (28 named of 39, 12 of them wrong — see §4.3; IoU 0.58)** | `proxy/metrics.json`, `name_objects/metrics.json` |
 | `M2.mjcf_settles` | M2 | program → MJCF | `scene.xml` loads; `settle()` ends with all dynamic objects at rest | `eval.sim_sanity` |
-| `M3.determinism` | M3 | determinism | same seed → byte-identical `rollout.npz` | `tests/test_rollout_determinism.py`, `eval.sim_sanity` |
+| `M3.determinism` | M3 | determinism | same seed → byte-identical `rollout.npz` | `eval.sim_sanity` (`deterministic`: two settles end in the same MuJoCo state hash); `tests/test_sim_rollout_render.py` |
 | `M3.penetration` | M3 | contacts | max penetration ≤ 2 cm after a 2 s settle (MuJoCo soft contacts under stacked boxes); velocities ≈ 0 | `eval.sim_sanity` |
 | `M3.silhouette_alignment`<br>`M3.depth_alignment` | M3 | render alignment | object silhouettes in `seg.npz` match the proxy render; depth consistent with rasterized depth (median abs diff < 2 cm on SimRoom) | `eval.video_metrics` |
 | `M3.throughput` | M3 | throughput | 1000 rollouts × 64 frames rendered within the 4 GPU-h budget | kernel log |

@@ -1,0 +1,106 @@
+# Evidence map for Mip-NeRF 360 `room` (spec S1 §5.2; S1 plan task 3). Paths are relative to their base:
+# `evidence` = the --evidence-root (default out/, never committed), `repo` = a committed file of this
+# repository. `kernel` names the Kaggle kernel that wrote the file (owner/slug; the version is the one
+# pulled). `world2 acceptance --scene mipnerf360_room` reads this map.
+#
+# docs/results/mipnerf360_room.json is the committed results page of `world2-eval-mipnerf360-room-final`
+# v1: it nests each stage's metrics.json under `stages.<stage>` and names the kernel of each under
+# `sources.<stage>.kernel`. One source per stage points at it with that stage's kernel, and `overrides`
+# move the register's keys under `stages.<stage>`.
+#
+# Later runs replace the stage page where the register's measure is defined by them:
+#   - the GPU resume run and its shared-prefix diagnostic (world2-validation-room-1111, -diagnose-room-1111);
+#   - the clean rollout-split predictor (jepa_train -clean-20261109) and its evaluation (jepa_plan_eval
+#     -clean-1111): latent gain, blocked head, pose and planning;
+#   - the critic on 30 checkpoint-held-out rollouts (out/validation/remaining-gpu-audit.json, from
+#     world2-validation-room-1111): the clean evaluation's 0.883 on 200 clips does not record which clips
+#     it used, so it does not show they were held out;
+#   - the throughput verification of world2-throughput-room-1111.
+# A source whose file is absent (check_record until `make check-record` writes it) keeps its gates pending.
+scene: mipnerf360_room
+kind: real
+stages: [recon, name_objects, proxy, rollouts, jepa_features, jepa_train, jepa_plan_eval, refiner_probe,
+         refiner_train, refiner_eval, eval]
+synthetic: simroom
+sources:
+  # --- M0 (repo gates) ---
+  smoke_metrics:
+    path: kaggle/smoke/simroom/artifacts/smoke/simroom/metrics.json
+    base: evidence
+    kernel: shengruan/world2-smoke-simroom
+  check_record:
+    path: validation/check-record.json
+    base: evidence
+  # --- the committed results page, one source per stage ---
+  recon_metrics:
+    path: docs/results/mipnerf360_room.json
+    base: repo
+    kernel: shengruan/world2-recon-mipnerf360-room
+  name_objects_metrics:
+    path: docs/results/mipnerf360_room.json
+    base: repo
+    kernel: shengruan/world2-name-objects-mipnerf360-room
+  proxy_metrics:
+    path: docs/results/mipnerf360_room.json
+    base: repo
+    kernel: shengruan/world2-proxy-mipnerf360-room
+  rollouts_metrics:
+    path: docs/results/mipnerf360_room.json
+    base: repo
+    kernel: shengruan/world2-rollouts-mipnerf360-room-v6
+  refiner_eval:
+    path: docs/results/mipnerf360_room.json
+    base: repo
+    kernel: shengruan/world2-refiner-eval-mipnerf360-room-v2
+  eval_report:
+    path: docs/results/mipnerf360_room.json
+    base: repo
+    kernel: shengruan/world2-eval-mipnerf360-room-final
+  # --- later runs ---
+  recon_resume:
+    path: validation/remaining-gpu-results/artifacts/validation/mipnerf360_room/metrics.json
+    base: evidence
+    kernel: shengruan/world2-validation-room-1111
+  gpu_diagnostic_audit:
+    path: validation/gpu-diagnostic-audit.json
+    base: evidence
+    kernel: shengruan/world2-validation-diagnose-room-1111
+  throughput_verification:
+    path: validation/throughput-verification.json
+    base: evidence
+    kernel: shengruan/world2-throughput-room-1111
+  jepa_metrics:
+    path: validation/clean-room-training/artifacts/jepa_train/mipnerf360_room/metrics.json
+    base: evidence
+    kernel: shengruan/world2-jepa-train-mipnerf360-room-clean-20261109
+    split_key: split
+  jepa_plan_eval:
+    path: validation/clean-room-evaluation/artifacts/jepa_plan_eval/mipnerf360_room/metrics.json
+    base: evidence
+    kernel: shengruan/world2-jepa-plan-eval-mipnerf360-room-clean-1111
+    split_key: held_out.trained_split
+  critic_holdout:
+    # no split key in the file: its producer (src/world2/eval/jepa_metrics.py, critic) refuses
+    # checkpoint_holdout sampling unless the checkpoint was trained on a rollout split
+    path: validation/remaining-gpu-audit.json
+    base: evidence
+    kernel: shengruan/world2-validation-room-1111
+    split: rollout
+  refiner_probe:
+    # attempts.0 (the primary configuration) ran 17x256x256; the gate text says 16 frames
+    path: kaggle/refiner_probe/mipnerf360_room/artifacts/refiner_probe/mipnerf360_room/probe.json
+    base: evidence
+    kernel: shengruan/world2-refiner-probe-mipnerf360-room
+overrides:
+  M1.psnr: {source: recon_metrics, key: stages.recon.psnr}
+  M1.ssim: {source: recon_metrics, key: stages.recon.ssim}
+  M2.named_objects: {source: name_objects_metrics, key: stages.name_objects.n_named}
+  M2.mask_iou: {source: proxy_metrics, key: stages.proxy.mask_agreement_median}
+  M2.mjcf_settles: {source: proxy_metrics, key: stages.proxy.sim_sanity.ok}
+  M3.determinism: {source: rollouts_metrics, key: stages.rollouts.sim_sanity.deterministic}
+  M3.penetration: {source: proxy_metrics, key: stages.proxy.sim_sanity.max_penetration}
+  M4.critic_auroc: {source: critic_holdout, key: critic.auroc_mean}
+  M5.lpips:
+    source: refiner_eval
+    key: stages.refiner_eval.lpips_refined
+    threshold_key: stages.refiner_eval.lpips_proxy

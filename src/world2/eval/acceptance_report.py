@@ -4,6 +4,8 @@ An evidence map (`configs/evidence/<scene>.yaml`) resolves the register's symbol
 under the evidence root (or committed files under the repository). Every value read is recorded with
 the file's relative path, its SHA-256 and the key, so `--verify` can re-check it later. A missing
 source, file or key is `pending` with the reason; nothing here ever turns missing evidence into `pass`.
+A map's `overrides` point a gate at another source or key; an override of a gate that reads its
+threshold from a key may also move that key (`threshold_key`), never replace a fixed threshold.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ import json
 import math
 import subprocess
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -76,6 +78,7 @@ class EvidenceMap:
     synthetic: str | None
     sources: dict[str, EvidenceSource]
     overrides: dict[str, EvidenceRef]
+    threshold_keys: dict[str, str] = field(default_factory=dict)  # gate id -> threshold key of its override
 
 
 @dataclass(frozen=True)
@@ -167,11 +170,16 @@ def load_evidence_map(path: Path, gate_ids: set[str] | None = None) -> EvidenceM
     if not isinstance(raw_overrides, dict):
         raise GateRegisterError(f"{where}: overrides must be a mapping of gate id to evidence reference")
     overrides: dict[str, EvidenceRef] = {}
+    threshold_keys: dict[str, str] = {}
     for gate_id, ref in raw_overrides.items():
         if not isinstance(gate_id, str) or (gate_ids is not None and gate_id not in gate_ids):
             raise GateRegisterError(f"{where}: override for unknown gate {gate_id!r}")
-        overrides[gate_id] = parse_evidence_ref(ref, f"{where}: override {gate_id}")
-    return EvidenceMap(scene, kind, tuple(stages), synthetic, sources, overrides)
+        label = f"{where}: override {gate_id}"
+        if isinstance(ref, dict) and "threshold_key" in ref:
+            ref = dict(ref)
+            threshold_keys[gate_id] = parse_key(ref.pop("threshold_key"), label, "threshold_key", wildcard=False)
+        overrides[gate_id] = parse_evidence_ref(ref, label)
+    return EvidenceMap(scene, kind, tuple(stages), synthetic, sources, overrides, threshold_keys)
 
 
 def load_attestations(path: Path) -> list[Attestation]:
@@ -371,6 +379,8 @@ def _evaluate(
     gate: Gate, scene: str, emap: EvidenceMap, exception: GateException | None, ctx: Context
 ) -> dict[str, Any]:
     ref = emap.overrides.get(gate.id, gate.evidence)
+    if gate.id in emap.threshold_keys:  # the report records the key actually read
+        gate = replace(gate, threshold_key=emap.threshold_keys[gate.id])
     if ref.source == ATTESTATIONS:
         default = attest(gate, scene, emap, ctx)
     else:
@@ -417,6 +427,11 @@ def build_report(
 ) -> dict[str, Any]:
     """The report of spec §5.3 for `emap.scene`; `reference` is the map named by a real map's `synthetic:`."""
     by_gate = {e.gate: e for e in exceptions}
+    fixed = {g.id for g in gates if g.threshold_key is None}
+    for checked in (m for m in (emap, reference) if m is not None):
+        for gate_id in sorted(set(checked.threshold_keys) & fixed):
+            raise GateRegisterError(f"evidence map of {checked.scene}: override {gate_id} gives a threshold_key, "
+                                    "but the gate has a fixed threshold")  # fmt: skip
     results: list[dict[str, Any]] = []
     not_in_scope: list[dict[str, str]] = []
     for gate in gates:
