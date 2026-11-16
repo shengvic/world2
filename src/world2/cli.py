@@ -155,7 +155,10 @@ def _run_e2e_edit(ws: Workspace, scene: str, out: Path) -> None:
     edits = build_e2e_edits(program, scene)
     path = (out / "edits" / f"{edits.name}.json").resolve()
     edits.save(path)
-    cfg = stages.load_stage_config("edit", scene, [f"edits={path}"])
+    # gap #23: the critic branch runs on the real e2e upstreams (rollouts, jepa_features, jepa_train)
+    # SimRoom proxy objects hold 12-152 Gaussians, below the room default of 500 (fallback object list, no scan)
+    critic = ["critic_enabled=true", "critic_pairs=3", "critic_max_tries=9", "critic_min_gaussians=50"]
+    cfg = stages.load_stage_config("edit", scene, [f"edits={path}", *critic])
     stages.run("edit", scene, cfg, ws, TimeBudget.unlimited())
     d = ws.artifacts / "edit" / scene / edits.name
     m = load_json(d / "metrics.json")
@@ -191,6 +194,15 @@ def _run_e2e_edit(ws: Workspace, scene: str, out: Path) -> None:
         failures.append(f"drive site and skipped sites: got {got}; expected add, {want}")
     if settle["gate_applies"] and settle["pass"] is not True:
         failures.append("settle gate")
+    c = m.get("critic")
+    if not isinstance(c, dict) or c.get("objects_source") not in ("ranked_file", "scan", "fallback"):
+        failures.append(f"critic summary or objects_source missing: {c}")
+    else:
+        typer.echo(
+            f"[e2e] edit critic: objects_source={c['objects_source']}, objects={c.get('objects')}, "
+            f"valid pairs={c.get('n_pairs_valid')}, auroc overall={(c.get('auroc') or {}).get('overall')} "
+            "(not asserted)"
+        )
     if failures:
         typer.echo(f"[e2e] edit FAILED: {failures}", err=True)
         raise typer.Exit(1)
@@ -598,9 +610,11 @@ def edit_pick(
     scene: Annotated[str, typer.Option("--scene", "-s", help="scene name")],
     out: Annotated[Path, typer.Option("--out", help="edit file to write (configs/edits/<scene>/demo.json)")],
 ) -> None:
-    """Write the demo edit file from a scan: move the top-ranked object, remove the second-ranked one."""
-    from world2.common.io import load_json
-    from world2.eval.edit_pick import NotDemoReadyError, pick_demo
+    """Write the demo edit file from a scan: move the top-ranked object, remove the second-ranked one.
+
+    Beside it goes ``<out stem>.ranked.json``: the scan's ranked list for the critic (``-o critic_ranked=…``)."""
+    from world2.common.io import load_json, save_json, sha256_file
+    from world2.eval.edit_pick import NotDemoReadyError, pick_demo, ranked_path, ranked_record
     from world2.proxy.program import SceneProgram
 
     try:
@@ -621,9 +635,11 @@ def edit_pick(
         typer.echo(f"world2 edit-pick: {e}")
         raise typer.Exit(1) from None
     f.save(out)
+    side = ranked_path(out)
+    save_json(side, ranked_record(s, sha256_file(scan), prog, scene))
     top, second = s["ranked"][0], s["ranked"][1]
     target = next(r["move_target"] for r in s["objects"] if r["id"] == top)
-    typer.echo(f"wrote {out}: move {top} to {target}, remove {second}")
+    typer.echo(f"wrote {out}: move {top} to {target}, remove {second}; ranked list in {side.name}")
     typer.echo(f"placement of {top}: possible {placement['possible']} {placement['objects'][str(top)]}")
     n_pass = int(s.get("n_pass", 0))
     if n_pass < 2:

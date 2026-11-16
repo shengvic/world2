@@ -773,6 +773,11 @@ def _encoder(ctx: StageContext) -> Any:
     return get_encoder(kind, **kw)
 
 
+def _encoder_device(ctx: StageContext, enc: Any) -> str:
+    """Where an encoder runs: ``cpu`` for a plain ``nn.Module`` stand-in (TinyEncoder), else the stage device."""
+    return "cpu" if isinstance(enc, torch.nn.Module) else ctx.device()
+
+
 def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
     """One child process per GPU (``CUDA_VISIBLE_DEVICES=i``) running this stage with
     ``shard=i, n_shards=n_gpus`` into the same output folder under this run's deadline; returns the
@@ -849,7 +854,7 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
         mine,
         out,
         clip_len=clip_len,
-        device=ctx.device() if not isinstance(enc, torch.nn.Module) else "cpu",
+        device=_encoder_device(ctx, enc),
         budget=ctx.budget,
         write_norm_json=n_shards == 1,
     )
@@ -1604,6 +1609,8 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     edits_path = Path(str(cfg["edits"]))
     if not edits_path.is_absolute():
         edits_path = repo_root() / edits_path
+    critic_on = bool(cfg.get("critic_enabled", False))
+    critic_pre = _critic_inputs(ctx, before) if critic_on else None  # before any edit output (minor 2)
     # 2.–3. apply, edit the splat, placement -----------------------------------------------------
     edits = EditFile.load(edits_path)
     after = apply_edits(before, edits)
@@ -1612,9 +1619,15 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     placement = placement_report(after, [*ids["moved"], *ids["created"]])
     # 4. edit files ------------------------------------------------------------------------------
     d = ctx.out / edits.name
-    if d.exists():
-        shutil.rmtree(d)  # stale outputs of an earlier run of this name never count as present
-    d.mkdir(parents=True)
+    if d.exists():  # stale outputs of an earlier run of this name never count as present ...
+        for p in d.iterdir():
+            if critic_on and p.name == "critic":
+                continue  # ... except the critic pairs, which resume pair by pair (fix A)
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+    d.mkdir(parents=True, exist_ok=True)
     edits.save(d / "edits.json")
     before.save(d / "program_before.json")
     after.save(d / "program_after.json")
@@ -1777,8 +1790,8 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
             if frames:
                 io.write_mp4(d / "compare.mp4", frames, fps)
         # 13. critic pairs (S3 §5.6, Task 6; off by default) ------------------------------------------
-        if not stopped and bool(cfg.get("critic_enabled", False)):
-            m["critic"] = _edit_critic(ctx, before, splats, renderer, d / "critic", inputs)
+        if not stopped and critic_pre is not None:
+            m["critic"] = _edit_critic(ctx, before, splats, renderer, d / "critic", inputs, critic_pre)
             stopped = bool(m["critic"].pop("stopped"))
         if stopped:
             reasons.append("time_budget")
@@ -1822,20 +1835,49 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     return index
 
 
+def _critic_inputs(ctx: StageContext, program: Any) -> dict[str, Any]:
+    """The critic's upstreams and its object list, checked before the edit writes anything (S3 §5.6).
+
+    Raises ``ValueError`` on a missing ``rollouts``, ``jepa_features`` or ``jepa_train``, and on a
+    ``critic_ranked`` sidecar that is missing, has the wrong schema or was made on another program. The object
+    source is ``ranked_file`` (the sidecar), else ``scan`` (this stage's ``scan.json``), else ``fallback``."""
+    from world2.common.paths import repo_root
+    from world2.eval.edit_pick import load_ranked
+
+    ups: dict[str, Path] = {}
+    for name in ("rollouts", "jepa_features", "jepa_train"):
+        p = ctx.input(name, required=False)
+        if p is None:
+            raise ValueError(f"edit: critic_enabled needs the upstream {name}; run that stage first")
+        ups[name] = p
+    pre: dict[str, Any] = {"ups": ups, "scan": None, "objects_source": "fallback", "scan_sha256": None}
+    if ctx.cfg.get("critic_ranked") is not None:
+        side = Path(str(ctx.cfg["critic_ranked"]))
+        if not side.is_absolute():
+            side = repo_root() / side
+        rec = load_ranked(side, program.sha())
+        pre.update(scan={"ranked": rec["ranked"]}, objects_source="ranked_file", scan_sha256=rec.get("scan_sha256"))
+    elif (ctx.out / "scan.json").is_file():
+        pre.update(scan=load_json(ctx.out / "scan.json"), objects_source="scan")
+    return pre
+
+
 def _edit_critic(
-    ctx: StageContext, program: Any, splats: Any, renderer: Any, out_dir: Path, inputs: dict[str, Any]
+    ctx: StageContext,
+    program: Any,
+    splats: Any,
+    renderer: Any,
+    out_dir: Path,
+    inputs: dict[str, Any],
+    pre: dict[str, Any],
 ) -> dict[str, Any]:
     """The critic pairs of S3 §5.6 on the unedited program: rollouts config, encoder and predictor from upstream."""
     from world2.eval.edit_critic import run_pairs
     from world2.jepa.encoder import get_encoder
     from world2.jepa.train import load_predictor
 
-    ups: dict[str, Path] = {}
-    for name in ("rollouts", "jepa_features", "jepa_train"):
-        p = ctx.input(name)
-        if p is None:
-            raise ValueError(f"edit: critic_enabled needs the upstream {name}")
-        ups[name] = p
+    ups: dict[str, Path] = pre["ups"]
+    for name in ups:
         inputs[name] = _input_record(ctx, name)
     ro_cfg = dict((read_manifest(ups["rollouts"]) or {}).get("config") or {})
     feat_cfg = dict((read_manifest(ups["jepa_features"]) or {}).get("config") or {})
@@ -1845,14 +1887,15 @@ def _edit_critic(
     enc = get_encoder(kind, **kw)
     pred = ups["jepa_train"] / "predictor.pt"
     model, ck = load_predictor(pred, ctx.device())
-    scan_path = ctx.out / "scan.json"
     pcfg = {
         **ctx.cfg,
-        "scan": load_json(scan_path) if scan_path.is_file() else None,
+        "scan": pre["scan"],
+        "objects_source": pre["objects_source"],
+        "scan_sha256": pre["scan_sha256"],
         "predictor_path": str(pred),
         "encoder_config": enc_conf,
         "clip_len": clip_len,
-        "device": ctx.device(),
+        "device": _encoder_device(ctx, enc),
     }
     return run_pairs(program, splats, renderer, model, ck, enc, ro_cfg, out_dir, pcfg, ctx.budget)
 

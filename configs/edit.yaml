@@ -22,3 +22,4 @@ scan_candidates: 64        # Task 5: 4 rings x 16 angles per object
 critic_enabled: false      # Task 6
 critic_pairs: 24           # [estimate]
 critic_max_tries: 72       # 3 seeds per pair slot
+critic_ranked: null        # Task 6 fix 1: the `world2 edit-pick` sidecar <edit stem>.ranked.json (repo-relative)

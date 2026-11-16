@@ -299,6 +299,21 @@ The question: does prediction energy rise when the video shows something that ca
     `null`. Saved latents are never reused: a pair without a matching `pair.json` is re-encoded.
   - **Stage.** The critic runs in the `edit` stage after `compare.mp4` and only when the edit has a site; it
     needs the upstreams `rollouts`, `jepa_features` and `jepa_train`, recorded under `inputs`.
+- *Amended 2026-11-17 (k, Task 6 fix round 1; no threshold or gate changes):*
+  - **Resume.** With `critic_enabled: true` a rerun of the stage keeps `<edits.name>/critic/` and removes every
+    other entry of the edit folder, so valid pairs resume as (j) describes; with the critic off the whole folder
+    is removed as before. The three upstreams (and `critic_ranked` when set) are checked before any edit output
+    is written; a missing one raises `ValueError`.
+  - **Object source.** `world2 edit-pick` also writes `<edit stem>.ranked.json` beside the edit file
+    (`schema: world2.edit-ranked/1`, `scene`, `scan_sha256` of the scan file's bytes, `program_sha`, the full
+    `ranked` list; no path). The edit config key `critic_ranked` (default `null`, repo-relative like `edits`)
+    names it; the stage rejects a wrong schema or a `program_sha` other than the mounted program's. The pair
+    objects come from `critic_ranked`, else the stage folder's `scan.json`, else the fallback of (j).
+    `metrics.json` `critic` (and `edit-critic-recompute`'s output) records `objects_source` (`ranked_file`,
+    `scan` or `fallback`) and `objects`, plus the sidecar's `scan_sha256` for `ranked_file`.
+  - **e2e.** `make e2e-cpu` runs the SimRoom edit with `critic_enabled=true`, `critic_pairs=3`,
+    `critic_max_tries=9` and `critic_min_gaussians=50` (SimRoom objects hold 12–152 Gaussians) on the real e2e
+    upstreams, and fails when the critic summary or `objects_source` is missing.
 
 ### 5.7 Compute
 

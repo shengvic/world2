@@ -175,6 +175,9 @@ def test_auroc_direction_pinned() -> None:
     assert mixed == bootstrap_auroc([0.1, 0.5, 0.3, 0.7], [0.2, 0.6, 0.4, 0.2], n=300, seed=1)
     assert mixed["lo"] <= mixed["auroc"] <= mixed["hi"]
     assert bootstrap_auroc([], [0.5]) == {"auroc": None, "lo": None, "hi": None, "n_pos": 0, "n_neg": 1}
+    assert auroc(np.array([0.5] * 3), np.array([0.5] * 3)) == 0.5  # identical scores: no separation
+    tie = bootstrap_auroc([0.5] * 3, [0.5] * 3, n=200, seed=0)
+    assert tie["lo"] <= 0.5 <= tie["hi"]
     s = ec.summarise([])
     assert s["threshold"] is None and s["threshold_status"] == ec.THRESHOLD_STATUS and s["a11_met"] is False
 
@@ -302,6 +305,26 @@ def test_score_clip_matches_critic_metrics_window(env: Env, tmp_path: Path) -> N
         ec.score_clip(env.model, z, a, 5, CTX, HOR, None)
 
 
+def test_objects_source_recorded(env: Env) -> None:
+    """Fix B: the pair objects name their source exactly: ``ranked_file``, ``scan`` or ``fallback``."""
+    counts = {2: 600, 3: 10, 7: 501}
+    src = {"critic_min_gaussians": 500}
+    rf = ec.choose_objects(env.program, {**src, "scan": {"ranked": [6, 7]}, "objects_source": "ranked_file",
+                                         "scan_sha256": "ab" * 32}, counts)  # fmt: skip
+    assert rf == {"objects_source": "ranked_file", "objects": [6, 7], "scan_sha256": "ab" * 32}
+    assert ec.choose_objects(env.program, {**src, "scan": {"ranked": [6]}}, counts) == {
+        "objects_source": "scan",
+        "objects": [6],
+    }
+    for scan in (None, {"ranked": []}):  # a scan without a ranked list falls back
+        assert ec.choose_objects(env.program, {**src, "scan": scan, "objects_source": "scan"}, counts) == {
+            "objects_source": "fallback",
+            "objects": [2, 7],
+        }
+    with pytest.raises(ValueError, match="objects_source"):
+        ec.choose_objects(env.program, {**src, "scan": {"ranked": [6]}, "objects_source": "other"}, counts)
+
+
 def test_rollout_config_mismatch_raises() -> None:
     rc = ec.pair_rollout_config(ROLLOUT_CFG, {"fps": 8, "settle_s": 0.5})
     assert (rc.fps, rc.camera, rc.image_w, rc.image_h, rc.n_frames, rc.settle_s) == (8, "follow", 48, 36, 24, 0.5)
@@ -320,6 +343,7 @@ def test_baseline_summary(env: Env) -> None:
     assert s["n_pairs_valid"] == 3 and s["valid_per_class"] == dict.fromkeys(ec.IMPOSSIBLE_CLASSES, 1)
     assert s["threshold"] is None and s["stopped"] is False and s["a11_met"] is False
     assert s["auroc"]["overall"]["n_pos"] == 3
+    assert s["objects_source"] == "scan" and s["objects"] == RANKED and "scan_sha256" not in s
     assert load_json(env.base / "energies.json")[-1]["cls"] == "ghost"
 
 
@@ -327,11 +351,13 @@ def test_baseline_summary(env: Env) -> None:
 def test_recompute_matches_and_detects_tamper(env: Env, tmp_path: Path) -> None:
     summary, bad = ec.recompute(env.base, env.pred)
     assert bad == [] and summary["auroc"] == env.summary["auroc"]
+    assert (summary["objects_source"], summary["objects"]) == ("scan", RANKED)  # carried through unchanged
     out = tmp_path / "local"
     res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(env.base), "--predictor", str(env.pred),
                               "--out", str(out)])  # fmt: skip
     assert res.exit_code == 0, res.output
-    assert load_json(out / "recomputed.json")["auroc"] == env.summary["auroc"]
+    local = load_json(out / "recomputed.json")
+    assert local["auroc"] == env.summary["auroc"] and local["objects"] == RANKED
     for target in (out, env.base / "inside"):  # --out exists, --out inside --dir
         res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(env.base), "--predictor", str(env.pred),
                                   "--out", str(target)])  # fmt: skip
@@ -422,3 +448,114 @@ def test_crash_between_latents_and_scores(env: Env, tmp_path: Path, monkeypatch:
     assert encoded.count(valid[1]) == 2 and encoded.count(valid[2]) == 2  # pairs 2 and 3 encoded
     assert len(scored) == 4  # pairs 2 and 3 scored, pair 1 not
     assert _pair_bytes(out) == _pair_bytes(env.base)
+
+
+# ---- the stage's critic branch (fix round 1: A, B, gap #23, minor 2) -------------------------------------------
+
+SCENE = "simroom"
+BOX_MOVE = {"op": "move", "id": 7, "by": {"dpos": [0.6, -0.6]}}
+UPSTREAMS = ("rollouts", "jepa_features", "jepa_train")
+
+
+def _ranked_file(path: Path, program: SceneProgram, **over: Any) -> Path:
+    rec = {
+        "schema": "world2.edit-ranked/1",
+        "scene": SCENE,
+        "scan_sha256": "ab" * 32,
+        "program_sha": program.sha(),
+        "ranked": RANKED,
+        **over,
+    }
+    save_json(path, rec)
+    return path
+
+
+def _critic_ws(root: Path, env: Env, write_proxy: Any, upstreams: tuple[str, ...] = UPSTREAMS) -> dict[str, Any]:
+    """A workspace with the proxy and small fabricated critic upstreams; returns the edit stage config."""
+    from world2.common.paths import Workspace
+    from world2.kaggle.artifacts import write_manifest
+    from world2.proxy.edit import EditFile
+
+    ws = Workspace(root)
+    write_proxy(root, env.program, env.splats, SCENE)
+    confs = {"rollouts": ROLLOUT_CFG, "jepa_features": {"encoder": "tiny", "clip_len": 16}, "jepa_train": {}}
+    for name in upstreams:
+        d = ws.stage_dir(name, SCENE)
+        if name == "jepa_train":
+            _save_predictor(d / "predictor.pt", 0)
+        write_manifest(d, name, SCENE, "done", confs[name], [])
+    edits = root / "edits" / "c.json"
+    EditFile.model_validate(
+        {"schema": "world2.edits/1", "scene": SCENE, "name": "c", "base_program_sha": env.program.sha(),
+         "ops": [BOX_MOVE]}
+    ).save(edits)  # fmt: skip
+    from world2 import stages
+
+    cfg = stages.load_stage_config("edit", SCENE, None)
+    cfg.update(
+        {
+            "edits": str(edits),
+            "renderer": "cpu",
+            "fps": 8,
+            "image_w": 48,
+            "image_h": 36,
+            "orbit_views": 2,
+            "drive_frames": 8,
+            "settle_s": 0.5,
+            "critic_enabled": True,
+            "critic_pairs": 3,
+            "critic_max_tries": 9,
+            "critic_ranked": str(_ranked_file(root / "demo.ranked.json", env.program)),
+        }
+    )
+    return cfg
+
+
+def _stage(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+    from world2 import stages
+    from world2.common.paths import Workspace
+
+    return stages.run("edit", SCENE, cfg, Workspace(root), TimeBudget.unlimited())
+
+
+@pytest.mark.slow
+def test_stage_critic_resumes_and_records_source(env: Env, tmp_path: Path, proxy_artifact: Any, spy: Spy) -> None:
+    """A: a second stage call keeps ``<edit>/critic`` and reuses its valid pairs (no re-encode, same bytes)."""
+    cfg = _critic_ws(tmp_path, env, proxy_artifact)
+    _stage(tmp_path, cfg)
+    d = tmp_path / "artifacts" / "edit" / SCENE / "c"
+    first, n_enc, n_scored = _pair_bytes(d / "critic"), len(spy.encoded), len(spy.scored)
+    assert n_enc > 0 and first
+    (d / "stale.txt").write_text("x", encoding="utf-8")  # every other entry is still wiped
+    _stage(tmp_path, cfg)
+    assert (len(spy.encoded), len(spy.scored)) == (n_enc, n_scored)
+    assert _pair_bytes(d / "critic") == first and not (d / "stale.txt").exists()
+    m = load_json(d / "metrics.json")
+    c = m["critic"]
+    assert c["objects_source"] == "ranked_file" and c["objects"] == RANKED and c["scan_sha256"] == "ab" * 32
+    assert c["n_pairs_valid"] >= 1 and "stopped" not in c
+    assert set(m["inputs"]) == {"proxy", *UPSTREAMS}
+
+
+@pytest.mark.parametrize("missing", UPSTREAMS)
+def test_stage_critic_missing_upstream_raises_early(
+    env: Env, tmp_path: Path, proxy_artifact: Any, missing: str
+) -> None:
+    """Minor 2: a missing critic upstream raises before any edit output is written."""
+    cfg = _critic_ws(tmp_path, env, proxy_artifact, tuple(u for u in UPSTREAMS if u != missing))
+    with pytest.raises(ValueError, match=missing):
+        _stage(tmp_path, cfg)
+    assert not (tmp_path / "artifacts" / "edit" / SCENE / "c").exists()
+
+
+def test_stage_critic_ranked_file_checked_early(env: Env, tmp_path: Path, proxy_artifact: Any) -> None:
+    """B: a wrong sidecar schema or program hash, or a missing sidecar, raises before any edit output."""
+    cfg = _critic_ws(tmp_path, env, proxy_artifact)
+    side = Path(cfg["critic_ranked"])
+    for over, match in (({"program_sha": "0" * 64}, "program_sha"), ({"schema": "world2.edit-ranked/0"}, "schema")):
+        _ranked_file(side, env.program, **over)
+        with pytest.raises(ValueError, match=match):
+            _stage(tmp_path, cfg)
+        assert not (tmp_path / "artifacts" / "edit" / SCENE / "c").exists()
+    with pytest.raises(ValueError, match="critic_ranked"):
+        _stage(tmp_path, {**cfg, "critic_ranked": str(tmp_path / "absent.ranked.json")})

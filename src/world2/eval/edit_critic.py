@@ -9,8 +9,9 @@ impossible clip as positive (higher energy = less plausible). No threshold is se
 the first measurement.
 
 Layout under ``out_dir``: ``<index:02d>/{possible,impossible}/{rollout.npz,cameras.json,rgb.mp4,latents.npz}``,
-``<index:02d>/pair.json`` (written last, atomically) and ``energies.json`` (one row per try, rewritten after
-each pair). A ``pair.json`` is reused on a rerun only when its four binding values match the current run
+``<index:02d>/pair.json`` (written last, atomically), ``energies.json`` (one row per try, rewritten after
+each pair) and ``objects.json`` (the pair objects and their source: ``ranked_file``, ``scan`` or
+``fallback``). A ``pair.json`` is reused on a rerun only when its four binding values match the current run
 (``pair_id``, ``clip_sha256``, ``predictor_sha256``, ``encoder_config_sha256``); latents without a valid
 ``pair.json`` are re-encoded.
 """
@@ -38,6 +39,7 @@ A11_MIN_VALID = 20  # S3-A11
 FLOAT_RANGE_M = (0.3, 0.6)
 SETTLE_GATE_M = 0.02
 MIN_GAUSSIANS = 500  # [estimate] objects eligible without a scan
+OBJECT_SOURCES = ("ranked_file", "scan", "fallback")
 CLIP_FILES = ("rollout.npz", "cameras.json", "rgb.mp4")
 SIDES = ("possible", "impossible")
 PAIR_FIELDS = (
@@ -101,6 +103,29 @@ def pair_objects(
         return [int(i) for i in scan["ranked"][:k]]
     ids = sorted(o.id for o in program.objects)
     return [i for i in ids if counts is None or counts.get(i, 0) >= min_gaussians]
+
+
+def choose_objects(program: SceneProgram, cfg: dict[str, Any], counts: dict[int, int]) -> dict[str, Any]:
+    """The pair objects and their source: ``{"objects_source", "objects"}`` (plus ``scan_sha256`` for a
+    ranked file). ``cfg["objects_source"]`` names where ``cfg["scan"]`` came from (``ranked_file`` or ``scan``,
+    default ``scan``); without a ranked list the source is ``fallback``."""
+    scan = cfg.get("scan")
+    src = str(cfg.get("objects_source") or "scan")
+    if src not in OBJECT_SOURCES:
+        raise ValueError(f"critic: objects_source must be one of {OBJECT_SOURCES}, got {src!r}")
+    if not (scan and scan.get("ranked")):
+        src = "fallback"
+    objects = pair_objects(
+        program,
+        scan,
+        int(cfg.get("critic_objects", 8)),
+        counts=counts,
+        min_gaussians=int(cfg.get("critic_min_gaussians", MIN_GAUSSIANS)),
+    )
+    out: dict[str, Any] = {"objects_source": src, "objects": objects}
+    if src == "ranked_file":
+        out["scan_sha256"] = cfg.get("scan_sha256")
+    return out
 
 
 def pair_specs(n_slots: int, max_tries: int, objects: list[int]) -> list[list[PairSpec]]:
@@ -481,13 +506,8 @@ def run_pairs(
     ids = splats.object_ids
     for i, n in zip(*torch.unique(ids, return_counts=True), strict=True):
         counts[int(i)] = int(n)
-    objects = pair_objects(
-        program,
-        cfg.get("scan"),
-        int(cfg.get("critic_objects", 8)),
-        counts=counts,
-        min_gaussians=int(cfg.get("critic_min_gaussians", MIN_GAUSSIANS)),
-    )
+    chosen = choose_objects(program, cfg, counts)
+    objects = chosen["objects"]
     if not objects:
         raise ValueError("critic: no object is eligible for a pair")
     n_slots = int(cfg.get("critic_pairs", 24))
@@ -510,6 +530,7 @@ def run_pairs(
         enc_sha=encoder_config_sha(encoder, dict(cfg.get("encoder_config") or {})),
     )
     out_dir.mkdir(parents=True, exist_ok=True)
+    save_json(out_dir / "objects.json", chosen)  # read back by ``recompute``
     rows: list[dict[str, Any]] = []
     stopped = False
     for tries in slots:
@@ -525,14 +546,15 @@ def run_pairs(
                 break
         if stopped:
             break
-    return {**summarise(rows), "stopped": stopped}
+    return {**summarise(rows), **chosen, "stopped": stopped}
 
 
 # ---- local recompute (S3-A11) ----------------------------------------------------------------------------------
 
 
 def recompute(critic_dir: Path, predictor_path: Path, tol: float = 1e-4) -> tuple[dict[str, Any], list[str]]:
-    """Re-score every valid pair's saved latents on CPU; ``(summarise(rows), mismatches)``."""
+    """Re-score every valid pair's saved latents on CPU; ``(summary, mismatches)``. The summary is
+    ``summarise(rows)`` plus the run's ``objects.json`` (object source and IDs), carried through unchanged."""
     from world2.jepa.train import load_predictor
 
     model, ck = load_predictor(predictor_path, "cpu")
@@ -550,4 +572,5 @@ def recompute(critic_dir: Path, predictor_path: Path, tol: float = 1e-4) -> tupl
                     bad.append(f"{rec['pair_id']} {side}: remote {rec[f'e_{side}']:.6f} local {e:.6f}")
                 rec[f"e_{side}"] = e
         rows.append(rec)
-    return summarise(rows), bad
+    obj = critic_dir / "objects.json"
+    return {**summarise(rows), **(load_json(obj) if obj.is_file() else {})}, bad

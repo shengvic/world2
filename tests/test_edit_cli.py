@@ -17,7 +17,7 @@ from world2 import stages
 from world2.capture.synthetic import SimRoomSpec
 from world2.cli import app
 from world2.common.budget import TimeBudget
-from world2.common.io import load_json, save_json
+from world2.common.io import load_json, save_json, sha256_file
 from world2.common.paths import Workspace
 from world2.proxy.edit import EditFile, MoveOp, RemoveOp, apply_edits, placement_report
 from world2.proxy.program import SceneProgram
@@ -456,6 +456,16 @@ def test_pick_writes_valid_demo_file(scanned: Scanned, tmp_path: Path) -> None:
     assert move.id == s["ranked"][0] and remove.id == s["ranked"][1]
     after = apply_edits(program, f)
     assert placement_report(after, [move.id])["possible"] is True
+    side = load_json(out.with_name("demo.ranked.json"))  # fix B: the ranked list travels beside the edit file
+    assert side == {
+        "schema": "world2.edit-ranked/1",
+        "scene": SCENE,
+        "scan_sha256": sha256_file(scan),
+        "program_sha": program.sha(),
+        "ranked": s["ranked"],
+    }
+    text = out.with_name("demo.ranked.json").read_text()
+    assert str(tmp_path) not in text and str(root) not in text and "scan.json" not in text  # no path, only hashes
 
 
 def test_pick_exits_1_when_not_demo_ready(tmp_path: Path, src: Src) -> None:
@@ -471,4 +481,4 @@ def test_pick_exits_1_when_not_demo_ready(tmp_path: Path, src: Src) -> None:
     res = runner.invoke(app, [*args, "--out", str(out)])
     assert res.exit_code == 1, res.output
     assert "fewer than two evaluable objects: R2 is not pushed" in res.output
-    assert not out.exists()
+    assert not out.exists() and not (tmp_path / "demo.ranked.json").exists()

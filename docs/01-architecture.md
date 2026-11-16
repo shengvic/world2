@@ -346,6 +346,13 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `bootstrap_auroc` (`world2.jepa.critic`, impossible positive) overall and per class, with `threshold: null`.
   `world2 edit-critic-recompute --dir … --predictor … --out NEW` re-scores the saved latents on CPU, exits 1 on
   any energy off by more than 1e-4, and writes `NEW/recomputed.json`.
+  A rerun of the stage with the critic on keeps `<edits.name>/critic/` (every other entry of the edit folder is
+  removed) and checks the three upstreams and `critic_ranked` before writing anything. The pair objects come from
+  `critic_ranked` (config key, default `null`, repo-relative): the sidecar `<edit stem>.ranked.json` that
+  `world2 edit-pick` writes beside the edit file (`schema: world2.edit-ranked/1`, `scene`, `scan_sha256`,
+  `program_sha`, the full `ranked` list; rejected on another schema or program); else the stage folder's
+  `scan.json`; else every object with `critic_min_gaussians` Gaussians. `critic` records `objects_source`
+  (`ranked_file`, `scan` or `fallback`), `objects` and, for `ranked_file`, `scan_sha256`.
 
 ## 7. One-call compositor (ADR-002)
 

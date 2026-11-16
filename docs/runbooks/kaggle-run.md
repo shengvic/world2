@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-11-17 (§4a: the S3 edit scan and demo commands)
+- **Last updated:** 2026-11-17 (§4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -175,15 +175,17 @@ uv run world2 edit-pick --scan $OUT/s3/r1-scan-<date>/artifacts/edit/mipnerf360_
 `edit-pick` exits 1 and writes nothing when fewer than two objects are evaluable: R2 is then not pushed. When fewer
 than two objects pass 40 dB it prints the count; the owner may veto before R2.
 
-R2, the demo edit with the critic (commit `demo.json` first so `world2-src` carries it):
+R2, the demo edit with the critic (commit `demo.json` and its `demo.ranked.json` sidecar first so
+`world2-src` carries them):
 
 ```bash
-make kaggle-src     # world2-src now holds configs/edits/mipnerf360_room/demo.json
+make kaggle-src     # world2-src now holds configs/edits/mipnerf360_room/demo{,.ranked}.json
 uv run world2 kaggle push --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 --pin world2-src=<N+1> \
   --timeout 2160 \
   --upstream proxy,rollouts,jepa_features,jepa_train \
   --upstream-suffix rollouts=-v6,jepa_features=-v6,jepa_train=-clean-20261109 \
-  -o edits=configs/edits/mipnerf360_room/demo.json -o critic_enabled=true -o renderer=gsplat
+  -o edits=configs/edits/mipnerf360_room/demo.json -o critic_enabled=true -o renderer=gsplat \
+  -o critic_ranked=configs/edits/mipnerf360_room/demo.ranked.json
   # record "Kernel version <V>" from this output
 uv run world2 kaggle status --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 --poll 60   # completion only
 uv run world2 kaggle output --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 \
