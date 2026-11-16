@@ -23,7 +23,14 @@ from world2.common.paths import Workspace
 from world2.proxy.program import Pose, SceneProgram
 from world2.sim.rollout import Rollout
 from world2.viewer.bundle import export_bundle
-from world2.viewer.corners import REASONS, corners_report, frame_corners, select_frames
+from world2.viewer.corners import (
+    REASONS,
+    CornersError,
+    UnknownRolloutError,
+    corners_report,
+    frame_corners,
+    select_frames,
+)
 from world2.viewer.tracks import rollout_to_track
 from world2.viewer.workspace import make_simroom_workspace
 
@@ -142,3 +149,40 @@ def test_corner_fault_is_detectable(tmp_path: Path) -> None:
             worst = max(worst, float(np.hypot(*(uv[0] - np.asarray(c["px"])))))
     print(f"offset-5cm fault: largest compared-corner shift {worst:.2f} px over frames {frames}")
     assert worst >= 4.0
+
+
+def test_unknown_rollout_is_a_typed_error_and_exits_2(bundle_dir: Path, tmp_path: Path) -> None:
+    assert issubclass(UnknownRolloutError, CornersError)
+    with pytest.raises(UnknownRolloutError, match="nope"):
+        corners_report(bundle_dir, "nope", 5)
+    out = tmp_path / "corners.json"
+    r = CliRunner().invoke(
+        app, ["viewer", "corners", "--bundle", str(bundle_dir), "--rollout", "nope", "--out", str(out)]
+    )
+    assert r.exit_code == 2 and "refused:" in r.output
+    assert not out.exists()
+
+
+def test_a_rollout_name_with_the_old_marker_text_still_exits_by_type(bundle_dir: Path, tmp_path: Path) -> None:
+    """The exit code follows the exception type, not its wording: too few frames exits 1 whatever the text says."""
+    name, _ = _first_rollout(bundle_dir)
+    out = tmp_path / "corners.json"
+    r = CliRunner().invoke(
+        app,
+        ["viewer", "corners", "--bundle", str(bundle_dir), "--rollout", name, "--frames", "100000", "--out", str(out)],
+    )
+    assert r.exit_code == 1, r.output
+
+
+@pytest.mark.parametrize("missing", ["bundle.json", "program.json"])
+def test_a_missing_bundle_file_is_a_clean_refusal(bundle_dir: Path, tmp_path: Path, missing: str) -> None:
+    broken = tmp_path / "bundle"
+    shutil.copytree(bundle_dir, broken)
+    (broken / missing).unlink()
+    name, _ = _first_rollout(bundle_dir)
+    r = CliRunner().invoke(
+        app, ["viewer", "corners", "--bundle", str(broken), "--rollout", name, "--out", str(tmp_path / "c.json")]
+    )
+    assert r.exit_code != 0
+    assert isinstance(r.exception, SystemExit), repr(r.exception)
+    assert "refused:" in r.output and missing in r.output

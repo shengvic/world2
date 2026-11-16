@@ -1,0 +1,87 @@
+# Runbook — browser viewer (build, export, serve, bench)
+
+- **Status:** written with S5 Task 9; the room bench is not taken yet (owner step; reference device provisional)
+- **Last updated:** 2026-11-17
+- **Related:** `docs/specs/S5-browser-viewer.md`, `docs/01-architecture.md` §10, `docs/results/viewer.md`, `Makefile`
+
+All commands run from the repo root. The viewer is served from `127.0.0.1` only.
+
+## 1. Set up and build
+
+Node >= 22.12 is needed for the viewer (not for `make check`).
+
+```sh
+make viewer-install                  # npm ci in viewer/
+(cd viewer && npx playwright install chromium)
+make viewer-check                    # biome, tsc, node tests
+make viewer-build                    # viewer/dist
+make viewer-e2e                      # Playwright smoke on SwiftShader (synthetic bundle)
+```
+
+## 2. Export a bundle
+
+SimRoom (synthetic, no real data):
+
+```sh
+uv run world2 viewer synth-workspace --out out/s5/sim-ws
+uv run world2 viewer export --scene simroom --workspace out/s5/sim-ws --out out/viewer/simroom
+```
+
+Room (real scene; inputs pulled beforehand under `out/s5/room-inputs/`):
+
+```sh
+R=out/s5/room-inputs
+export WORLD2_INPUT_ROOTS=$R/proxy-v2/artifacts:$R/name_objects-v3/artifacts:$R/rollouts-v6-v2/artifacts
+mkdir -p out/s5/room-ws
+uv run world2 viewer export --scene mipnerf360_room --workspace out/s5/room-ws --out out/viewer/mipnerf360_room
+```
+
+Add `--data-only` to leave the built viewer out, `--no-media` to leave out `media/`. A bundle
+carries the place: it is not hosted, not committed, not shared and not uploaded (ADR-025, ADR-026).
+`out/` is outside git.
+
+Room smoke (S5-A9): `make viewer-e2e-room BUNDLE=out/viewer/mipnerf360_room`.
+
+## 3. Serve
+
+```sh
+uv run world2 viewer serve --dir out/viewer/mipnerf360_room --port 8080
+```
+
+Open `http://127.0.0.1:8080/`. Check the corners against a rollout with `world2 viewer corners`
+(exit 2 unknown rollout, exit 1 too few frames or a missing bundle file).
+
+## 4. Bench (S5-A10), on the reference device
+
+1. Serve the full bundle (viewer included) as above. Close other heavy applications.
+2. Open `http://127.0.0.1:8080/?bench=1` in a normal window. The run lasts 10 s at 1280 x 720 CSS px with
+   pixel ratio 1. `bench-<hash>.json` downloads and is shown in the page.
+3. Record it:
+
+```sh
+uv run world2 viewer bench-record --bench ~/Downloads/bench-<hash>.json --bundle out/viewer/mipnerf360_room
+uv run world2 viewer results
+```
+
+`bench-record` refuses a `duration_s` other than 10 and a bundle hash that does not match the bundle.
+It merges the machine model, the OS and the sizes into `docs/results/viewer.json`; `results` renders
+`docs/results/viewer.md`. Never edit either by hand; a test keeps the page equal to its JSON.
+Thresholds (>= 30 fps, first frame <= 10 s, bundle <= 100 MB) are `[estimate]`; the reference device
+is provisional until the owner confirms it (PRD §11 Q8).
+
+## 5. Node-free check (S5-A11)
+
+`make check` must pass with no Node on the path. Command:
+
+```sh
+UVDIR=$(dirname "$(command -v uv)")
+for c in node npm npx; do [ -e "$UVDIR/$c" ] && { echo "$c in $UVDIR"; exit 9; }; done
+env -i HOME="$HOME" PATH="$UVDIR:/usr/bin:/bin" sh -c '
+  for c in node npm npx; do command -v "$c" >/dev/null 2>&1 && { echo "$c present"; exit 9; }; done
+  echo "node npm npx absent from PATH=$PATH"; time make check'
+```
+
+## 6. Owner items
+
+- Take the bench on the reference device and confirm the device (S5-A7, PRD §11 Q8).
+- CI does not run `make docs-check`; adding it means editing `.github/` (owner).

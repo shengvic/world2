@@ -158,7 +158,9 @@ Rules:
 - **Size.** `--max-gaussians N` keeps the N highest opacity logits over the whole splat: a stable
   descending sort, so the lower index wins a tie, then the kept rows in source order. A room
   splat capped at 600 000 Gaussians is about 37 MB as plain `.ply` at degree 0 `[estimate]`; a
-  denser format is the builder's choice after the bake-off (§5.2).
+  denser format is the builder's choice after the bake-off (§5.2). The 100 MB limit of S5-R7 and
+  S5-A10 is judged on every file `bundle.json` lists, media included (data files and the built
+  viewer's files); the data-only size (without `media/`) and the viewer's size are reported beside it.
 - **Rollout tracks.** `--rollouts N` takes the first N complete rollout folders
   (`rollout.npz`, `cameras.json`, `meta.json`) in name order. A track holds `t`, `object_ids`,
   `obj_pose`, `robot_base`, `action`, `blocked`, the per-frame cameras (`Camera.to_dict`), the
@@ -244,7 +246,7 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
   interpolation for rotation. At a frame time the recorded pose is used exactly.
 - Camera: free, or the robot's recorded camera.
 - Blocked steps are marked on the timeline (by shape and colour).
-- The robot is a simple solid with a heading mark, sized from the program's `RobotSpec`.
+- The robot is a wire cylinder outline with a heading mark, sized from the program's `RobotSpec`.
 - Keys: Space plays or pauses (from the last frame it plays again from the first), ← and → step one
   frame, Home and End go to the first and last frame, `[` and `]` step through the speeds 0.25, 0.5,
   1, 2 and 4×. Keys are left alone in form fields, and Space and Enter on a button press the button.
@@ -279,10 +281,21 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
 
 ### 5.5 Performance
 
-- `?bench=1` runs a fixed ten-second orbit, then shows median frame rate, the slowest 1 % and the
-  time to first frame, and exposes them as JSON for the test runner.
+- `?bench=1` runs a fixed ten-second orbit (one turn) at 1280 × 720 CSS pixels with the device pixel
+  ratio forced to 1, then shows median frame rate, the slowest 1 % and the time to first frame, and
+  exposes them as a `world2.viewer-bench/1` record: on `window.__world2Bench`, in `#bench-result`, and
+  as the download `bench-<bundle hash[:12]>.json`. The record also holds `duration_s` (the run length
+  used), the Gaussian count, the bundle hash (SHA-256 of `bundle.json`), the browser (`userAgent` and
+  the `userAgentData` brands), the WebGL renderer, the window size and the device pixel ratio.
+  `bench_s=<n>` shortens the run only together with `test=1` (the smoke test); a recorded run is always
+  10 s, and `viewer bench-record` refuses any other `duration_s`.
 - The acceptance figure is taken on the reference device (PRD §11 Q8) and recorded in
-  `docs/results/viewer.md` with the device, browser and bundle hash.
+  `docs/results/viewer.md` with the device, browser and bundle hash. The page is generated, never
+  typed: `world2 viewer bench-record --bench FILE --bundle DIR --out docs/results/viewer.json` merges
+  the record with the machine model, the OS and the bundle sizes (all listed files, data only without
+  media, the viewer's files) and replaces the entry with the same bundle hash and browser;
+  `world2 viewer results` renders the JSON, and a CPU test keeps the committed page equal to that
+  rendering.
 - The automated smoke test runs on software rendering and checks behaviour only, not speed.
 
 ### 5.6 Checks
@@ -300,10 +313,12 @@ make viewer-e2e       # browser smoke test on a SimRoom bundle
   (`world2.viewer-corners/1`): frames spread over the rollout, each with at least one box corner in
   front of the camera and inside the image. Tracked objects take the recorded pose, the others the
   program pose; through frame k's camera with `Camera.project`. Every corner left out is listed
-  with its reason (`behind_camera`, `outside_image`). Exit 2 when the rollout is not in the bundle;
-  exit 1 when fewer frames than asked have a corner to compare.
+  with its reason (`behind_camera`, `outside_image`). Exit 2 when the rollout is not in the bundle
+  (`UnknownRolloutError`, caught by type); exit 1 when fewer frames than asked have a corner to
+  compare, and for a bundle that lacks `bundle.json`, `program.json` or the track file (a
+  `refused: …` message, no traceback).
 - The page opened with `?test=1` exposes `window.__world2`: `state()` (scene, program hash,
-  frame, rollout, camera, Gaussians), `ready`, `seek(frame)` (pauses on that frame and resolves
+  frame, rollout, camera, pending edits, Gaussians), `ready`, `seek(frame)` (pauses on that frame and resolves
   once it is drawn), `boxCornersPx()` (the drawn box corners, read from the line vertices through
   their world matrix and the active camera, in recorded-camera pixels in the robot camera) and
   `setOverlayFault("offset-5cm" | "yaw-sign" | null)`. A fault moves the box overlays only
@@ -332,9 +347,10 @@ make viewer-e2e       # browser smoke test on a SimRoom bundle
 - [ ] **S5-A9** Room bundle: for five frames of one rollout with the robot's camera, box corners
       drawn by the viewer are within 2 px of their projection through `cameras.json`.
 - [ ] **S5-A10** Room bundle on the reference device: median ≥ 30 frames/s at 1280 × 720, first
-      frame ≤ 10 s from a local server, bundle ≤ 100 MB `[estimate]`; figures recorded. The bundle is
-      served from `127.0.0.1` on the reference device; FR-G4's 'local network' is read as this until
-      the owner confirms.
+      frame ≤ 10 s from a local server, bundle ≤ 100 MB `[estimate]` (every file `bundle.json` lists,
+      media included; data-only and viewer sizes reported); figures recorded. The bundle is
+      served from `127.0.0.1` on the reference device; FR-G4's 'local network' is read as this, and
+      the reference device (this Mac) is provisional, until the owner confirms them.
 - [ ] **S5-A11** `make check` passes without Node installed and within its time limit;
       `make viewer-check` passes.
 - [ ] **S5-A12** `docs/01` has a viewer section; a runbook covers export, serve and bench; ADRs

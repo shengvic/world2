@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-17
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -433,3 +433,26 @@ included, `budget_reserve_s` kept back), shortens the cosine schedule to that co
 `val/meta.json` at the dataset root; the signature must match, so a cache of another rollouts version or
 context rule is skipped with a warning) and spends the whole budget on training instead of the ≈ 27 min
 fp32 VAE encode.
+
+## 10. Browser viewer
+
+A static page, built once (`make viewer-build`), that opens a *bundle* exported from a finished scene and
+shows it in WebGL: the Gaussian splat, the scene program's objects, and the rollouts' robot tracks.
+
+- **Bundle** (`world2 viewer export`): `bundle.json` lists every file with its size and hash; data files
+  (splat, `program.json`, tracks, optional `media/`) sit beside the built viewer files. The viewer reads
+  only the bundle; it never reads `artifacts/` or `cameras.json` directly. A bundle is an image of the
+  place: it is not hosted, committed or shared (ADR-025, ADR-026).
+- **Serve** (`world2 viewer serve`): a loopback-only static server on `127.0.0.1`.
+- **Viewer** (`viewer/`): TypeScript, one canvas; replay of rollouts, preview-only edits with undo
+  (a notice says they are not simulated), and the test hook `window.__world2`, which exists only with
+  `?test=1`.
+- **Corners check** (`world2 viewer corners`): projects the program's object corners into a rollout's
+  frames and compares them with the recorded track, so an export that disagrees with the renderer is
+  caught on the CPU.
+- **Bench mode** (`?bench=1`): a 10 s orbit at 1280 x 720 CSS px, pixel ratio 1; the record
+  `world2.viewer-bench/1` goes to `window.__world2Bench`, `#bench-result` and a download.
+  `world2 viewer bench-record` merges it into `docs/results/viewer.json`; `world2 viewer results`
+  renders `docs/results/viewer.md`. Procedure: `docs/runbooks/viewer.md`.
+- **Tests**: Python tests (`tests/viewer`) need no Node, and `make check` stays Node-free. Node tests,
+  lint, types and the Playwright smoke run under `make viewer-check` and `make viewer-e2e`.

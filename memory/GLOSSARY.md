@@ -1,7 +1,7 @@
 # Glossary
 
 - **Status:** living document
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-17
 - **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`, `docs/05-prd.md`, `docs/specs/`
 
 | Term | Meaning in this repo |
@@ -66,3 +66,6 @@
 | **Paid compute option** | A paid GPU on RunPod running the same stage commands and gates as the free Kaggle T4. Not development work: no release, no build slice, no spend. It may be taken up only when the specs or performance of the T4 cannot satisfy a GPU need of the product (by its own ADR, with a cost cap), or in production under a paid contract. The free T4 stays the default and the reference for every published number. Called "private compute option" until 2026-11-16 (ADR-027, which supersedes that part of ADR-025, and ADR-028; NFR-10, S4 §6.8). |
 | **Production** | A commercial project that applies the product, under a paid contract (ADR-028). It is a condition under which a paid GPU may be used, not a release and not a phase of the development plan. A licence check on every model and dataset the project uses comes first. |
 | **Second-option clip** | The registered Insta360 clip, in flat (single-lens) form, used for step 4 only when no fresh phone clip is available or the fresh clip and its spare both fail (ADR-025, S4 §6.5). |
+| **Bench mode** | The viewer's `?bench=1` run: a fixed 10 s orbit at 1280 x 720 CSS px (pixel ratio 1) that ends in a `world2.viewer-bench/1` record (median and 1 % low frame rate, time to first frame, Gaussian count, bundle hash, browser, WebGL renderer). Recorded into `docs/results/viewer.json` by `world2 viewer bench-record` (S5-R7, S5-A10). |
+| **Test hook** | `window.__world2` in the viewer, present only with `?test=1`: `state()`, `ready`, `seek(frame)` and friends for the Playwright smoke test. Absent in a normal session. |
+| **Piece** | One object of the scene program as the viewer draws and edits it (a splat group with its box and id). |

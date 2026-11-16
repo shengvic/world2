@@ -24,7 +24,11 @@ REPORT_SCHEMA = "world2.viewer-corners/1"
 
 
 class CornersError(ValueError):
-    """Fewer qualifying frames than asked for, or an unknown rollout."""
+    """The report cannot be made: too few qualifying frames, or a file the bundle should have is missing."""
+
+
+class UnknownRolloutError(CornersError):
+    """The rollout is not in the bundle (the command exits 2; any other ``CornersError`` exits 1)."""
 
 
 def _object_corners(program: SceneProgram, track: dict[str, Any], k: int) -> list[tuple[int, np.ndarray]]:
@@ -74,12 +78,20 @@ def select_frames(program: SceneProgram, track: dict[str, Any], n: int) -> list[
     return picks
 
 
+def _need_file(path: Path) -> None:
+    if not path.is_file():
+        raise CornersError(f"{path.name} is missing from the bundle ({path}); is this a viewer bundle folder?")
+
+
 def corners_report(bundle: Path, rollout: str, n: int) -> dict[str, Any]:
     """The expected-pixel report for ``n`` frames of one bundle rollout; raises CornersError when it cannot."""
     bundle = Path(bundle)
+    _need_file(bundle / "bundle.json")
     entries = {e["name"]: e for e in load_json(bundle / "bundle.json")["rollouts"]}
     if rollout not in entries:
-        raise CornersError(f"rollout {rollout!r} is not in the bundle (has {sorted(entries)})")
+        raise UnknownRolloutError(f"rollout {rollout!r} is not in the bundle (has {sorted(entries)})")
+    _need_file(bundle / "program.json")
+    _need_file(bundle / entries[rollout]["file"])
     program = SceneProgram.load(bundle / "program.json")
     track = load_json(bundle / entries[rollout]["file"])
     frames = select_frames(program, track, n)

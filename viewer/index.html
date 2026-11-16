@@ -213,6 +213,27 @@
       #blocked-legend {
         color: #ff8a80;
       }
+      /* bench mode: a 1280 x 720 CSS-pixel canvas whatever the window (S5-R7); the page scrolls if it is smaller */
+      body.bench #view {
+        overflow: auto;
+      }
+      body.bench #canvas {
+        width: 1280px;
+        height: 720px;
+      }
+      #bench-result {
+        position: absolute;
+        left: 0.5rem;
+        top: 0.5rem;
+        margin: 0;
+        padding: 0.5rem;
+        max-width: 90%;
+        overflow: auto;
+        font-size: 12px;
+        background: rgba(16, 19, 24, 0.85);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+      }
       #error {
         grid-area: notes;
         margin: 0;
@@ -251,6 +272,7 @@
       ></canvas>
       <div id="labels"></div>
       <div id="fps" aria-live="off"></div>
+      <pre id="bench-result" hidden></pre>
     </main>
     <section id="timeline" aria-label="replay">
       <button type="button" id="step-back" aria-label="previous frame" disabled>◀</button>

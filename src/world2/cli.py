@@ -568,17 +568,53 @@ def viewer_corners(
 ) -> None:
     """Project each program box at the recorded pose through the recorded camera; exit 1 if too few frames."""
     from world2.common.io import save_json
-    from world2.viewer.corners import CornersError, corners_report
+    from world2.viewer.corners import CornersError, UnknownRolloutError, corners_report
 
     try:
         report = corners_report(bundle, rollout, frames)
+    except UnknownRolloutError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from e
     except CornersError as e:
         typer.echo(f"refused: {e}", err=True)
-        raise typer.Exit(2 if "not in the bundle" in str(e) else 1) from e
+        raise typer.Exit(1) from e
     save_json(out, report)
     n = sum(len(f["corners"]) for f in report["frames"])
     picked = [f["frame"] for f in report["frames"]]
     typer.echo(f"{out}  frames {picked}  corners {n}  excluded {len(report['excluded'])}")
+
+
+# ---- S5 browser viewer: bench record and the generated results page (S5-A10, ruling 27) --------------
+@viewer_app.command("bench-record")
+def viewer_bench_record(
+    bench: Annotated[Path, typer.Option("--bench", help="bench-<hash>.json downloaded from ?bench=1")],
+    bundle: Annotated[Path, typer.Option("--bundle", help="the bundle folder that was benched")],
+    out: Annotated[Path, typer.Option("--out", help="results JSON to create or update")] = Path(
+        "docs/results/viewer.json"
+    ),
+) -> None:
+    """Merge a bench record with this machine and the bundle's sizes into the results JSON (run it on the device)."""
+    from world2.viewer.results import BenchError, bench_record
+
+    try:
+        doc = bench_record(bench, bundle, out)
+    except BenchError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from e
+    typer.echo(f"{out}  entries {len(doc['entries'])}")
+
+
+@viewer_app.command("results")
+def viewer_results(
+    json_path: Annotated[Path, typer.Option("--json", help="results JSON")] = Path("docs/results/viewer.json"),
+    out: Annotated[Path, typer.Option("--out", help="results page to write")] = Path("docs/results/viewer.md"),
+) -> None:
+    """Render the results JSON as the results page (never edited by hand)."""
+    from world2.common.io import load_json
+    from world2.viewer.results import render_results, write_text
+
+    write_text(out, render_results(load_json(json_path)))
+    typer.echo(str(out))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,16 @@
 // replay a rollout (S5-R4) with a control strip, its keys and the robot camera. Every string from the bundle is
 // inserted as text (textContent), never as markup.
 import { WebGLRenderer } from "three";
+import {
+  BenchRun,
+  benchParams,
+  browserInfo,
+  buildRecord,
+  orbitAzimuth,
+  publishRecord,
+  sha256Hex,
+  webglRenderer,
+} from "./bench";
 import { BundleLoadError, loadBundle, loadTrack } from "./bundle/load";
 import type { LoadedBundle, Track } from "./bundle/types";
 import type { FlyInput } from "./camera/fly";
@@ -39,6 +49,9 @@ async function main(): Promise<void> {
   const canvas = el<HTMLCanvasElement>("canvas");
   const labelLayer = el<HTMLDivElement>("labels");
   const fps = el<HTMLDivElement>("fps");
+  // ?bench=1 (S5-R7): a 1280 x 720 canvas, set by CSS, and a fixed orbit; the pixel ratio below is 1 in every mode
+  const benchOpts = benchParams(window.location.href);
+  if (benchOpts.on) document.body.classList.add("bench");
   const [w0, h0] = viewSize(canvas);
 
   const renderer = new WebGLRenderer({ canvas, antialias: false });
@@ -109,6 +122,13 @@ async function main(): Promise<void> {
     notes.append(li);
   }
   await world.load(loaded);
+  const gaussianTotal = world.backend.gaussianCount();
+  // the bench record names the served bundle.json by its SHA-256, fetched from the same origin the page came from
+  const benchHash = benchOpts.on
+    ? fetch(new URL("bundle.json", loaded.base), { cache: "no-store" })
+        .then((r) => r.arrayBuffer())
+        .then(sha256Hex)
+    : null;
   renderHeader(el("header"), bundle, world.backend.gaussianCount());
 
   // object list ↔ boxes
@@ -259,6 +279,36 @@ async function main(): Promise<void> {
   let frames = 0;
   let fpsSince = last;
   let first = true;
+  let bench: BenchRun | null = null;
+  let benchAzimuth0 = 0;
+  let benchFirstS = 0;
+  let benchOver = false;
+  const finishBench = (run: BenchRun): void => {
+    const hash = benchHash;
+    if (hash === null) return;
+    hash
+      .then((bundleHash) => {
+        const gl = renderer.getContext();
+        const nav = navigator as Navigator & { userAgentData?: { brands?: { brand: string; version: string }[] } };
+        publishRecord(
+          document,
+          window,
+          el("bench-result"),
+          buildRecord({
+            durationS: run.durationS,
+            frameMs: run.frameMs,
+            firstFrameS: benchFirstS,
+            gaussians: gaussianTotal,
+            bundleHash,
+            browser: browserInfo(nav),
+            webglRenderer: webglRenderer(gl),
+            window: { innerWidth: window.innerWidth, innerHeight: window.innerHeight },
+            devicePixelRatio: window.devicePixelRatio,
+          }),
+        );
+      })
+      .catch(showError);
+  };
   const frame = (now: number): void => {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
@@ -268,6 +318,18 @@ async function main(): Promise<void> {
       playback.tick(dt);
       world.applyTime(playback.tau);
       timeline.update();
+    }
+    if (benchOpts.on && !benchOver && !first) {
+      if (bench === null) {
+        bench = new BenchRun(benchOpts.durationS);
+        world.setMode("orbit");
+        benchAzimuth0 = world.orbit.azimuth;
+      }
+      world.orbit.azimuth = orbitAzimuth(benchAzimuth0, bench.tick(now), benchOpts.durationS);
+      if (bench.done) {
+        benchOver = true;
+        finishBench(bench);
+      }
     }
     world.render();
     const done = drawn;
@@ -289,6 +351,7 @@ async function main(): Promise<void> {
     }
     if (first) {
       first = false;
+      benchFirstS = performance.now() / 1000;
       resolveReady();
     }
     requestAnimationFrame(frame);

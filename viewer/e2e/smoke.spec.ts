@@ -2,6 +2,10 @@
 // draws the splat (with every overlay switched off, more than 1 % of the canvas differs from the clear colour),
 // lists the bundle's objects in order, identifies itself in the header, keeps every request on its own origin,
 // shows keyboard focus, and replays: the first rollout is loaded at frame 0 and play advances the frame counter.
+// The bench test opens ?test=1&bench=1&bench_s=2 (bench_s counts only with test=1): the record has every key, is set
+// on window.__world2Bench, shows in #bench-result and downloads as bench-<hash[:12]>.json, which parses.
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 
 interface BundleView {
@@ -119,4 +123,72 @@ test("the SimRoom bundle loads, draws its splat and lists its objects", async ({
 
   expect(offOrigin).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+const BENCH_KEYS = [
+  "browser",
+  "bundle_hash",
+  "device_pixel_ratio",
+  "duration_s",
+  "first_frame_s",
+  "gaussians",
+  "median_fps",
+  "p1_low_fps",
+  "schema",
+  "webgl_renderer",
+  "window",
+];
+
+test("bench mode records a short test run, shows it and downloads it", async ({ page, baseURL }) => {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(String(e)));
+
+  const raw = await (await page.request.get("bundle.json")).body();
+  const bundle = JSON.parse(raw.toString("utf-8")) as { splat: { count: number } };
+  const hash = createHash("sha256").update(raw).digest("hex");
+
+  const download = page.waitForEvent("download", { timeout: 120_000 });
+  await page.goto("index.html?test=1&bench=1&bench_s=2");
+  await page.waitForFunction(() => window.__world2 !== undefined);
+  await page.evaluate(() => window.__world2?.ready);
+
+  // the canvas is the bench size, drawn at pixel ratio 1
+  const size = await page.evaluate(() => {
+    const c = document.getElementById("canvas") as HTMLCanvasElement;
+    return [c.width, c.height];
+  });
+  expect(size).toEqual([1280, 720]);
+
+  await expect(page.locator("#bench-result")).toBeVisible({ timeout: 120_000 });
+  const record = (await page.evaluate(() => window.__world2Bench)) as unknown as Record<string, unknown>;
+  expect(Object.keys(record).sort()).toEqual(BENCH_KEYS);
+  expect(record.schema).toBe("world2.viewer-bench/1");
+  expect(record.duration_s).toBe(2);
+  expect(record.bundle_hash).toBe(hash);
+  expect(record.gaussians).toBe(bundle.splat.count);
+  expect(record.median_fps as number).toBeGreaterThan(0);
+  expect(record.p1_low_fps as number).toBeGreaterThan(0);
+  expect(record.first_frame_s as number).toBeGreaterThan(0);
+  expect(typeof record.webgl_renderer).toBe("string");
+  expect((record.browser as { userAgent: string }).userAgent).toContain("Chrom");
+  expect(record.window).toEqual(await page.evaluate(() => ({ innerWidth, innerHeight })));
+  expect(record.device_pixel_ratio).toBe(1);
+  expect(JSON.parse((await page.locator("#bench-result").textContent()) ?? "")).toEqual(record);
+
+  const file = await download;
+  expect(file.suggestedFilename()).toBe(`bench-${hash.slice(0, 12)}.json`);
+  const path = await file.path();
+  expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual(record);
+  expect(new URL(baseURL ?? "").hostname).toBe("127.0.0.1");
+  expect(errors).toEqual([]);
+});
+
+test("bench_s is ignored without test=1: the run is the full 10 s", async ({ page }) => {
+  await page.goto("index.html?bench=1&bench_s=2");
+  await page.waitForTimeout(4000);
+  await expect(page.locator("#bench-result")).toBeHidden();
+  expect(await page.evaluate(() => window.__world2Bench)).toBeUndefined();
 });
