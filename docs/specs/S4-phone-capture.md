@@ -179,7 +179,7 @@ capture:
     min_sharpness: 20.0                  # new: passed to ingest
     matcher: sequential
     camera_model: OPENCV                 # new: default stays SIMPLE_RADIAL
-    undistort: auto                      # new: auto | true | false
+    undistort: auto                      # new: auto | true | false; default auto
   min_registered_frac: 0.9               # new
   preflight: enforce                     # new: enforce | report
 recon: {max_steps: 7000, cap_max: 600000}
@@ -249,7 +249,10 @@ The distortion is removed from the pictures, not carried in the camera.
    and the size before and after.
 
 Scenes whose poses are fetched or supplied (`pose_source: cameras_json | colmap_dir`, kind
-`fetched`) skip steps 2–4 unless their camera file carries distortion terms.
+`fetched`) skip steps 2–4 unless their camera file carries distortion terms. Of these only a
+supplied COLMAP model (`colmap_dir`) can carry them; its camera names must then be the ingested
+frame names. The `dataset` kind runs no lens step. Steps, limits and fields as built:
+`docs/01-architecture.md` §6.1 (Lens).
 
 ### 6.4 Registration gate
 

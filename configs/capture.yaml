@@ -4,6 +4,13 @@ source:
   # A scene file replaces this `source` mapping whole, so its S4 keys default in code
   # (world2.capture.settings.CaptureSettings): min_sharpness 20.0, camera_model SIMPLE_RADIAL,
   # undistort auto, matcher exhaustive, target_frames 120, max_side 1024.
+  # Lens (S4 §6.3; photos/video with pose_source colmap, or a colmap_dir model with distortion terms):
+  # max_distortion_px is how far the fitted lens moves a pixel from the same-focal pinhole camera.
+  #   undistort: auto   resample to a pinhole camera when it is above 0.5 px (default)
+  #   undistort: true   resample whenever the model has a distortion term (a no-op without one)
+  #   undistort: false  never resample; fail above 1.0 px ("lens distortion of N px would be ignored")
+  # Resampling crops to the valid rectangle (flagged crop_unsuitable, not failed, below 2/3 of the frame),
+  # keeps the originals in frames/distorted/ and writes pinhole intrinsics to cameras.json.
 renderer: auto
 # Registration gate (S4 §6.4): for kinds photos/video with pose_source colmap, the stage fails when
 # COLMAP's largest model holds fewer than this share of the ingested frames.

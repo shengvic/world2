@@ -176,6 +176,36 @@ is present only when the stage filled it, so other manifests keep their shape.
   70°, eye height 1.4 m, 256 × 192 frames at 2 fps; walk loop of 160 frames on a 1.5 × 1.1 m ellipse
   looking at (0, 0, 0.8); a Gaussian-blurred copy (sigma 4); a turn on the spot of 80 frames; a
   320 × 160 noise file for the 2:1 case.
+- **Lens (S4 §6.3; `world2.capture.lens`).** Invariant: `cameras.json` stays pinhole; distortion is
+  removed from the pictures, not carried in the camera. The step runs after the registration gate and
+  before the success registry record, for kinds `video` and `photos` with `pose_source: colmap`, and
+  with `pose_source: colmap_dir` only when the supplied model has a distortion term (then with no gate
+  and no pre-flight; its camera names must be the ingested frame stems, else `ValueError` naming both).
+  Never for `dataset`, `cameras_json`, `fetched` or `simroom`. Steps: (1) `measure_lens` on COLMAP's
+  `camera_model` and parameter list at the ingested frame size (the model's camera size must equal it)
+  gives `max_distortion_px` = max |p − K_pinhole·cam_from_img(p)| over the border pixels and an 8 px
+  interior grid (0 without pycolmap when no distortion term; fisheye models always count as distorted;
+  a model that cannot be inverted over the frame raises `ValueError`); the record goes to
+  `diagnostics.lens` before the decision. (2) `decide`: `auto` (default) undistorts above 0.5 px,
+  `true` whenever there is a distortion term (a no-op otherwise), `false` fails above 1.0 px with
+  `CaptureRejected` "lens distortion of N px would be ignored" (N to one decimal) plus the hint
+  `undistort: auto`, after a `failed` registry record when a capture ID was used (registration counts,
+  `max_distortion_px`, `undistorted: false`). (3) Undistortion: a pinhole camera with the same focal
+  lengths, cropped to the valid rectangle (left = ceil of the largest x of the mapped left edge, right
+  = floor of the smallest x of the mapped right edge, likewise top and bottom, clipped to the frame so
+  a frame never grows); principal point = old − crop offset; `cv2.remap` bilinear, black outside;
+  originals move to `frames/distorted/` and resampled frames take their names in `frames/images/`;
+  `cameras.json` and `colmap/cameras.json` get the new `w h fx fy cx cy` with poses untouched (one
+  shared camera only: distinct camera intrinsics raise `ValueError`). `colmap/sparse/` and
+  `colmap_info.json` keep the fitted distorted model. A crop keeping under 2/3 of the frame sets
+  `crop_unsuitable` and logs a warning naming the share lost; it does not fail. A re-run removes
+  `frames/distorted/` right after source resolution, before pre-flight and ingest. Record
+  (`diagnostics.lens`): `camera_model`, `params`, `undistort`, `max_distortion_px`, `size_before`
+  `[w, h]`, `undistorted`, `size_after`, `valid_area_frac`, `crop_unsuitable` (the last three `null`
+  when not resampled). Metrics gain `camera_model`, `max_distortion_px`, `undistorted` and, when not
+  null, `valid_area_frac` and `crop_unsuitable`; the success registry record's params gain
+  `max_distortion_px` and `undistorted`. pycolmap is imported only inside `lens._model_maps` (it cannot
+  share a process with torch on macOS); tests run the real maths in a torch-free child process.
 - `colmap/colmap_info.json`: `registered`, `images`, `points`, `matcher`, `maps`, `model_sizes`,
   `mean_reproj_error` (largest model, px), `camera_model` and `params` (its single camera's model and
   full COLMAP parameter list). Intrinsics are read per model through `pycolmap.Camera`'s focal length

@@ -11,7 +11,7 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 import numpy as np
 import torch
@@ -84,8 +84,9 @@ def stage(name: str) -> Callable[[StageFn], StageFn]:
 def stage_capture(ctx: StageContext) -> dict[str, Any]:
     """Frames + cameras.json. Sources: simroom (synthetic), photos/video dir (ingest + COLMAP),
     dataset (images + existing cameras.json or COLMAP sparse)."""
-    from world2.capture.registration import registration_report, rejection_message
-    from world2.capture.settings import CaptureRejected, capture_settings
+    from world2.capture import lens
+    from world2.capture.registration import rejection_message
+    from world2.capture.settings import capture_settings
 
     settings = capture_settings(ctx.cfg)
     src = ctx.cfg.get("source", {"kind": "simroom"})
@@ -125,10 +126,14 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
     sli_root: Path | None = None
     pose_source = src.get("pose_source", "colmap")
     if kind in ("photos", "video"):
+        import shutil
+
         from world2.capture.source import resolve_capture_source
 
         # A registered capture id resolves on the shared data root and is hashed before any frame is written.
         source_path, sli_root = resolve_capture_source(src)
+        # Originals kept by an earlier undistorted run would be taken for this run's (S4 §6.3).
+        shutil.rmtree(frames / "distorted", ignore_errors=True)
         preflight_status = _capture_preflight(ctx, settings, kind, source_path, pose_source, sli_root, capture_id)
         meta = ingest(
             source_path,
@@ -154,34 +159,7 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         sm = read_colmap_dir(Path(src["colmap_dir"]))
         sm.save(out)
     else:
-        from world2.capture import colmap
-
-        # The registration gate (S4 §6.4) applies when COLMAP fits the poses of a clip or photo folder;
-        # supplied poses and the `dataset` kind keep the earlier rule (registered > 0).
-        gated = kind in ("photos", "video")
-        matcher: Literal["exhaustive", "sequential"] = (
-            "sequential" if settings.matcher == "sequential" else "exhaustive"
-        )
-        try:
-            sm = colmap.run_colmap(
-                frames / "images", out / "colmap", matcher=matcher, camera_model=settings.camera_model
-            )
-        except colmap.ColmapNoModel:
-            if not gated:
-                raise
-            sm = None
-        if sm is not None:
-            (out / "cameras.json").write_bytes((out / "colmap" / "cameras.json").read_bytes())
-            (out / "points.npz").write_bytes((out / "colmap" / "points.npz").read_bytes())
-        if gated:
-            report = registration_report(
-                list(meta["names"]),
-                [c.name for c in sm.cameras] if sm is not None else [],
-                sm.model_sizes if sm is not None else [],
-                sm.mean_reproj_error if sm is not None else None,
-                settings.min_registered_frac,
-            )
-            ctx.diagnostics["registration"] = report
+        sm, report = _capture_colmap(ctx, settings, kind, frames, meta)
     record_params: dict[str, Any] = {
         "scene": ctx.scene,
         "max_side": settings.max_side,
@@ -194,14 +172,20 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         record_params.update({k: report[k] for k in _REGISTRATION_RECORD_KEYS})
         record_params.update({"min_sharpness": settings.min_sharpness, "camera_model": settings.camera_model})
         if not report["passed"]:
-            if sli_root is not None:
-                try:
-                    _record_capture_ingest(ctx, sli_root, str(capture_id), record_params, "failed")
-                except (OSError, ValueError, KeyError) as e:
-                    log.warning("capture %s: failed-run record not written: %s", capture_id, e)
-            raise CaptureRejected(rejection_message(report))
-    # (S4 Task 3: the lens step runs here, between the gate and the success record.)
+            _reject_capture(ctx, sli_root, capture_id, record_params, rejection_message(report))
     assert sm is not None  # a missing model always fails the gate above
+    # The lens step (S4 §6.3): after the gate, before the success record; COLMAP's poses of a clip or photo
+    # folder, or a supplied COLMAP model with a distortion term. Never for the `dataset` kind.
+    lens_record: dict[str, Any] | None = None
+    if kind in ("photos", "video") and (
+        report is not None or (pose_source == "colmap_dir" and lens.has_distortion(sm.camera_model, sm.camera_params))
+    ):
+        lens_record = _capture_lens(
+            ctx, settings, sm, meta, sli_root, capture_id, record_params, check_names=pose_source == "colmap_dir"
+        )
+        record_params.update(
+            {"max_distortion_px": lens_record["max_distortion_px"], "undistorted": lens_record["undistorted"]}
+        )
     metrics: dict[str, Any] = {
         "n_frames": meta["n_frames"],
         "registered": sm.n_registered,
@@ -214,6 +198,11 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         metrics.update({"registered_frac": report["registered_frac"], "n_models": report["n_models"]})
         if report["mean_reproj_error"] is not None:
             metrics["mean_reproj_error"] = report["mean_reproj_error"]
+    if lens_record is not None:
+        metrics.update({k: lens_record[k] for k in ("camera_model", "max_distortion_px", "undistorted")})
+        metrics.update(
+            {k: lens_record[k] for k in ("valid_area_frac", "crop_unsuitable") if lens_record[k] is not None}
+        )
     if sli_root is not None:
         metrics.update({"capture_id": capture_id, "ingest_id": None})
         status = "ok" if meta["n_frames"] > 0 and sm.n_registered > 0 else "failed"
@@ -243,7 +232,6 @@ def _capture_preflight(
     capture id was used) and stops the stage; under ``report`` the stage carries on.
     """
     from world2.capture.preflight import failed_checks, run_preflight, write_preflight
-    from world2.capture.settings import CaptureRejected
 
     if pose_source in ("cameras_json", "colmap_dir"):
         reason = f"poses supplied by pose_source: {pose_source}; pre-flight runs only before COLMAP"
@@ -256,26 +244,153 @@ def _capture_preflight(
     failed = failed_checks(report)
     log.info("capture %s: pre-flight %s%s", ctx.scene, report["status"], f" ({', '.join(failed)})" if failed else "")
     if report["status"] == "fail" and settings.preflight == "enforce":
-        if sli_root is not None:
-            params = {
-                "scene": ctx.scene,
-                "max_side": settings.max_side,
-                "target_frames": settings.target_frames,
-                "pose_source": pose_source,
-                "min_sharpness": settings.min_sharpness,
-                "preflight_status": report["status"],
-                "preflight_failed": failed,
-            }
-            try:
-                _record_capture_ingest(ctx, sli_root, str(capture_id), params, "failed")
-            except (OSError, ValueError, KeyError) as e:
-                log.warning("capture %s: failed-run record not written: %s", capture_id, e)
+        params = {
+            "scene": ctx.scene,
+            "max_side": settings.max_side,
+            "target_frames": settings.target_frames,
+            "pose_source": pose_source,
+            "min_sharpness": settings.min_sharpness,
+            "preflight_status": report["status"],
+            "preflight_failed": failed,
+        }
         sentences = "; ".join(f"{c['name']}: {c['sentence']}" for c in report["checks"] if c["status"] == "fail")
-        raise CaptureRejected(
+        _reject_capture(
+            ctx,
+            sli_root,
+            capture_id,
+            params,
             f"pre-flight failed on {', '.join(failed)} ({sentences}); see {ctx.out / 'preflight.json'}, "
-            "or set capture.preflight: report to continue anyway"
+            "or set capture.preflight: report to continue anyway",
         )
     return str(report["status"])
+
+
+def _capture_colmap(
+    ctx: StageContext, settings: CaptureSettings, kind: str, frames: Path, meta: dict[str, Any]
+) -> tuple[SparseModel | None, dict[str, Any] | None]:
+    """COLMAP on the ingested frames, then the registration gate's report (S4 §6.4) for a clip or photo folder.
+
+    The gate applies when COLMAP fits the poses of a clip or photo folder; the `dataset` kind keeps the earlier
+    rule (registered > 0) and gets no report. Returns ``(model or None, report or None)``; the caller acts on it.
+    """
+    from world2.capture import colmap
+    from world2.capture.registration import registration_report
+
+    out = ctx.out
+    gated = kind in ("photos", "video")
+    matcher: Literal["exhaustive", "sequential"] = "sequential" if settings.matcher == "sequential" else "exhaustive"
+    sm: SparseModel | None
+    try:
+        sm = colmap.run_colmap(frames / "images", out / "colmap", matcher=matcher, camera_model=settings.camera_model)
+    except colmap.ColmapNoModel:
+        if not gated:
+            raise
+        sm = None
+    if sm is not None:
+        (out / "cameras.json").write_bytes((out / "colmap" / "cameras.json").read_bytes())
+        (out / "points.npz").write_bytes((out / "colmap" / "points.npz").read_bytes())
+    if not gated:
+        return sm, None
+    report = registration_report(
+        list(meta["names"]),
+        [c.name for c in sm.cameras] if sm is not None else [],
+        sm.model_sizes if sm is not None else [],
+        sm.mean_reproj_error if sm is not None else None,
+        settings.min_registered_frac,
+    )
+    ctx.diagnostics["registration"] = report
+    return sm, report
+
+
+def _reject_capture(
+    ctx: StageContext, sli_root: Path | None, capture_id: Any, params: dict[str, Any], message: str
+) -> NoReturn:
+    """Stop the stage with ``CaptureRejected``, first writing the failed registry record when a capture id was used."""
+    from world2.capture.settings import CaptureRejected
+
+    if sli_root is not None:
+        try:
+            _record_capture_ingest(ctx, sli_root, str(capture_id), params, "failed")
+        except (OSError, ValueError, KeyError) as e:
+            log.warning("capture %s: failed-run record not written: %s", capture_id, e)
+    raise CaptureRejected(message)
+
+
+def _undistort_setting(settings: CaptureSettings) -> str:
+    return "auto" if settings.undistort == "auto" else ("true" if settings.undistort else "false")
+
+
+def _capture_lens(
+    ctx: StageContext,
+    settings: CaptureSettings,
+    sm: SparseModel,
+    meta: dict[str, Any],
+    sli_root: Path | None,
+    capture_id: Any,
+    record_params: dict[str, Any],
+    check_names: bool,
+) -> dict[str, Any]:
+    """The lens step (S4 §6.3): measure, decide, then undistort, pass through or reject; returns the record.
+
+    The record is in ``ctx.diagnostics["lens"]`` before the decision, so a rejection's failed manifest carries it.
+    ``check_names`` (a supplied COLMAP model) requires the model's cameras to be the ingested frames, since the
+    undistortion resamples exactly those.
+    """
+    import cv2
+
+    from world2.capture import lens
+
+    images = ctx.out / "frames" / "images"
+    names = list(meta["names"])
+    if check_names:
+        model_names = sorted({c.name for c in sm.cameras})
+        unknown = [n for n in model_names if n not in set(names)]
+        if unknown:
+            raise ValueError(
+                f"the supplied COLMAP model's camera names do not match the ingested frames: the model has "
+                f"{unknown[:3]}{' …' if len(unknown) > 3 else ''}, the frames are named {names[:3]}"
+                f"{' …' if len(names) > 3 else ''}; the lens step resamples the frames named in the model, so the "
+                "model must use the ingested frame names"
+            )
+    first = cv2.imread(str(images / f"{names[0]}.jpg"), cv2.IMREAD_UNCHANGED) if names else None
+    if first is None:
+        raise ValueError(f"capture {ctx.scene}: no ingested frame in {images} to measure the lens on")
+    height, width = first.shape[:2]
+    sizes = {(c.w, c.h) for c in sm.cameras}
+    if sizes != {(width, height)}:
+        raise ValueError(
+            f"the COLMAP camera is {sorted(sizes)} (w, h) but the ingested frames are {width}×{height}; the lens "
+            "parameters would not fit the frames"
+        )
+    record = lens.measure_lens(sm.camera_model, sm.camera_params, width, height, _undistort_setting(settings))
+    ctx.diagnostics["lens"] = record
+    action = lens.decide(record)
+    if action == "reject":
+        params = {**record_params, "max_distortion_px": record["max_distortion_px"], "undistorted": False}
+        _reject_capture(ctx, sli_root, capture_id, params, lens.rejection_message(record))
+    if action == "undistort":
+        plan = lens.undistort_plan(sm.camera_model, sm.camera_params, width, height)
+        cameras = [p for p in (ctx.out / "cameras.json", ctx.out / "colmap" / "cameras.json") if p.exists()]
+        record = lens.apply_undistortion(ctx.out / "frames", cameras, plan, record)
+        ctx.diagnostics["lens"] = record
+        if record["crop_unsuitable"]:
+            log.warning(
+                "capture %s: undistortion keeps %.0f%% of the frame (%d×%d of %d×%d); the crop loses %.0f%% of it",
+                ctx.scene,
+                100 * record["valid_area_frac"],
+                *record["size_after"],
+                width,
+                height,
+                100 * (1 - record["valid_area_frac"]),
+            )
+    log.info(
+        "capture %s: lens %s, %.2f px distortion, %s",
+        ctx.scene,
+        sm.camera_model,
+        record["max_distortion_px"],
+        "undistorted" if record["undistorted"] else "passed through",
+    )
+    return record
 
 
 # Registration counts copied into the capture registry record (S4 §6.4).

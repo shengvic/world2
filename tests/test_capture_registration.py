@@ -9,6 +9,7 @@ from typing import Any
 import cv2
 import numpy as np
 import pytest
+from child_process import run_in_child
 
 from world2.capture import sli_sources as sli
 from world2.capture.settings import CaptureRejected, CaptureSettings, capture_settings
@@ -282,38 +283,30 @@ def test_registration_report_and_stretches() -> None:
 
 
 _INTRINSICS_SCRIPT = """
-import json, sys
-import pycolmap
-from world2.capture.sparse_model import intrinsics_from_camera, read_pycolmap_reconstruction
-out = {}
-for model, params in json.loads(sys.argv[1]).items():
-    out[model] = intrinsics_from_camera(pycolmap.Camera(model=model, width=640, height=480, params=params))
-rec = pycolmap.Reconstruction()
-rec.add_camera(pycolmap.Camera(model="OPENCV", width=64, height=48, params=[50, 51, 32, 24, 0.1, 0, 0, 0]))
-sm = read_pycolmap_reconstruction(rec)
-out["carried"] = [sm.camera_model, sm.camera_params]
-print(json.dumps(out))
+def main(cases):
+    import pycolmap
+    from world2.capture.sparse_model import intrinsics_from_camera, read_pycolmap_reconstruction
+
+    out = {}
+    for model, params in cases.items():
+        out[model] = intrinsics_from_camera(pycolmap.Camera(model=model, width=640, height=480, params=params))
+    rec = pycolmap.Reconstruction()
+    rec.add_camera(pycolmap.Camera(model="OPENCV", width=64, height=48, params=[50, 51, 32, 24, 0.1, 0, 0, 0]))
+    sm = read_pycolmap_reconstruction(rec)
+    out["carried"] = [sm.camera_model, sm.camera_params]
+    return out
 """
 
 
 def test_read_reconstruction_intrinsics_per_model() -> None:
-    # pycolmap and torch each load their own libomp; on macOS the two cannot share one process (OMP Error #15),
-    # and pytest has torch loaded already. The pycolmap side therefore runs in a torch-free child process.
-    import subprocess
-    import sys
-
+    # pycolmap and torch cannot share one process on macOS; the pycolmap side runs in a torch-free child.
     cases = {
         "SIMPLE_RADIAL": ([500.0, 320.0, 240.0, 0.01], [500.0, 500.0, 320.0, 240.0]),
         "RADIAL": ([500.0, 321.0, 241.0, 0.01, 0.02], [500.0, 500.0, 321.0, 241.0]),
         "RADIAL_FISHEYE": ([480.0, 322.0, 242.0, 0.01, 0.02], [480.0, 480.0, 322.0, 242.0]),
         "OPENCV": ([500.0, 510.0, 323.0, 243.0, 0.01, 0.02, 0.001, 0.002], [500.0, 510.0, 323.0, 243.0]),
     }
-    arg = json.dumps({model: params for model, (params, _) in cases.items()})
-    proc = subprocess.run(
-        [sys.executable, "-c", _INTRINSICS_SCRIPT, arg], capture_output=True, text=True, timeout=60, check=False
-    )
-    assert proc.returncode == 0, proc.stderr
-    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    got = run_in_child(_INTRINSICS_SCRIPT, {model: params for model, (params, _) in cases.items()})
     for model, (_, expected) in cases.items():
         assert got[model] == expected, model
     assert got["carried"] == ["OPENCV", [50.0, 51.0, 32.0, 24.0, 0.1, 0.0, 0.0, 0.0]]
