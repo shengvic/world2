@@ -1,0 +1,11 @@
+// The few Node APIs the browser-test helpers use. The viewer installs no @types/node (no new package, ruling 8);
+// these declarations cover exactly what e2e/paths.ts, playwright.config.ts and the tests call.
+declare const process: { env: Record<string, string | undefined> };
+
+declare module "node:url" {
+  export function fileURLToPath(url: string | URL): string;
+}
+
+declare module "node:path" {
+  export function resolve(...paths: string[]): string;
+}

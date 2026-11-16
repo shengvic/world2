@@ -1,7 +1,7 @@
 # S5 — Browser viewer (roadmap step 5)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S5-R12 in v1.1 (ADR-022); in progress (build slice 1, the exporter, ADR-032). Hosting is bounded by the owner's decisions of 2026-11-14 (ADR-025, ADR-026). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-17
 - **Related:** `docs/05-prd.md` (FR-G1 … FR-G5, NFR-2, NFR-4), `docs/01-architecture.md` (§5 conventions, §6 contracts, §7 compositor), `docs/specs/S3-object-edit.md` (edit file `world2.edits/1`), `docs/specs/S8-single-image-worlds.md` (provenance view, v2.0), `memory/DECISIONS.md` (ADR-025, ADR-026), `src/world2/recon/gaussians.py`, `src/world2/sim/rollout.py`, `src/world2/proxy/program.py`
 
 ## 1. Intent
@@ -307,7 +307,9 @@ make viewer-e2e       # browser smoke test on a SimRoom bundle
 - [ ] **S5-A9** Room bundle: for five frames of one rollout with the robot's camera, box corners
       drawn by the viewer are within 2 px of their projection through `cameras.json`.
 - [ ] **S5-A10** Room bundle on the reference device: median ≥ 30 frames/s at 1280 × 720, first
-      frame ≤ 10 s from a local server, bundle ≤ 100 MB `[estimate]`; figures recorded.
+      frame ≤ 10 s from a local server, bundle ≤ 100 MB `[estimate]`; figures recorded. The bundle is
+      served from `127.0.0.1` on the reference device; FR-G4's 'local network' is read as this until
+      the owner confirms.
 - [ ] **S5-A11** `make check` passes without Node installed and within its time limit;
       `make viewer-check` passes.
 - [ ] **S5-A12** `docs/01` has a viewer section; a runbook covers export, serve and bench; ADRs

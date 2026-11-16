@@ -100,11 +100,18 @@ viewer-check: viewer-install   ## viewer: generate, lint, type check, unit tests
 viewer-build: viewer-install   ## build the viewer into viewer/dist (with dist/build-info.json)
 	cd viewer && npm run gen && npm run build
 
-viewer-e2e:              ## browser smoke test on a SimRoom bundle
-	@echo "viewer-e2e: added in Task 5"; exit 1
+viewer-e2e: viewer-build ## browser smoke test on a SimRoom bundle
+	mkdir -p viewer/.e2e
+	D=$$(mktemp -d "$(CURDIR)/viewer/.e2e/run-XXXXXX") && \
+	$(UV) run world2 viewer synth-workspace --out $$D/ws --image-w 320 --image-h 240 && \
+	$(UV) run world2 viewer export --scene simroom --workspace $$D/ws --out $$D/bundle && \
+	cd viewer && W2_E2E_DIR=$$D ./node_modules/.bin/playwright test
 
-viewer-e2e-room:         ## the room box-corner check on a bundle: make viewer-e2e-room BUNDLE=<dir>
-	@echo "viewer-e2e-room: added in Task 5"; exit 1
+viewer-e2e-room: viewer-install ## the room box-corner check on a bundle: make viewer-e2e-room BUNDLE=<dir>
+	@test -n "$(BUNDLE)" || { echo "usage: make viewer-e2e-room BUNDLE=<bundle dir>"; exit 2; }
+	mkdir -p viewer/.e2e
+	D=$$(mktemp -d "$(CURDIR)/viewer/.e2e/room-XXXXXX") && \
+	cd viewer && W2_E2E_DIR=$$D W2_BUNDLE=$(BUNDLE) ./node_modules/.bin/playwright test e2e/corners.spec.ts
 
 viewer-e2e-clean:        ## remove the viewer's browser-run folders
 	rm -rf viewer/.e2e

@@ -537,5 +537,26 @@ def viewer_conventions(
     typer.echo(str(out))
 
 
+# ---- S5 browser viewer: loopback serve (ruling 18, S5-R8) ----------------------------------------
+@viewer_app.command("serve")
+def viewer_serve(
+    scene: Annotated[str | None, typer.Option("--scene", help="serve out/viewer/<scene>")] = None,
+    directory: Annotated[Path | None, typer.Option("--dir", help="bundle folder to serve")] = None,
+    port: Annotated[int, typer.Option("--port", help="port on 127.0.0.1")] = 8080,
+) -> None:
+    """Serve a viewer bundle on 127.0.0.1 only (no host option); Ctrl-C stops."""
+    from world2.viewer.serve import ServeError, serve_dir
+
+    if (scene is None) == (directory is None):
+        typer.echo("refused: give exactly one of --scene or --dir", err=True)
+        raise typer.Exit(2)
+    target = directory if directory is not None else Path("out/viewer") / str(scene)
+    try:
+        serve_dir(target, port)
+    except ServeError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from e
+
+
 if __name__ == "__main__":
     app()
