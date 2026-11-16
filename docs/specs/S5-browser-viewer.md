@@ -245,6 +245,16 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
 - Camera: free, or the robot's recorded camera.
 - Blocked steps are marked on the timeline (by shape and colour).
 - The robot is a simple solid with a heading mark, sized from the program's `RobotSpec`.
+- Keys: Space plays or pauses (from the last frame it plays again from the first), ← and → step one
+  frame, Home and End go to the first and last frame, `[` and `]` step through the speeds 0.25, 0.5,
+  1, 2 and 4×. Keys are left alone in form fields, and Space and Enter on a button press the button.
+  Step, seek, Home and End pause and land exactly on a frame time. The counter reads
+  `frame k / T` (1-based).
+- The robot camera shows frame k's recorded camera, where k is the last frame at or before the
+  replay time. Its `w × h` image is fitted into the canvas with one scale `s = min(W/w, H/h)`,
+  centred with offsets `o`; the intrinsics are scaled by `s` and shifted by `o`, so a canvas pixel
+  `p` is recorded pixel `(p − o) / s`. Dragging and the wheel do nothing in it. The robot marker is
+  hidden in it.
 
 **Edit**
 
@@ -284,6 +294,21 @@ make viewer-e2e       # browser smoke test on a SimRoom bundle
 
 - Python tests for the exporter run inside `make check` and need no Node.
 - The smoke test builds a SimRoom bundle, serves it locally and drives one browser.
+- The geometry check (S5-A9) runs in the same browser run on the SimRoom bundle, and on the room
+  bundle with `make viewer-e2e-room BUNDLE=<dir>`. Its expected pixels come from
+  `world2 viewer corners --bundle DIR --rollout NAME --out FILE [--frames 5]`
+  (`world2.viewer-corners/1`): frames spread over the rollout, each with at least one box corner in
+  front of the camera and inside the image. Tracked objects take the recorded pose, the others the
+  program pose; through frame k's camera with `Camera.project`. Every corner left out is listed
+  with its reason (`behind_camera`, `outside_image`). Exit 2 when the rollout is not in the bundle;
+  exit 1 when fewer frames than asked have a corner to compare.
+- The page opened with `?test=1` exposes `window.__world2`: `state()` (scene, program hash,
+  frame, rollout, camera, Gaussians), `ready`, `seek(frame)` (pauses on that frame and resolves
+  once it is drawn), `boxCornersPx()` (the drawn box corners, read from the line vertices through
+  their world matrix and the active camera, in recorded-camera pixels in the robot camera) and
+  `setOverlayFault("offset-5cm" | "yaw-sign" | null)`. A fault moves the box overlays only
+  (+5 cm on world x, or the quaternion's z negated). The check passes when every compared corner is
+  within 2 px on five distinct frames, and the `offset-5cm` fault must exceed 2 px.
 
 ## 6. Acceptance criteria
 

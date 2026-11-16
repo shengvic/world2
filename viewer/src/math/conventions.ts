@@ -107,3 +107,29 @@ export function boxCornersLocal(size: Vec3): Vec3[] {
   ];
   return [-1, 1].flatMap((sz) => face.map(([sx, sy]) => [sx * hx, sy * hy, sz * hz] as Vec3));
 }
+
+/** A recorded camera drawn into a W × H canvas: the camera to apply, and the map back to recorded pixels. */
+export interface ViewFit {
+  /** The recorded camera with its intrinsics scaled by s and shifted by (ox, oy); w × h is the canvas. */
+  camera: OpenCvCamera;
+  s: number;
+  ox: number;
+  oy: number;
+}
+
+/**
+ * Fit a recorded camera's w × h image into a W × H canvas without distortion (one scale, centred; the bands outside
+ * show more of the world). A canvas pixel p is recorded pixel (p − o) / s.
+ */
+export function fitCameraToView(cam: OpenCvCamera, W: number, H: number): ViewFit {
+  const s = Math.min(W / cam.w, H / cam.h);
+  const ox = (W - s * cam.w) / 2;
+  const oy = (H - s * cam.h) / 2;
+  const camera = { ...cam, fx: cam.fx * s, fy: cam.fy * s, cx: cam.cx * s + ox, cy: cam.cy * s + oy, w: W, h: H };
+  return { camera, s, ox, oy };
+}
+
+/** A canvas pixel of a fitted camera → the recorded camera's pixel (continuous, ruling 15). */
+export function viewToRecorded(px: readonly [number, number], fit: Pick<ViewFit, "s" | "ox" | "oy">): [number, number] {
+  return [(px[0] - fit.ox) / fit.s, (px[1] - fit.oy) / fit.s];
+}

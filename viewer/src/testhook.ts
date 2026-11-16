@@ -1,8 +1,13 @@
-// The test hook (ruling 19), present only when the page URL has ?test=1. Task 5 gives state() and ready;
-// replay and the corner check add their members later.
+// The test hook (ruling 19), present only when the page URL has ?test=1: state() and ready (Task 5), then the
+// replay and the geometry check (Task 6): seek(frame), boxCornersPx() and setOverlayFault(kind).
+import type { DrawnCorner, OverlayFault } from "./scene/world";
+
+export type { DrawnCorner, OverlayFault };
+
 export interface ViewerState {
   scene: string;
   program_sha: string;
+  /** The replayed frame (0-based; 0 without a rollout). */
   frame: number;
   rollout: string | null;
   camera: string;
@@ -14,6 +19,12 @@ export interface ViewerState {
 export interface TestHook {
   state(): ViewerState;
   ready: Promise<void>;
+  /** Pause on frame k of the loaded rollout (exactly t[k]); resolves after that frame has been drawn. */
+  seek(frame: number): Promise<void>;
+  /** Ruling 20: the drawn box corners in the current view, in recorded-camera pixels in the robot camera. */
+  boxCornersPx(): { frame: number; corners: DrawnCorner[] };
+  /** Move the box overlays by a deliberate fault (null: none); the splat stays where it is. */
+  setOverlayFault(kind: OverlayFault | null): void;
 }
 
 declare global {

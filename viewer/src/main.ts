@@ -1,11 +1,13 @@
 // The viewer's entry point (S5-R3): load the bundle this page is served from, draw its splat with box, name and
-// room overlays, orbit and fly cameras, a floor grid, an object list and a header that identifies the scene.
-// Every string from the bundle is inserted as text (textContent), never as markup.
+// room overlays, orbit and fly cameras, a floor grid, an object list and a header that identifies the scene; and
+// replay a rollout (S5-R4) with a control strip, its keys and the robot camera. Every string from the bundle is
+// inserted as text (textContent), never as markup.
 import { WebGLRenderer } from "three";
-import { BundleLoadError, loadBundle } from "./bundle/load";
-import type { LoadedBundle } from "./bundle/types";
+import { BundleLoadError, loadBundle, loadTrack } from "./bundle/load";
+import type { LoadedBundle, Track } from "./bundle/types";
 import type { FlyInput } from "./camera/fly";
 import { SparkBackend } from "./render/spark";
+import { Playback, TimelineView } from "./replay/timeline";
 import { makeLabel } from "./scene/overlays";
 import { World } from "./scene/world";
 import { installTestHook } from "./testhook";
@@ -51,6 +53,10 @@ async function main(): Promise<void> {
   });
 
   let loaded: LoadedBundle | null = null;
+  let track: Track | null = null;
+  let playback: Playback | null = null;
+  /** Seeks waiting for their frame to be drawn (resolved after the next render). */
+  let drawn: (() => void)[] = [];
   let resolveReady: () => void = () => undefined;
   const ready = new Promise<void>((r) => {
     resolveReady = r;
@@ -60,13 +66,38 @@ async function main(): Promise<void> {
     state: () => ({
       scene: loaded?.bundle.scene ?? "",
       program_sha: loaded?.bundle.program_sha ?? "",
-      frame: 0,
-      rollout: null,
+      frame: world.frame,
+      rollout: track?.name ?? null,
       camera: world.mode,
       pending: [],
       gaussians: world.backend.gaussianCount(),
     }),
+    seek: (k) => {
+      if (playback === null) return Promise.reject(new Error("no rollout is loaded"));
+      playback.seekFrame(k);
+      world.applyTime(playback.tau);
+      timeline.update();
+      return new Promise<void>((r) => drawn.push(r));
+    },
+    boxCornersPx: () => ({ frame: world.frame, corners: world.cornersPx() }),
+    setOverlayFault: (kind) => world.setOverlayFault(kind),
   });
+  const timeline = new TimelineView(
+    {
+      play: el("play"),
+      back: el("step-back"),
+      forward: el("step-forward"),
+      scrub: el("scrub"),
+      speed: el("speed"),
+      counter: el("frame-counter"),
+      blocked: el("frame-blocked"),
+      marks: el("blocked-marks"),
+    },
+    () => {
+      if (playback !== null) world.applyTime(playback.tau);
+    },
+  );
+  timeline.setPlayback(null, []);
 
   loaded = await loadBundle(new URL("./", window.location.href));
   const bundle = loaded.bundle;
@@ -110,10 +141,17 @@ async function main(): Promise<void> {
   check("show-grid", (v) => world.setGridVisible(v));
   const orbitButton = el<HTMLButtonElement>("cam-orbit");
   const flyButton = el<HTMLButtonElement>("cam-fly");
+  const robotButton = el<HTMLButtonElement>("cam-robot");
   const showMode = (): void => {
     orbitButton.setAttribute("aria-pressed", String(world.mode === "orbit"));
     flyButton.setAttribute("aria-pressed", String(world.mode === "fly"));
+    robotButton.setAttribute("aria-pressed", String(world.mode === "robot"));
+    robotButton.disabled = track === null;
   };
+  robotButton.addEventListener("click", () => {
+    world.setMode("robot");
+    showMode();
+  });
   orbitButton.addEventListener("click", () => {
     world.setMode("orbit");
     showMode();
@@ -126,6 +164,31 @@ async function main(): Promise<void> {
     world.reset();
     showMode();
   });
+
+  // replay: the rollout list; the first rollout is loaded at frame 0
+  const rolloutSelect = el<HTMLSelectElement>("rollout");
+  for (const r of bundle.rollouts) {
+    const o = document.createElement("option");
+    o.value = r.name;
+    o.textContent = `${r.name} (${r.frames} frames${r.blocked_steps > 0 ? `, ${r.blocked_steps} blocked` : ""})`;
+    rolloutSelect.append(o);
+  }
+  rolloutSelect.disabled = bundle.rollouts.length === 0;
+  const base = loaded.base;
+  const openRollout = async (name: string): Promise<void> => {
+    const entry = bundle.rollouts.find((r) => r.name === name);
+    track = entry === undefined ? null : await loadTrack(base, entry);
+    playback = track === null ? null : new Playback(track.t);
+    world.setTrack(track);
+    timeline.setPlayback(playback, track?.blocked ?? []);
+    showMode();
+  };
+  rolloutSelect.addEventListener("change", () => {
+    openRollout(rolloutSelect.value).catch(showError);
+  });
+  const firstRollout = bundle.rollouts[0];
+  if (firstRollout !== undefined) await openRollout(firstRollout.name);
+  else showMode();
 
   // pointer: drag turns (orbit) or looks (fly); a click selects the box under it
   let drag: { id: number; x: number; y: number; moved: number } | null = null;
@@ -163,6 +226,14 @@ async function main(): Promise<void> {
   const held = new Set<string>();
   const KEYS = new Set(["w", "a", "s", "d", "q", "e"]);
   window.addEventListener("keydown", (e) => {
+    // replay keys, except where the key already means something: text and form fields, and Space or Enter on a button
+    const t = e.target;
+    const field = t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement;
+    const onButton = t instanceof HTMLButtonElement && (e.key === " " || e.key === "Enter");
+    if (!field && !onButton && !e.altKey && !e.ctrlKey && !e.metaKey && timeline.key(e.key)) {
+      e.preventDefault();
+      return;
+    }
     const k = e.key.toLowerCase();
     if (!KEYS.has(k) || e.target instanceof HTMLInputElement || e.altKey || e.ctrlKey || e.metaKey) return;
     held.add(k);
@@ -193,7 +264,15 @@ async function main(): Promise<void> {
     last = now;
     resize();
     if (world.mode === "fly" && world.fly !== null && held.size > 0) world.fly.move(flyInput(), dt);
+    if (playback?.playing === true) {
+      playback.tick(dt);
+      world.applyTime(playback.tau);
+      timeline.update();
+    }
     world.render();
+    const done = drawn;
+    drawn = [];
+    for (const r of done) r();
     if (!labelLayer.hidden) {
       for (const [id, px] of world.labelPixels()) {
         const label = labels.get(id);

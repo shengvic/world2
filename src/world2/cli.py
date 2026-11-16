@@ -558,5 +558,28 @@ def viewer_serve(
         raise typer.Exit(2) from e
 
 
+# ---- S5 browser viewer: expected box-corner pixels for the geometry check (ruling 20, S5-A9) ------
+@viewer_app.command("corners")
+def viewer_corners(
+    bundle: Annotated[Path, typer.Option("--bundle", help="viewer bundle folder")],
+    rollout: Annotated[str, typer.Option("--rollout", help="rollout name in bundle.json")],
+    out: Annotated[Path, typer.Option("--out", help="report file to write")],
+    frames: Annotated[int, typer.Option("--frames", min=1, help="distinct frames to check")] = 5,
+) -> None:
+    """Project each program box at the recorded pose through the recorded camera; exit 1 if too few frames."""
+    from world2.common.io import save_json
+    from world2.viewer.corners import CornersError, corners_report
+
+    try:
+        report = corners_report(bundle, rollout, frames)
+    except CornersError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2 if "not in the bundle" in str(e) else 1) from e
+    save_json(out, report)
+    n = sum(len(f["corners"]) for f in report["frames"])
+    picked = [f["frame"] for f in report["frames"]]
+    typer.echo(f"{out}  frames {picked}  corners {n}  excluded {len(report['excluded'])}")
+
+
 if __name__ == "__main__":
     app()

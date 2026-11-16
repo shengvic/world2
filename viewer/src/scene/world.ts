@@ -1,15 +1,52 @@
 // The viewer's world (S5-R3), without the page: the three.js scene, the z-up world root, the splat pieces through
-// the render backend, the box and room overlays, the floor grid and the free cameras. main.ts wires it to the DOM.
+// the render backend, the box and room overlays, the floor grid, the free cameras and, with a rollout track, the
+// replay (S5-R4): tracked poses at a time τ, the robot marker and the robot camera. main.ts wires it to the DOM.
 import { GridHelper, Group, Matrix4, PerspectiveCamera, Ray, Scene, Vector3 } from "three";
-import type { LoadedBundle, RawProgramObject, Vec3 } from "../bundle/types";
+import type { LoadedBundle, Pose, Track, Vec3 } from "../bundle/types";
 import { FlyControl } from "../camera/fly";
 import { applyFreeCamera, type FreeControl } from "../camera/free";
 import { OrbitControl } from "../camera/orbit";
-import { makeWorldRoot, ndcToPixel, poseMatrix } from "../math/conventions";
+import {
+  applyOpenCvCamera,
+  fitCameraToView,
+  makeWorldRoot,
+  ndcToPixel,
+  poseMatrix,
+  type ViewFit,
+  viewToRecorded,
+} from "../math/conventions";
 import type { RenderBackend } from "../render/backend";
-import { type BoxOverlay, labelAnchor, makeBoxOverlay, makeRoomOutline, rayHitsBox, setBoxSelected } from "./overlays";
+import { makeRobotMarker } from "../replay/robot";
+import { sampleTrack, type TrackSample } from "../replay/track";
+import {
+  type BoxOverlay,
+  labelAnchor,
+  makeBoxOverlay,
+  makeRoomOutline,
+  rayHitsBox,
+  setBoxSelected,
+  setPose,
+} from "./overlays";
 
-export type CameraMode = "orbit" | "fly";
+export type CameraMode = "orbit" | "fly" | "robot";
+
+/** Deliberate overlay faults for the geometry check's negative case (overlays only, never the splat). */
+export type OverlayFault = "yaw-sign" | "offset-5cm";
+
+/** A drawn box corner: object id, corner index in `box_corners` order, pixel, and depth along the view axis. */
+export interface DrawnCorner {
+  id: number;
+  k: number;
+  px: [number, number];
+  depth: number;
+}
+
+/** A pose with a fault applied (ruling 20): +5 cm on world x, or the quaternion's z component negated. */
+export function faultPose(pose: Pose, fault: OverlayFault | null): Pose {
+  if (fault === "offset-5cm") return { pos: [pose.pos[0] + 0.05, pose.pos[1], pose.pos[2]], xyzw: pose.xyzw };
+  if (fault === "yaw-sign") return { pos: pose.pos, xyzw: [pose.xyzw[0], pose.xyzw[1], -pose.xyzw[2], pose.xyzw[3]] };
+  return pose;
+}
 
 export interface WorldOptions {
   width: number;
@@ -33,8 +70,17 @@ export class World {
   orbit: OrbitControl;
   fly: FlyControl | null = null;
   selected: number | null = null;
+  /** The rollout being replayed, and its poses at the current time. */
+  track: Track | null = null;
+  sample: TrackSample | null = null;
+  robotMarker: Group;
+  /** The robot camera's fit into the canvas (null in the free cameras). */
+  fit: ViewFit | null = null;
+  fault: OverlayFault | null = null;
   private room: Group | null = null;
   private floor: [number, number][] = [];
+  private programPoses = new Map<number, Pose>();
+  private pieceIds = new Set<number>();
 
   constructor(opts: WorldOptions) {
     this.width = opts.width;
@@ -48,6 +94,9 @@ export class World {
     this.boxLayer = new Group();
     this.boxLayer.name = "boxes";
     this.root.add(this.boxLayer);
+    this.robotMarker = makeRobotMarker();
+    this.robotMarker.visible = false;
+    this.root.add(this.robotMarker);
     this.backend = opts.backend(this.scene, this.root);
     this.orbit = OrbitControl.framing([]);
     this.applyCamera();
@@ -57,21 +106,23 @@ export class World {
     return this.mode === "fly" && this.fly !== null ? this.fly : this.orbit;
   }
 
+  /** The replayed frame (0 without a track). */
+  get frame(): number {
+    return this.sample?.k ?? 0;
+  }
+
   /** Load the bundle's pieces and overlays; frame the floor. */
   async load(loaded: LoadedBundle): Promise<void> {
-    // ProgramObject is Omit<RawProgramObject, "pose">, and Omit over an index signature leaves its named fields
-    // `unknown`; read id and shape through the raw program types (the loader has checked the file)
-    const objects = loaded.program.objects.map((o) => {
-      const raw = o as unknown as Pick<RawProgramObject, "id" | "shape">;
-      return { id: raw.id, shape: raw.shape, pose: o.pose };
-    });
+    const objects = loaded.program.objects;
     const poses = new Map(objects.map((o) => [o.id, o.pose]));
     for (const piece of loaded.bundle.pieces) {
       await this.backend.loadPiece(new URL(piece.file, loaded.base).href, piece.id);
+      this.pieceIds.add(piece.id);
       const pose = poses.get(piece.id);
       this.backend.setPieceMatrix(piece.id, piece.id === -1 || pose === undefined ? new Matrix4() : poseMatrix(pose));
     }
     for (const o of objects) {
+      this.programPoses.set(o.id, o.pose);
       const size = o.shape?.size;
       if (size === undefined || size.length !== 3) continue;
       const box = makeBoxOverlay(o.id, o.pose, size);
@@ -84,7 +135,61 @@ export class World {
     this.room.add(room);
     this.root.add(this.room);
     this.floor = loaded.program.room.floor_polygon;
+    this.root.remove(this.robotMarker);
+    this.robotMarker = makeRobotMarker(loaded.program.robots[0]);
+    this.robotMarker.visible = false;
+    this.root.add(this.robotMarker);
     this.reset();
+  }
+
+  /** Replay a rollout (null: none), from its first frame. */
+  setTrack(track: Track | null): void {
+    this.track = track;
+    this.sample = null;
+    if (track === null) {
+      if (this.mode === "robot") this.setMode("orbit");
+      this.robotMarker.visible = false;
+      this.applyPoses();
+      return;
+    }
+    this.applyTime(track.t[0] as number);
+  }
+
+  /** Pose every box, tracked splat piece and the robot at time τ of the track (ruling 21). */
+  applyTime(tau: number): void {
+    if (this.track === null) return;
+    this.sample = sampleTrack(this.track, tau);
+    this.applyPoses();
+    this.applyCamera();
+  }
+
+  setOverlayFault(fault: OverlayFault | null): void {
+    this.fault = fault;
+    this.applyPoses();
+  }
+
+  private applyPoses(): void {
+    const tracked = new Map<number, Pose>();
+    const sample = this.sample;
+    if (this.track !== null && sample !== null) {
+      this.track.objectIds.forEach((id, j) => {
+        const pose = sample.objects[j];
+        if (pose !== undefined) tracked.set(id, pose);
+      });
+    }
+    for (const box of this.boxes.values()) {
+      const pose = tracked.get(box.id) ?? this.programPoses.get(box.id);
+      if (pose !== undefined) setPose(box.poseNode, faultPose(pose, this.fault));
+    }
+    for (const id of this.pieceIds) {
+      if (id === -1) continue;
+      const pose = tracked.get(id) ?? this.programPoses.get(id);
+      if (pose !== undefined) this.backend.setPieceMatrix(id, poseMatrix(pose));
+    }
+    if (sample !== null) {
+      setPose(this.robotMarker, sample.robot);
+      this.robotMarker.visible = this.mode !== "robot";
+    }
   }
 
   /** Back to the orbit camera framing the floor. */
@@ -95,11 +200,13 @@ export class World {
     this.applyCamera();
   }
 
+  /** Switch camera; the robot camera needs a track. */
   setMode(mode: CameraMode): void {
     if (mode === this.mode) return;
+    if (mode === "robot" && this.track === null) return;
     if (mode === "fly") {
       this.fly = FlyControl.from(this.orbit.eye(), this.orbit.target, this.orbit.fovDeg);
-    } else if (this.fly !== null) {
+    } else if (mode === "orbit" && this.mode === "fly" && this.fly !== null) {
       // orbit about the point the fly camera was looking at, at the same distance
       const f = this.fly.forward();
       const r = this.orbit.radius;
@@ -109,10 +216,13 @@ export class World {
       this.orbit.fovDeg = this.fly.fovDeg;
     }
     this.mode = mode;
+    if (this.sample !== null) this.robotMarker.visible = mode !== "robot";
     this.applyCamera();
   }
 
+  /** Orbit: turn. Fly: look. Robot: nothing (the recorded camera). */
   drag(dx: number, dy: number): void {
+    if (this.mode === "robot") return;
     if (this.mode === "fly" && this.fly !== null) this.fly.look(dx, dy);
     else this.orbit.drag(dx, dy);
     this.applyCamera();
@@ -120,6 +230,7 @@ export class World {
 
   /** Orbit: dolly. Fly: zoom (field of view). */
   wheel(dy: number): void {
+    if (this.mode === "robot") return;
     if (this.mode === "fly" && this.fly !== null) this.fly.wheel(dy);
     else this.orbit.wheel(dy);
     this.applyCamera();
@@ -133,6 +244,14 @@ export class World {
 
   /** The one place the camera's pose and projection are written (creation, resize, zoom, every frame). */
   applyCamera(): void {
+    const cam = this.mode === "robot" && this.sample !== null ? this.track?.cameras[this.sample.k] : undefined;
+    if (cam !== undefined) {
+      // the recorded camera of the frame at or before τ, fitted into the canvas (S5-A9 compares in its pixels)
+      this.fit = fitCameraToView(cam, this.width, this.height);
+      applyOpenCvCamera(this.camera, this.fit.camera);
+      return;
+    }
+    this.fit = null;
     applyFreeCamera(this.camera, this.control, this.width, this.height);
   }
 
@@ -186,6 +305,27 @@ export class World {
     const inCam = v.clone().applyMatrix4(this.camera.matrixWorldInverse);
     if (inCam.z >= 0) return null;
     return ndcToPixel(v.project(this.camera), this.width, this.height);
+  }
+
+  /**
+   * Ruling 20: every drawn box corner, read from the LineSegments' own position vertices through matrixWorld and the
+   * active camera, in the recorded camera's pixels in the robot camera (else canvas pixels).
+   */
+  cornersPx(): DrawnCorner[] {
+    this.applyCamera();
+    this.scene.updateMatrixWorld(true);
+    const fit = this.fit ?? { s: 1, ox: 0, oy: 0 };
+    const out: DrawnCorner[] = [];
+    for (const box of this.boxes.values()) {
+      const pos = box.lines.geometry.getAttribute("position");
+      for (let k = 0; k < pos.count; k += 1) {
+        const v = new Vector3(pos.getX(k), pos.getY(k), pos.getZ(k)).applyMatrix4(box.lines.matrixWorld);
+        const depth = -v.clone().applyMatrix4(this.camera.matrixWorldInverse).z;
+        const px = viewToRecorded(ndcToPixel(v.project(this.camera), this.width, this.height), fit);
+        out.push({ id: box.id, k, px, depth });
+      }
+    }
+    return out;
   }
 
   /** Where each box's name goes on screen (null: behind the camera). */

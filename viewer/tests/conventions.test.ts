@@ -5,7 +5,15 @@ import { describe, expect, it } from "vitest";
 import fixture from "../../tests/fixtures/viewer_conventions.json";
 import { poseFromWxyz } from "../src/bundle/load";
 import type { OpenCvCamera, Vec3 } from "../src/bundle/types";
-import { applyOpenCvCamera, boxCornersLocal, makeWorldRoot, ndcToPixel, poseMatrix } from "../src/math/conventions";
+import {
+  applyOpenCvCamera,
+  boxCornersLocal,
+  fitCameraToView,
+  makeWorldRoot,
+  ndcToPixel,
+  poseMatrix,
+  viewToRecorded,
+} from "../src/math/conventions";
 
 const TOL_PX = 0.5; // S5-A4, kept exactly
 const TOL_M = 1e-9;
@@ -96,6 +104,30 @@ describe("conventions fixture through three.js", () => {
         const w = entry.world[k] as number[];
         expect(got.distanceTo(new Vector3(w[0], w[1], w[2])), `${o.name} point ${k}`).toBeLessThan(TOL_M);
       });
+    }
+  });
+});
+
+describe("robot camera fitted into the canvas", () => {
+  it("draws every fixture point where Camera.project puts it, after mapping canvas pixels back", () => {
+    for (const cam of fixture.cameras as OpenCvCamera[]) {
+      for (const [W, H] of [
+        [704, 551],
+        [301, 700],
+        [cam.w, cam.h],
+      ] as const) {
+        const fit = fitCameraToView(cam, W, H);
+        expect(fit.camera.w).toBe(W);
+        expect(fit.camera.h).toBe(H);
+        // undistorted: one scale for both axes, the recorded image centred in the canvas
+        expect(fit.camera.fx / cam.fx).toBeCloseTo(fit.camera.fy / cam.fy, 12);
+        const want = fixture.pixels[cam.name as keyof typeof fixture.pixels];
+        projectAll(fit.camera, fixture.points_world as Vec3[]).forEach((g, i) => {
+          const [u, v] = viewToRecorded(g.uv, fit);
+          const w = want.uv[i] as number[];
+          expect(Math.hypot(u - (w[0] as number), v - (w[1] as number))).toBeLessThan(1e-6);
+        });
+      }
     }
   });
 });

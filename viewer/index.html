@@ -32,9 +32,9 @@
       }
       body {
         display: grid;
-        grid-template-rows: auto auto 1fr;
+        grid-template-rows: auto auto 1fr auto;
         grid-template-columns: 16rem 1fr;
-        grid-template-areas: "header header" "notes notes" "side view";
+        grid-template-areas: "header header" "notes notes" "side view" "side timeline";
       }
       #header {
         grid-area: header;
@@ -155,6 +155,64 @@
         color: var(--muted);
         font-variant-numeric: tabular-nums;
       }
+      #timeline {
+        grid-area: timeline;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.25rem 0.75rem;
+        padding: 0.4rem 0.75rem;
+        background: var(--panel);
+        border-top: 1px solid var(--line);
+      }
+      #timeline select,
+      #side select {
+        font: inherit;
+        color: var(--text);
+        background: #222837;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+      }
+      #scrubber {
+        position: relative;
+        flex: 1 1 12rem;
+        min-width: 8rem;
+        padding-top: 0.6rem;
+      }
+      #scrub {
+        width: 100%;
+        margin: 0;
+      }
+      #blocked-marks {
+        position: absolute;
+        left: 0.5rem;
+        right: 0.5rem;
+        top: 0;
+        height: 0.6rem;
+        pointer-events: none;
+      }
+      /* a blocked frame: a red downward triangle above the scrubber (shape and colour, with a text legend) */
+      .blocked-mark {
+        position: absolute;
+        top: 0;
+        width: 0;
+        height: 0;
+        transform: translateX(-50%);
+        border-left: 0.3rem solid transparent;
+        border-right: 0.3rem solid transparent;
+        border-top: 0.5rem solid #ff6b6b;
+      }
+      #frame-counter {
+        font-variant-numeric: tabular-nums;
+      }
+      #timeline .keys {
+        color: var(--muted);
+        font-size: 0.85em;
+      }
+      #frame-blocked,
+      #blocked-legend {
+        color: #ff8a80;
+      }
       #error {
         grid-area: notes;
         margin: 0;
@@ -171,7 +229,10 @@
       <h2>Camera</h2>
       <button type="button" id="cam-orbit" aria-pressed="true">Orbit</button>
       <button type="button" id="cam-fly" aria-pressed="false">Fly</button>
+      <button type="button" id="cam-robot" aria-pressed="false" disabled>Robot</button>
       <button type="button" id="cam-reset">Reset</button>
+      <h2>Rollout</h2>
+      <select id="rollout" aria-label="rollout to replay"></select>
       <h2>Overlays</h2>
       <fieldset>
         <label><input type="checkbox" id="show-boxes" checked /> Boxes</label>
@@ -191,6 +252,20 @@
       <div id="labels"></div>
       <div id="fps" aria-live="off"></div>
     </main>
+    <section id="timeline" aria-label="replay">
+      <button type="button" id="step-back" aria-label="previous frame" disabled>◀</button>
+      <button type="button" id="play" aria-pressed="false" disabled>Play</button>
+      <button type="button" id="step-forward" aria-label="next frame" disabled>▶</button>
+      <div id="scrubber">
+        <div id="blocked-marks" aria-hidden="true"></div>
+        <input type="range" id="scrub" aria-label="frame" min="0" max="0" step="1" value="0" disabled />
+      </div>
+      <span id="frame-counter" aria-live="off">no rollout</span>
+      <span id="frame-blocked"></span>
+      <label>Speed <select id="speed" disabled></select></label>
+      <span id="blocked-legend">▼ blocked frame</span>
+      <span class="keys">Space play · ←/→ step · Home/End · [ ] speed</span>
+    </section>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

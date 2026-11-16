@@ -104,21 +104,29 @@ export interface RawPose {
   quat: QuatWxyz;
 }
 
-export interface RawProgramObject {
+/** The named fields of a program object, without the pose (no index signature, so `Omit` and `extends` keep them). */
+export interface ProgramObjectFields {
   id: number;
   name: string;
   cls: string;
   mobility: string;
-  pose: RawPose;
   shape: { type: string; size?: Vec3; [key: string]: unknown };
+}
+
+export interface RawProgramObject extends ProgramObjectFields {
+  pose: RawPose;
   [key: string]: unknown;
 }
 
-export interface RawRobot {
+/** The named fields of a program robot, without the pose (`RobotSpec`: radius 0.3 and camera_height 0.6 m). */
+export interface RobotFields {
   name: string;
   model: string;
   radius?: number;
   camera_height?: number;
+}
+
+export interface RawRobot extends RobotFields {
   pose: RawPose;
   [key: string]: unknown;
 }
@@ -179,11 +187,12 @@ export interface Pose {
   xyzw: QuatXyzw;
 }
 
-export interface ProgramObject extends Omit<RawProgramObject, "pose"> {
+/** A program object as loaded: its named fields, with the pose reordered (the loader keeps any other field). */
+export interface ProgramObject extends ProgramObjectFields {
   pose: Pose;
 }
 
-export interface Robot extends Omit<RawRobot, "pose"> {
+export interface Robot extends RobotFields {
   pose: Pose;
 }
 

@@ -1,7 +1,7 @@
 // Browser smoke test on a SimRoom bundle (S5-A7 part; `make viewer-e2e`): the page loads with no console error,
 // draws the splat (with every overlay switched off, more than 1 % of the canvas differs from the clear colour),
-// lists the bundle's objects in order, identifies itself in the header, keeps every request on its own origin and
-// shows keyboard focus.
+// lists the bundle's objects in order, identifies itself in the header, keeps every request on its own origin,
+// shows keyboard focus, and replays: the first rollout is loaded at frame 0 and play advances the frame counter.
 import { expect, type Page, test } from "@playwright/test";
 
 interface BundleView {
@@ -108,6 +108,14 @@ test("the SimRoom bundle loads, draws its splat and lists its objects", async ({
   });
   expect(outline.style).not.toBe("none");
   expect(outline.width).toBeGreaterThan(0);
+
+  // replay: the first rollout is loaded at frame 0; pressing play advances the frame counter
+  const counter = page.locator("#frame-counter");
+  await expect(counter).toHaveText(/^frame 1 \/ \d+$/);
+  expect(await page.evaluate(() => window.__world2?.state().frame)).toBe(0);
+  await page.locator("#play").click();
+  await expect.poll(() => page.evaluate(() => window.__world2?.state().frame ?? 0)).toBeGreaterThan(0);
+  await expect(counter).not.toHaveText(/^frame 1 \//);
 
   expect(offOrigin).toEqual([]);
   expect(errors).toEqual([]);
