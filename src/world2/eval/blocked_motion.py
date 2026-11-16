@@ -19,7 +19,11 @@ The experiment arms (S2 plan D6) are overrides of the headline protocol and its 
 
 Fix B (S2 §6.4 B, plan D8): ``calibrate_posterior`` scores ``planner.posterior_check`` causally on the
 validation rollouts, ``choose_margin`` picks the margin with the best F1; ``calibrate_posterior_cached`` does the
-same on cached latents, for CPU tests and diagnostics only."""
+same on cached latents, for CPU tests and diagnostics only.
+
+The stage ``blocked_motion`` (``world2.stages``, S2 §6.3) writes its files with the helpers below:
+``episodes_json`` / ``canonical_json`` (byte-stable JSON), ``write_trace`` / ``load_trace`` (``trace.npz``),
+``arm_summary``, ``support_inputs`` (plan D13) and ``retire_candidate`` (plan D12)."""
 
 from __future__ import annotations
 
@@ -461,6 +465,254 @@ def backoff_coverage(
         if out["fires"]:
             out["replacement_speed"] = -round(out["p90_abs_v"], 2)
     return out
+
+
+# --- stage ``blocked_motion`` (S2 §6.3, plan Task 7): canonical JSON, the trace file and the arm summaries ---
+
+EVAL_RESULT_SCHEMA = "world2.blocked-eval-result/1"
+# fixed class-code table of ``trace.npz`` (planning_eval.PROBE_CLASSES order): forward 0, turn 1, reverse 2
+CLASS_CODES: dict[str, int] = {"forward": 0, "turn": 1, "reverse": 2}
+ARM_ORDER: tuple[str, ...] = tuple(sorted(ARMS, key=ARM_PRIORITY.__getitem__))  # arm codes of ``trace.npz``
+
+
+def _plain(obj: Any, nan_to_none: bool = False) -> Any:
+    """``obj`` as JSON types: mappings (string keys), lists, finite floats, ints, bools, strings and None. Numpy
+    arrays and scalars (and anything with ``tolist``, such as a tensor) become lists / numbers; a NaN or an infinity
+    raises ``ValueError``, or becomes ``None`` with ``nan_to_none``."""
+    import math
+
+    import numpy as np
+
+    if obj is None or isinstance(obj, (bool, str)):
+        return obj
+    if isinstance(obj, np.generic):
+        return _plain(obj.item(), nan_to_none)
+    if isinstance(obj, int):
+        return int(obj)
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            if nan_to_none:
+                return None
+            raise ValueError(f"non-finite number {obj!r} in canonical JSON")
+        return float(obj)
+    if isinstance(obj, Mapping):
+        return {str(k): _plain(v, nan_to_none) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_plain(v, nan_to_none) for v in obj]
+    if hasattr(obj, "tolist"):
+        return _plain(obj.tolist(), nan_to_none)
+    raise TypeError(f"not canonical-JSON serialisable: {type(obj)!r}")
+
+
+def json_safe(obj: Any) -> Any:
+    """``obj`` as plain JSON types with every NaN / infinity as ``None`` (what ``eval_result.json`` holds)."""
+    return _plain(obj, nan_to_none=True)
+
+
+def canonical_json(obj: Any) -> bytes:
+    """The canonical JSON bytes of ``obj`` (``_plain`` types): sorted keys, no spaces, ``repr``-exact floats, no NaN.
+    Equal inputs give equal bytes; ``config_sha256`` and the identity hashes are SHA-256 of these bytes
+    (``world2.common.io.sha256_bytes``)."""
+    return json.dumps(_plain(obj), sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def episodes_json(episodes: Sequence[Any]) -> bytes:
+    """``tuning_episodes.json``: the canonical JSON of the list ``planning_eval.sample_episodes`` returns, each
+    episode as ``goal``, ``start``, ``goal_xy``, ``path`` (a list), ``heading``, ``yaw0``; a ``None`` entry (a goal
+    index without an episode) is ``null``. Byte-stable; a NaN raises ``ValueError`` (Task 8 hashes the evaluation
+    list the same way and compares)."""
+    rows: list[Any] = []
+    for e in episodes:
+        if e is None:
+            rows.append(None)
+            continue
+        rows.append(
+            {
+                "goal": int(e.goal),
+                "start": e.start,
+                "goal_xy": e.goal_xy,
+                "path": list(e.path) if e.path is not None else None,
+                "heading": float(e.heading),
+                "yaw0": float(e.yaw0),
+            }
+        )
+    return canonical_json(rows)
+
+
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` through a temporary file in the same folder and ``os.replace``."""
+    from world2.common.io import _atomic_write
+
+    _atomic_write(Path(path), lambda p: p.write_bytes(data))
+
+
+def save_npz_stable(path: Path, arrays: Mapping[str, Any]) -> None:
+    """``np.savez_compressed`` without its clock: the zip entries (sorted by name) carry a fixed date, so equal arrays
+    give equal bytes and the file holds no timestamp. Atomic; loads with ``np.load(..., allow_pickle=False)``."""
+    import zipfile
+
+    import numpy as np
+
+    from world2.common.io import _atomic_write
+
+    def _w(p: Path) -> None:
+        with zipfile.ZipFile(p, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name in sorted(arrays):
+                info = zipfile.ZipInfo(f"{name}.npy", date_time=(1980, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with zf.open(info, "w", force_zip64=True) as fh:
+                    np.lib.format.write_array(fh, np.ascontiguousarray(arrays[name]), allow_pickle=False)
+
+    _atomic_write(Path(path), _w)
+
+
+def arm_summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """An arm's numbers from its per-goal rows (``planning_success`` keys, or ``load_trace``'s rows): goals done,
+    ``success`` count and rate, ``mean_drift_m`` (``None`` without a row), ``astar_success`` count (the executed
+    A* baseline) and the ``n_est_blocked`` total."""
+    n = len(rows)
+    succ = sum(1 for r in rows if bool(r["success"]))
+    drift = [float(r["drift_m"]) for r in rows]
+    return {
+        "n_goals_done": n,
+        "success": succ,
+        "success_rate": succ / n if n else None,
+        "mean_drift_m": sum(drift) / n if n else None,
+        "astar_success": sum(1 for r in rows if bool(r["astar_execution"]["success"])),
+        "n_est_blocked": sum(int(r["n_est_blocked"]) for r in rows),
+    }
+
+
+def support_inputs(rows: Sequence[Mapping[str, Any]], n_goals: int) -> dict[str, float | None]:
+    """Plan D13's support inputs over the pooled per-goal rows of the complete arms: ``ppg`` = majority positives
+    (``probe_blocked_frac > 0.5``) over every (step, panel action) pair of every arm, divided by the ``n_goals``
+    tuning goals (summed over arms, per goal); ``rpg`` the same for the reverse class; ``gpos`` / ``grev`` the
+    fraction of the ``n_goals`` tuning goals with at least one majority positive in any arm, pooled / reverse.
+    ``None`` each when ``n_goals`` is 0."""
+    pos = rev = 0
+    goals_pos: set[int] = set()
+    goals_rev: set[int] = set()
+    for r in rows:
+        cls = list(r.get("probe_classes") or [])
+        for step in r.get("probe_trace") or []:
+            for c, f in zip(cls, step["probe_blocked_frac"], strict=True):
+                if float(f) > 0.5:
+                    pos += 1
+                    goals_pos.add(int(r["goal"]))
+                    if c == "reverse":
+                        rev += 1
+                        goals_rev.add(int(r["goal"]))
+    if n_goals <= 0:
+        return {"ppg": None, "rpg": None, "gpos": None, "grev": None}
+    return {
+        "ppg": pos / n_goals,
+        "rpg": rev / n_goals,
+        "gpos": len(goals_pos) / n_goals,
+        "grev": len(goals_rev) / n_goals,
+    }
+
+
+def retire_candidate(summaries: Mapping[str, Mapping[str, Any]]) -> str | None:
+    """Plan D12's tuning rule over the arms' ``complete`` flags and summaries: ``posterior`` when it is complete and
+    has more successes than ``nohead``, or as many with a lower mean drift; else ``nohead``; ``None`` when ``nohead``
+    is not complete."""
+    nh = summaries.get("nohead")
+    if nh is None or not nh.get("complete"):
+        return None
+    po = summaries.get("posterior")
+    if po is not None and po.get("complete"):
+        if po["success"] > nh["success"]:
+            return "posterior"
+        tie = po["success"] == nh["success"] and None not in (po["mean_drift_m"], nh["mean_drift_m"])
+        if tie and po["mean_drift_m"] < nh["mean_drift_m"]:
+            return "posterior"
+    return "nohead"
+
+
+def write_trace(path: Path, arms: Mapping[str, Mapping[str, Any]]) -> None:
+    """``trace.npz`` (numbers only; loads with ``allow_pickle=False``): per arm (``arm_code`` into ``ARM_ORDER``,
+    ``arm_complete``) its per-goal rows from ``arm_goal_offsets``, per row ``goal``, ``success``, ``drift_m``,
+    ``astar_success``, ``n_est_blocked``, ``seconds`` and ``probe_classes`` (codes from ``CLASS_CODES``, padded with
+    -1 to the widest panel), and per row its probe steps from ``step_offsets`` with ``probe_p`` and
+    ``probe_blocked_frac`` (steps × K, padded with NaN). ``arms`` maps arm name → ``{complete, per_goal}``."""
+    import numpy as np
+
+    rows: list[Mapping[str, Any]] = []
+    arm_code: list[int] = []
+    arm_complete: list[int] = []
+    arm_off = [0]
+    for name, a in arms.items():
+        arm_code.append(ARM_ORDER.index(name))
+        arm_complete.append(int(bool(a["complete"])))
+        rows.extend(a["per_goal"])
+        arm_off.append(len(rows))
+    k = max([len(r.get("probe_classes") or []) for r in rows] + [0])
+    cls = np.full((len(rows), k), -1, np.int8)
+    step_off = [0]
+    p_steps: list[list[float]] = []
+    f_steps: list[list[float]] = []
+    for i, r in enumerate(rows):
+        c = list(r.get("probe_classes") or [])
+        cls[i, : len(c)] = [CLASS_CODES[x] for x in c]
+        for s in r.get("probe_trace") or []:
+            p_steps.append([float(x) for x in s["probe_p"]] + [float("nan")] * (k - len(s["probe_p"])))
+            f = [float(x) for x in s["probe_blocked_frac"]]
+            f_steps.append(f + [float("nan")] * (k - len(f)))
+        step_off.append(len(p_steps))
+    arrays = {
+        "arm_code": np.asarray(arm_code, np.int64),
+        "arm_complete": np.asarray(arm_complete, np.int8),
+        "arm_goal_offsets": np.asarray(arm_off, np.int64),
+        "goal": np.asarray([int(r["goal"]) for r in rows], np.int64),
+        "success": np.asarray([int(bool(r["success"])) for r in rows], np.int8),
+        "drift_m": np.asarray([float(r["drift_m"]) for r in rows], np.float64),
+        "astar_success": np.asarray([int(bool(r["astar_execution"]["success"])) for r in rows], np.int8),
+        "n_est_blocked": np.asarray([int(r["n_est_blocked"]) for r in rows], np.int64),
+        "seconds": np.asarray([float(r.get("seconds", 0.0)) for r in rows], np.float64),
+        "probe_classes": cls,
+        "step_offsets": np.asarray(step_off, np.int64),
+        "probe_p": np.asarray(p_steps, np.float64).reshape(-1, k),
+        "probe_blocked_frac": np.asarray(f_steps, np.float64).reshape(-1, k),
+    }
+    save_npz_stable(path, arrays)
+
+
+def load_trace(path: Path | str) -> dict[str, Any]:
+    """``write_trace``'s file back as ``{"arms": {name: {"complete", "per_goal"}}}``; each row holds ``goal``,
+    ``success``, ``drift_m``, ``astar_execution: {"success"}``, ``n_est_blocked``, ``seconds`` and, with a probe,
+    ``probe_classes`` (names) and ``probe_trace`` (``probe_p``, ``probe_blocked_frac`` per step): enough for
+    ``arm_summary`` and ``reliability.probe_metrics``."""
+    from world2.common.io import load_npz
+
+    z = load_npz(Path(path))
+    names = {v: k for k, v in CLASS_CODES.items()}
+    off, soff = z["arm_goal_offsets"].tolist(), z["step_offsets"].tolist()
+    out: dict[str, Any] = {}
+    for a, code in enumerate(z["arm_code"].tolist()):
+        rows: list[dict[str, Any]] = []
+        for i in range(off[a], off[a + 1]):
+            cls = [names[int(c)] for c in z["probe_classes"][i].tolist() if int(c) >= 0]
+            k = len(cls)
+            row: dict[str, Any] = {
+                "goal": int(z["goal"][i]),
+                "success": bool(z["success"][i]),
+                "drift_m": float(z["drift_m"][i]),
+                "astar_execution": {"success": bool(z["astar_success"][i])},
+                "n_est_blocked": int(z["n_est_blocked"][i]),
+                "seconds": float(z["seconds"][i]),
+            }
+            if k:
+                row["probe_classes"] = cls
+                row["probe_trace"] = [
+                    {
+                        "probe_p": [float(x) for x in z["probe_p"][s, :k]],
+                        "probe_blocked_frac": [float(x) for x in z["probe_blocked_frac"][s, :k]],
+                    }
+                    for s in range(soff[i], soff[i + 1])
+                ]
+            rows.append(row)
+        out[ARM_ORDER[int(code)]] = {"complete": bool(z["arm_complete"][a]), "per_goal": rows}
+    return {"arms": out}
 
 
 def _run_config(trace: Path) -> dict[str, Any]:

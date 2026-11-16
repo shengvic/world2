@@ -931,6 +931,7 @@ def plan_protocol(
     posterior_margin: float | None = None,
     context: int,
     blocked: OccupancyGrid | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """One closed-loop planning run of ``jepa_plan_eval`` under ``protocol`` (``localization``,
     ``yaw_source``, ``reloc_every``, ``backoff_after``, ``image``: the headline merged with an
@@ -943,7 +944,8 @@ def plan_protocol(
     B's margin and is required under ``posterior`` (``None`` raises ``ValueError``). ``correction``,
     ``posterior_margin`` and ``cfg.backoff_speed`` are the only carriers of those three settings: a ``protocol``
     that holds ``blocked_correction``, ``posterior_margin`` or ``backoff_speed`` (a ``build_arm`` result, a merged
-    ablation) with another value raises ``ValueError`` before any episode runs."""
+    ablation) with another value raises ``ValueError`` before any episode runs. ``should_stop`` goes to
+    ``planning_success`` (checked before each episode; ``None`` leaves the output unchanged)."""
     from world2.eval.planning_eval import BLOCKED_CORRECTIONS, planning_success, probe_panel
 
     if correction not in BLOCKED_CORRECTIONS:
@@ -997,6 +999,7 @@ def plan_protocol(
         probe=probe,
         blocked_correction=correction,
         posterior_margin=posterior_margin,
+        should_stop=should_stop,
     )
 
 
@@ -1182,6 +1185,242 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         out[f"success_rate_{name}"] = out[f"planning_{name}"]["success_rate"]
     out["auroc_mean"] = out["critic"]["auroc_mean"]
     return out
+
+
+@stage("blocked_motion")
+def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
+    """S2 §6.3 outcome arms (plan Task 7), ``mode: tune``: fix D on the training reverse frames, fix B's margin
+    calibrated on the validation rollouts, then each requested arm (``eval.blocked_motion.ARMS``, priority order)
+    as one ``plan_protocol`` run on the same seed-``seed`` tuning episodes, with the counterfactual probe. Writes
+    ``trace.npz``, ``grid.npz``, ``tuning_episodes.json``, ``eval_result.json`` and ``artifact_hashes.json`` (in
+    that order, each atomic; the hashes cover the other four). The budget (the runner's, or ``budget_s`` seconds
+    from the start of this function) is checked before each arm and each episode: an arm cut short or never
+    started is ``complete: false`` and the stage returns ``complete: false`` (manifest ``partial``)."""
+    import json
+
+    import world2.eval.blocked_motion as bm
+    from world2.common.io import sha256_bytes, sha256_file
+    from world2.eval.planning_eval import planning_grid, sample_episodes
+    from world2.eval.reliability import probe_metrics
+    from world2.jepa.train import load_predictor
+    from world2.proxy.program import SceneProgram
+    from world2.recon.gaussians import GaussianSet
+    from world2.render.compositor import SceneAssets
+
+    t0 = time.time()
+    cfg = ctx.cfg
+    mode = cfg.get("mode", "tune")
+    if mode == "eval":
+        raise NotImplementedError("blocked_motion mode 'eval' is built in S2 plan Task 8")
+    if mode != "tune":
+        raise ValueError(f"blocked_motion mode must be 'tune' or 'eval', got {mode!r}")
+    arms = [str(a) for a in (cfg.get("arms") or [])]
+    unknown = sorted(set(arms) - set(bm.ARMS))
+    if unknown or not arms:
+        raise ValueError(f"blocked_motion arms {unknown or arms} not in {sorted(bm.ARMS)}")
+    arms = sorted(set(arms), key=bm.ARM_PRIORITY.__getitem__)
+    if cfg.get("probe") is None:
+        raise ValueError("blocked_motion needs the probe block of configs/blocked_motion.yaml")
+    budget_s = None if cfg.get("budget_s") is None else float(cfg["budget_s"])
+
+    def stop() -> bool:
+        return bool(ctx.budget.should_stop()) or (budget_s is not None and time.time() - t0 >= budget_s)
+
+    config_sha256 = sha256_bytes(bm.canonical_json(cfg))  # the resolved config as given, before fix D sets a speed
+    seed, n_goals = int(cfg.get("seed", 0)), int(cfg.get("n_goals", 20))
+    prox, ro, trained = ctx.input("proxy"), ctx.input("rollouts"), ctx.input("jepa_train")
+    ctx.input("jepa_features")  # recorded upstream (the checkpoint's features); the planner encodes its own frames
+    assert prox is not None and ro is not None and trained is not None
+    model, ck = load_predictor(trained / "predictor.pt", ctx.device())
+    prov, norm = ck.get("split_provenance"), ck.get("norm")
+    if not prov or not prov.get("train_rollouts") or not prov.get("val_rollouts"):
+        raise ValueError("blocked_motion needs a checkpoint with split_provenance (train_rollouts, val_rollouts)")
+    t_ctx = int(ck.get("train_cfg", {}).get("context", 4))
+    context = t_ctx if cfg.get("context", "auto") in ("auto", None) else int(cfg["context"])
+    identity = {
+        "checkpoint_sha256": sha256_file(trained / "predictor.pt"),
+        "program_sha256": sha256_file(prox / "scene_program.json"),
+        "norm_sha256": None if norm is None else sha256_bytes(bm.canonical_json(norm)),
+        "split_provenance_sha256": sha256_bytes(bm.canonical_json(prov)),
+    }
+
+    # fix D (S2 §6.4 D, plan D7) before any arm: the replacement speed, when it fires, is every arm's back-off
+    fd_cfg = {k: v for k, v in (cfg.get("fix_d") or {}).items() if k in ("near", "min_frac", "replacement")}
+    fix_d = bm.backoff_coverage(
+        ro / "rollouts", list(prov["train_rollouts"]), backoff_speed=float(cfg.get("backoff_speed", -0.5)), **fd_cfg
+    )
+    if fix_d["fires"]:
+        cfg["backoff_speed"] = float(fix_d["replacement_speed"])
+        log.info("fix D fires (near share %s): back-off speed %s", fix_d["near_frac"], cfg["backoff_speed"])
+    fix_d["backoff_speed_used"] = float(cfg.get("backoff_speed", -0.5))
+
+    program = SceneProgram.load(prox / "scene_program.json")
+    splats = GaussianSet.load_pt(prox / "splats.pt")
+    assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
+    blocked = None
+    if cfg.get("coverage_mask", True):
+        from world2.sim.occupancy import coverage_grid
+
+        blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=float(cfg.get("coverage_min_frac", 0.1)))
+    grid = planning_grid(program, blocked)
+    episodes = sample_episodes(grid, n_goals, seed, float(cfg.get("yaw_noise", 0.8)), bm.MIN_DIST, bm.MAX_DIST)
+    episodes_bytes = bm.episodes_json(episodes)
+    renderer, encoder = ctx.renderer(), _encoder(ctx)
+
+    # fix B (S2 §6.4 B, plan D8): the posterior arm's margin, calibrated causally on the validation rollouts
+    fix_b: dict[str, Any]
+    if "posterior" not in arms:
+        fix_b = {"skipped": "arm_not_requested"}
+    elif stop():
+        fix_b = {"skipped": "time_budget"}
+    else:
+        cal = bm.calibrate_posterior(
+            model,
+            encoder,
+            ro / "rollouts",
+            list(prov["val_rollouts"]),
+            norm,
+            context,
+            int(encoder.tubelet),
+            int((cfg.get("fix_b") or {}).get("subsample", 300)),
+            seed,
+            clip_len=int(cfg.get("clip_len", 16)),
+        )
+        ch = bm.choose_margin(cal["d_cmd"], cal["d_rot"], cal["labels"])
+        fix_b = {k: ch[k] for k in ("margin", "precision", "recall", "f1", "n_pos")}
+        fix_b["n_steps"] = len(cal["labels"])
+        log.info(
+            "fix B margin %s (F1 %s on %d steps, %d blocked)", ch["margin"], ch["f1"], fix_b["n_steps"], ch["n_pos"]
+        )
+
+    base = {**headline_protocol(cfg), "backoff_speed": float(cfg.get("backoff_speed", -0.5))}
+    results: dict[str, dict[str, Any]] = {}
+    for arm in arms:
+        p_in = dict(base)
+        if arm == "posterior" and fix_b.get("margin") is not None:
+            p_in["posterior_margin"] = float(fix_b["margin"])
+        p, cem = bm.build_arm(p_in, dict(cfg.get("cem", {}) or {}), arm)
+        if p["blocked_correction"] == "posterior" and "posterior_margin" not in p:
+            policy = {"blocked_weight": float(cem.blocked_weight), "blocked_correction": "posterior"}
+            policy.update(posterior_margin=None, backoff_speed=float(p["backoff_speed"]))
+        else:
+            w, corr, margin, speed = bm._policy(p, cem)
+            policy = {
+                "blocked_weight": w,
+                "blocked_correction": corr,
+                "posterior_margin": margin,
+                "backoff_speed": speed,
+            }
+        res: dict[str, Any] = {"arm": arm, "policy": policy, "complete": False, "per_goal": []}
+        if p["blocked_correction"] == "posterior" and "posterior_margin" not in p:
+            res["skipped"] = "time_budget" if fix_b.get("skipped") == "time_budget" else "no_margin"
+        elif stop():
+            res["skipped"] = "time_budget"
+        else:
+            log.info("blocked_motion arm %s: %s", arm, policy)
+            planning = plan_protocol(
+                ctx,
+                program,
+                assets,
+                renderer,
+                encoder,
+                model,
+                norm,
+                p,
+                cem,
+                seed=seed,
+                n_goals=n_goals,
+                probe=cfg["probe"],
+                correction=str(p["blocked_correction"]),
+                posterior_margin=p.get("posterior_margin"),
+                context=context,
+                blocked=blocked,
+                should_stop=stop,
+            )
+            res["per_goal"] = list(planning.get("per_goal", []))
+            res["complete"] = not planning.get("stopped_early", False)
+            res["planning"] = {k: v for k, v in planning.items() if k != "per_goal"}
+        if res.get("skipped"):
+            log.warning("blocked_motion arm %s skipped: %s", arm, res["skipped"])
+        res["summary"] = bm.arm_summary(res["per_goal"])
+        results[arm] = res
+
+    done = {a: r for a, r in results.items() if r["complete"]}
+    pairing = "not_checked"
+    if len(done) >= 2:
+        bm.check_pairing({a: r["per_goal"] for a, r in done.items()})
+        pairing = "ok"
+    pooled = [row for r in done.values() for row in r["per_goal"]]
+    probe = probe_metrics(pooled)
+    support = bm.support_inputs(pooled, n_goals)
+    secs = [float(row["seconds"]) for row in pooled if "seconds" in row]
+    s_goal_arm = sum(secs) / len(secs) if secs else None
+    candidate = bm.retire_candidate({a: {"complete": r["complete"], **r["summary"]} for a, r in results.items()})
+
+    out_dir = ctx.out
+    trace = {a: {"complete": r["complete"], "per_goal": r["per_goal"]} for a, r in results.items()}
+    bm.write_trace(out_dir / "trace.npz", trace)
+    bm.save_npz_stable(
+        out_dir / "grid.npz",
+        {
+            "occupied": np.asarray(grid.occupied, bool),
+            "origin": np.asarray(grid.origin, np.float64),
+            "resolution": np.asarray(float(grid.resolution), np.float64),
+        },
+    )
+    bm.atomic_write_bytes(out_dir / "tuning_episodes.json", episodes_bytes)
+    episodes_sha256 = sha256_bytes(episodes_bytes)
+    ev_arms = []
+    for a, r in results.items():
+        row = {"arm": a, "policy": r["policy"], "complete": r["complete"], **r["summary"]}
+        if r.get("skipped"):
+            row["skipped"] = r["skipped"]
+        ev_arms.append(row)
+    ev = {
+        "schema": bm.EVAL_RESULT_SCHEMA,
+        "mode": mode,
+        "scene": ctx.scene,
+        "seed": seed,
+        "n_goals": n_goals,
+        "arms": ev_arms,
+        "pairing": pairing,
+        "probe": probe,
+        **support,
+        "s_goal_arm": s_goal_arm,
+        "fix_b": fix_b,
+        "fix_d": fix_d,
+        "identity": identity,
+        "tuning_episodes_sha256": episodes_sha256,
+        "config_sha256": config_sha256,
+        "retire_candidate": candidate,
+    }
+    ev_text = json.dumps(bm.json_safe(ev), sort_keys=True, indent=1, allow_nan=False) + "\n"
+    bm.atomic_write_bytes(out_dir / "eval_result.json", ev_text.encode("utf-8"))
+    skip = {"artifact_hashes.json", "metrics.json", "manifest.json"}
+    hashes = {
+        f.name: sha256_file(f)
+        for f in sorted(out_dir.iterdir())
+        if f.is_file() and f.name not in skip and not f.name.startswith(".") and not f.name.endswith(".tmp")
+    }
+    hashes_text = json.dumps(hashes, sort_keys=True, indent=1) + "\n"
+    bm.atomic_write_bytes(out_dir / "artifact_hashes.json", hashes_text.encode("utf-8"))
+
+    complete = all(r["complete"] for r in results.values())
+    return {
+        "mode": mode,
+        "arms": results,
+        "probe": probe,
+        **support,
+        "s_goal_arm": s_goal_arm,
+        "fix_b": fix_b,
+        "fix_d": fix_d,
+        "episodes": {"n": sum(1 for e in episodes if e is not None), "sha256": episodes_sha256},
+        "identity": identity,
+        "config_sha256": config_sha256,
+        "pairing": pairing,
+        "retire_candidate": candidate,
+        "complete": complete,
+    }
 
 
 @stage("eval")

@@ -389,6 +389,7 @@ def planning_success(
     blocked_correction: str = "head",
     *,
     posterior_margin: float | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
@@ -467,7 +468,11 @@ def planning_success(
     and before the executor, draws from no rng and writes only to the trace: per goal ``probe_panel``
     (K, 2), ``probe_classes`` (K) and ``probe_trace``, one record per step with ``probe_p`` (K, float64,
     unrounded), ``probe_blocked_frac`` (K), ``is_backoff`` and ``true_pose`` (x, y, yaw). Without
-    ``probe`` the output is unchanged."""
+    ``probe`` the output is unchanged.
+
+    ``should_stop`` (S2 stage ``blocked_motion``) is called before each episode starts; when it returns
+    true the loop ends and the output gains ``stopped_early: true`` (absent otherwise, so with ``None``
+    the output is unchanged)."""
     if max_steps <= 0 or fps <= 0 or goal_radius <= 0:
         raise ValueError("max_steps, fps and goal_radius must be positive")
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
@@ -502,7 +507,11 @@ def planning_success(
     # the only draws of the eval's rng: every episode is sampled up front in the same order
     episodes = sample_episodes(grid, n_goals, seed, yaw_noise, min_dist, max_dist, goals=goals)
     n_episodes = len(episodes)
+    stopped_early = False
     for ep in episodes:
+        if should_stop is not None and should_stop():
+            stopped_early = True
+            break
         if ep is None:
             continue
         g, start, goal, path, heading, yaw0 = ep.goal, ep.start, ep.goal_xy, ep.path, ep.heading, ep.yaw0
@@ -854,6 +863,7 @@ def planning_success(
     )
     return {
         **probe_out,
+        **({"stopped_early": True} if stopped_early else {}),
         "blocked_head_available": model.blocked_head is not None,
         "blocked_trace_precision": "float32_unrounded",
         "n_goals": n,

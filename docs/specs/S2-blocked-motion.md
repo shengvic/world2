@@ -41,7 +41,8 @@ What the audit found on room, 20 goals, 278 executed steps:
 - 5 majority-blocked steps (9 with any blocked sub-step). Every one scored between 8.8e-14 and
   2.1e-6. No threshold between 0.05 and 0.5 catches any.
 - 3 of the 5 misses are reverse actions (35 of 37 without re-localisation). Reverse is about 3.5 %
-  of training frames (`reverse_prob: 0.1`). The scripted back-off (`backoff_speed: -0.5`, taken
+  of training frames (`reverse_prob: 0.1`). Measured since: 1.25 % on the 1,000-rollout throughput run
+  (S2 plan, finding F7); the v6 share is `[verify]` (`docs/03` gives 3.5 % for v5). The scripted back-off (`backoff_speed: -0.5`, taken
   after 3 blocked steps) issues exactly this kind of action.
 - Planning still succeeds on 20/20 goals, and garden reaches 20/20 with no head at all.
 
@@ -168,6 +169,22 @@ from its `correction` argument and the back-off speed only from the stage config
 `blocked_correction: posterior` the top-level `posterior_margin` (default `null`) is required: a protocol
 without one raises, and a protocol holding another `posterior_margin` raises like the other keys.
 
+The arms run in the stage `blocked_motion` (`stages.stage_blocked_motion`, config `configs/blocked_motion.yaml`,
+kernel `configs/kaggle/blocked_motion.yaml`: T4, upstream proxy, rollouts, jepa_features and jepa_train). Its key
+`mode` is `tune` (tuning episodes) or `eval`; `eval` is not built yet and raises. The planner keys equal those of
+`configs/jepa_plan_eval.yaml` (a test keeps them equal). Fix D runs first and sets the back-off speed of every
+arm; fix B calibrates the `posterior` margin on the predictor's validation rollouts (without a margin that arm is
+skipped `no_margin`); then the arms run in priority order (`head`, `nohead`, `posterior`, `costonly`) on one
+episode list. Outputs under `artifacts/blocked_motion/<scene>/`, written in this order: `trace.npz` (numbers only),
+`grid.npz`, `tuning_episodes.json` (the canonical episode list), `eval_result.json` (schema
+`world2.blocked-eval-result/1`: per-arm policy, completeness and summary, pairing, probe, the D13 inputs, fix B,
+fix D, upstream identity, `tuning_episodes_sha256`, `config_sha256` taken before fix D, retire candidate), then
+`artifact_hashes.json`, the SHA-256 of every other output file except `metrics.json` and `manifest.json`. Hashed
+outputs hold no timestamps: `trace.npz` is written with a fixed member date. Budget rule: the stop check runs
+before each arm and each episode, and stops on the runner's time budget or on `budget_s` (seconds from the
+stage start, `null` for none). An arm cut short is `complete: false`; only complete arms enter pairing, the probe
+and the retire candidate, and the manifest reads `partial`.
+
 ### 6.4 Candidate fixes, cheapest first
 
 - **A. Retire (no training).** The `nohead` arm. Garden already runs this way.
@@ -191,7 +208,8 @@ without one raises, and a protocol holding another `posterior_margin` raises lik
   (for example `reverse_prob` 0.1 → 0.25 and pressing segments that end in a reverse at the
   back-off speed `[estimate]`), regenerate rollouts, features and the predictor once. Cost of one
   attempt, from the measured chain: rollouts 0.24 + features 0.09 + training 1.15 + evaluation
-  0.30 ≈ 1.8 GPU-hours.
+  0.30 ≈ 1.8 GPU-hours. The rollouts stage measured 1,118 s ≈ 0.31 h on the room's v6 rollouts
+  (`docs/results/mipnerf360_room.json`, `stages.rollouts.seconds`), so this attempt costs ≈ 1.85 GPU-hours.
 - **D. Keep the back-off inside the training range (no training).** Check `backoff_speed: -0.5`
   against the distribution of reverse actions in the training rollouts `[verify]`. If it lies
   outside, change the manoeuvre to one the predictor has seen. This is tried on tuning episodes
