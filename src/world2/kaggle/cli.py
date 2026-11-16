@@ -29,6 +29,7 @@ GPU_STAGES = {
     "refiner_probe",
     "refiner_train",
     "refiner_eval",
+    "synthetic_dense_alignment",
 }
 
 

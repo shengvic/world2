@@ -231,7 +231,8 @@
   comparator: "<"
   threshold: 0.02
   binding: true
-  evidence: {source: render_alignment, key: worst_view_median_m}
+  # default smoothing of the committed dense profile's run; the ADR-024 exception reads its dense block
+  evidence: {source: synthetic_dense_alignment, key: default.worst_view_median_m}
 
 - id: M3.throughput
   milestone: M3

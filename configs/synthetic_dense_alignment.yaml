@@ -1,0 +1,5 @@
+# Stage synthetic_dense_alignment (M3.depth_alignment, ADR-024): SimRoom, no upstream.
+# The protocol lives in configs/validation/synthetic-dense.yaml and nowhere else: a key here, in
+# configs/scene/simroom.yaml or on the command line that names a profile key fails the stage, and
+# any other change from this file is recorded as an override, which the acceptance report refuses.
+renderer: auto  # gsplat on a GPU, else the CPU renderer

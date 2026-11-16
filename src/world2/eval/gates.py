@@ -313,6 +313,9 @@ def load_exceptions(path: Path, gates: Sequence[Gate] | None = None) -> list[Gat
                 f"{gate.threshold if gate.threshold_key is None else gate.threshold_key}); "
                 "an exception changes the protocol, never the threshold"
             )
+        profile = _str(entry, "profile", name, optional=True)
+        if profile is not None and not is_contained(profile):
+            raise GateRegisterError(f"{name}: profile must be a repository-relative path, got {profile!r}")
         exceptions.append(
             GateException(
                 gate=gate_id,
@@ -321,7 +324,7 @@ def load_exceptions(path: Path, gates: Sequence[Gate] | None = None) -> list[Gat
                 evidence=_evidence(entry, name),
                 comparator=comparator,
                 threshold=threshold,
-                profile=_str(entry, "profile", name, optional=True),
+                profile=profile,
                 threshold_key=threshold_key,
             )
         )
@@ -431,6 +434,24 @@ def _split_label(gate: Gate, split: str | None) -> str | None:
     if split not in SPLIT_LABELS:
         raise ValueError(f"{gate.id}: split must be one of {sorted(SPLIT_LABELS)} or None, got {split!r}")
     return SPLIT_LABELS[split]
+
+
+def profile_problem(data: Any, expected_sha256: str) -> str | None:
+    """Why a run's evidence does not count for an exception that names a profile (spec §5.2), or None.
+
+    The run must record the SHA-256 of the committed profile file as `profile.sha256` and an empty
+    `overrides` list; `expected_sha256` is the hash of that file as committed now.
+    """
+    if not isinstance(data, dict):
+        return "the evidence file records no profile"
+    profile = data.get("profile")
+    recorded = profile.get("sha256") if isinstance(profile, dict) else None
+    if recorded != expected_sha256:
+        return f"profile.sha256 {recorded} is not the committed profile's {expected_sha256}"
+    overrides = data.get("overrides")
+    if overrides != []:
+        return f"the run took overrides {overrides!r}; it must record an empty list"
+    return None
 
 
 def evaluate_gate(

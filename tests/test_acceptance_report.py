@@ -609,7 +609,9 @@ def test_committed_maps_and_attestations_load() -> None:
     assert set(full.stages) == {"proxy", "synthetic_pose", "synthetic_dense_alignment"}
     assert e2e.stages == ("proxy",)
     assert full.sources["synthetic_acceptance"].path == "validation/synthetic-acceptance.json"
-    assert "render_alignment" not in full.sources  # the depth sources come with the dense profile (task 5)
+    dense = full.sources["synthetic_dense_alignment"]  # the run of the committed dense profile (ADR-024)
+    assert dense.base == "evidence" and dense.kernel == "shengruan/world2-synthetic-dense-alignment-simroom"
+    assert dense.path.endswith("artifacts/synthetic_dense_alignment/simroom/metrics.json")
 
 
 @pytest.mark.parametrize("scene", ["mipnerf360_room", "mipnerf360_garden"])
@@ -636,7 +638,10 @@ def test_committed_exceptions_rest_on_accepted_adrs() -> None:
     gates = load_register(ROOT / "configs" / "gates.yaml")
     exceptions = load_exceptions(ROOT / "configs" / "gate_exceptions.yaml", gates)
     check_exceptions(exceptions, accepted_adrs(ROOT / "memory" / "DECISIONS.md"))
-    assert [(e.gate, e.adr, e.protocol) for e in exceptions] == [("M1.resume_psnr", "ADR-023", "shared-prefix")]
+    assert [(e.gate, e.adr, e.protocol, e.profile) for e in exceptions] == [
+        ("M1.resume_psnr", "ADR-023", "shared-prefix", None),
+        ("M3.depth_alignment", "ADR-024", "dense-profile", "configs/validation/synthetic-dense.yaml"),
+    ]
 
 
 def _committed_report(tmp_path: Path, scene: str, files: dict[str, Any], prefix: str) -> dict[str, dict[str, Any]]:

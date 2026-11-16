@@ -41,6 +41,7 @@ from world2.eval.gates import (
     overall_status,
     parse_evidence_ref,
     parse_key,
+    profile_problem,
     read_yaml,
     sha256_file,
     verify_hashes,
@@ -292,8 +293,14 @@ def _load_source(emap: EvidenceMap, name: str, ctx: Context) -> tuple[EvidenceSo
     return source, Path(root) / source.path
 
 
-def measure(ref: EvidenceRef, threshold_key: str | None, emap: EvidenceMap, ctx: Context) -> Measurement:
-    """Read one evidence reference (and the threshold key, if any) from the map's source file."""
+def measure(
+    ref: EvidenceRef, threshold_key: str | None, emap: EvidenceMap, ctx: Context, profile_sha256: str | None = None
+) -> Measurement:
+    """Read one evidence reference (and the threshold key, if any) from the map's source file.
+
+    With `profile_sha256` (an exception that names a profile), the file counts only when it records
+    that hash and no override (`gates.profile_problem`); otherwise the measurement is missing.
+    """
     source, file = _load_source(emap, ref.source, ctx)
     selected: dict[str, Any] = {"key": ref.key, "keys": ref.keys, "reduce": ref.reduce}
     if source is None or file is None:
@@ -318,6 +325,10 @@ def measure(ref: EvidenceRef, threshold_key: str | None, emap: EvidenceMap, ctx:
         data = _parse_file(raw, source.path)
     except (UnicodeDecodeError, ValueError, yaml.YAMLError) as exc:
         return Measurement(value=None, reason=f"evidence file unreadable: {type(exc).__name__}", **found)
+    if profile_sha256 is not None:
+        problem = profile_problem(data, profile_sha256)
+        if problem is not None:
+            return Measurement(value=None, reason=f"{source.path}: {problem}", **found)
     try:
         value = read_value(data, ref)
     except LookupError as exc:
@@ -386,10 +397,23 @@ def _evaluate(
     else:
         default = measure(ref, gate.threshold_key, emap, ctx)
     exception_measurement = None
+    profile_sha256: str | None = None
     if exception is not None:
-        exception_measurement = measure(exception.evidence, exception.threshold_key, emap, ctx)
+        if exception.profile is None:
+            exception_measurement = measure(exception.evidence, exception.threshold_key, emap, ctx)
+        else:
+            profile_file = Path(ctx.repo_root) / exception.profile
+            if profile_file.is_file():
+                profile_sha256 = sha256_file(profile_file)
+                exception_measurement = measure(
+                    exception.evidence, exception.threshold_key, emap, ctx, profile_sha256=profile_sha256
+                )
+            else:
+                exception_measurement = Measurement.missing(f"profile file missing: {exception.profile}")
     split, declared = _split(gate, ref, emap, ctx) if gate.learned_model else (None, False)
     result = evaluate_gate(gate, default, exception, exception_measurement, split=split)
+    if exception is not None and exception.profile is not None:
+        result["exception"]["profile_sha256"] = profile_sha256
     if declared:
         result["split_declared"] = True
     return result

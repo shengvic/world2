@@ -1,0 +1,30 @@
+# Committed dense depth-alignment profile for M3.depth_alignment (ADR-024, spec S1 §6.2, S1-R8).
+#
+# It holds exactly the protocol of the 2026-11-12/13 depth-filter run (world2-depth-filter-room-1112,
+# ADR-019): SimRoom at 256 x 192 with the robot removed, untextured proxy assets at 0.03 m spacing,
+# the 16 SimRoom cameras with no object moved, then every fourth camera with object 2 moved to
+# (1.5, 0.7, 0.45) at the identity rotation; 20 views. Run 2026-11-13 with a command-line
+# override, it gave 8/20 at the default smoothing (eps2d 0.3) and 20/20 at eps2d 0.05; those
+# figures are the expected values, not the evidence (spec S1 §6).
+#
+# The stage `synthetic_dense_alignment` reads this file and nothing else for these values: a stage
+# config or command-line override that names any key below fails the stage before it renders. The
+# acceptance report counts the run only when its metrics.json records this file's SHA-256 and an
+# empty `overrides` list. Changing a value needs a new ADR (ADR-024); never edit it to make a run pass.
+schema: world2.dense_profile/1
+name: synthetic-dense
+scene: simroom
+# world2.capture.synthetic.SimRoomSpec fields that shape the program and the cameras.
+simroom: {width: 6.0, depth: 5.0, height: 2.8, image_w: 256, image_h: 192, fov_x_deg: 70.0, n_ring: 12, n_corner: 4,
+          objects: null, layout: room}
+remove_robots: true
+spacing: 0.03
+textured: false
+renderer_eps2d: 0.05
+# In order: each group takes every `camera_stride`-th SimRoom camera (ring_00..11, corner_00..03).
+views:
+  - {pose: original, camera_stride: 1, moved_objects: []}
+  - {pose: moved, camera_stride: 4, moved_objects: [{id: 2, pos: [1.5, 0.7, 0.45], quat: [1.0, 0.0, 0.0, 0.0]}]}
+n_views: 20
+# Per view: the median absolute depth error is below this (gates.yaml M3.depth_alignment).
+depth_gate_m: 0.02

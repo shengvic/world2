@@ -26,3 +26,17 @@
   evidence: {source: gpu_diagnostic_audit, key: paired_psnr_differences_db.*, reduce: max}
   comparator: "<="
   threshold: 0.1
+
+# ADR-024 (accepted 2026-11-14): the depth gate is measured with the committed dense profile
+# configs/validation/synthetic-dense.yaml (0.03 m spacing, renderer_eps2d 0.05, the 20 recorded
+# views), run by the stage synthetic_dense_alignment from that file with no override. The run counts
+# only when its metrics.json records the committed file's SHA-256 as profile.sha256 and an empty
+# overrides list (spec S1 §5.2); the default-smoothing result of the same run stays beside it.
+# Until that run exists the gate is pending.
+- gate: M3.depth_alignment
+  adr: ADR-024
+  protocol: dense-profile
+  profile: configs/validation/synthetic-dense.yaml
+  evidence: {source: synthetic_dense_alignment, key: dense.worst_view_median_m}
+  comparator: "<"
+  threshold: 0.02

@@ -1128,6 +1128,32 @@ def stage_smoke(ctx: StageContext) -> dict[str, Any]:
     return run_smoke(ctx.out, ctx.cfg, ctx.budget)
 
 
+@stage("synthetic_dense_alignment")
+def stage_synthetic_dense_alignment(ctx: StageContext) -> dict[str, Any]:
+    """M3 depth on the committed dense profile (ADR-024): SimRoom, no upstream. The profile values come
+    only from configs/validation/synthetic-dense.yaml; a config that names one fails before rendering."""
+    from world2.common.paths import repo_root
+    from world2.eval.dense_alignment import check_overrides, load_profile, profile_keys, run_dense_alignment
+
+    root = repo_root()
+    check_overrides(ctx.cfg, profile_keys(load_profile(root).values))
+    committed = load_stage_config(ctx.stage, ctx.scene)
+    overrides = sorted(_changed_keys(committed, ctx.cfg))
+    return run_dense_alignment(ctx.out, root, overrides, renderer_kind=str(ctx.cfg.get("renderer", "auto")))
+
+
+def _changed_keys(base: dict[str, Any], cfg: dict[str, Any], prefix: str = "") -> list[str]:
+    """Dotted keys whose value in `cfg` differs from `base` (added, removed or changed)."""
+    changed: list[str] = []
+    for key in sorted(set(base) | set(cfg), key=str):
+        a, b = base.get(key), cfg.get(key)
+        if isinstance(a, dict) and isinstance(b, dict):
+            changed.extend(_changed_keys(a, b, f"{prefix}{key}."))
+        elif key not in base or key not in cfg or a != b:
+            changed.append(f"{prefix}{key}")
+    return changed
+
+
 @stage("refiner_probe")
 def stage_refiner_probe(ctx: StageContext) -> dict[str, Any]:
     """M5 go/no-go (docs/03): LoRA steps of the Wan 2.1 refiner on real (proxy, rgb) clips of the

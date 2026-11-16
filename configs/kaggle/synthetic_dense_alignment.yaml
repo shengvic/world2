@@ -1,0 +1,6 @@
+accelerator: NvidiaTeslaT4
+timeout_s: 3600
+margin_s: 300   # 20 views rendered twice at 256 x 192 take a few minutes after ~5 min of installs (2026-11-13: 4 cases in 253 s)
+dataset_sources: [world2-src, world2-wheels]   # wheels: the gsplat JIT cache, as for smoke
+upstream: []
+gpu_stack: true   # gsplat renders the profile; no SAM 2, models or data are read
