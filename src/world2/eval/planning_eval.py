@@ -12,6 +12,7 @@ import torch
 
 from world2.common.io import to_uint8
 from world2.common.log import get_logger
+from world2.eval.navigation_baseline import execute_astar
 from world2.eval.relocalize import RelocConfig, relocalize
 from world2.jepa.encoder import VideoEncoder
 from world2.jepa.features import frames_to_tensor
@@ -197,8 +198,10 @@ def planning_success(
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
     pairs instead). Success: the robot base comes within ``goal_radius`` of the goal within
-    ``max_steps`` planner steps (docs/03 M4). The A* baseline is the shortest path length on the same
-    grid, reported per goal. The robot starts facing the goal up to ``yaw_noise`` radians off (0 =
+    ``max_steps`` planner steps (docs/03 M4). The A* baseline executes a path in a fresh world
+    with true-pose feedback, the same starting heading, collision grid, and maximum frame budget.
+    Reachability and path length are separate from measured execution success.
+    The robot starts facing the goal up to ``yaw_noise`` radians off (0 =
     facing it). Every executed frame is observed; the planner's context is the last ``context`` latent
     steps (the predictor's training context) with the actions that produced them, and the goal latent
     comes from a short clip approaching the goal at full speed (``goal_clip``) rather than a repeated
@@ -250,6 +253,8 @@ def planning_success(
     drift trace are the corrected estimate's. The observation is itself a splat render here, so the
     photometric match is at its best case: the number measures what re-localisation does to the
     dead-reckoning drift, not camera-to-splat robustness."""
+    if max_steps <= 0 or fps <= 0 or goal_radius <= 0:
+        raise ValueError("max_steps, fps and goal_radius must be positive")
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     if localization not in LOCALIZATIONS:
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")
@@ -303,6 +308,9 @@ def planning_success(
         path_corners = max(0, len(pts) - 2)  # vertices of the simplified A* path besides start and goal
         heading = float(np.arctan2(goal[1] - start[1], goal[0] - start[0]))
         yaw0 = heading + float(rng.uniform(-yaw_noise, yaw_noise))
+        baseline = execute_astar(
+            program, grid, start, goal, yaw0, fps=fps, max_frames=max_steps * tb, goal_radius=goal_radius
+        )
         world.set_robot_pose(np.array([start[0], start[1], 0.0]), yaw0)
         # goal latent: a clip arriving at the goal pose facing the direction we approach from
         gframes = goal_frames(
@@ -344,6 +352,8 @@ def planning_success(
         drift_trace: list[float] = []  # |estimate − truth| of the latest estimated frame per step
         target_trace: list[list[float]] = []  # world xy of the goal pose the metric terms aimed at per step
         coll_trace: list[float] = []  # collision term of the chosen sequence per step
+        action_trace: list[list[float]] = []
+        context_trace: list[dict[str, Any]] = []
         blk_pred_trace: list[float] = []  # blocked head: probability that the executed action is blocked
         blk_true_trace: list[float] = []  # fraction of the executed step's frames the grid refused
         n_est_blocked = 0  # dead-reckoning steps integrated as rotation-only on the head's say-so
@@ -358,7 +368,7 @@ def planning_success(
                 poses.append(np.array([pos[0], pos[1], yaw], np.float64))
                 est.append(poses[0].copy())  # the start pose is known
             closest = min(closest, float(np.linalg.norm(pos[:2] - goal)))
-            if np.linalg.norm(pos[:2] - goal) < goal_radius:
+            if success or np.linalg.norm(pos[:2] - goal) < goal_radius:
                 success = True
                 break
             need = context * tb
@@ -372,6 +382,14 @@ def planning_success(
                 ctx_frames = np.concatenate([np.repeat(ctx_frames[:1], n_clip - ctx_frames.shape[0], 0), ctx_frames])
             assert ctx_acts.shape[0] == need - 1, (ctx_acts.shape, need)
             z_ctx = _norm(encoder.encode(frames_to_tensor(ctx_frames)[None])[0][-context:])
+            context_trace.append(
+                {
+                    "observed_frames": min(len(frames), n_clip),
+                    "padded_frames": max(0, n_clip - len(frames)),
+                    "normalized_rms": float(z_ctx.float().square().mean().sqrt()),
+                    "normalized_abs_max": float(z_ctx.float().abs().max()),
+                }
+            )
             trace.append(round(float((z_ctx[-1] - z_goal).pow(2).mean()), 4))
             # per-step action of the context transitions = mean over each tubelet (as in features.py)
             past = (
@@ -427,8 +445,9 @@ def planning_success(
             coll_trace.append(round(plan.parts.get("collision", 0.0), 3))
             p_blk = float(plan.blocked[0]) if plan.blocked is not None else None
             if p_blk is not None:
-                blk_pred_trace.append(round(p_blk, 3))
+                blk_pred_trace.append(p_blk)
             a = seq[0]
+            action_trace.append([float(x) for x in a])
             if backoff_left == 0 and not force_replan:
                 prev = torch.cat([seq[1:], seq[-1:]], 0)
             v, w = float(a[0]) * ctrl.max_v, float(a[1]) * ctrl.max_w
@@ -446,6 +465,9 @@ def planning_success(
                 yaw = y2
                 world.set_robot_pose(pos, yaw)
                 world.advance(1.0 / fps)
+                frame_distance = float(np.linalg.norm(world.robot_pose()[0][:2] - goal))
+                closest = min(closest, frame_distance)
+                success = success or frame_distance < goal_radius
                 acts.append(np.array([float(a[0]), float(a[1])], np.float32))
                 frames.append(_observe(world, assets, renderer, *image))
                 poses.append(np.array([pos[0], pos[1], yaw], np.float64))
@@ -454,7 +476,7 @@ def planning_success(
             pos, yaw = world.robot_pose()
             consec_blocked = consec_blocked + 1 if last_step_blocked > 0 else 0
             if p_blk is not None:
-                blk_true_trace.append(round(last_step_blocked / tb, 3))
+                blk_true_trace.append(last_step_blocked / tb)
             if deadreckon:
                 # the head's prediction for the first frame of the executed step, relative to ``ref``
                 # (its estimate), composed into the world: that is all the planner knows of its motion
@@ -514,6 +536,8 @@ def planning_success(
                 actual = relative_goal(ref_true, poses[first_new][:2], float(poses[first_new][2]))
                 pose_err.append(float(np.linalg.norm(plan.pose[0, :2].numpy() - actual[:2])))
         final = float(np.linalg.norm(world.robot_pose()[0][:2] - goal))
+        closest = min(closest, final)
+        success = success or final < goal_radius
         drift_m = float(np.linalg.norm(est[last_est_frame][:2] - poses[last_est_frame][:2]))
         drift_deg = float(
             np.degrees(abs((est[last_est_frame][2] - poses[last_est_frame][2] + np.pi) % (2 * np.pi) - np.pi))
@@ -527,6 +551,7 @@ def planning_success(
                 "start_dist": dist,
                 "closest": closest,
                 "astar_path_m": astar_m,
+                "astar_execution": baseline,
                 "path_corners": path_corners,
                 "travelled_m": travelled,
                 "n_blocked_moves": n_blocked,
@@ -540,6 +565,8 @@ def planning_success(
                 "pose_final": [round(float(v), 4) for v in poses[last_est_frame]],
                 "goal_pose_trace": target_trace,
                 "collision_trace": coll_trace,
+                "action_trace": action_trace,
+                "context_trace": context_trace,
                 "blocked_pred_trace": blk_pred_trace,
                 "blocked_true_trace": blk_true_trace,
                 "n_est_blocked": n_est_blocked,
@@ -601,9 +628,15 @@ def planning_success(
         )
     n = len(results)
     return {
+        "blocked_head_available": model.blocked_head is not None,
+        "blocked_trace_precision": "float32_unrounded",
         "n_goals": n,
         "success_rate": float(np.mean([r["success"] for r in results])) if n else 0.0,
-        "astar_success_rate": 1.0 if n else 0.0,  # every sampled goal has an A* path by construction
+        "astar_success_rate": float(np.mean([r["astar_execution"]["success"] for r in results])) if n else 0.0,
+        "astar_baseline_kind": "executed",
+        "astar_reachable_rate": float(np.mean([r["astar_execution"]["reachable"] for r in results])) if n else 0.0,
+        "n_requested_goals": n_episodes,
+        "n_skipped_goals": n_episodes - n,
         "mean_final_dist": float(np.mean([r["final_dist"] for r in results])) if n else float("nan"),
         "mean_closest": float(np.mean([r["closest"] for r in results])) if n else float("nan"),
         "mean_start_dist": float(np.mean([r["start_dist"] for r in results])) if n else float("nan"),

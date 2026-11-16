@@ -59,7 +59,7 @@ class StageContext:
     def renderer(self) -> Any:
         from world2.render.backend import get_renderer
 
-        return get_renderer(str(self.cfg.get("renderer", "auto")))
+        return get_renderer(str(self.cfg.get("renderer", "auto")), eps2d=float(self.cfg.get("renderer_eps2d", 0.3)))
 
     def device(self) -> str:
         return "cuda" if torch.cuda.is_available() else "cpu"
@@ -111,9 +111,32 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
     from world2.capture.ingest import ingest
 
     frames = out / "frames"
+    capture_id = src.get("capture")
+    sli_root: Path | None = None
     if kind in ("photos", "video"):
+        source_path = src.get("path")
+        if capture_id is not None:
+            # A capture registered on the shared data root (docs/01 §capture): resolve the id to a file.
+            from world2.capture import sli_sources
+
+            if source_path is not None:
+                raise ValueError("capture source: give either `capture` (a registered id) or `path`, not both")
+            env_root = os.environ.get("SLI_DATA_ROOT")
+            if not env_root:
+                raise RuntimeError(f"capture {capture_id!r} needs SLI_DATA_ROOT set to the shared data root")
+            sli_root = Path(env_root)
+            if not sli_root.is_dir():
+                raise RuntimeError(f"SLI_DATA_ROOT={sli_root} is not a directory (is the drive mounted?)")
+            suffix = sli_sources.resolve(sli_root, str(capture_id)).suffix.lower()
+            if suffix != ".mp4":
+                raise ValueError(
+                    f"capture {capture_id!r} is a {suffix} file; world2 ingests flat .mp4 captures only "
+                    "(.insv is raw dual-fisheye 360 footage and needs exporting first)"
+                )
+            # Hash now, before any frame is written: a changed capture must not cost a full ingest + COLMAP.
+            source_path = sli_sources.check(sli_root, str(capture_id), full=True)
         meta = ingest(
-            src["path"],
+            source_path,
             frames,
             max_side=int(src.get("max_side", 1024)),
             target_frames=int(src.get("target_frames", 120)),
@@ -138,7 +161,42 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         sm = run_colmap(frames / "images", out / "colmap", matcher=src.get("matcher", "exhaustive"))
         (out / "cameras.json").write_bytes((out / "colmap" / "cameras.json").read_bytes())
         (out / "points.npz").write_bytes((out / "colmap" / "points.npz").read_bytes())
-    return {"n_frames": meta["n_frames"], "registered": sm.n_registered, "kind": kind, "pose_source": pose_source}
+    metrics = {"n_frames": meta["n_frames"], "registered": sm.n_registered, "kind": kind, "pose_source": pose_source}
+    if sli_root is not None:
+        from world2.capture import sli_sources
+
+        metrics.update({"capture_id": capture_id, "ingest_id": None})
+        try:
+            # A re-run into the same output replaces the earlier result: link the records.
+            earlier = [
+                r["ingest_id"]
+                for r in sli_sources.read_ingests(sli_root, "world2", bad=[])
+                if r["capture_id"] == capture_id and r.get("outputs") == str(out)
+            ]
+            rec = sli_sources.record(
+                sli_root,
+                "world2",
+                str(capture_id),
+                run=str(out / "manifest.json"),
+                outputs=str(out),
+                params={
+                    "scene": ctx.scene,
+                    "max_side": int(src.get("max_side", 1024)),
+                    "target_frames": int(src.get("target_frames", 120)),
+                    "pose_source": pose_source,
+                    "n_frames": meta["n_frames"],
+                    "registered": sm.n_registered,
+                },
+                status="ok" if meta["n_frames"] > 0 and sm.n_registered > 0 else "failed",
+                supersedes=earlier[-1] if earlier else None,
+                check_hash=False,  # hashed before ingest; the size is re-checked here
+            )
+            metrics["ingest_id"] = rec["ingest_id"]
+        except (OSError, ValueError, KeyError) as e:
+            # The frames and poses are done; losing the bookkeeping line must not throw them away.
+            log.warning("capture %s: ingest record not written: %s", capture_id, e)
+            metrics["ingest_error"] = str(e)
+    return metrics
 
 
 @stage("recon")
@@ -399,6 +457,9 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     if ctx.cfg.get("refine", True):
         refiner = GeometricRefiner(
             max_iter=int(ctx.cfg.get("refine_iters", 40)),
+            max_shift=float(ctx.cfg.get("refine_max_shift", 0.5)),
+            max_scale=float(ctx.cfg.get("refine_max_scale", 0.5)),
+            max_yaw=float(ctx.cfg.get("refine_max_yaw", np.pi / 4)),
             max_views=ctx.cfg.get("refine_max_views", 16),
             max_fev=ctx.cfg.get("refine_max_fev", 400),
         )
@@ -858,12 +919,17 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     context, horizon = int(tcfg.get("context", 4)), int(tcfg.get("horizon", 4))
     # the predictor's own held-out protocol: checkpoints from before ADR-014 carry no `split` (by window)
     trained_split = str(tcfg.get("split", "window"))
-    out: dict[str, Any] = {"predictor": predictor_metrics(model, feats / "latents", context, horizon, ctx.device())}
+    out: dict[str, Any] = {
+        "predictor": predictor_metrics(model, feats / "latents", context, horizon, ctx.device(), norm=ck.get("norm"))
+    }
     out["critic"] = critic_metrics(
         model,
         feats / "latents",
         context=max(1, context // 2),
         window=(context + horizon) if ctx.cfg.get("critic_window", "train") == "train" else None,
+        norm=ck.get("norm"),
+        provenance=ck.get("split_provenance") if trained_split == "rollout" else None,
+        rollout_dir=(ro / "rollouts") if ro else None,
     )
     # held-out metrics under both split protocols (ADR-014): by window (v1–v8, neighbours of the
     # held-out windows were trained on) and by rollout (whole trajectories held out)
@@ -879,10 +945,13 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             seed=int(tcfg.get("seed", 0)),
             split=by,
             trained_split=trained_split,
+            norm=ck.get("norm"),
+            provenance=ck.get("split_provenance"),
         )
         for by in ("window", "rollout")
     }
     out["held_out"]["trained_split"] = trained_split
+    out["validation_independent"] = out["held_out"]["rollout"]["independence_verified"]
     for by in ("window", "rollout"):
         h = out["held_out"][by]
         log.info(
@@ -909,6 +978,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         seed=int(tcfg.get("seed", 0)),
         gate_m=gate_m,
         split=trained_split,
+        norm=ck.get("norm"),
     )
     out["pose_err_m"] = out["pose"].get("pos_m_at_horizon")
     out["pose_err_deg"] = out["pose"].get("yaw_deg_at_horizon")
@@ -938,6 +1008,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         seed=int(tcfg.get("seed", 0)),
         gate_auroc=gate_auroc,
         split=trained_split,
+        norm=ck.get("norm"),
     )
     out["blocked_auroc"] = out["blocked"].get("auroc")
     out["blocked_gate_ok"] = bool(out["blocked"]["gate_ok"])

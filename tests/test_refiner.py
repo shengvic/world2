@@ -340,12 +340,26 @@ def test_adapter_round_trip_and_sampler() -> None:
     assert 0.3 < zeroed < 0.7 and torch.equal(drop_condition(c, 0.0, None), c)
 
 
-def test_steps_fit_the_budget(tmp_path: Path) -> None:
+def test_steps_fit_the_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A run whose budget cannot hold the requested steps shortens its schedule after the probe steps
     and still ends complete with the learning rate decayed."""
     import time
 
+    import world2.refiner.train as trainer
     from world2.refiner.train import train_refiner
+
+    # Advance a controlled clock per real training step, rather than relying on
+    # an otherwise-idle CPU meeting a four-second wall-clock deadline.
+    clock = [1000.0]
+    real_loss = trainer.flow_loss
+
+    def timed_loss(*args, **kwargs):  # type: ignore[no-untyped-def]
+        result = real_loss(*args, **kwargs)
+        clock[0] += 0.1
+        return result
+
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    monkeypatch.setattr(trainer, "flow_loss", timed_loss)
 
     cfg = {
         "backend": "tiny",

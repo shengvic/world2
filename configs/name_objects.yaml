@@ -6,6 +6,7 @@ scorer: auto            # clip | colour (test stand-in) | auto (clip when transf
 clip_model: openai/clip-vit-base-patch32
 n_views: 5
 margin: 0.15            # crop padding around the mask box (fraction of the box side)
+background: original   # original | mean: replace pixels outside the selected mask with its mean colour
 min_hit_frac: 0.3       # a segment is the object's mask when ≥ this share of its projected Gaussians land on it
 min_confidence: 0.35    # mean probability of the winning class (44 classes: chance ≈ 0.02)
 min_agreement: 0.5      # share of views whose own top class is the winner

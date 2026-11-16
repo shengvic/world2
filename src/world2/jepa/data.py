@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -132,6 +133,18 @@ class LatentWindowDataset(Dataset[tuple[torch.Tensor, torch.Tensor, torch.Tensor
         """Share of latent steps labelled blocked (> 0.5) over every clip — the positive rate."""
         b = np.concatenate([c[3] for c in self.clips])
         return float((b > 0.5).mean()) if b.size else 0.0
+
+    def set_normalization(self, norm: dict[str, Any]) -> None:
+        """Apply training-checkpoint statistics instead of the feature-directory aggregate."""
+        self.mean = torch.tensor(norm["mean"], dtype=torch.float32) if norm.get("mean") is not None else None
+        self.std = torch.tensor(norm["std"], dtype=torch.float32) if norm.get("std") is not None else None
+        if (self.mean is None) != (self.std is None):
+            raise ValueError("normalization needs both mean and std")
+        if self.mean is not None and self.std is not None:
+            if self.mean.shape != (self.latent_dim,) or self.std.shape != (self.latent_dim,):
+                raise ValueError("normalization feature dimension does not match latents")
+            if not torch.isfinite(self.mean).all() or not torch.isfinite(self.std).all() or (self.std <= 0).any():
+                raise ValueError("normalization must be finite with positive std")
 
     def normalize(self, z: torch.Tensor) -> torch.Tensor:
         if self.mean is None or self.std is None:

@@ -147,6 +147,11 @@ def render_kernel(
     versions = {**kcfg.get("dataset_versions", {}), **(pins or {})}
     timeout = int(timeout_s or kcfg["timeout_s"])
     slug = kernel_slug(stage, scene, suffix)
+    if len(slug) > 50:
+        raise ValueError(
+            f"Kaggle kernel title cannot exceed 50 characters (got {len(slug)}: {slug!r}); "
+            "shorten the scene name or suffix."
+        )
     folder = (out_root or (root / "kaggle" / "kernels")) / slug
     folder.mkdir(parents=True, exist_ok=True)
     env = Environment(loader=FileSystemLoader(str(root / "kaggle" / "templates")), autoescape=False)

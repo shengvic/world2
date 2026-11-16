@@ -160,6 +160,13 @@ def _count(rate: Any, n: Any) -> str:
     return f"{round(float(rate) * int(n))} / {int(n)}"
 
 
+def _astar_result(planning: dict[str, Any]) -> str:
+    count = _count(planning.get("astar_success_rate"), planning.get("n_goals"))
+    if planning.get("astar_baseline_kind") == "executed":
+        return f"{count} (executed)"
+    return f"{count} (reachability only; execution unverified)" if count != "—" else count
+
+
 def _table(header: list[str], rows: list[list[str]]) -> list[str]:
     out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     out += ["| " + " | ".join(r) + " |" for r in rows]
@@ -298,6 +305,8 @@ def scoreboard(report: dict[str, Any]) -> list[list[str]]:
                 if ho.get("trained_split") == "window"
                 else ""
             )
+            if not _get(ho, "rollout", "independence_verified", default=False):
+                note += " (holdout independence unverified)"
             add("M4", "jepa_plan_eval", "held-out improvement at h = 4 by window / by rollout", both + note)
         pl = _get(pe, "planning", default={}) or {}
         proto = pl or (_get(pe, "protocol", default={}) or {})
@@ -310,7 +319,7 @@ def scoreboard(report: dict[str, Any]) -> list[list[str]]:
         )
         gt = _get(pe, "planning_gt", default={}) or {}
         if gt.get("success_rate") is not None:
-            astar = _count(pl.get("astar_success_rate"), pl.get("n_goals"))
+            astar = _astar_result(pl)
             value = f"{_count(gt.get('success_rate'), gt.get('n_goals'))} · {astar}"
             add("M4", "jepa_plan_eval", "planning success, true-pose ablation · A*", value)
         if _get(pl, "blocked_head", "auroc") is not None:
@@ -401,7 +410,7 @@ def planning_table(pe: dict[str, Any]) -> list[str]:
         ("blocked moves", lambda p: _f0(p.get("total_blocked_moves"))),
         ("one-step pose error (m)", lambda p: _num(p.get("mean_pose_err_1step_m"))),
         ("blocked head closed-loop AUROC", lambda p: _num(_get(p, "blocked_head", "auroc"))),
-        ("A* baseline", lambda p: _count(p.get("astar_success_rate"), p.get("n_goals"))),
+        ("A* baseline", _astar_result),
     ]
     rows = [[name, *[fn(pe[k]) for k, _ in cols]] for name, fn in specs]
     return _table(["", *[title for _, title in cols]], rows)

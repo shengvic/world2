@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -63,20 +64,26 @@ def _make_optimizers(
     return {k: torch.optim.Adam([p], lr=lrs[k], eps=1e-15) for k, p in params.items()}
 
 
-def _save_ckpt(run_dir: Path, params: dict[str, torch.nn.Parameter], step: int, meta: dict[str, Any]) -> None:
+def _save_ckpt(
+    run_dir: Path,
+    params: dict[str, torch.nn.Parameter],
+    step: int,
+    meta: dict[str, Any],
+    training: dict[str, Any] | None = None,
+) -> None:
     save_torch(
         run_dir / "ckpt_latest.pt",
-        {"step": step, "params": {k: v.detach().cpu() for k, v in params.items()}, "meta": meta},
+        {"step": step, "params": {k: v.detach().cpu() for k, v in params.items()}, "meta": meta, "training": training},
     )
     save_json(run_dir / "state.json", {"step": step, **meta})
 
 
-def _load_ckpt(run_dir: Path) -> tuple[int, dict[str, torch.Tensor], dict[str, Any]] | None:
+def _load_ckpt(run_dir: Path) -> tuple[int, dict[str, torch.Tensor], dict[str, Any], dict[str, Any] | None] | None:
     p = run_dir / "ckpt_latest.pt"
     if not p.exists():
         return None
     d = load_torch(p)
-    return int(d["step"]), d["params"], d.get("meta", {})
+    return int(d["step"]), d["params"], d.get("meta", {}), d.get("training")
 
 
 def train_cpu(
@@ -98,16 +105,33 @@ def train_cpu(
     scene_scale = ds.scene_scale()
     opts = _make_optimizers(params, cfg, scene_scale)
     start = 0
+    training = None
     ck = _load_ckpt(run_dir)
     if ck is not None:
-        start, saved, _ = ck
+        start, saved, _, training = ck
         for k, v in saved.items():
             params[k] = torch.nn.Parameter(v.clone())
         opts = _make_optimizers(params, cfg, scene_scale)
     rng = np.random.default_rng(cfg.seed + start)
+    if training is not None:
+        for name, opt in opts.items():
+            opt.load_state_dict(training["optimizers"][name])
+        rng.bit_generator.state = training["rng"]
+    elif start:
+        log.warning("legacy CPU checkpoint has no optimizer/RNG state; resume is approximate")
     total = steps or cfg.max_steps
     bg = torch.tensor(cfg.background, dtype=torch.float32)
-    step = start
+    completed = start
+
+    def checkpoint() -> None:
+        _save_ckpt(
+            run_dir,
+            params,
+            completed,
+            {**init.meta, "backend": "cpu"},
+            {"optimizers": {name: opt.state_dict() for name, opt in opts.items()}, "rng": rng.bit_generator.state},
+        )
+
     for step in range(start, total):
         item = ds[int(rng.integers(len(ds)))]
         gs = GaussianSet.from_params(params, init.object_ids)
@@ -118,25 +142,66 @@ def train_cpu(
         loss.backward()
         for o in opts.values():
             o.step()
+        completed = step + 1
         if (step + 1) % cfg.log_every == 0:
             log.info("cpu step %d loss %.4f", step + 1, float(loss.detach()))
         if (step + 1) % cfg.checkpoint_every == 0 or budget.should_stop():
-            _save_ckpt(run_dir, params, step + 1, {"backend": "cpu"})
+            checkpoint()
             if budget.should_stop():
                 log.warning("time budget exhausted at step %d", step + 1)
                 break
-    _save_ckpt(run_dir, params, step + 1, {"backend": "cpu"})
+    checkpoint()
     out = GaussianSet.from_params(
-        {k: v.detach() for k, v in params.items()}, init.object_ids, {"steps": step + 1, "backend": "cpu"}
+        {k: v.detach() for k, v in params.items()}, init.object_ids, {**init.meta, "steps": completed, "backend": "cpu"}
     )
     return out
+
+
+def _capture_gsplat_training(
+    optimizers: Mapping[str, torch.optim.Optimizer],
+    scheduler: torch.optim.lr_scheduler.ExponentialLR,
+    rng: np.random.Generator,
+    strategy_state: dict[str, Any],
+    cfg: ReconConfig,
+) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "config": cfg.model_dump(exclude={"checkpoint_every", "log_every"}),
+        "optimizers": {name: opt.state_dict() for name, opt in optimizers.items()},
+        "scheduler": scheduler.state_dict(),
+        "strategy": strategy_state,
+        "rng": rng.bit_generator.state,
+        "torch_rng": torch.get_rng_state(),
+        "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+    }
+
+
+def _restore_gsplat_training(
+    training: dict[str, Any] | None,
+    optimizers: Mapping[str, torch.optim.Optimizer],
+    scheduler: torch.optim.lr_scheduler.ExponentialLR,
+    rng: np.random.Generator,
+    cfg: ReconConfig,
+) -> dict[str, Any]:
+    if not training or training.get("version") != 1:
+        raise ValueError("GPU checkpoint lacks resumable training state; use a fresh output directory")
+    if training["config"] != cfg.model_dump(exclude={"checkpoint_every", "log_every"}):
+        raise ValueError("GPU checkpoint config changed; use a fresh output directory")
+    for name, opt in optimizers.items():
+        opt.load_state_dict(training["optimizers"][name])
+    scheduler.load_state_dict(training["scheduler"])
+    rng.bit_generator.state = training["rng"]
+    torch.set_rng_state(training["torch_rng"])
+    if training["cuda_rng"]:
+        torch.cuda.set_rng_state_all(training["cuda_rng"])
+    return dict(training["strategy"])
 
 
 def train_gsplat(
     cfg: ReconConfig, ds: ColmapDataset, init: GaussianSet, run_dir: Path, budget: TimeBudget | None = None
 ) -> GaussianSet:
     """gsplat training with the MCMC strategy (CUDA). Checkpoints every ``checkpoint_every`` steps
-    and on budget exhaustion; resumes from ``ckpt_latest.pt`` [verify against gsplat >= 1.5 API]."""
+    and on budget exhaustion; restores optimizer, schedule, strategy and RNG state."""
     from gsplat import rasterization  # type: ignore[import-not-found]
     from gsplat.strategy import MCMCStrategy  # type: ignore[import-not-found]
 
@@ -181,9 +246,10 @@ def train_gsplat(
     strategy.check_sanity(params, optimizers)
     state = strategy.initialize_state()
     start = 0
+    training = None
     ck = _load_ckpt(run_dir)
     if ck is not None:
-        start, saved, _ = ck
+        start, saved, _, training = ck
         for name in list(params.keys()):
             params[name] = torch.nn.Parameter(saved[name].to(dev))
         optimizers = {
@@ -192,12 +258,23 @@ def train_gsplat(
         }
         log.info("resumed from step %d with %d Gaussians", start, len(params["means"]))
     means_sched = torch.optim.lr_scheduler.ExponentialLR(optimizers["means"], gamma=0.01 ** (1.0 / cfg.max_steps))
-    for _ in range(start):
-        means_sched.step()
-    rng = np.random.default_rng(cfg.seed + start)
+    rng = np.random.default_rng(cfg.seed)
+    if ck is not None:
+        state = _restore_gsplat_training(training, optimizers, means_sched, rng, cfg)
+    strategy.check_sanity(params, optimizers)
     bg = torch.tensor(cfg.background, dtype=torch.float32, device=dev)[None]
     t0 = time.time()
-    step = start
+    completed = start
+
+    def checkpoint() -> None:
+        _save_ckpt(
+            run_dir,
+            dict(params.items()),
+            completed,
+            {**init.meta, "backend": "gsplat"},
+            _capture_gsplat_training(optimizers, means_sched, rng, state, cfg),
+        )
+
     for step in range(start, cfg.max_steps):
         item = ds[int(rng.integers(len(ds)))]
         cam = item.camera
@@ -236,6 +313,7 @@ def train_gsplat(
             o.zero_grad(set_to_none=True)
         strategy.step_post_backward(params, optimizers, state, step, info, lr=means_sched.get_last_lr()[0])
         means_sched.step()
+        completed = step + 1
         if (step + 1) % cfg.log_every == 0:
             log.info(
                 "step %d loss %.4f gaussians %d %.1fs",
@@ -245,11 +323,11 @@ def train_gsplat(
                 time.time() - t0,
             )
         if (step + 1) % cfg.checkpoint_every == 0 or budget.should_stop():
-            _save_ckpt(run_dir, {k_: v for k_, v in params.items()}, step + 1, {"backend": "gsplat"})
+            checkpoint()
             if budget.should_stop():
                 log.warning("time budget exhausted at step %d", step + 1)
                 break
-    _save_ckpt(run_dir, {k_: v for k_, v in params.items()}, step + 1, {"backend": "gsplat"})
+    checkpoint()
     out = GaussianSet(
         params["means"].detach(),
         params["quats"].detach(),
@@ -258,7 +336,7 @@ def train_gsplat(
         params["sh0"].detach(),
         params["shN"].detach(),
         torch.full((len(params["means"]),), -1, dtype=torch.int64, device=dev),
-        {"steps": step + 1, "backend": "gsplat"},
+        {**init.meta, "steps": completed, "backend": "gsplat"},
     )
     return out.to("cpu")
 

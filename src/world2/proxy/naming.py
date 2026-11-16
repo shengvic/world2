@@ -222,19 +222,23 @@ def object_crops(
     max_points: int = 3000,
     min_side: int = 24,
     seed: int = 0,
+    background: str = "original",
 ) -> dict[int, ObjectCrops]:
     """Mask crops per object from the views where its mask is largest (see the module docstring).
     ``means`` / ``object_ids`` are the proxy stage's Gaussians in the world frame of ``cams``."""
+    if background not in ("original", "mean"):
+        raise ValueError("background must be original | mean")
     rng = np.random.default_rng(seed)
     cam_by_name = {c.name: c for c in cams}
     label_shape = {vm.name: vm.labels.shape for vm in views}
+    labels_by_name = {vm.name: vm.labels for vm in views}
     out: dict[int, ObjectCrops] = {}
     for obj in program.objects:
         sel = np.nonzero(object_ids == obj.id)[0]
         if sel.size > max_points:
             sel = rng.choice(sel, max_points, replace=False)
         pts = means[sel]
-        candidates: list[tuple[int, str, list[int], bool]] = []  # (area, view, box, fallback)
+        candidates: list[tuple[int, str, list[int], int | None]] = []  # area, view, box, segment
         for vm in views:
             cam = cam_by_name.get(vm.name)
             if cam is None or vm.name not in images or pts.shape[0] == 0:
@@ -268,25 +272,35 @@ def object_crops(
                         margin,
                         side,
                     )
-                    candidates.append((int(mask.sum()), vm.name, box, False))
+                    candidates.append((int(mask.sum()), vm.name, box, int(ids[best])))
                     continue
             # no mask: the projected points' box (ranked below every real mask)
             box = _padded_box(int(u.min()), int(v.min()), int(u.max()) + 1, int(v.max()) + 1, lw, lh, margin, side)
-            candidates.append((-int(ok.sum()), vm.name, box, True))
+            candidates.append((-int(ok.sum()), vm.name, box, None))
         candidates.sort(key=lambda c: -c[0])
         oc = ObjectCrops(obj.id)
-        for area, name, box, fb in candidates[:n_views]:
+        for area, name, box, segment in candidates[:n_views]:
             img = _to_u8(images[name])
             lh, lw = label_shape[name]
             ih, iw = img.shape[:2]
             if (iw, ih) != (lw, lh):  # boxes are in label-map pixels; the image may be at another size
                 sx, sy = iw / lw, ih / lh
                 box = [int(box[0] * sx), int(box[1] * sy), int(np.ceil(box[2] * sx)), int(np.ceil(box[3] * sy))]
-            oc.crops.append(img[box[1] : box[3], box[0] : box[2]])
+            crop = img[box[1] : box[3], box[0] : box[2]].copy()
+            if background == "mean" and segment is not None:
+                import cv2
+
+                mask = labels_by_name[name] == segment
+                if (iw, ih) != (lw, lh):
+                    mask = cv2.resize(mask.astype(np.uint8), (iw, ih), interpolation=cv2.INTER_NEAREST).astype(bool)
+                mask = mask[box[1] : box[3], box[0] : box[2]]
+                if mask.any():
+                    crop[~mask] = np.rint(crop[mask].mean(0)).astype(np.uint8)
+            oc.crops.append(crop)
             oc.views.append(name)
             oc.boxes.append(box)
             oc.areas.append(abs(area))
-            oc.fallback = oc.fallback or fb
+            oc.fallback = oc.fallback or segment is None
         out[obj.id] = oc
     return out
 
@@ -467,6 +481,7 @@ def run_naming(
         margin=float(cfg.get("margin", 0.15)),
         min_hit_frac=float(cfg.get("min_hit_frac", 0.3)),
         seed=int(cfg.get("seed", 0)),
+        background=str(cfg.get("background", "original")),
     )
     t1 = time.time()
     vocab = cfg.get("vocabulary") or VOCABULARY
@@ -484,6 +499,7 @@ def run_naming(
         {
             "status": "ok",
             "scorer": scorer.name,
+            "background": str(cfg.get("background", "original")),
             "vocabulary_size": len(vocab),
             "min_confidence": float(cfg.get("min_confidence", 0.35)),
             "min_agreement": float(cfg.get("min_agreement", 0.5)),

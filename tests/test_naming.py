@@ -54,7 +54,9 @@ def test_crops_and_colour_naming_on_simroom(rendered, tmp_path: Path) -> None:  
     means = room.gaussians.means.numpy()
     ids = room.gaussians.object_ids.numpy()
     images = {c.name: rgb for c, rgb in zip(room.cameras, rendered.rgbs, strict=True)}
-    crops = object_crops(anon, means, ids, rendered.views, room.cameras, images, n_views=4, margin=0.05)
+    crops = object_crops(
+        anon, means, ids, rendered.views, room.cameras, images, n_views=4, margin=0.05, background="mean"
+    )
     assert set(crops) == {o.id for o in anon.objects}
     for oc in crops.values():
         assert 1 <= len(oc.crops) <= 4 and all(c.dtype == np.uint8 and c.ndim == 3 for c in oc.crops)
@@ -126,6 +128,32 @@ def test_class_probabilities_and_vocabulary() -> None:
     assert "other" in VOCABULARY and {"sofa", "table", "tree", "bench"} <= set(VOCABULARY)
     full, full_cls = prompts_for(VOCABULARY)
     assert len(full) == len(full_cls) and len(set(full_cls)) == len(VOCABULARY)
+
+
+@pytest.mark.parametrize("mask_size", [8, 4])
+def test_masked_crops_preserve_foreground_and_source(simroom, mask_size: int) -> None:  # type: ignore[no-untyped-def]
+    from world2.common.camera import Camera
+    from world2.proxy.segment import ViewMasks
+
+    program = simroom.program.copy_with(objects=[simroom.program.objects[0]])
+    camera = Camera("view", 8, 8, 4, 4, 4, 4, np.eye(3), np.zeros(3))
+    points = np.tile([0, 0, 1], (10, 1))
+    labels = np.full((mask_size, mask_size), -1)
+    labels[mask_size // 4 : 3 * mask_size // 4, mask_size // 4 : 3 * mask_size // 4] = 7
+    image = np.full((8, 8, 3), [20, 30, 240], np.uint8)
+    image[2:6, 2:6] = [200, 100, 40]
+    image[3, 3] = [100, 20, 80]
+    original = image.copy()
+    args = (program, points, np.zeros(10, int), [ViewMasks("view", labels)], [camera], {"view": image})
+    plain = object_crops(*args)[0].crops[0]
+    masked = object_crops(*args, background="mean")[0].crops[0]
+    np.testing.assert_array_equal(plain, original)
+    np.testing.assert_array_equal(masked[2:6, 2:6], original[2:6, 2:6])
+    np.testing.assert_array_equal(masked[0, 0], np.rint(original[2:6, 2:6].mean((0, 1))).astype(np.uint8))
+    np.testing.assert_array_equal(image, original)
+    fallback = object_crops(*args[:3], [ViewMasks("view", np.full_like(labels, -1))], *args[4:], background="mean")[0]
+    assert fallback.fallback
+    np.testing.assert_array_equal(fallback.crops[0], original)
 
 
 def test_name_objects_stage_and_kernel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

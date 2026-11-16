@@ -18,6 +18,7 @@ from world2.common.log import get_logger
 from world2.jepa.critic import auroc
 from world2.jepa.data import LatentWindowDataset
 from world2.jepa.predictor import ActionConditionedPredictor, PredictorConfig, copy_last_baseline, pose_errors
+from world2.jepa.splits import fit_normalization, split_indices, split_provenance, validate_resume
 
 log = get_logger("world2.jepa")
 
@@ -42,33 +43,12 @@ class TrainConfig(BaseModel):
     device: str = "cpu"
 
 
-SPLITS = ("rollout", "window")
-
-
 def split_dataset(
     ds: LatentWindowDataset, val_frac: float, seed: int, split: str = "rollout"
 ) -> tuple[Subset[Any], Subset[Any]]:
-    """Train / held-out subsets. ``split="rollout"`` holds out whole rollouts (every window of a
-    held-out rollout is held out), so held-out windows share no frames with training windows;
-    ``"window"`` is the protocol before 2026-11-08 (a random split of overlapping windows, in which
-    a held-out window's neighbours are in the training set — the blocked head scored 1.000 on it)."""
-    if split not in SPLITS:
-        raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
-    rng = np.random.default_rng(seed)
-    if split == "window":
-        n = len(ds)
-        perm = rng.permutation(n)
-        n_val = max(1, int(n * val_frac))
-        return Subset(ds, perm[n_val:].tolist()), Subset(ds, perm[:n_val].tolist())
-    n_clips = len(ds.clips)
-    if n_clips < 2:  # a single rollout: fall back to windows so both sides have data
-        return split_dataset(ds, val_frac, seed, "window")
-    perm = rng.permutation(n_clips)
-    n_val = min(n_clips - 1, max(1, int(round(n_clips * val_frac))))
-    val_clips = set(perm[:n_val].tolist())
-    val_idx = [i for i, (ci, _s) in enumerate(ds.index) if ci in val_clips]
-    train_idx = [i for i, (ci, _s) in enumerate(ds.index) if ci not in val_clips]
-    return Subset(ds, train_idx), Subset(ds, val_idx)
+    """Partition windows, requiring disjoint trajectories for a rollout split."""
+    train, val = split_indices(ds.index, len(ds.clips), val_frac, seed, split)
+    return Subset(ds, train), Subset(ds, val)
 
 
 def losses(
@@ -279,14 +259,28 @@ def train_predictor(
     elif blocked_weight > 0:
         log.info("blocked labels: %.1f%% of the latent steps are blocked", 100 * ds.blocked_rate())
     train_ds, val_ds = split_dataset(ds, cfg.val_frac, cfg.seed, cfg.split)
+    provenance = split_provenance(
+        ds.clips,
+        ds.names,
+        ds.index,
+        train_ds.indices,
+        val_ds.indices,
+        {k: getattr(cfg, k) for k in ("split", "seed", "val_frac", "context", "horizon")},
+    )
+    checkpoint = load_torch(out_dir / "predictor.pt") if (out_dir / "predictor.pt").exists() else None
+    norm = fit_normalization(ds.clips, ds.index, train_ds.indices, ds.window)
+    if checkpoint is not None:
+        validate_resume(checkpoint, provenance, norm)
+        norm = checkpoint["norm"]
+    ds.set_normalization(norm)
     loader = DataLoader(train_ds, batch_size=cfg.batch_size, shuffle=True, drop_last=len(train_ds) > cfg.batch_size)
     val_loader = DataLoader(val_ds, batch_size=cfg.batch_size)
     model = ActionConditionedPredictor(pcfg).to(cfg.device)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     step = 0
     ckpt = out_dir / "predictor.pt"
-    if ckpt.exists():
-        d = load_torch(ckpt)
+    if checkpoint is not None:
+        d = checkpoint
         model.load_state_dict(d["state_dict"])
         opt.load_state_dict(d["optimizer"])
         step = int(d["step"])
@@ -302,12 +296,10 @@ def train_predictor(
                 "step": step,
                 "cfg": pcfg.model_dump(),
                 "train_cfg": cfg.model_dump(),
+                "split_provenance": provenance,
                 "pose_trained": pose_weight > 0,
                 "blocked_trained": blocked_weight > 0,
-                "norm": {
-                    "mean": ds.mean.tolist() if ds.mean is not None else None,
-                    "std": ds.std.tolist() if ds.std is not None else None,
-                },
+                "norm": norm,
             },
         )
         save_json(out_dir / "state.json", {"step": step, "final": final})
@@ -374,6 +366,7 @@ def train_predictor(
         "n_windows": len(ds),
         "n_val_windows": len(val_ds),
         "split": cfg.split,
+        "split_provenance": provenance,
         "horizon": curve,
         "pose": pose,
         "blocked": blocked,

@@ -34,7 +34,31 @@ def test_recon_cpu_fit_improves_psnr(capture_dir: Path, tmp_path: Path) -> None:
     )
     after = evaluate_nvs(out, ds, r, max_views=2)["psnr"]
     assert after > before
+    assert out.meta["spacing"] == init.meta["spacing"]
     assert (tmp_path / "run" / "ckpt_latest.pt").exists() and load_json(tmp_path / "run" / "state.json")["step"] == 25
+
+
+def test_recon_resume_matches_uninterrupted(capture_dir: Path, tmp_path: Path) -> None:
+    from world2.recon.eval import evaluate_nvs
+    from world2.recon.train import steps_done
+    from world2.render.backend import CpuSplatRenderer
+
+    ds = ColmapDataset(capture_dir / "cameras.json", capture_dir / "frames" / "images", "train", val_every=4)
+    init = GaussianSet.load_pt(capture_dir / "gt" / "splats.pt")
+    cfg = ReconConfig(max_steps=8, checkpoint_every=4, log_every=100, ssim_weight=0.0)
+    full = train_cpu(cfg, ds, init, tmp_path / "full")
+    train_cpu(cfg, ds, init, tmp_path / "resumed", steps=4)
+    resumed = train_cpu(cfg, ds, init, tmp_path / "resumed")
+    renderer = CpuSplatRenderer()
+    delta = abs(
+        evaluate_nvs(full, ds, renderer, max_views=2)["psnr"] - evaluate_nvs(resumed, ds, renderer, max_views=2)["psnr"]
+    )
+    assert delta < 0.1
+    np.testing.assert_allclose(full.means.numpy(), resumed.means.numpy(), atol=1e-7)
+    # Calling a completed run is a no-op, including its persisted step counter.
+    repeated = train_cpu(cfg, ds, init, tmp_path / "resumed")
+    assert steps_done(tmp_path / "resumed") == 8
+    np.testing.assert_array_equal(repeated.means.numpy(), resumed.means.numpy())
 
 
 def torch_randn_like(t):  # type: ignore[no-untyped-def]
@@ -227,6 +251,21 @@ def test_capture_and_proxy_stages_end_to_end(tmp_path: Path, monkeypatch: pytest
         TimeBudget(deadline=0.0),
     )
     assert jf2["encoded"] == 0 and not jf2["complete"]
+
+
+def test_render_kernel_rejects_oversized_title_before_writing(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="50 characters"):
+        render_kernel("jepa_plan_eval", "mipnerf360_room", user="tester", suffix="-clean-20261109", out_root=tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_render_kernel_accepts_exactly_50_character_title(tmp_path: Path) -> None:
+    base = kernel_slug("jepa_plan_eval", "mipnerf360_room")
+    suffix = "-" + "x" * (49 - len(base))
+    folder = render_kernel("jepa_plan_eval", "mipnerf360_room", user="tester", suffix=suffix, out_root=tmp_path)
+    metadata = json.loads((folder / "kernel-metadata.json").read_text())
+    assert len(metadata["title"]) == 50
+    assert metadata["id"] == "tester/" + metadata["title"]
 
 
 def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]

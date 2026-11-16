@@ -76,7 +76,7 @@ def test_predictor_learns_simple_dynamics(tmp_path) -> None:  # type: ignore[no-
     ds = LatentWindowDataset(lat, context=2, horizon=3)
     assert len(ds) > 0 and ds.action_dim == 2 and ds.has_pose
     m = train_predictor(
-        TrainConfig(steps=120, batch_size=8, context=2, horizon=3, log_every=60, checkpoint_every=60, lr=1e-3),
+        TrainConfig(steps=300, batch_size=8, context=2, horizon=3, log_every=150, checkpoint_every=150, lr=1e-3),
         PredictorConfig(d_model=32, n_layers=2, n_heads=4),
         lat,
         tmp_path / "pred",
@@ -90,6 +90,7 @@ def test_predictor_learns_simple_dynamics(tmp_path) -> None:  # type: ignore[no-
     )
     model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
     assert ck["pose_trained"] and model.pose_head is not None
+    ds.set_normalization(ck["norm"])
     z, a, _p, _b = ds[0]
     base = copy_last_baseline(z[None, :2], 3)
     assert base.shape == (1, 3, 16, 8)
@@ -403,8 +404,9 @@ def test_metric_goal_cost_steers_the_planner(tmp_path) -> None:  # type: ignore[
         lat,
         tmp_path / "pred",
     )
-    model, _ck = load_predictor(tmp_path / "pred" / "predictor.pt")
+    model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
     ds = LatentWindowDataset(lat, 2, 3)
+    ds.set_normalization(ck["norm"])
     z, _a, _p, _b = ds[0]
     cfg = CemConfig(horizon=3, n_samples=64, n_elite=8, n_iter=3, latent_weight=0.0, pose_weight=2.0, action_cost=0.0)
     ahead = cem_plan(model, z[:2], z[-1], cfg, goal_pose=torch.tensor([0.6, 0.0, 0.0]))
@@ -584,7 +586,8 @@ def test_blocked_head_learns_blocked_steps_and_pose_stays_put(tmp_path) -> None:
     assert b["auroc"] > 0.8 and b["teacher_forced"]["auroc"] > 0.8, b
     model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
     assert ck["blocked_trained"] and model.blocked_head is not None
-    bm = blocked_metrics(model, lat, 2, 3, gate_auroc=0.8)
+    ds.set_normalization(ck["norm"])
+    bm = blocked_metrics(model, lat, 2, 3, gate_auroc=0.8, norm=ck["norm"])
     assert bm["available"] and bm["gate_ok"] and bm["gate_auroc"] == 0.8 and bm["horizon"] == 3
     # the pose head: on labelled-blocked held-out steps the predicted translation is small
     z, a, p, blk = ds[0]
@@ -713,11 +716,11 @@ def test_rollout_level_split_and_critic_window(tmp_path) -> None:  # type: ignor
     assert {ds.index[i][0] for i in vaw.indices} & {ds.index[i][0] for i in trw.indices}  # windows mix rollouts
     with pytest.raises(ValueError):
         split_dataset(ds, 0.2, 0, "frame")
-    # a single rollout falls back to windows so training keeps data
+    # a single rollout cannot provide a clean trajectory holdout
     one = tmp_path / "one"
     _fake_latents(one, n_clips=1, t=14)
-    t1, v1 = split_dataset(LatentWindowDataset(one, 2, 3), 0.2, 0, "rollout")
-    assert len(t1) > 0 and len(v1) > 0
+    with pytest.raises(ValueError, match="at least two rollouts"):
+        split_dataset(LatentWindowDataset(one, 2, 3), 0.2, 0, "rollout")
     m = train_predictor(
         TrainConfig(
             steps=20,
@@ -736,10 +739,12 @@ def test_rollout_level_split_and_critic_window(tmp_path) -> None:  # type: ignor
     assert m["split"] == "rollout" and m["n_val_windows"] == len(va)
     model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
     assert ck["train_cfg"]["split"] == "rollout"
-    whole = critic_metrics(model, lat, context=1, max_clips=5)
-    windowed = critic_metrics(model, lat, context=1, max_clips=5, window=5)
+    whole = critic_metrics(model, lat, context=1, max_clips=5, norm=ck["norm"])
+    windowed = critic_metrics(model, lat, context=1, max_clips=5, window=5, norm=ck["norm"])
     assert whole["n_clips"] == 5 and windowed["n_clips"] == 5 and np.isfinite(windowed["auroc_mean"])
-    assert critic_metrics(model, lat, context=1, max_clips=5, window=99)["n_clips"] == 0  # clips too short are skipped
+    assert (
+        critic_metrics(model, lat, context=1, max_clips=5, window=99, norm=ck["norm"])["n_clips"] == 0
+    )  # clips too short are skipped
 
 
 def test_backoff_reverses_after_consecutive_blocked_steps() -> None:
@@ -901,8 +906,26 @@ def test_heldout_metrics_report_both_split_protocols(tmp_path) -> None:  # type:
     )
     assert m["split"] == "rollout"
     model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
-    by_rollout = heldout_metrics(model, lat, 2, 3, split="rollout", trained_split=ck["train_cfg"]["split"])
-    by_window = heldout_metrics(model, lat, 2, 3, split="window", trained_split=ck["train_cfg"]["split"])
+    by_rollout = heldout_metrics(
+        model,
+        lat,
+        2,
+        3,
+        split="rollout",
+        trained_split=ck["train_cfg"]["split"],
+        norm=ck["norm"],
+        provenance=ck["split_provenance"],
+    )
+    by_window = heldout_metrics(
+        model,
+        lat,
+        2,
+        3,
+        split="window",
+        trained_split=ck["train_cfg"]["split"],
+        norm=ck["norm"],
+        provenance=ck["split_provenance"],
+    )
     assert by_rollout["n_val_rollouts"] == 1 and by_rollout["n_rollouts"] == 10 and not by_rollout["seen_in_training"]
     assert by_window["seen_in_training"] and by_window["n_val_rollouts"] >= 1 and by_window["split"] == "window"
     for h in (by_rollout, by_window):
@@ -914,3 +937,27 @@ def test_heldout_metrics_report_both_split_protocols(tmp_path) -> None:  # type:
         old["seen_in_training"]
         and heldout_metrics(model, lat, 2, 3, split="rollout", trained_split="window")["seen_in_training"]
     )
+
+
+def test_checkpoint_persists_split_and_rejects_contaminated_resume(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import pytest
+
+    from world2.eval.jepa_metrics import heldout_metrics
+
+    lat = tmp_path / "latents"
+    _fake_latents(lat, n_clips=4, t=8)
+    cfg = TrainConfig(steps=2, batch_size=4, context=2, horizon=2, checkpoint_every=1, log_every=1)
+    pcfg = PredictorConfig(d_model=16, n_layers=1, n_heads=2)
+    train_predictor(cfg, pcfg, lat, tmp_path / "pred")
+    model, ck = load_predictor(tmp_path / "pred" / "predictor.pt")
+    provenance = ck["split_provenance"]
+    assert not set(provenance["train_rollouts"]) & set(provenance["val_rollouts"])
+    assert ck["norm"]["scope"] == "training_frames"
+    result = heldout_metrics(model, lat, 2, 2, trained_split="rollout", norm=ck["norm"], provenance=provenance)
+    assert result["independence_verified"] and result["seen_in_training"] is False
+    unknown = heldout_metrics(model, lat, 2, 2, trained_split="rollout", norm=ck["norm"])
+    assert not unknown["independence_verified"]
+    with pytest.raises(ValueError, match="fresh output"):
+        train_predictor(cfg.model_copy(update={"split": "window"}), pcfg, lat, tmp_path / "pred")
+    with pytest.raises(ValueError, match="fresh output"):
+        train_predictor(cfg.model_copy(update={"seed": 7}), pcfg, lat, tmp_path / "pred")
