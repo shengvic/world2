@@ -14,6 +14,7 @@ cem:
   pose_anchor: current  # goal pose / collision / dead reckoning in the frame of the last context step, not the first
   blocked_weight: 2.0   # cost × mean predicted probability (blocked-step head, ADR-013) that a sample's actions are blocked
   blocked_threshold: 0.5  # dead reckoning integrates a step as rotation-only when the head's blocked probability exceeds this
+blocked_correction: head      # what corrects a blocked dead-reckoning step (S2): head = the rule above, none, posterior (fix B)
 waypoints: true         # metric + heading terms aim at the point lookahead_m ahead on the A* path over the proxy grid
 lookahead_m: 0.9        # carrot distance along the path (≈ 1.5 planning horizons of travel at full speed)
 collision_margin_m: 0.1 # extra inflation of the grid the collision term and the carrot path use (the executor's grid has 5 cm)

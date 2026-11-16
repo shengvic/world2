@@ -156,6 +156,15 @@ mechanism:
 Reported per arm: success of 20, final position error, drift, blocked moves per episode, steps,
 seconds per episode, and executed A* on the same goals.
 
+Each arm is two settings: `cem.blocked_weight` (the planner cost) and the protocol key
+`blocked_correction` (`head` | `none` | `posterior`, the dead-reckoning correction), top-level in
+`configs/jepa_plan_eval.yaml` with default `head`, so existing protocols give identical results.
+`world2.eval.blocked_motion` holds the arms (`ARMS`; `head` 2.0/`head`, `nohead` 0/`none`, `posterior`
+0/`posterior`, `costonly` 2.0/`none`), `build_arm` (unknown keys raise), `check_pairing` (equal goals,
+starts, goal poses and initial yaw, else it raises) and `default_policy_arm` (which arm the committed
+config runs). In `jepa_plan_eval` the key applies to the headline and every ablation. Until fix B is
+built, an episode with `blocked_correction: posterior` raises.
+
 ### 6.4 Candidate fixes, cheapest first
 
 - **A. Retire (no training).** The `nohead` arm. Garden already runs this way.

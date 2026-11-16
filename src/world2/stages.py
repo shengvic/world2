@@ -901,6 +901,18 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
     return metrics
 
 
+def headline_protocol(cfg: dict[str, Any]) -> dict[str, Any]:
+    """The ``jepa_plan_eval`` headline protocol from its stage config: every ``planning_success`` argument a
+    protocol ablation may override (ADR-014)."""
+    return {
+        "localization": str(cfg.get("localization", "deadreckon")),
+        "yaw_source": str(cfg.get("yaw_source", "command")),
+        "reloc_every": int(cfg.get("reloc_every", 5)),
+        "backoff_after": int(cfg.get("backoff_after", 0)),
+        "image": [int(v) for v in cfg.get("image", [64, 48])],
+    }
+
+
 def plan_protocol(
     ctx: StageContext,
     program: SceneProgram,
@@ -924,11 +936,13 @@ def plan_protocol(
     ablation's overrides); every other ``planning_success`` argument comes from the stage config.
     ``context`` is the predictor's training context (``cfg.context`` other than ``auto`` overrides
     it) and ``blocked`` the coverage grid. ``probe`` (the ``probe`` block of ``configs/blocked_motion.yaml``)
-    adds the counterfactual blocked probe to the trace (S2 §6.1). Only ``correction="head"`` (the blocked
-    head decides) is implemented so far (S2)."""
-    if correction != "head":
-        raise ValueError(f"correction must be 'head' (the only one implemented), got {correction!r}")
-    from world2.eval.planning_eval import planning_success, probe_panel
+    adds the counterfactual blocked probe to the trace (S2 §6.1). ``correction`` is the ``blocked_correction``
+    protocol key (S2 plan D6: ``head`` = today, ``none``, ``posterior`` = fix B, not implemented before Task 5),
+    passed to ``planning_success`` as ``blocked_correction``."""
+    from world2.eval.planning_eval import BLOCKED_CORRECTIONS, planning_success, probe_panel
+
+    if correction not in BLOCKED_CORRECTIONS:
+        raise ValueError(f"correction must be one of {BLOCKED_CORRECTIONS}, got {correction!r}")
 
     if probe is not None:
         probe_panel(probe)  # a malformed panel fails before any episode runs
@@ -964,6 +978,7 @@ def plan_protocol(
         backoff_speed=float(cfg.get("backoff_speed", -0.5)),
         reloc=RelocConfig(**{**reloc_cfg, "every": int(protocol["reloc_every"])}),
         probe=probe,
+        blocked_correction=correction,
     )
 
 
@@ -1109,21 +1124,21 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         )
     renderer, encoder = ctx.renderer(), _encoder(ctx)
     # the protocol: every planning_success argument a protocol ablation may override (ADR-014)
-    protocol: dict[str, Any] = {
-        "localization": str(ctx.cfg.get("localization", "deadreckon")),
-        "yaw_source": str(ctx.cfg.get("yaw_source", "command")),
-        "reloc_every": int(ctx.cfg.get("reloc_every", 5)),
-        "backoff_after": int(ctx.cfg.get("backoff_after", 0)),
-        "image": [int(v) for v in ctx.cfg.get("image", [64, 48])],
-    }
+    protocol = headline_protocol(ctx.cfg)
 
     # headline: the planner localises itself by dead reckoning — translation from the pose head,
     # heading from the commanded rotation, re-localised against the explicit world every
     # `reloc_every` steps (ADR-010, ADR-013, ADR-014); the ablations each change one thing
     # (`protocol_ablations`: name → overrides, written as planning_<name>; the ground-truth-pose
     # protocol isolates the localisation error and may still be listed as `localization_ablations`)
+    # `blocked_correction` (S2 plan D6) applies to the headline and every ablation alike; an ablation's
+    # overrides merge into `protocol` only, as before, so the key is not one an ablation can change
     plan_kw: dict[str, Any] = dict(
-        seed=int(ctx.cfg.get("seed", 0)), n_goals=int(ctx.cfg.get("n_goals", 5)), context=context, blocked=blocked
+        seed=int(ctx.cfg.get("seed", 0)),
+        n_goals=int(ctx.cfg.get("n_goals", 5)),
+        context=context,
+        blocked=blocked,
+        correction=str(ctx.cfg.get("blocked_correction", "head")),
     )
     norm = ck.get("norm")
     out["planning"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, protocol, cem, **plan_kw)

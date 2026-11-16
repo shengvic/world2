@@ -15,12 +15,14 @@ import pytest
 import torch
 
 from world2.common.config import load_yaml
+from world2.eval import blocked_motion as bm
 from world2.eval.planning_eval import PROBE_CLASSES, planning_grid, probe_classes, step_blocked_fraction
 from world2.eval.reliability import probe_metrics
 from world2.jepa.planner import CemConfig, evaluate_sequence, probe_first_step
 from world2.jepa.predictor import ActionConditionedPredictor, PredictorConfig
 from world2.sim.occupancy import OccupancyGrid
 from world2.sim.robots import DiffDriveController
+from world2.stages import load_stage_config
 
 sys.path.insert(0, str(Path(__file__).parent))
 import s2_golden as golden
@@ -295,3 +297,177 @@ def test_probe_trace_and_labels_match_the_executor(probed: tuple[dict[str, Any],
     assert json.loads(json.dumps(trace)) == trace  # unrounded float64 survives json
     m = probe_metrics(out["per_goal"], n_boot=50)
     assert m["n_pairs"] == 14 * len(trace) and m["status"] == "pending"
+
+
+# ---------------------------------------------------------------- arms and the correction switch (D6, S2-A2, S2-A4)
+
+PROTOCOL: dict[str, Any] = {
+    "localization": "deadreckon",
+    "yaw_source": "command",
+    "reloc_every": 5,
+    "backoff_after": 3,
+    "image": [64, 48],
+}
+
+
+def test_arms_are_d6() -> None:
+    assert bm.ARMS == {
+        "head": {"blocked_weight": 2.0, "blocked_correction": "head"},
+        "nohead": {"blocked_weight": 0.0, "blocked_correction": "none"},
+        "posterior": {"blocked_weight": 0.0, "blocked_correction": "posterior"},
+        "costonly": {"blocked_weight": 2.0, "blocked_correction": "none"},
+    }
+    assert sorted(bm.ARM_PRIORITY, key=bm.ARM_PRIORITY.__getitem__) == ["head", "nohead", "posterior", "costonly"]
+
+
+def test_build_arm_resolves_cem_and_protocol() -> None:
+    cem_in = {**golden.TINY_CEM, **golden.PRODUCTION_WEIGHTS, "not_a_cem_field": 1}
+    for arm, over in bm.ARMS.items():
+        proto, cem = bm.build_arm(PROTOCOL, cem_in, arm)
+        assert isinstance(cem, CemConfig) and cem.blocked_weight == over["blocked_weight"]
+        assert cem.blocked_threshold == 0.5 and cem.horizon == 3 and cem.collision_weight == 4.0
+        assert proto == {**PROTOCOL, "blocked_correction": over["blocked_correction"]}
+    assert "blocked_correction" not in PROTOCOL  # the inputs are not changed
+    assert cem_in["blocked_weight"] == 2.0
+
+
+def test_build_arm_unknown_key_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(KeyError, match="nonsense"):
+        bm.build_arm({**PROTOCOL, "nonsense": 1}, dict(golden.TINY_CEM), "head")
+    monkeypatch.setitem(bm.ARMS, "bad", {"blocked_weight": 0.0, "max_steps": 99})
+    with pytest.raises(KeyError, match="max_steps"):
+        bm.build_arm(PROTOCOL, dict(golden.TINY_CEM), "bad")
+    with pytest.raises(KeyError, match="nosuch"):
+        bm.build_arm(PROTOCOL, dict(golden.TINY_CEM), "nosuch")
+    with pytest.raises(ValueError, match="blocked_correction"):
+        bm.build_arm({**PROTOCOL, "blocked_correction": "maybe"}, dict(golden.TINY_CEM), "nohead")
+    monkeypatch.setitem(bm.ARMS, "worse", {"blocked_correction": "sometimes"})
+    with pytest.raises(ValueError, match="blocked_correction"):
+        bm.build_arm(PROTOCOL, dict(golden.TINY_CEM), "worse")
+
+
+def _rows(n: int = 2, **change: Any) -> list[dict[str, Any]]:
+    rows = [
+        {"goal": g, "start_full": [0.1 * g, 1.0], "goal_full": [2.0, 0.5 + g], "yaw0_full": 0.25 * g, "success": True}
+        for g in range(n)
+    ]
+    rows[-1].update(change)
+    return rows
+
+
+def test_check_pairing_accepts_equal_and_rejects_unequal_episodes() -> None:
+    bm.check_pairing({"head": _rows(), "nohead": [{**r, "success": False} for r in _rows()]})  # outcomes may differ
+    for other in (
+        _rows(3),  # one more episode
+        _rows(1),  # one fewer
+        _rows(goal=5),
+        _rows(start_full=[0.1, 1.0000001]),
+        _rows(goal_full=[2.0, 1.4]),
+        _rows(yaw0_full=0.26),
+    ):
+        with pytest.raises(ValueError):
+            bm.check_pairing({"head": _rows(), "nohead": other})
+    missing = _rows()
+    del missing[0]["yaw0_full"]
+    with pytest.raises(ValueError, match="yaw0_full"):
+        bm.check_pairing({"head": _rows(), "nohead": missing})
+
+
+def test_default_policy_is_head() -> None:
+    cfg = load_stage_config("jepa_plan_eval", "mipnerf360_room")
+    assert cfg["blocked_correction"] == "head" and cfg["cem"]["blocked_weight"] == 2.0
+    assert bm.default_policy_arm(cfg, {"backoff_speed": -0.5}) == "head"
+
+
+def test_default_policy_follows_the_config() -> None:
+    cfg = load_stage_config("jepa_plan_eval", "mipnerf360_room")
+    for arm, over in bm.ARMS.items():
+        c = copy.deepcopy(cfg)
+        c["cem"]["blocked_weight"] = over["blocked_weight"]
+        c["blocked_correction"] = over["blocked_correction"]
+        if arm == "posterior":
+            c["posterior_margin"] = 0.05
+            assert bm.default_policy_arm(c, {"posterior_margin": 0.05}) == arm
+        else:
+            assert bm.default_policy_arm(c, {}) == arm
+
+
+def test_default_policy_no_match_raises() -> None:
+    cfg = load_stage_config("jepa_plan_eval", "mipnerf360_room")
+    c = copy.deepcopy(cfg)
+    c["cem"]["blocked_weight"] = 1.0  # no arm runs with this weight
+    with pytest.raises(ValueError, match="no arm"):
+        bm.default_policy_arm(c, {})
+    with pytest.raises(ValueError, match="no arm"):  # the arms ran another back-off speed than the stage
+        bm.default_policy_arm(cfg, {"backoff_speed": -0.25})
+    c = copy.deepcopy(cfg)
+    c["cem"]["blocked_weight"] = 0.0
+    c["blocked_correction"] = "posterior"
+    c["posterior_margin"] = 0.1
+    with pytest.raises(ValueError, match="no arm"):  # posterior, but not the evaluated margin
+        bm.default_policy_arm(c, {"posterior_margin": 0.05})
+
+
+def _run_arm(arm: str, probe: dict[str, Any] | None, **cem_over: Any) -> dict[str, Any]:
+    from world2.eval.planning_eval import planning_success
+    from world2.eval.relocalize import RelocConfig
+    from world2.render.backend import CpuSplatRenderer
+
+    proto, cem = bm.build_arm(PROTOCOL, {**golden.TINY_CEM, **golden.PRODUCTION_WEIGHTS, **cem_over}, arm)
+    room, assets, enc, model = golden._tiny_world()
+    out = planning_success(
+        room.program,
+        assets,
+        CpuSplatRenderer(),
+        enc,
+        model,
+        {"mean": [0.0] * 64, "std": [1.0] * 64},
+        n_goals=1,
+        max_steps=6,
+        image=(int(proto["image"][0]), int(proto["image"][1])),
+        cem=cem,
+        seed=1,
+        context=2,
+        clip_len=8,
+        localization=proto["localization"],
+        yaw_source=proto["yaw_source"],
+        backoff_after=1,
+        reloc=RelocConfig(every=int(proto["reloc_every"])),
+        probe=probe,
+        blocked_correction=proto["blocked_correction"],
+    )
+    return golden.strip_timing(out)
+
+
+@pytest.mark.slow
+def test_head_arm_probe_on_equals_probe_off() -> None:
+    """S2-A2: under the ``head`` arm (head in the cost and in the correction) the probe changes nothing."""
+    on, off = _run_arm("head", {"actions": PANEL.tolist()}), _run_arm("head", None)
+    assert on["cem"]["blocked_weight"] == 2.0 and len(on["per_goal"]) == len(off["per_goal"]) == 1
+    for a, b in zip(on["per_goal"], off["per_goal"], strict=True):
+        assert a["probe_trace"] and "probe_trace" not in b
+        assert np.array_equal(np.asarray(a["action_trace"]), np.asarray(b["action_trace"]))
+        for k in ("pose_final", "est_final", "drift_trace", "blocked_pred_trace", "blocked_true_trace"):
+            assert np.array_equal(np.asarray(a[k]), np.asarray(b[k])), k
+        for k in ("success", "steps", "final_dist", "closest", "n_blocked_moves", "n_backoffs", "n_est_blocked"):
+            assert a[k] == b[k], k
+
+
+@pytest.mark.slow
+def test_correction_switch_turns_the_head_correction_off() -> None:
+    """With the threshold at 0 the head holds every dead-reckoning step under ``head``; ``none`` holds none."""
+    head = _run_arm("head", None, blocked_threshold=0.0)
+    costonly = _run_arm("costonly", None, blocked_threshold=0.0)
+    assert head["total_est_blocked"] == len(head["per_goal"][0]["action_trace"]) > 0
+    assert costonly["total_est_blocked"] == 0
+    assert head["per_goal"][0]["blocked_pred_trace"] and costonly["per_goal"][0]["blocked_pred_trace"]
+
+
+def test_posterior_correction_waits_for_task_5() -> None:
+    from world2.eval.planning_eval import planning_success
+
+    args: list[Any] = [None] * 6
+    with pytest.raises(NotImplementedError, match="Task 5"):
+        planning_success(*args, blocked_correction="posterior")
+    with pytest.raises(ValueError, match="blocked_correction"):
+        planning_success(*args, blocked_correction="maybe")

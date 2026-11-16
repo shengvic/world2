@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-13
+- **Last updated:** 2026-11-17
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -313,8 +313,9 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   records `goal_pose_trace`, `n_replans`, `n_waypoint_steps`, `path_corners` and
   `collision_trace`. **Blocked-step head in the loop** (ADR-013): the dead-reckoning step integrates
   a step as rotation only when the head's probability that the executed action is blocked exceeds
-  `cem.blocked_threshold` (0.5) — the pose head of the v6/v7 predictors predicted ≈ 0.07 m of progress
-  per blocked frame, so the estimate ran ahead of the robot; `cem.blocked_weight` (2.0) adds the mean
+  `cem.blocked_threshold` (0.5) and the top-level `blocked_correction` is `head` (the default; `none`
+  turns this correction off, `posterior` is S2 fix B) — the pose head of the v6/v7 predictors predicted ≈ 0.07 m
+  of progress per blocked frame, so the estimate ran ahead of the robot; `cem.blocked_weight` (2.0) adds the mean
   predicted blocked probability along a CEM sample to its cost (`Plan.blocked`, `parts["blocked"]`).
   Per goal: `blocked_pred_trace` / `blocked_true_trace` (the head vs the executor per executed step),
   `n_est_blocked`, `blocked_head_acc`, `est_final` / `pose_final`; over all steps `blocked_head`

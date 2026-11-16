@@ -34,6 +34,9 @@ log = get_logger("world2.eval")
 
 LOCALIZATIONS = ("deadreckon", "gt")
 PROBE_CLASSES = ("forward", "turn", "reverse")
+# what corrects the dead-reckoning step of a blocked move (S2 plan D6): the blocked head before the fact (the
+# default), nothing (re-localisation alone), or the moved-or-stayed check on the observed frame (fix B, Task 5)
+BLOCKED_CORRECTIONS = ("head", "none", "posterior")
 
 
 def probe_classes(panel: np.ndarray | Sequence[Sequence[float]]) -> list[str]:
@@ -373,6 +376,7 @@ def planning_success(
     backoff_speed: float = -0.5,
     reloc: RelocConfig | None = None,
     probe: dict[str, Any] | None = None,
+    blocked_correction: str = "head",
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
@@ -409,6 +413,10 @@ def planning_success(
     ``cem.blocked_weight`` adds the mean predicted blocked probability of a CEM sample to its cost.
     Per goal the eval records the head's probability for every executed step next to the truth
     (``blocked_pred_trace`` / ``blocked_true_trace``) and scores it (``blocked_head``).
+    ``blocked_correction`` (S2, one of ``BLOCKED_CORRECTIONS``) says what corrects the dead-reckoning
+    step: ``"head"`` (the default; the rotation-only rule above), ``"none"`` (the head's prediction is
+    recorded but never holds the estimate; ``cem.blocked_weight`` is independent of it) or ``"posterior"``
+    (fix B: not implemented yet, raises ``NotImplementedError``).
 
     ``yaw_source`` (dead reckoning only): ``"command"`` (the headline since ADR-014) integrates the
     commanded rotation of the executed frames (ω · max_w · dt, which the executor applies in full
@@ -448,6 +456,10 @@ def planning_success(
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")
     if yaw_source not in ("head", "command"):
         raise ValueError(f"yaw_source must be 'head' or 'command', got {yaw_source!r}")
+    if blocked_correction not in BLOCKED_CORRECTIONS:
+        raise ValueError(f"blocked_correction must be one of {BLOCKED_CORRECTIONS}, got {blocked_correction!r}")
+    if blocked_correction == "posterior":
+        raise NotImplementedError("blocked_correction 'posterior' (fix B) is S2 Task 5's work; not implemented yet")
     deadreckon = localization == "deadreckon"
     panel = probe_panel(probe) if probe is not None else None
     if panel is not None and model.blocked_head is None:
@@ -646,7 +658,7 @@ def planning_success(
                 # (its estimate), composed into the world: that is all the planner knows of its motion
                 if plan.pose is not None:
                     rel = plan.pose[0].numpy()
-                    if p_blk is not None and p_blk > cem.blocked_threshold:
+                    if blocked_correction == "head" and p_blk is not None and p_blk > cem.blocked_threshold:
                         rel = np.array([0.0, 0.0, rel[2], rel[3]], np.float32)  # blocked: rotation only
                         n_est_blocked += 1
                     if yaw_source == "command":

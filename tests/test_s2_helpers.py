@@ -75,6 +75,44 @@ def test_jepa_plan_eval_stage_unchanged(stage_run: dict[str, Any]) -> None:
     assert golden.extra_keys(old, new) == {f"/{b}/per_goal[*]/{k}" for b in blocks for k in NEW_PER_GOAL}
 
 
+@pytest.mark.slow
+def test_default_blocked_correction_equals_the_golden(stage_run: dict[str, Any]) -> None:
+    """The committed config's ``blocked_correction`` is ``head``; the stage under it equals the Task 1 golden,
+    and ``planning_success`` with ``blocked_correction="head"`` passed explicitly equals the weighted golden."""
+    from world2.stages import load_stage_config
+
+    assert load_stage_config("jepa_plan_eval", "simroom")["blocked_correction"] == "head"
+    golden.compare_values(json.loads(golden.GOLDEN_STAGE.read_text()), stage_run)
+    from world2.eval.planning_eval import planning_success
+    from world2.eval.relocalize import RelocConfig
+    from world2.jepa.planner import CemConfig
+    from world2.render.backend import CpuSplatRenderer
+
+    room, assets, enc, model = golden._tiny_world()  # the arguments of golden.simroom_plan_eval(weighted=True)
+    explicit = planning_success(
+        room.program,
+        assets,
+        CpuSplatRenderer(),
+        enc,
+        model,
+        {"mean": [0.0] * 64, "std": [1.0] * 64},
+        n_goals=2,
+        max_steps=6,
+        image=(64, 48),
+        cem=CemConfig(**golden.TINY_CEM, **golden.PRODUCTION_WEIGHTS),
+        seed=0,
+        context=2,
+        clip_len=8,
+        localization="deadreckon",
+        yaw_source="command",
+        backoff_after=3,
+        reloc=RelocConfig(every=5),
+        blocked_correction="head",
+    )
+    explicit = golden.strip_timing(explicit)
+    golden.compare_values(json.loads(golden.GOLDEN_WEIGHTED.read_text()), explicit)
+
+
 _GOLDENS = {"plain": golden.GOLDEN_PLAIN, "weighted": golden.GOLDEN_WEIGHTED, "stage": golden.GOLDEN_STAGE}
 
 
@@ -227,12 +265,12 @@ def test_encode_context_pads_short_history_and_normalises() -> None:
     assert one.past is None and one.z_ctx.shape[0] == 1
 
 
-def test_plan_protocol_accepts_only_the_head_correction() -> None:
+def test_plan_protocol_rejects_an_unknown_correction() -> None:
     from world2.stages import plan_protocol
 
     kw: dict[str, Any] = dict(seed=0, n_goals=1, context=2)
     with pytest.raises(ValueError, match="correction"):
-        plan_protocol(None, None, None, None, None, None, None, {}, None, correction="posterior", **kw)  # type: ignore[arg-type]
+        plan_protocol(None, None, None, None, None, None, None, {}, None, correction="maybe", **kw)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="probe"):
         plan_protocol(None, None, None, None, None, None, None, {}, None, probe={"actions": []}, **kw)  # type: ignore[arg-type]
 
