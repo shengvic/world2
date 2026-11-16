@@ -132,8 +132,10 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
 
         # A registered capture id resolves on the shared data root and is hashed before any frame is written.
         source_path, sli_root = resolve_capture_source(src)
-        # Originals kept by an earlier undistorted run would be taken for this run's (S4 §6.3).
+        # Frames of an earlier run would be taken for this run's (S4 §6.3): the originals an undistorted run kept,
+        # and ingested frames this run does not overwrite (a shorter re-run). Nothing in either is resume state.
         shutil.rmtree(frames / "distorted", ignore_errors=True)
+        shutil.rmtree(frames / "images", ignore_errors=True)
         preflight_status = _capture_preflight(ctx, settings, kind, source_path, pose_source, sli_root, capture_id)
         meta = ingest(
             source_path,
@@ -186,6 +188,9 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         record_params.update(
             {"max_distortion_px": lens_record["max_distortion_px"], "undistorted": lens_record["undistorted"]}
         )
+        record_params.update(
+            {k: lens_record[k] for k in ("valid_area_frac", "source_used_frac") if lens_record[k] is not None}
+        )
     metrics: dict[str, Any] = {
         "n_frames": meta["n_frames"],
         "registered": sm.n_registered,
@@ -201,7 +206,11 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
     if lens_record is not None:
         metrics.update({k: lens_record[k] for k in ("camera_model", "max_distortion_px", "undistorted")})
         metrics.update(
-            {k: lens_record[k] for k in ("valid_area_frac", "crop_unsuitable") if lens_record[k] is not None}
+            {
+                k: lens_record[k]
+                for k in ("valid_area_frac", "source_used_frac", "crop_unsuitable")
+                if lens_record[k] is not None
+            }
         )
     if sli_root is not None:
         metrics.update({"capture_id": capture_id, "ingest_id": None})
@@ -375,13 +384,16 @@ def _capture_lens(
         ctx.diagnostics["lens"] = record
         if record["crop_unsuitable"]:
             log.warning(
-                "capture %s: undistortion keeps %.0f%% of the frame (%d×%d of %d×%d); the crop loses %.0f%% of it",
+                "capture %s: undistortion keeps %.0f%% of the frame (%d×%d of %d×%d) and samples %.0f%% of the "
+                "source frame; the crop loses %.0f%% of the frame and %.0f%% of the source view",
                 ctx.scene,
                 100 * record["valid_area_frac"],
                 *record["size_after"],
                 width,
                 height,
+                100 * record["source_used_frac"],
                 100 * (1 - record["valid_area_frac"]),
+                100 * (1 - record["source_used_frac"]),
             )
     log.info(
         "capture %s: lens %s, %.2f px distortion, %s",

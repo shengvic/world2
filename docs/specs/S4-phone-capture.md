@@ -245,8 +245,9 @@ The distortion is removed from the pictures, not carried in the camera.
    new pinhole intrinsics and size; the crop keeps valid pixels only.
 4. With `undistort: false` and `max_distortion_px` above 1.0 `[estimate]`, the stage fails:
    "lens distortion of N px would be ignored". This closes the silent path found in §2.
-5. The manifest records `camera_model`, the fitted parameters, `max_distortion_px`, `undistorted`
-   and the size before and after.
+5. The manifest records `camera_model`, the fitted parameters, `max_distortion_px`, `undistorted`,
+   the size before and after, `valid_area_frac` (output area ÷ source area) and `source_used_frac`
+   (the share of the source frame the undistorted output samples).
 
 Scenes whose poses are fetched or supplied (`pose_source: cameras_json | colmap_dir`, kind
 `fetched`) skip steps 2–4 unless their camera file carries distortion terms. Of these only a
@@ -443,7 +444,7 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 | Risk or question | Response |
 |---|---|
 | No ordinary phone capture exists; the registered clips are wide-angle Insta360 exports | Rehearse on one (slice 4) to exercise the lens path. The acceptance run uses a fresh capture by the guide; the rehearsed clip is the second option (ADR-025, §6.5). |
-| Undistorting a wide lens crops away much of the view | Report the size before and after. If more than a third is lost, treat the clip as unsuitable and say so. |
+| Undistorting a wide lens crops away much of the view | Report the size before and after. If more than a third is lost (measured as the smaller of the output-area share and the share of the source frame used), treat the clip as unsuitable and say so. |
 | COLMAP loses a stretch of bare wall or a dark corner | The pre-flight overlap check, the guide, the spare take, `matcher: exhaustive`. |
 | Proxy defaults were tuned on two scenes; a cluttered real room may fail the object gates | Report the failures. Per-scene settings go in the scene file. No shared default changes on one scene's evidence. |
 | Real photos differ from renders in exposure, so the photometric search misleads | The rendered-frame control separates method limit from real-photo gap; gain and offset fit if needed. |

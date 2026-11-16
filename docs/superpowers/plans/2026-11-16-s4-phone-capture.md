@@ -187,7 +187,12 @@ a hole in the spec or depart from its text; the task named in ruling 22 amends t
     crop offset. Build the map with `img_from_cam` and resample with `cv2.remap` (bilinear,
     `BORDER_CONSTANT`). Record `valid_area_frac` = new area ÷ old area, and `crop_unsuitable: true`
     when it is below 2/3 (§9 line 438, ADR-025: more than a third lost); that flag is recorded and
-    reported, never a failure. One shared camera only (the stage uses `single_camera=True`); several
+    reported, never a failure. Also record `source_used_frac`, the share of the source frame's area
+    the output samples (the output rectangle's border sent through the lens model, clipped to the
+    source frame, by shoelace area), and set `crop_unsuitable` when
+    `min(valid_area_frac, source_used_frac)` is below 2/3, so a strong barrel that keeps the whole
+    output frame but loses the source's outer field is flagged too (amended in review, 2026-11-16).
+    One shared camera only (the stage uses `single_camera=True`); several
     distinct distorted cameras fail with a clear message. *Cost if wrong:* a slightly smaller crop
     than optimal.
 15. **Frame files after undistortion.** The ingested frames move to `frames/distorted/`; the

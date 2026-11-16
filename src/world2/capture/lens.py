@@ -26,8 +26,9 @@ from world2.common.io import load_json, save_json
 
 AUTO_LIMIT_PX = 0.5  # `undistort: auto` resamples above this figure
 REJECT_LIMIT_PX = 1.0  # `undistort: false` stops the stage above this figure
-CROP_UNSUITABLE_BELOW = 2 / 3  # a crop keeping less of the frame is flagged (not failed)
+CROP_UNSUITABLE_BELOW = 2 / 3  # a crop keeping less of the frame, or of the source view, is flagged (not failed)
 GRID_STEP_PX = 8  # interior sample spacing of the distortion figure
+BORDER_SAMPLES_PER_PX = 4  # density of the output-border polygon behind the source share
 
 # Leading parameters that are not distortion terms (focal lengths and principal point), per COLMAP model.
 _N_PINHOLE_PARAMS = {
@@ -130,8 +131,57 @@ class UndistortPlan:
     src_width: int
     src_height: int
     valid_area_frac: float  # width * height / (src_width * src_height)
+    source_used_frac: float  # share of the source frame's area the output samples (see `source_used_frac`)
     map_x: np.ndarray  # (height, width) float32: source pixel index for each output pixel
     map_y: np.ndarray
+
+
+def _clip_to_frame(poly: np.ndarray, width: int, height: int) -> np.ndarray:
+    """Sutherland–Hodgman: the part of polygon ``(m, 2)`` inside ``[0, width] × [0, height]``."""
+    pts = np.asarray(poly, np.float64).reshape(-1, 2)
+    # Half-planes sign * (q[axis] - bound) >= 0: x >= 0, x <= width, y >= 0, y <= height.
+    for axis, bound, sign in ((0, 0.0, 1.0), (0, float(width), -1.0), (1, 0.0, 1.0), (1, float(height), -1.0)):
+        if len(pts) == 0:
+            break
+        out: list[np.ndarray] = []
+        prev = pts[-1]
+        for cur in pts:
+            d_prev, d_cur = sign * (prev[axis] - bound), sign * (cur[axis] - bound)
+            if (d_prev >= 0) != (d_cur >= 0):  # the edge crosses the line: keep the crossing
+                out.append(prev + (cur - prev) * (d_prev / (d_prev - d_cur)))
+            if d_cur >= 0:
+                out.append(cur)
+            prev = cur
+        pts = np.array(out, np.float64).reshape(-1, 2)
+    return pts
+
+
+def source_used_frac(maps: Maps, x0: int, y0: int, out_w: int, out_h: int, width: int, height: int) -> float:
+    """The share of the source frame's area that the output rectangle samples (amended ruling 14).
+
+    The output rectangle's border, in COLMAP coordinates of the uncropped pinhole image (pixel edges ``x0 ..
+    x0 + out_w``, ``y0 .. y0 + out_h``), is sampled ``BORDER_SAMPLES_PER_PX`` times per pixel, sent through the
+    lens model to source pixels, clipped to the source frame and measured with the shoelace formula. A barrel lens
+    whose crop keeps the whole output frame still loses the source's outer field; this figure shows it.
+    """
+    _, to_pix, (fx, fy, cx, cy) = maps
+
+    def side(n: int) -> np.ndarray:
+        return np.arange(n * BORDER_SAMPLES_PER_PX, dtype=np.float64) / BORDER_SAMPLES_PER_PX
+
+    xa, xb, ya, yb = float(x0), float(x0 + out_w), float(y0), float(y0 + out_h)
+    sx, sy = side(out_w), side(out_h)
+    xs = np.concatenate([xa + sx, np.full(len(sy), xb), xb - sx, np.full(len(sy), xa)])
+    ys = np.concatenate([np.full(len(sx), ya), ya + sy, np.full(len(sx), yb), yb - sy])
+    src = to_pix(np.column_stack([(xs - cx) / fx, (ys - cy) / fy]))
+    if not np.all(np.isfinite(src)):
+        raise ValueError("the lens model maps part of the output border to no source pixel")
+    poly = _clip_to_frame(src, width, height)
+    if len(poly) < 3:
+        return 0.0
+    x, y = poly[:, 0], poly[:, 1]
+    area = 0.5 * abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+    return area / (width * height)
 
 
 def undistort_plan(camera_model: str, params: Sequence[float], width: int, height: int) -> UndistortPlan:
@@ -139,7 +189,8 @@ def undistort_plan(camera_model: str, params: Sequence[float], width: int, heigh
 
     The valid rectangle (ruling 14) is the largest axis-aligned one inside the image of the frame's border:
     left = ceil of the largest x over the mapped left edge, right = floor of the smallest x over the right edge,
-    likewise top and bottom. It is clipped to the original frame, so a frame never grows.
+    likewise top and bottom. It is clipped to the original frame, so a frame never grows. ``source_used_frac``
+    records how much of the source frame that rectangle samples (amended in review, 2026-11-16).
     """
     maps = _model_maps(camera_model, params, width, height)
     _, to_pix, (fx, fy, cx, cy) = maps
@@ -174,6 +225,7 @@ def undistort_plan(camera_model: str, params: Sequence[float], width: int, heigh
         src_width=int(width),
         src_height=int(height),
         valid_area_frac=out_w * out_h / (width * height),
+        source_used_frac=source_used_frac(maps, x0, y0, out_w, out_h, width, height),
         map_x=src[:, 0].reshape(out_h, out_w).astype(np.float32),
         map_y=src[:, 1].reshape(out_h, out_w).astype(np.float32),
     )
@@ -207,6 +259,7 @@ def measure_lens(
         "undistorted": False,
         "size_after": None,
         "valid_area_frac": None,
+        "source_used_frac": None,
         "crop_unsuitable": None,
     }
 
@@ -276,5 +329,7 @@ def apply_undistortion(
         "undistorted": True,
         "size_after": [plan.width, plan.height],
         "valid_area_frac": plan.valid_area_frac,
-        "crop_unsuitable": plan.valid_area_frac < CROP_UNSUITABLE_BELOW,
+        "source_used_frac": plan.source_used_frac,
+        # Advisory (S4 §6.3): the crop loses output area, or the resampling loses the source's outer field.
+        "crop_unsuitable": min(plan.valid_area_frac, plan.source_used_frac) < CROP_UNSUITABLE_BELOW,
     }

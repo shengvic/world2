@@ -30,6 +30,10 @@ W, H = 192, 144  # straight-render size
 FOV_X_DEG = 70.0
 BEND = (-0.08, 0.01, 0.0005, -0.0005)  # OPENCV k1, k2, p1, p2: the S4-A2 test lens
 PINCUSHION = (0.5, 0.0, 0.0, 0.0)  # a strong pincushion: loses more than a third of the frame (see the report)
+# A strong barrel: the crop keeps the whole output frame but samples only ~62 % of the source frame. Monotone over
+# the frame (d r_d / d r = 1 + 3 k1 r^2 + 5 k2 r^4 >= 0.25), so the lens maths never folds over.
+STRONG_BARREL = (-0.5, 0.15, 0.0, 0.0)
+SUBSAMPLES = 4  # brute-force source-share check: 4 x 4 samples per source pixel
 VIEW_IDS = (0, 3, 6, 9)  # four ring views of the SimRoom
 PSNR_MIN_DB = 35.0
 MARGIN_PX = 2
@@ -115,9 +119,27 @@ def main(p):
 
     def rect(pl):
         return {"x0": pl.x0, "y0": pl.y0, "width": pl.width, "height": pl.height, "fx": pl.fx, "fy": pl.fy,
-                "cx": pl.cx, "cy": pl.cy, "valid_area_frac": pl.valid_area_frac}
+                "cx": pl.cx, "cy": pl.cy, "valid_area_frac": pl.valid_area_frac,
+                "source_used_frac": pl.source_used_frac}
+
+    # Independent source share: sample every source pixel on an s x s sub-grid (COLMAP coordinates), send each
+    # sample through pycolmap to the pinhole camera, and count those landing inside the output rectangle.
+    s = p["subsamples"]
+    off = (np.arange(s) + 0.5) / s
+    su, sv = np.meshgrid(np.arange(w * s) // s + np.tile(off, w), np.arange(h * s) // s + np.tile(off, h))
+    sub = np.column_stack([su.ravel(), sv.ravel()])
+
+    def used_brute(prm, pl):
+        c = pycolmap.Camera(model="OPENCV", width=w, height=h, params=prm)
+        m = np.asarray(c.cam_from_img(sub), np.float64)
+        bx = c.focal_length_x * m[:, 0] + c.principal_point_x
+        by = c.focal_length_y * m[:, 1] + c.principal_point_y
+        x0, y0 = pl.x0, pl.y0  # the rectangle in COLMAP coordinates: pixel edges x0 .. x0 + width
+        inside = (bx >= x0) & (bx <= x0 + pl.width) & (by >= y0) & (by <= y0 + pl.height)
+        return float(np.mean(inside & np.isfinite(bx) & np.isfinite(by)))
 
     pin = lens.undistort_plan("OPENCV", p["pincushion"], w, h)
+    strong = lens.undistort_plan("OPENCV", p["strong"], w, h)
     record = lens.measure_lens("OPENCV", p["pincushion"], w, h, "auto")
     applied = lens.apply_undistortion(
         Path(p["apply_frames"]), [Path(c) for c in p["apply_cameras"]], pin, record
@@ -134,6 +156,12 @@ def main(p):
         "max_zero": lens.max_distortion_px("OPENCV", params[:4] + [0.0, 0.0, 0.0, 0.0], w, h),
         "plan": rect(plan),
         "pincushion_plan": rect(pin),
+        "strong_plan": rect(strong),
+        "brute_used": {
+            "plan": used_brute(params, plan),
+            "pincushion_plan": used_brute(p["pincushion"], pin),
+            "strong_plan": used_brute(p["strong"], strong),
+        },
         "applied": applied,
         "probe_norm": norm.tolist(),
         "probe_back": to_pix(norm).tolist(),
@@ -161,6 +189,7 @@ def maths(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     c0 = cams[0]
     params = [c0.fx, c0.fy, c0.cx, c0.cy, *BEND]
     pincushion = [c0.fx, c0.fy, c0.cx, c0.cy, *PINCUSHION]
+    strong = [c0.fx, c0.fy, c0.cx, c0.cy, *STRONG_BARREL]
     # A captured frames folder (JPEG, the stage's format) and two cameras.json files for apply_undistortion.
     frames = d / "capture" / "frames"
     (frames / "images").mkdir(parents=True)
@@ -180,13 +209,16 @@ def maths(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         "h": H,
         "params": params,
         "pincushion": pincushion,
+        "strong": strong,
+        "subsamples": SUBSAMPLES,
         "straight": straight,
         "probe": probe.tolist(),
         "apply_frames": str(frames),
         "apply_cameras": [str(f) for f in cam_files],
     }
     out = run_in_child(_MATHS_CHILD, payload)
-    out.update({"dir": d, "params": params, "pincushion": pincushion, "cams": shared, "probe": probe})
+    out.update({"dir": d, "params": params, "pincushion": pincushion, "strong": strong, "cams": shared})
+    out["probe"] = probe
     out["straight"] = [np.load(f) for f in straight]
     out["undistorted"] = [np.load(d / f"undistorted_{i}.npy") for i in range(len(straight))]
     return out
@@ -256,10 +288,37 @@ def test_opencv_stand_in_matches_pycolmap(maths: dict[str, Any]) -> None:
     lens_plan = lens.undistort_plan  # same rectangle through the stand-in
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(lens, "_model_maps", _opencv_maps)
-        for params, key in ((maths["params"], "plan"), (maths["pincushion"], "pincushion_plan")):
+        for params, key in (
+            (maths["params"], "plan"),
+            (maths["pincushion"], "pincushion_plan"),
+            (maths["strong"], "strong_plan"),
+        ):
             plan = lens_plan("OPENCV", params, W, H)
             got = {k: getattr(plan, k) for k in maths[key]}
             assert got == pytest.approx(maths[key]), key
+
+
+def test_source_used_frac_matches_brute_force(maths: dict[str, Any]) -> None:
+    """I1: the source share agrees with an independent count over sub-sampled source pixels, through pycolmap."""
+    for key in ("plan", "pincushion_plan", "strong_plan"):
+        got, want = maths[key]["source_used_frac"], maths["brute_used"][key]
+        print(
+            f"{key}: source_used_frac {got:.4f}, brute-force {want:.4f}, valid_area_frac "
+            f"{maths[key]['valid_area_frac']:.4f}"
+        )
+        assert got == pytest.approx(want, abs=0.005), key
+    strong, mild = maths["strong_plan"], maths["plan"]
+    assert strong["valid_area_frac"] == 1.0 and strong["source_used_frac"] < 2 / 3  # flagged by the source share
+    assert mild["valid_area_frac"] == 1.0 and mild["source_used_frac"] > 2 / 3  # the S4-A2 lens is not
+
+
+def test_pinhole_plan_uses_whole_source(stand_in: None) -> None:
+    """A pinhole or near-pinhole lens samples the whole source frame."""
+    pin = lens.undistort_plan("PINHOLE", _opencv_params(W, H, (0.0, 0.0, 0.0, 0.0))[:4], W, H)
+    assert pin.valid_area_frac == 1.0 and pin.source_used_frac == pytest.approx(1.0, abs=1e-9)
+    # A near-pinhole barrel (a near-zero pincushion would lose a border pixel to ruling 14's ceil instead).
+    near = lens.undistort_plan("OPENCV", _opencv_params(W, H, (-1e-6, 0.0, 0.0, 0.0)), W, H)
+    assert near.valid_area_frac == 1.0 and near.source_used_frac == pytest.approx(1.0, abs=1e-4)
 
 
 def test_has_distortion() -> None:
@@ -286,6 +345,7 @@ def _record(figure: float, undistort: str, distorted: bool = True) -> dict[str, 
         "undistorted": False,
         "size_after": None,
         "valid_area_frac": None,
+        "source_used_frac": None,
         "crop_unsuitable": None,
     }
 
@@ -389,6 +449,7 @@ FAILURE_FIELDS = {
     "undistorted",
     "size_after",
     "valid_area_frac",
+    "source_used_frac",
     "crop_unsuitable",
 }
 
@@ -408,7 +469,7 @@ def test_undistort_false_above_limit_fails_with_figure(
     assert set(rec) == FAILURE_FIELDS
     assert float(match.group(1)) == round(rec["max_distortion_px"], 1) and rec["max_distortion_px"] > 1.0
     assert rec["undistorted"] is False and rec["size_after"] is None
-    assert rec["valid_area_frac"] is None and rec["crop_unsuitable"] is None
+    assert rec["valid_area_frac"] is None and rec["source_used_frac"] is None and rec["crop_unsuitable"] is None
     assert rec["camera_model"] == "OPENCV" and rec["undistort"] == "false" and rec["size_before"] == [PHOTO_W, PHOTO_H]
     assert "registration" in m["diagnostics"] and m["diagnostics"]["registration"]["passed"] is True
     assert not (tmp_path / "artifacts" / "capture" / "s" / "frames" / "distorted").exists()
@@ -450,6 +511,9 @@ def test_auto_undistorts_and_records(
     assert metrics["undistorted"] is True and metrics["camera_model"] == "OPENCV"
     assert metrics["max_distortion_px"] == rec["max_distortion_px"] > 0.5
     assert metrics["valid_area_frac"] == rec["valid_area_frac"] and "crop_unsuitable" in metrics
+    # The mild S4-A2 lens keeps most of the source frame: recorded, not flagged.
+    assert metrics["source_used_frac"] == rec["source_used_frac"] > 2 / 3
+    assert rec["crop_unsuitable"] is False and metrics["crop_unsuitable"] is False
     w, h = rec["size_after"]
     for f in (out / "cameras.json", out / "colmap" / "cameras.json"):
         assert {(c["w"], c["h"]) for c in json.loads(f.read_text())} == {(w, h)}
@@ -469,19 +533,56 @@ def test_crop_unsuitable_is_flagged_not_failed(
     assert any("crop" in r.getMessage() and "%" in r.getMessage() for r in caplog.records)
 
 
-def test_rerun_clears_distorted_frames(
+def test_strong_barrel_flagged_by_source_share(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stand_in: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """I1: a strong barrel keeps the whole output frame but loses the source's outer field; that is flagged
+    (advisory) and the share reaches the record, the metrics and the registry's success record."""
+    from world2.capture import sli_sources as sli
+
+    root = tmp_path / "6.SLI"
+    clip = root / "sources/sli-data/DCIM/Camera01/clip.mp4"
+    clip.parent.mkdir(parents=True)
+    vw = cv2.VideoWriter(str(clip), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (PHOTO_W, PHOTO_H))
+    rng = np.random.default_rng(2)
+    for _ in range(10):
+        vw.write(rng.integers(0, 255, (PHOTO_H, PHOTO_W, 3), dtype=np.uint8))
+    vw.release()
+    sli.scan(root)
+    monkeypatch.setenv("SLI_DATA_ROOT", str(root))
+    _fake_colmap(monkeypatch, "OPENCV", STRONG_BARREL)
+    src = {"kind": "video", "capture": "clip", "min_sharpness": 0, "camera_model": "OPENCV"}
+    metrics = _run_stage(tmp_path / "ws", "s", {"source": src, "preflight": "report"})
+    m = _manifest(tmp_path / "ws", "s")
+    rec = m["diagnostics"]["lens"]
+    assert m["status"] == "done" and rec["undistorted"] is True
+    assert rec["valid_area_frac"] == 1.0 and rec["size_after"] == [PHOTO_W, PHOTO_H]
+    assert rec["source_used_frac"] < 2 / 3 and rec["crop_unsuitable"] is True
+    assert metrics["source_used_frac"] == rec["source_used_frac"] and metrics["crop_unsuitable"] is True
+    assert m["metrics"]["source_used_frac"] == rec["source_used_frac"]
+    (ok,) = sli.read_ingests(root, "world2")
+    assert ok["status"] == "ok"
+    assert ok["params"]["source_used_frac"] == rec["source_used_frac"] and ok["params"]["valid_area_frac"] == 1.0
+    assert any("source frame" in r.getMessage() for r in caplog.records)
+
+
+def test_rerun_clears_distorted_and_ingested_frames(
     photos: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stand_in: None
 ) -> None:
+    """I2: a re-run with fewer photos leaves only its own frames in frames/images and frames/distorted."""
     _fake_colmap(monkeypatch, "OPENCV", BEND)
-    cfg = _photos_cfg(photos, camera_model="OPENCV")
-    _run_stage(tmp_path, "s", cfg)
-    distorted = tmp_path / "artifacts" / "capture" / "s" / "frames" / "distorted"
-    stray = distorted / "stray.jpg"
-    stray.write_bytes(b"left over")
-    _run_stage(tmp_path, "s", cfg)
-    assert not stray.exists()
-    assert sorted(p.name for p in distorted.iterdir()) == [f"{i:05d}.jpg" for i in range(8)]
-    for p in distorted.iterdir():
+    _run_stage(tmp_path, "s", _photos_cfg(photos, camera_model="OPENCV"))
+    frames = tmp_path / "artifacts" / "capture" / "s" / "frames"
+    assert len(list((frames / "images").iterdir())) == 8
+    fewer = tmp_path / "fewer"
+    fewer.mkdir()
+    for f in sorted(photos.glob("*.jpg"))[:5]:
+        shutil.copy(f, fewer / f.name)
+    _run_stage(tmp_path, "s", _photos_cfg(fewer, camera_model="OPENCV"))
+    want = [f"{i:05d}.jpg" for i in range(5)]
+    assert sorted(p.name for p in (frames / "distorted").iterdir()) == want
+    assert sorted(p.name for p in (frames / "images").iterdir()) == want
+    for p in (frames / "distorted").iterdir():
         assert cv2.imread(str(p)).shape[:2] == (PHOTO_H, PHOTO_W)  # originals, not twice-undistorted frames
 
 

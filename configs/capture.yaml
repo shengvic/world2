@@ -9,7 +9,8 @@ source:
   #   undistort: auto   resample to a pinhole camera when it is above 0.5 px (default)
   #   undistort: true   resample whenever the model has a distortion term (a no-op without one)
   #   undistort: false  never resample; fail above 1.0 px ("lens distortion of N px would be ignored")
-  # Resampling crops to the valid rectangle (flagged crop_unsuitable, not failed, below 2/3 of the frame),
+  # Resampling crops to the valid rectangle (flagged crop_unsuitable, not failed, when it keeps under 2/3
+  # of the frame or samples under 2/3 of the source frame),
   # keeps the originals in frames/distorted/ and writes pinhole intrinsics to cameras.json.
 renderer: auto
 # Registration gate (S4 §6.4): for kinds photos/video with pose_source colmap, the stage fails when

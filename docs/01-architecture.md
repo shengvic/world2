@@ -197,14 +197,20 @@ is present only when the stage filled it, so other manifests keep their shape.
   originals move to `frames/distorted/` and resampled frames take their names in `frames/images/`;
   `cameras.json` and `colmap/cameras.json` get the new `w h fx fy cx cy` with poses untouched (one
   shared camera only: distinct camera intrinsics raise `ValueError`). `colmap/sparse/` and
-  `colmap_info.json` keep the fitted distorted model. A crop keeping under 2/3 of the frame sets
-  `crop_unsuitable` and logs a warning naming the share lost; it does not fail. A re-run removes
-  `frames/distorted/` right after source resolution, before pre-flight and ingest. Record
-  (`diagnostics.lens`): `camera_model`, `params`, `undistort`, `max_distortion_px`, `size_before`
-  `[w, h]`, `undistorted`, `size_after`, `valid_area_frac`, `crop_unsuitable` (the last three `null`
-  when not resampled). Metrics gain `camera_model`, `max_distortion_px`, `undistorted` and, when not
-  null, `valid_area_frac` and `crop_unsuitable`; the success registry record's params gain
-  `max_distortion_px` and `undistorted`. pycolmap is imported only inside `lens._model_maps` (it cannot
+  `colmap_info.json` keep the fitted distorted model. `valid_area_frac` = output area ÷ source area;
+  `source_used_frac` = the share of the source frame's area the output samples (the output
+  rectangle's border, 4 samples per pixel, sent through the lens model, clipped to the source frame,
+  shoelace area ÷ source area), which shows a strong barrel's lost outer field even when the crop
+  keeps the whole output frame. When `min(valid_area_frac, source_used_frac)` is under 2/3,
+  `crop_unsuitable` is set and a warning names both shares lost; it does not fail. For the video and
+  photos kinds a re-run removes `frames/distorted/` and `frames/images/` right after source
+  resolution, before pre-flight and ingest (neither holds resume state). Record (`diagnostics.lens`):
+  `camera_model`, `params`, `undistort`, `max_distortion_px`, `size_before` `[w, h]`, `undistorted`,
+  `size_after`, `valid_area_frac`, `source_used_frac`, `crop_unsuitable` (the last four `null` when
+  not resampled). Metrics gain `camera_model`, `max_distortion_px`, `undistorted` and, when not null,
+  `valid_area_frac`, `source_used_frac` and `crop_unsuitable`; the success registry record's params
+  gain `max_distortion_px`, `undistorted` and, when not null, `valid_area_frac` and
+  `source_used_frac`. pycolmap is imported only inside `lens._model_maps` (it cannot
   share a process with torch on macOS); tests run the real maths in a torch-free child process.
 - `colmap/colmap_info.json`: `registered`, `images`, `points`, `matcher`, `maps`, `model_sizes`,
   `mean_reproj_error` (largest model, px), `camera_model` and `params` (its single camera's model and
