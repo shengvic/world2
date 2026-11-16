@@ -839,27 +839,29 @@ no path.
   (amendment (a)).
 - **Hash binding.** `base_program_sha` must equal `SceneProgram.sha()` of the input, and `scene`
   its name; otherwise the edit is refused, because it was written against a different world.
-- **Poses.** `to` takes `pos` (3 numbers) and either `yaw_deg` or a wxyz `quat` (norm within 1 %),
-  and keeps the old orientation when neither is given. `by` takes `dpos` (2 or 3 numbers) and
-  `dyaw_deg`, applied as a z rotation on the left of the old quaternion. Moving an articulated
-  object is an error.
+- **Poses.** `to` (of `move` and `duplicate`) takes `pos` (2 numbers keep the height, 3 set it;
+  `add` needs 3) and either `yaw_deg` or a wxyz `quat` (norm within 1 %), and keeps the old
+  orientation when neither is given. `by` takes `dpos` (2 or 3 numbers) and `dyaw_deg`, applied
+  as a z rotation on the left of the old quaternion. Moving an articulated object is an error.
 - **New IDs (amendment (b)).** New ID = `max(IDs in the input program, meta.edit.max_id of the
   input, IDs assigned earlier in the file) + 1`. `max_id` counts IDs that were created and then
   removed in the same file, so no ID is given out twice along a lineage.
 - **`meta.edit`.** `{name, edits_sha, base_program_sha, max_id, ops[{index, kind, id, new_id}],
   created{"<id>": {from, root}}, transient[]}`. `created` holds surviving new objects only; `root`
-  is the input-program ID the copy descends from (null for `add`). Lineage is computed by one
-  replay pass before any object is built. The scene program stays at version 1; only `meta` grows.
+  is the input-program ID the copy descends from (null for an `add` and for copies of added
+  objects). Lineage is computed by one replay pass before any object is built. The scene program
+  stays at version 1; only `meta` grows.
 - **`add` (amendment (c)).** Path-free primitives only; today that is `box`. A mesh needs file
   paths, which an edit file never carries, so a mesh `add` is an error. Added and duplicated
   objects get `source: "edit"` and confidence 1.0.
 - **Placement (amendment (i)).** Each named object is reported with: overlaps by 15-axis SAT on
   oriented boxes (walls as boxes; overlap tolerance 0.005 m `[estimate]`); inside the floor
-  polygon, above the floor and below the ceiling, tested on all 8 corners; support within 0.02 m
-  of the floor or of the top face of a level object whose top overlaps the footprint. A tilted
-  object is never a supporter. A tilted edited object is supported only by the floor; resting on
-  another object it is unsupported with `support_reason: "tilted_object_needs_floor"`. `possible`
-  is no overlap above tolerance, inside, below the ceiling and supported.
+  polygon and below the ceiling, tested on all 8 corners; support, measured from the lowest of the
+  8 corners, within 0.02 m of the floor or of the top face of a level object whose top overlaps the
+  footprint. A tilted object is never a supporter. A tilted edited object is supported only by
+  the floor; resting on another object it is unsupported with `support_reason:
+  "tilted_object_needs_floor"`. `possible` is no overlap above tolerance, inside, below the
+  ceiling and supported.
 - **Later in the same version.** The `set` op (S3-R10) joins `world2.edits/1` in S3 Task 8 under
   ADR-031; it adds an op kind and changes nothing above.
 
