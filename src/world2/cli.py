@@ -38,6 +38,7 @@ def stage(
         str,
         typer.Argument(
             help="capture|recon|proxy|name_objects|rollouts|jepa_features|jepa_train|jepa_plan_eval|eval|smoke|refiner_probe|refiner_train|refiner_eval|fetch_data"
+            "|edit (see `world2 edit`)"
         ),
     ],
     scene: Scene = "simroom",
@@ -515,9 +516,118 @@ def kaggle_render_all(user: User = None, source: str = "dataset") -> None:
         "refiner_eval",
         "name_objects",
         "eval",
+        "edit",
     ]
     for p in render_all(scenes, stages_, user, source):
         typer.echo(str(p))
+
+
+@app.command("edit")
+def edit(
+    scene: Annotated[str, typer.Option("--scene", "-s", help="scene name")],
+    edits: Annotated[Path | None, typer.Option("--edits", help="edit file (configs/edits/<scene>/<name>.json)")] = None,
+    scan: Annotated[bool, typer.Option("--scan", help="scan mode: a trial remove per object -> scan.json")] = False,
+    workspace: Workspace_ = None,
+    override: Overrides = None,
+    timeout: Timeout = None,
+) -> None:
+    """Object edits on the proxy world: one edit file (--edits) or the scan of every object (--scan).
+
+    Exit 0 when the run is complete, 1 when the stage failed or is incomplete, 2 on bad input.
+    """
+    from world2 import stages
+    from world2.common.io import load_json
+    from world2.kaggle.artifacts import find_input
+    from world2.proxy.edit import EditFile, apply_edits
+    from world2.proxy.program import SceneProgram
+
+    if (edits is None) == (not scan):
+        typer.echo("world2 edit: give exactly one of --edits and --scan")
+        raise typer.Exit(2)
+    ws = Workspace(workspace) if workspace else Workspace.default()
+    # validation before anything is written (F6): no artifacts/edit/ on bad input
+    prox = find_input("proxy", scene, ws)
+    if prox is None:
+        typer.echo(f"world2 edit: no proxy artifact for scene {scene!r} under {ws.artifacts}")
+        raise typer.Exit(2)
+    try:
+        program = SceneProgram.load(prox / "scene_program.json")
+        name = None
+        if edits is not None:
+            edits = edits.resolve()
+            f = EditFile.load(edits)
+            apply_edits(program, f)
+            name = f.name
+    except (OSError, ValueError) as e:
+        typer.echo(f"world2 edit: {e}")
+        raise typer.Exit(2) from None
+    extra = [f"edits={edits}"] if edits is not None else ["scan=true"]
+    try:
+        cfg = stages.load_stage_config("edit", scene, [*(override or []), *extra])
+        index = stages.run("edit", scene, cfg, ws, TimeBudget.from_timeout(timeout))
+    except Exception as e:  # the stage raised: the runner wrote a failed manifest
+        typer.echo(f"world2 edit: the edit stage failed: {e!r}")
+        raise typer.Exit(1) from None
+    out = ws.stage_dir("edit", scene, create=False)
+    if name is not None:
+        m = load_json(out / name / "metrics.json")
+        typer.echo(f"edit dir: {out / name}")
+        typer.echo(f"renderer {m['renderer']}")
+        typer.echo(f"device {m['device']}")
+        for key in ("source_unchanged", "locality_psnr_min_db", "settle_penetration_m", "determinism"):
+            typer.echo(f"{key} {m['gates'][key]}")
+        typer.echo(f"not_measured {m['gates']['not_measured']}")
+        complete, reasons = m["complete"], m["incomplete_reason"]
+    else:
+        s = load_json(out / "scan.json")
+        typer.echo(f"scan: {out / 'scan.json'}")
+        typer.echo(f"renderer {s['renderer']}")
+        typer.echo(f"device {s['device']}")
+        for key in ("n_evaluable", "n_pass", "pass_rate", "demo_ready", "ranked"):
+            typer.echo(f"{key} {s[key]}")
+        complete, reasons = s["complete"], s["incomplete_reason"]
+    typer.echo(f"complete {complete}" + ("" if complete else f" ({', '.join(reasons)})"))
+    if complete is not True or index.get("complete") is not True:
+        raise typer.Exit(1)
+
+
+@app.command("edit-pick")
+def edit_pick(
+    scan: Annotated[Path, typer.Option("--scan", help="scan.json of a scan run")],
+    program: Annotated[Path, typer.Option("--program", help="scene_program.json the scan was run on")],
+    scene: Annotated[str, typer.Option("--scene", "-s", help="scene name")],
+    out: Annotated[Path, typer.Option("--out", help="edit file to write (configs/edits/<scene>/demo.json)")],
+) -> None:
+    """Write the demo edit file from a scan: move the top-ranked object, remove the second-ranked one."""
+    from world2.common.io import load_json
+    from world2.eval.edit_pick import NotDemoReadyError, pick_demo
+    from world2.proxy.program import SceneProgram
+
+    try:
+        s = load_json(scan)
+        prog = SceneProgram.load(program)
+    except (OSError, ValueError) as e:
+        typer.echo(f"world2 edit-pick: {e}")
+        raise typer.Exit(2) from None
+    if prog.name != scene:
+        typer.echo(f"world2 edit-pick: the program is scene {prog.name!r}, not {scene!r}")
+        raise typer.Exit(2)
+    try:
+        f, placement = pick_demo(s, prog, out.stem)
+    except NotDemoReadyError as e:
+        typer.echo(str(e))
+        raise typer.Exit(1) from None
+    except ValueError as e:  # EditError: the picked file does not apply
+        typer.echo(f"world2 edit-pick: {e}")
+        raise typer.Exit(1) from None
+    f.save(out)
+    top, second = s["ranked"][0], s["ranked"][1]
+    target = next(r["move_target"] for r in s["objects"] if r["id"] == top)
+    typer.echo(f"wrote {out}: move {top} to {target}, remove {second}")
+    typer.echo(f"placement of {top}: possible {placement['possible']} {placement['objects'][str(top)]}")
+    n_pass = int(s.get("n_pass", 0))
+    if n_pass < 2:
+        typer.echo(f"only {n_pass} object(s) pass the locality threshold: the owner may veto before R2")
 
 
 if __name__ == "__main__":

@@ -1565,6 +1565,8 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     from world2.sim.world import World
 
     cfg = ctx.cfg
+    if bool(cfg.get("scan", False)):
+        return _edit_scan(ctx)
     # 1. source ----------------------------------------------------------------------------------
     prox = ctx.input("proxy")
     assert prox is not None
@@ -1789,6 +1791,167 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     }
     if "scan" in old:
         index["scan"] = old["scan"]
+    return index
+
+
+SCAN_RINGS_M = (0.5, 0.75, 1.0, 1.25)
+SCAN_ANGLES = 16  # 22.5° apart
+
+
+def scan_offsets(n: int) -> list[tuple[float, float]]:
+    """The first ``n`` (dx, dy) placement candidates: rings 0.5…1.25 m, inner ring first, 16 angles each."""
+    import math
+
+    if not 1 <= n <= len(SCAN_RINGS_M) * SCAN_ANGLES:
+        raise ValueError(f"edit: scan_candidates must be in 1..{len(SCAN_RINGS_M) * SCAN_ANGLES}, got {n}")
+    out = [
+        (r * math.cos(2 * math.pi * k / SCAN_ANGLES), r * math.sin(2 * math.pi * k / SCAN_ANGLES))
+        for r in SCAN_RINGS_M
+        for k in range(SCAN_ANGLES)
+    ]
+    return out[:n]
+
+
+def _edit_scan(ctx: StageContext) -> dict[str, Any]:
+    """Scan mode (S3 §5.4, Task 5): a trial remove per object, ranked by locality; writes ``scan.json`` only.
+
+    The returned index carries the earlier one forward (``edits`` unchanged) with the scan summary under ``scan``;
+    its top-level ``complete`` is this scan's own, so a failed scan is never ``done``.
+    """
+    from world2.common import io
+    from world2.eval import edit_metrics as em
+    from world2.proxy.edit import EditFile, apply_edits, edited_ids, placement_report
+    from world2.proxy.program import SceneProgram
+    from world2.recon.gaussians import GaussianSet
+    from world2.render import edit as redit
+    from world2.render import edit_clips as ec
+
+    cfg = ctx.cfg
+    prox = ctx.input("proxy")
+    assert prox is not None
+    inputs = {"proxy": _input_record(ctx, "proxy")}
+    program = SceneProgram.load(prox / "scene_program.json")
+    splats = GaussianSet.load_pt(prox / "splats.pt")
+    renderer = ctx.renderer()
+    ccfg = ec.ClipConfig(
+        orbit_views=int(cfg.get("scan_views", 8)),
+        image_w=int(cfg.get("scan_w", 128)),
+        image_h=int(cfg.get("scan_h", 96)),
+        fov_x_deg=float(cfg.get("fov_x_deg", 70.0)),
+        seed=int(cfg.get("seed", 0)),
+    )
+    n_cand = int(cfg.get("scan_candidates", 64))
+    offsets = scan_offsets(n_cand)
+    threshold = float(cfg.get("locality_min_db", em.LOCALITY_MIN_DB))
+    dilate_frac = float(cfg.get("dilate_frac", em.DILATE_FRAC))
+    spacing = float(splats.meta.get("spacing", 0.1))
+    bg = np.full(3, 0.9, dtype=np.float32)
+    counts = {int(i): int((splats.object_ids == i).sum()) for i in torch.unique(splats.object_ids).tolist()}
+    reasons: list[str] = []
+    rows: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    scan_cams: dict[int, list[Any]] = {}
+    longest = 0.0
+    for obj in sorted(program.objects, key=lambda o: o.id):
+        if ctx.budget.should_stop() or ctx.budget.remaining() < longest:
+            reasons.append("time_budget")
+            break
+        t0 = time.time()
+        oid, n = obj.id, counts.get(obj.id, 0)
+        row: dict[str, Any] = {
+            "id": oid,
+            "name": obj.name,
+            "cls": obj.cls,
+            "n_gaussians": n,
+            "locality_min_db": None,
+            "residue": None,
+            "evaluable": False,
+            "reason": None,
+            "move_target": None,
+            "candidates_searched": 0,
+        }
+        rows.append(row)
+        if n == 0:  # never a trial remove: edit_splats raises for an object without Gaussians
+            row["reason"] = "no_gaussians"
+            skipped.append({"id": oid, "reason": "no_gaussians"})
+            continue
+        raw = {"schema": "world2.edits/1", "scene": program.name, "name": f"scan-{oid}"}
+        sha = program.sha()
+        trial = EditFile.model_validate({**raw, "base_program_sha": sha, "ops": [{"op": "remove", "id": oid}]})
+        after = apply_edits(program, trial)
+        splats_after, _ = redit.edit_splats(splats, program, after)
+        ids = edited_ids(program, after)
+        centre, radius, height = ec.edit_site(program, after, ids, ccfg)
+        cams, _ = ec.orbit_cameras(program, after, centre, radius, height, ccfg)
+        loc = None
+        if cams:
+            rb = ec.render_views(program, splats, cams, renderer, background=bg).rgb
+            ra = ec.render_views(after, splats_after, cams, renderer, background=bg).rgb
+            masks = ec.proxy_masks(program, ids, cams, renderer, spacing) | ec.proxy_masks(
+                after, ids, cams, renderer, spacing
+            )
+            loc = em.locality_psnr(rb, ra, em.dilate(masks, dilate_frac), threshold_db=threshold)["min"]
+        res = em.residue_ratio(splats, splats_after, program, [oid], threshold=float(cfg.get("residue_warn", 0.1)))
+        row["locality_min_db"], row["residue"] = loc, res["max"]
+        row["evaluable"] = loc is not None
+        if loc is None:
+            row["reason"] = "no_views"
+        else:
+            scan_cams[oid] = cams
+            if obj.mobility != "articulated":  # a move of an articulated object is an EditError
+                x, y, z = obj.pose.pos
+                for k, (dx, dy) in enumerate(offsets, start=1):
+                    row["candidates_searched"] = k
+                    target = [float(x + dx), float(y + dy), float(z)]
+                    op = {"op": "move", "id": oid, "to": {"pos": target}}
+                    move = EditFile.model_validate({**raw, "base_program_sha": sha, "ops": [op]})
+                    if placement_report(apply_edits(program, move), [oid])["possible"]:
+                        row["move_target"] = target
+                        break
+        longest = max(longest, time.time() - t0)
+    evaluable = [r for r in rows if r["evaluable"]]
+    ranked = [
+        r["id"]
+        for r in sorted(
+            evaluable, key=lambda r: (-r["locality_min_db"], r["residue"] is None, r["residue"] or 0.0, r["id"])
+        )
+    ]
+    n_pass = sum(1 for r in evaluable if r["locality_min_db"] >= threshold)
+    if not evaluable:
+        reasons.append("scan_no_evaluable")
+    top = next(r for r in rows if r["id"] == ranked[0]) if ranked else None
+    missing = sorted(o.id for o in program.objects if counts.get(o.id, 0) == 0)
+    order_check = None
+    if top is not None:
+        order_check = em.order_check_psnr_db(splats, top["id"], scan_cams[top["id"]], renderer)
+    scan: dict[str, Any] = {
+        "objects": rows,
+        "ranked": ranked,
+        "n_evaluable": len(evaluable),
+        "n_pass": n_pass,
+        "pass_rate": n_pass / len(evaluable) if evaluable else None,
+        "demo_ready": len(evaluable) >= 2 and top is not None and top["move_target"] is not None,
+        "missing": missing,
+        "zero_gaussians": missing,
+        "skipped": skipped,
+        "order_check_psnr_db": order_check,
+        "order_check_id": None if top is None else top["id"],
+        "candidates_per_object": n_cand,
+        "complete": not reasons,
+        "incomplete_reason": reasons,
+        "renderer": ec.renderer_kind(renderer),
+        "device": ec.renderer_device(renderer),
+    }
+    io.save_json(ctx.out / "scan.json", scan)
+    prev = ctx.out / "metrics.json"
+    old = load_json(prev) if prev.is_file() else {}
+    index: dict[str, Any] = dict(old) or {"schema": "world2.edit-index/1", "edits": {}, "n_edits": 0, "edit_names": ""}
+    index.pop("seconds", None)
+    index.setdefault("edits", {})
+    index["inputs"] = inputs
+    index["scan"] = {k: scan[k] for k in ("n_evaluable", "n_pass", "pass_rate", "demo_ready", "complete")}
+    index["scan"].update(renderer=scan["renderer"], device=scan["device"])
+    index.update(complete=scan["complete"], renderer=scan["renderer"], device=scan["device"])
     return index
 
 

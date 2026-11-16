@@ -275,9 +275,10 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `site_waypoint` (the absent world's free cell in the target region nearest the site), `drive_candidates` (24
   nominal routes through the site) with `snap_endpoint`/`drive_endpoints` (endpoints snapped to cells free in
   both robot grids, within half the distance; ruling 16a), `drive_camera` (one fixed camera beside the route,
-  8 tries) and `crosses` (frames inside the inflated footprint) serve the drive clip. `proxy_masks` renders the proxy geometry of the edited IDs (moved, removed,
-  created and duplicate roots) through `render(..., colors=...)` and classifies it with `seg_from_channels`, so
-  masks come from shapes, not labels. `renderer_kind`/`renderer_device` name the renderer.
+  8 tries) and `crosses` (frames inside the inflated footprint) serve the drive clip. `proxy_masks` renders the
+  proxy geometry of the edited IDs (moved, removed, created and duplicate roots) through `render(..., colors=...)`
+  and classifies it with `seg_from_channels`, so masks come from shapes, not labels. `renderer_kind`/`renderer_device`
+  name the renderer.
 - `world2.eval.edit_metrics`: `locality_psnr` is the PSNR outside the dilated (3 % of the diagonal) before ∪
   after proxy mask, per view, capped at 100 dB, `None` for a view with no pixel left; it passes at min ≥ 40 dB
   `[estimate]`. `hole_fraction` is the share of the before mask whose after alpha is below 0.5 (`None` for an
@@ -311,6 +312,28 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `not_measured`. The stage `metrics.json` is an index (`world2.edit-index/1`) merged across runs: one entry
   per edit name (`complete`, `source_unchanged`, `gates`, `path`), `n_edits`, `edit_names`, `last_edit`, the
   upstream `inputs` and the last edit's `gates`.
+- `world2 edit --scene S (--edits PATH | --scan)` runs the stage locally (Kaggle: `configs/kaggle/edit.yaml`,
+  `upstream: [proxy]`, `-o renderer=gsplat` passed explicitly). Before `stages.run` it finds the proxy program
+  with `find_input`, loads the edit file and applies it dry; a flag misuse, a missing proxy or a bad file exits 2
+  and leaves `artifacts/edit/` uncreated. A raise or `complete: false` exits 1; otherwise 0. It prints the edit
+  directory, `renderer`/`device`, the four gate values and `not_measured`. **Scan mode** (`scan=true`) visits
+  every object ID in ascending order: it stops with `time_budget` when the budget says stop or the time left is
+  below the longest object time so far; an object with no Gaussians is skipped (`no_gaussians`, never passed to
+  `edit_splats`); every other object gets a trial `remove`, `scan_views` orbit views at `scan_w × scan_h`,
+  `locality_psnr` and `residue_ratio`, and a placement search for a move target over at most `scan_candidates`
+  (64: rings 0.5, 0.75, 1.0, 1.25 m × 16 angles) that stops at the first placement-clean candidate. An object is
+  evaluable with at least one Gaussian and one non-`None` view (`no_views` otherwise). It writes
+  `artifacts/edit/<scene>/scan.json` (rows with `locality_min_db`, `residue`, `evaluable`, `reason`,
+  `move_target`, `candidates_searched`; `ranked` by locality desc then residue asc with null last; `n_evaluable`,
+  `n_pass` at 40 dB, `pass_rate` (`null` and `scan_no_evaluable` when nothing is evaluable), `demo_ready` (two
+  evaluable objects and a move target for the top one), `missing`/`zero_gaussians`, `skipped`,
+  `order_check_psnr_db` for the top object, `complete`, `renderer`, `device`) and no per-edit directory. The
+  index keeps one status per mode: the scan summary goes under `scan`, `edits` is carried byte-unchanged (`{}`
+  when fresh), and the returned top-level `complete` is the scan's own, so a failed scan is `partial` even after
+  a complete demo. `world2 edit-pick --scan … --program … --scene … --out configs/edits/<scene>/demo.json`
+  (`world2.eval.edit_pick`) writes the demo file against the program's own hash: move the top-ranked object to
+  its `move_target`, remove the second; it exits 1 and writes nothing when the scan is not demo-ready, and prints
+  the pass count when fewer than two objects pass 40 dB (the owner may veto).
 
 ## 7. One-call compositor (ADR-002)
 

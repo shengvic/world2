@@ -167,6 +167,17 @@ uv run world2 edit --scene mipnerf360_room --edits configs/edits/mipnerf360_room
 make kaggle-push STAGE=edit SCENE=mipnerf360_room -o edits=<path inside world2-src>
 ```
 
+- *Amended 2026-11-17 (e):* the Makefile forwards no overrides, so no Makefile variable is added and the
+  Kaggle form is
+  `uv run world2 kaggle push --stage edit --scene mipnerf360_room -o edits=configs/edits/mipnerf360_room/<name>.json`
+  plus the push options, `-o renderer=gsplat` among them (`configs/kaggle/edit.yaml`, `upstream: [proxy]`). The
+  command is `world2 edit --scene S (--edits PATH | --scan)`: exactly one flag, else exit 2; a missing proxy, a
+  missing or invalid edit file or an `EditError` in a dry `apply_edits` exits 2 before `artifacts/edit/` is
+  created; a raise, `complete: false` or `scan_no_evaluable` exits 1. `--scan` (`scan=true`) trial-removes every
+  object and writes `artifacts/edit/<scene>/scan.json`; `world2 edit-pick` turns a demo-ready scan into
+  `configs/edits/<scene>/demo.json` (move the top-ranked object, remove the second). Commands:
+  `docs/runbooks/kaggle-run.md` §4a; contract: `docs/01-architecture.md` §6.6.
+
 - A new `edit` stage in `stages.py`. It reads the program and labelled splat from the proxy stage,
   and the predictor weights when the critic part runs, only through `find_input`.
 - It hashes the upstream program and splat before and after the run and records that they are

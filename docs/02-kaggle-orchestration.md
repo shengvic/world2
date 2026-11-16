@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-11-09
+- **Last updated:** 2026-11-17 (§4 budget table: the S3 `edit` stage row)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -140,8 +140,15 @@ scenes through 2026-11-09 (the per-round sums are in the sections below and in `
 | rollouts | `rollouts` | 4 | 2.6 | room v1–v4 (1.3 h of fixes), v5 (diverse actions), v6 ×2 (press segments), garden v1; 300 × 60 frames in ≈ 19 min on 2 × T4 |
 | jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | 11.0 | features 5–6 min on 2 × T4, train 52–70 min, plan eval 17–35 min; eight rounds (room v1 → v9-reloc, garden v1 → v8) because planning took five protocol iterations (ADR-008 → ADR-014) |
 | refiner (optional) | `refiner-probe`, `refiner-train`, `refiner-eval` | 12 | 4.2 | probe 0.2 h, train 1.7 + 1.8 h, eval 0.1 + 0.3 h; room only |
+| edit (S3) | `edit` per scene (`world2-edit-<scene>`) | — | 0 | not run yet; scan and demo, see below |
 | eval | `eval` per scene (CPU) | 2 | 0 | ≈ 1 min each; regenerates `eval/report.{json,md}` = the results page |
 | **total** | | **≈ 35** | **≈ 21** | one week instead of 3–4; ≤ 30 h in any week held |
+
+The `edit` kernel (S3, `configs/kaggle/edit.yaml`): T4, `gpu_stack: true`, timeout 1200 s, margin 120 s,
+`upstream: [proxy]`; the demo run with the critic replaces it with `--upstream proxy,rollouts,jepa_features,jepa_train`
+and `--timeout 2160`. Every push passes `-o renderer=gsplat`: the template forwards only overrides, so a missing GPU
+stack fails the run instead of falling back to the CPU renderer. The scan passes `-o scan=true`, the demo
+`-o edits=configs/edits/<scene>/<name>.json`; commands in `docs/runbooks/kaggle-run.md` §4a.
 
 ## 5. The smoke kernel
 
