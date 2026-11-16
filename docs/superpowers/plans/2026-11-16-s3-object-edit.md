@@ -1923,12 +1923,16 @@ the regenerated reports.
 **Interface**
 
 ```python
-class SetOp(BaseModel):    # extra="forbid"
-    op: Literal["set"]; id: int
-    name: str | None = None; cls: str | None = None
+class SetOp(BaseModel):  # extra="forbid"
+    op: Literal["set"]
+    id: int
+    name: str | None = None
+    cls: str | None = None
     mobility: Literal["static", "dynamic"] | None = None
-    mass: float | None = None           # > 0
-    color: list[float] | None = None    # 3 numbers in [0, 1]
+    mass: float | None = None  # > 0
+    color: list[float] | None = None  # 3 numbers in [0, 1]
+
+
 EditOp = Annotated[MoveOp | RemoveOp | DuplicateOp | AddOp | SetOp, Field(discriminator="op")]
 ```
 
