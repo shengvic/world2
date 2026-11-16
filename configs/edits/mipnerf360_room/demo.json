@@ -1,0 +1,26 @@
+{
+  "base_program_sha": "16d3e45fafde87d2e72e66bded4ac99923b51a4d5d8df78fd8eab18a9fce7abc",
+  "name": "demo",
+  "ops": [
+    {
+      "by": null,
+      "id": 26,
+      "op": "move",
+      "to": {
+        "pos": [
+          0.4437108361633692,
+          0.12993689120762786,
+          0.025711116790771486
+        ],
+        "quat": null,
+        "yaw_deg": null
+      }
+    },
+    {
+      "id": 12,
+      "op": "remove"
+    }
+  ],
+  "scene": "mipnerf360_room",
+  "schema": "world2.edits/1"
+}

@@ -177,6 +177,17 @@ make kaggle-push STAGE=edit SCENE=mipnerf360_room -o edits=<path inside world2-s
   object and writes `artifacts/edit/<scene>/scan.json`; `world2 edit-pick` turns a demo-ready scan into
   `configs/edits/<scene>/demo.json` (move the top-ranked object, remove the second). Commands:
   `docs/runbooks/kaggle-run.md` §4a; contract: `docs/01-architecture.md` §6.6.
+- *Amended 2026-11-17 (l, run R1; no threshold or gate changes):* a scan visits objects in ID order and stops
+  starting new objects when its time budget runs out. It then writes `complete: false` with
+  `incomplete_reason: ["time_budget"]`, and its `ranked`, `n_evaluable`, `n_pass` and `pass_rate` cover the
+  visited objects only. `edit-pick` does not read `complete`. The room scan (R1, kernel
+  `world2-edit-mipnerf360-room-s3scan-v1` version 1) ended this way: it visited 39 of 67 objects in 1,019 s on
+  the T4. They are IDs 0–38, which are exactly the objects with at least 1,000 Gaussians (297,233 of the 307,028
+  object Gaussians, counted from the proxy's `splats.pt`); the 28 objects it did not visit hold 55–917 Gaussians
+  each. The room demo file (move 26, remove 12) is the top two of that partial ranking, so "a scan of all
+  objects" (§8) is not met on room, and the share that pass, 10 of 36 evaluable, is the share of the visited
+  objects. A full scan needs about 0.5 session-hours `[estimate]`, which does not fit under the §5.7 ceiling
+  beside the demo run.
 
 - A new `edit` stage in `stages.py`. It reads the program and labelled splat from the proxy stage,
   and the predictor weights when the critic part runs, only through `find_input`.
