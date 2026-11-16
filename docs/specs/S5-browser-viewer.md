@@ -211,9 +211,15 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
 | Intrinsics | `fx fy cx cy w h` | a projection matrix built from all six, so an off-centre principal point survives |
 | Pose (7 numbers) | position, then `w x y z` | as above |
 
-- One golden fixture, `tests/fixtures/viewer_conventions.json`, written by a Python test from an
-  asymmetric SimRoom: world points, object poses, cameras and the pixel each point lands on
-  according to `world2.common.camera`.
+- One golden fixture, `tests/fixtures/viewer_conventions.json`, written by
+  `world2 viewer conventions --out <file>` from an asymmetric SimRoom (`world2.viewer.conventions`). A
+  Python test regenerates it in memory and compares within 1e-9. It holds the `program_sha`, the `frame`
+  conventions, two cameras (`w != h`, `fx != fy`, off-centre principal point, one rolled), the SimRoom
+  object poses plus one tilted pose, each object's `corners_world` in `box_corners` order, local points
+  with their world images, world points and the pixel and depth each lands on according to
+  `world2.common.camera` (`Camera.project`).
+- Pixel convention: continuous coordinates from the image's top-left corner, with the centre of pixel
+  (0, 0) at (0.5, 0.5).
 - The viewer's unit tests read the same file and must land within 0.5 px. A mirrored or
   transposed convention cannot pass on an asymmetric scene.
 

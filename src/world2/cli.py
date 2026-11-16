@@ -525,5 +525,17 @@ def viewer_synth_workspace(
     typer.echo(str(ws.root))
 
 
+@viewer_app.command("conventions")
+def viewer_conventions(
+    out: Annotated[Path, typer.Option("--out", help="fixture file to write")],
+) -> None:
+    """Write the golden conventions fixture (asymmetric SimRoom; read by the viewer's tests, S5-A4)."""
+    from world2.common.io import save_json
+    from world2.viewer.conventions import make_conventions_fixture
+
+    save_json(out, make_conventions_fixture())
+    typer.echo(str(out))
+
+
 if __name__ == "__main__":
     app()
