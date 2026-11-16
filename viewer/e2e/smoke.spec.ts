@@ -13,9 +13,21 @@ interface BundleView {
   objects: { name: string }[];
 }
 
-/** Fraction of canvas pixels that differ from the clear colour by more than 2 in any channel. */
+/**
+ * Fraction of canvas pixels that differ from the clear colour by more than 2 in any channel. Only the canvas's own
+ * pixels count (fix round 1, measured with no splat drawn): the page elements laid over it (the fps readout, the
+ * label layer) are hidden for the screenshot, and the clip is the canvas box rounded inward, because the canvas
+ * starts at a fractional y and an element screenshot took in the header's 1 px border as its first row.
+ */
 async function differingFraction(page: Page): Promise<number> {
-  const png = await page.locator("#canvas").screenshot();
+  const box = await page.locator("#canvas").boundingBox();
+  if (box === null) throw new Error("the canvas is not laid out");
+  const [x0, y0] = [Math.ceil(box.x), Math.ceil(box.y)];
+  const [x1, y1] = [Math.floor(box.x + box.width), Math.floor(box.y + box.height)];
+  const png = await page.screenshot({
+    clip: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
+    style: "#fps, #labels { visibility: hidden !important; }",
+  });
   const clear = (await page.locator("#canvas").getAttribute("data-clear-color")) ?? "";
   return page.evaluate(
     async ([b64, rgb]) => {
@@ -74,9 +86,9 @@ test("the SimRoom bundle loads, draws its splat and lists its objects", async ({
     `${bundle.splat.count.toLocaleString("en")} Gaussians`,
   );
   await expect(header.locator('[data-field="labels"]')).toContainText(bundle.labels_status);
-  if (bundle.rollouts_note !== null) {
-    await expect(header.locator('[data-field="rollouts-note"]')).toHaveText(bundle.rollouts_note);
-  }
+  // the SimRoom bundle always has rollouts, so it has no rollouts note: tests/header.test.ts covers the note
+  expect(bundle.rollouts_note).toBeNull();
+  await expect(header.locator('[data-field="rollouts-note"]')).toHaveCount(0);
 
   // the object list: the bundle's names, in order
   await expect(page.locator("#objects .name")).toHaveText(bundle.objects.map((o) => o.name));
