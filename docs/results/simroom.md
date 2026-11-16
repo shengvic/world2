@@ -47,5 +47,5 @@ Not in scope for this scene:
 
 Status **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 23 not in scope (binding gates; 0 logged).
 
-Report generated at commit `4350654f964b` on 2026-11-16.
+Report generated at commit `2d0d5dd42a30` on 2026-11-16, from a working tree with uncommitted changes (dirty).
 <!-- acceptance:end -->

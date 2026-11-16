@@ -201,8 +201,80 @@
       "exception": {
         "adr": "ADR-023",
         "comparator": "<=",
+        "conditions": [
+          {
+            "comparator": "==",
+            "evidence": {
+              "key": "shared_prefix_sha256_verified",
+              "reduce": "is_sha256",
+              "sha256": null,
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": null,
+            "reason": "source gpu_diagnostic_audit is not in the evidence map of mipnerf360_garden",
+            "text": "restart twice from a byte-identical copy of its step-2,000 checkpoint",
+            "threshold": true,
+            "value": null
+          },
+          {
+            "comparator": "==",
+            "evidence": {
+              "key": "restore_state_reports.resume-a.exact",
+              "sha256": null,
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": null,
+            "reason": "source gpu_diagnostic_audit is not in the evidence map of mipnerf360_garden",
+            "text": "exact restoration of optimizer, schedule, strategy and RNG state (restart A)",
+            "threshold": true,
+            "value": null
+          },
+          {
+            "comparator": "==",
+            "evidence": {
+              "key": "restore_state_reports.resume-b.exact",
+              "sha256": null,
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": null,
+            "reason": "source gpu_diagnostic_audit is not in the evidence map of mipnerf360_garden",
+            "text": "exact restoration of optimizer, schedule, strategy and RNG state (restart B)",
+            "threshold": true,
+            "value": null
+          },
+          {
+            "comparator": ">",
+            "evidence": {
+              "key": "steps_all",
+              "sha256": null,
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": null,
+            "reason": "source gpu_diagnostic_audit is not in the evidence map of mipnerf360_garden",
+            "text": "the same final step count, past the step-2,000 restart",
+            "threshold": 2000.0,
+            "value": null
+          },
+          {
+            "comparator": "==",
+            "evidence": {
+              "key": "same_eval_cameras_and_configs",
+              "sha256": null,
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": null,
+            "reason": "source gpu_diagnostic_audit is not in the evidence map of mipnerf360_garden",
+            "text": "the same evaluation cameras and configuration for the three runs",
+            "threshold": true,
+            "value": null
+          }
+        ],
         "evidence": {
-          "key": "paired_psnr_differences_db.*",
+          "keys": [
+            "paired_psnr_differences_db.full_vs_resume-a",
+            "paired_psnr_differences_db.full_vs_resume-b",
+            "paired_psnr_differences_db.resume-a_vs_resume-b"
+          ],
           "reduce": "max",
           "sha256": null,
           "source": "gpu_diagnostic_audit"
@@ -313,6 +385,7 @@
       },
       "exception": null,
       "id": "M3.determinism",
+      "note": "proxy: two settles end in the same MuJoCo state hash; no rollout replay",
       "split": null,
       "status": "pass"
     },
@@ -538,9 +611,9 @@
     }
   ],
   "generated": {
-    "commit": "4350654f964bfb1858710b2c9ded32bf9d089a3a",
-    "dirty": false,
-    "when": "2026-11-16T14:30:56+00:00"
+    "commit": "2d0d5dd42a30f6c9589cd3d12a2a61b8a992bfc8",
+    "dirty": true,
+    "when": "2026-11-16T19:08:24+00:00"
   },
   "not_in_scope": [
     {
