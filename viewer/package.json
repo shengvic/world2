@@ -1,0 +1,28 @@
+{
+  "name": "world2-viewer",
+  "version": "0.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "world2 browser viewer: splat, scene program overlays, rollout replay and edit preview (S5).",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "gen": "node scripts/gen.mjs",
+    "lint": "biome check . && node scripts/check-no-html-sinks.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "vite build && node scripts/build-info.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.4",
+    "@types/three": "0.187.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.5",
+    "vitest": "5.0.5"
+  }
+}

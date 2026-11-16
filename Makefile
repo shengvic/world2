@@ -87,3 +87,24 @@ kaggle-render-all:       ## regenerate kaggle/kernels/* (committed for reference
 report:                  ## collect pulled Kaggle metrics into docs/results/<scene>.md
 	$(UV) run world2 report --artifacts out/kaggle --scene $(SCENE) --out docs/results/$(SCENE).md \
 		$(if $(wildcard docs/results/$(SCENE).acceptance.json),--acceptance docs/results/$(SCENE).acceptance.json)
+
+# --- browser viewer (S5; Node lives here only: make check never reaches these, S5-R9) ---
+.PHONY: viewer-install viewer-check viewer-build viewer-e2e viewer-e2e-room viewer-e2e-clean
+
+viewer-install:          ## install the viewer's pinned web dependencies from its lockfile (no install scripts)
+	cd viewer && npm ci --ignore-scripts
+
+viewer-check: viewer-install   ## viewer: generate, lint, type check, unit tests, build
+	cd viewer && npm run gen && npm run lint && npm run typecheck && npm test && npm run build
+
+viewer-build: viewer-install   ## build the viewer into viewer/dist (with dist/build-info.json)
+	cd viewer && npm run gen && npm run build
+
+viewer-e2e:              ## browser smoke test on a SimRoom bundle
+	@echo "viewer-e2e: added in Task 5"; exit 1
+
+viewer-e2e-room:         ## the room box-corner check on a bundle: make viewer-e2e-room BUNDLE=<dir>
+	@echo "viewer-e2e-room: added in Task 5"; exit 1
+
+viewer-e2e-clean:        ## remove the viewer's browser-run folders
+	rm -rf viewer/.e2e
