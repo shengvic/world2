@@ -1,12 +1,15 @@
 # Results
 
-- **Status:** living (images and commentary per round, oldest first within a scene). The headline numbers are on the
-  generated pages `mipnerf360_room.md` and `mipnerf360_garden.md` (eval `-final` kernels, 2026-11-09) and in the README scoreboard
-- **Last updated:** 2026-11-09
+- **Status:** living (images and commentary per round, oldest first within a scene). Acceptance is the generated gate
+  block at the top of `simroom.md`, `mipnerf360_room.md` and `mipnerf360_garden.md` and the README scoreboard, all
+  written by `world2 docs-sync` from `<scene>.acceptance.json` (`make docs-check` fails when one is stale); the rest of
+  the two real-scene pages comes from the eval `-final` kernels of 2026-11-09 (window split, history)
+- **Last updated:** 2026-11-16
 - **Related:** `docs/03-eval-plan.md` (gates and tables), `docs/runbooks/kaggle-run.md`, `memory/SESSION_LOG.md`
 
 Filled from pulled Kaggle outputs (`out/kaggle/`, not in git). The per-scene pages are regenerated from the `eval`
-kernel's `report.json` (`world2 report --json …`, runbook §4); this page keeps the images and the reading of each round.
+kernel's `report.json` (`world2 report --json … --acceptance <scene>.acceptance.json`, runbook §4), which keeps the
+marked gate block; this page keeps the images and the reading of each round.
 
 ## mipnerf360_room (Mip-NeRF 360 `room`, 311 images at `images_4`)
 

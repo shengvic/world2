@@ -1,4 +1,4 @@
-.PHONY: install lint fmt typecheck test check check-record synth e2e-cpu acceptance report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-wheels-from kaggle-promote-models kaggle-promote-data kaggle-render-all
+.PHONY: install lint fmt typecheck test check check-record docs-sync docs-check synth e2e-cpu acceptance report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-wheels-from kaggle-promote-models kaggle-promote-data kaggle-render-all
 
 UV ?= uv
 STAGE ?= smoke
@@ -24,7 +24,13 @@ typecheck:
 test:
 	$(UV) run pytest
 
-check: lint typecheck test   ## what CI runs (CPU only)
+check: lint typecheck test docs-check   ## what CI runs (CPU only)
+
+docs-sync:          ## rewrite the generated blocks (results pages' acceptance gates, README scoreboard)
+	$(UV) run world2 docs-sync
+
+docs-check:         ## fail (exit 1, with a diff) when a generated block is stale; writes nothing
+	$(UV) run world2 docs-sync --check
 
 check-record:       ## M0.check_green evidence: make check, then (only if it passed) this commit's CI run via gh
 	$(MAKE) check
@@ -79,4 +85,5 @@ kaggle-render-all:       ## regenerate kaggle/kernels/* (committed for reference
 	$(UV) run world2 kaggle render-all
 
 report:                  ## collect pulled Kaggle metrics into docs/results/<scene>.md
-	$(UV) run world2 report --artifacts out/kaggle --scene $(SCENE) --out docs/results/$(SCENE).md
+	$(UV) run world2 report --artifacts out/kaggle --scene $(SCENE) --out docs/results/$(SCENE).md \
+		$(if $(wildcard docs/results/$(SCENE).acceptance.json),--acceptance docs/results/$(SCENE).acceptance.json)

@@ -230,16 +230,33 @@ def report(
         typer.Option("--json", help="render a pulled eval kernel report.json instead of collecting metrics"),
     ] = None,
     title: str | None = None,
+    acceptance: Annotated[
+        Path | None,
+        typer.Option("--acceptance", help="<scene>.acceptance.json: also write the marked acceptance gate block"),
+    ] = None,
 ) -> None:
     """Collect stage metrics into one markdown/json report (or re-render a pulled ``report.json``)."""
     from world2.common.io import load_json, save_json
     from world2.eval.report import collect, to_markdown
 
     rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene)
+    acc = dict(load_json(acceptance)) if acceptance else None
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(to_markdown(rep, title=title), encoding="utf-8")
+    out.write_text(to_markdown(rep, title=title, acceptance=acc), encoding="utf-8")
     save_json(out.with_suffix(".json"), rep)
     typer.echo(f"{len(rep['stages'])} stages → {out}")
+
+
+@app.command("docs-sync")
+def docs_sync(
+    check: Annotated[bool, typer.Option("--check", help="write nothing; print a diff per stale block, exit 1")] = False,
+    root: Annotated[Path | None, typer.Option("--repo-root", hidden=True)] = None,
+) -> None:
+    """Rewrite the generated blocks: each results page's acceptance gates and the README scoreboard (S1 §5.4)."""
+    from world2.common.paths import repo_root
+    from world2.eval.docs_sync import sync_docs
+
+    raise typer.Exit(sync_docs(root or repo_root(), check=check, echo=typer.echo))
 
 
 @app.command()

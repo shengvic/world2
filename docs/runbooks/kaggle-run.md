@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-11-09
+- **Last updated:** 2026-11-16 (§4: `report --acceptance` keeps the generated gate block)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -136,8 +136,13 @@ uv run world2 kaggle status --stage eval --scene mipnerf360_room --suffix -final
 uv run kaggle kernels output shengruan/world2-eval-mipnerf360-room-final -p out/kaggle/eval/mipnerf360_room-final -o \
   --file-pattern '.*\.(json|md|log)$'                                    # selective pull (regex), avoids the 429
 uv run world2 report --json out/kaggle/eval/mipnerf360_room-final/artifacts/eval/mipnerf360_room/report.json \
-  --scene mipnerf360_room --out docs/results/mipnerf360_room.md          # the page + its .json next to it
+  --scene mipnerf360_room --out docs/results/mipnerf360_room.md \
+  --acceptance docs/results/mipnerf360_room.acceptance.json              # the page + its .json next to it
+uv run world2 docs-sync                                                  # refresh the gate blocks and the README scoreboard
 ```
+
+`--acceptance` writes the marked gate block into the page; without it the regenerated page has no markers and
+`make docs-check` fails.
 
 The kernel log lists `eval: <stage> ← <kernel> (<status>, commit …)` per stage; `n_stages` in its metrics must equal the
 number of upstream kernels, otherwise a mount is missing (check `kernel_sources` in the rendered `kernel-metadata.json`).
