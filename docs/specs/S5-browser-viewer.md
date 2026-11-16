@@ -1,0 +1,303 @@
+# S5 — Browser viewer (roadmap step 5)
+
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S5-R12 in v1.1 (ADR-022); not started. Hosting is bounded by the owner's decisions of 2026-11-14 (ADR-025, ADR-026). Thresholds tagged `[estimate]` await the owner
+- **Last updated:** 2026-11-16
+- **Related:** `docs/05-prd.md` (FR-G1 … FR-G5, NFR-2, NFR-4), `docs/01-architecture.md` (§5 conventions, §6 contracts, §7 compositor), `docs/specs/S3-object-edit.md` (edit file `world2.edits/1`), `docs/specs/S8-single-image-worlds.md` (provenance view, v2.0), `memory/DECISIONS.md` (ADR-025, ADR-026), `src/world2/recon/gaussians.py`, `src/world2/sim/rollout.py`, `src/world2/proxy/program.py`
+
+## 1. Intent
+
+Today a world2 world can be seen only as video files and tables. Nobody can look around it, and
+nobody outside the team can check the claim that it is an explicit world and not a clip.
+This step makes one thing true: **a person opens a web page, looks around the reconstructed place,
+watches a recorded rollout play inside it, drags an object to a new spot, and downloads an edit
+file that the pipeline can apply.** The viewer shows and proposes. It never simulates and never
+changes the world it was given.
+
+## 2. Where things stand
+
+| Piece | What exists | Gap |
+|---|---|---|
+| Splat | `GaussianSet.save_ply` writes a standard 3DGS file; per-Gaussian `object_ids`; `subset`, `transformed` | no per-object export; object IDs are not in the `.ply` |
+| Scene program | `scene_program.json` v1: objects with boxes, names, poses; `sha()` | read as is |
+| Rollouts | `rollout.npz` (`t`, `obj_pose` (T, n, 7), `robot_base` (T, 7), `action`, `object_ids`, `blocked`), per-frame `cameras.json`, `meta.json` with `fps` (12) and `program_sha` | binary format a browser cannot read directly |
+| Renderer | gsplat on GPU, a torch stand-in on CPU; one-call compositor | nothing renders in a browser |
+| Edit file | specified in S3 §5.1 | the viewer is its second writer |
+| Web code | none; `viewer/` does not exist. Node is available on the development machine | new, isolated toolchain |
+
+## 3. Goals, non-goals, anti-goals
+
+**Goals**
+
+- A bundle of static files, exported by one command from existing artifacts.
+- A viewer that shows the splat with the proxy's boxes and names over it.
+- Replay of a recorded rollout, with objects and robot at the recorded poses.
+- Moving an object and exporting the move as an edit file in the S3 format.
+- Fast enough to use on the reference device.
+- A web toolchain that does not touch `make check`.
+
+**Non-goals**
+
+- Physics in the browser. A dragged object is a preview, and the page says so.
+- Running the predictor, planner or critic in the browser.
+- Removing and adding objects, public hosting, the robot as a splat (FR-G5, P1 in v1.1).
+  No release is public today (ADR-026), so public hosting also needs an ADR that changes that.
+- Hosting an own-place world publicly, in any release. The owner has not granted it (ADR-025).
+- Showing which parts of a world are generated. That view arrives with completion in v2.0
+  (S8-R11, PRD FR-J6); the bundle format must not block it.
+- Phones and tablets. Desktop browsers only in v1.
+- Accounts, a server, or anything that stores data.
+
+**Anti-goals**
+
+- A viewer that is the source of a published number. Numbers come from the Python renderer; the
+  browser's rasteriser differs and is a preview.
+- A viewer that writes to its bundle or to pipeline artifacts.
+- Requests to other origins. A bundle of a private room must work with the network cable out.
+- A second definition of the edit file. The schema comes from the Python model.
+
+## 4. Requirements
+
+All rows belong to release v1.0 unless the Pri cell names another release (PRD §7).
+
+| ID | Requirement | Pri | PRD |
+|---|---|---|---|
+| S5-R1 | `world2 viewer export` writes a static bundle that names its program hash. | P0 | FR-G1 |
+| S5-R2 | The splat is exported in pieces: background, and one per object; putting the pieces back gives the source. | P0 | FR-G1 |
+| S5-R3 | The viewer loads a bundle and shows splat, boxes and names; orbit and fly cameras. | P0 | FR-G2 |
+| S5-R4 | Rollout replay in step with recorded poses; free camera or the robot's camera. | P0 | FR-G2 |
+| S5-R5 | Coordinate conventions pinned by one golden fixture read by Python and by the viewer's tests. | P0 | FR-G2 |
+| S5-R6 | Move an object on the floor; export `world2.edits/1`; bundle untouched; "not simulated" notice. | P0 | FR-G3 |
+| S5-R7 | ≥ 30 frames/s at 1280 × 720 and first frame ≤ 10 s on the reference device; bundle ≤ 100 MB `[estimate]`. | P0 | FR-G4 |
+| S5-R8 | No request leaves the page's origin; no CDN; served by any static file server. | P0 | FR-G1, NFR-4 |
+| S5-R9 | Web checks live in `make viewer-check`; `make check` needs no Node and gets no slower. | P0 | NFR-2 |
+| S5-R10 | Load an edit file to preview it; open the output of `world2 edit` as before and after. | P1 | FR-E2 |
+| S5-R11 | The compositor's video beside the viewer, locked to the same timeline. | P1 | FR-G2 |
+| S5-R12 | Remove and add in the browser; robot as a splat; public hosting of a benchmark scene. The hosting part needs an ADR that supersedes ADR-026 first, and never covers an own-place world (ADR-025). | P1 (v1.1) | FR-G5 |
+| S5-R13 | Physics in the browser; planner and critic overlays; a measuring tool. | P2 | — |
+
+## 5. Design
+
+### 5.1 Bundle
+
+```
+uv run world2 viewer export --scene mipnerf360_room [--rollouts 3] [--max-gaussians N] [--out out/viewer]
+```
+
+- New module `src/world2/viewer/bundle.py`. Reads the program and labelled splat from the proxy
+  stage and rollouts from the rollouts stage, through `find_input`. Reads only.
+- Output, never in git:
+
+```
+out/viewer/<scene>/
+  bundle.json                 schema world2.viewer-bundle/1
+  scene_program.json          copy of the program
+  splats/background.ply       Gaussians with ID -1, world frame
+  splats/obj_<id>.ply         one per object, in the object's own frame
+  rollouts/<name>.json        pose tracks
+  media/<name>.mp4            optional: the compositor's video of that rollout
+  index.html  assets/         the built viewer, copied in unless --data-only
+```
+
+```json
+{
+  "schema": "world2.viewer-bundle/1",
+  "scene": "mipnerf360_room",
+  "program_sha": "<SceneProgram.sha()>",
+  "source": {"commit": "<git commit>", "proxy_manifest": "<hash>", "rollouts_manifest": "<hash>"},
+  "frame": {"up": "z", "units": "m", "quat": "wxyz", "camera": "opencv"},
+  "splat": {"format": "ply", "sh_degree": 0, "count": 598211, "bytes": 38400000},
+  "pieces": [
+    {"id": -1, "file": "splats/background.ply", "count": 512004},
+    {"id": 7, "name": "chair", "mobility": "static", "file": "splats/obj_7.ply", "count": 9120}
+  ],
+  "rollouts": [{"name": "r000", "file": "rollouts/r000.json", "frames": 64, "fps": 12,
+                "video": "media/r000.mp4"}],
+  "edits": {"schema": "world2.edits/1"}
+}
+```
+
+Rules:
+
+- **Pieces.** Every object that owns at least one Gaussian becomes a piece, static or dynamic,
+  moved into its own frame with `subset(...).transformed(T⁻¹)`. This differs from the compositor,
+  which splits out dynamic objects only: the viewer must be able to move any object.
+- **Frame.** Everything is in the world frame the compositor consumes (z-up, floor at z=0). The
+  bundle keeps the repo's conventions; the viewer converts (§5.3).
+- **Colour.** Constant colour per Gaussian (`sh_degree: 0`) by default: smaller files, and no
+  view-dependent colour that would turn wrongly with a rotated object. `--sh-degree` keeps more.
+- **Size.** `--max-gaussians` drops the least opaque Gaussians first and records the count kept.
+  A room splat capped at 600 000 Gaussians is about 37 MB as plain `.ply` at degree 0
+  `[estimate]`; a denser format is the builder's choice after the bake-off (§5.2).
+- **Rollout tracks.** JSON with `t`, `object_ids`, `obj_pose`, `robot_base`, `blocked`, the
+  per-frame cameras and the events, copied from the recorded rollout without resampling.
+- **Consistency.** Export refuses a rollout whose `meta.program_sha` differs from the program's
+  hash. A replay against a different world would look plausible and be wrong.
+
+### 5.2 Rendering library: a one-day bake-off
+
+The choice is made by measurement, not here. Candidates `[verify]`: Three.js-based splat
+renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
+
+| Criterion | Why |
+|---|---|
+| Many pieces, each with its own rigid transform updated every frame, blended correctly with each other | replay and editing depend on it; several renderers sort one scene only |
+| Frame rate on the room bundle at 1280 × 720 on the reference device | FR-G4 |
+| Reads a format the exporter writes (plain 3DGS `.ply` at least) | no lossy step we cannot test |
+| Permissive licence; maintained; pinned release | NFR, open source |
+| Works offline from local files | S5-R8 |
+
+- Method: SimRoom and room bundles, each candidate given the same two tasks (orbit; move one
+  piece every frame), frame times recorded.
+- Fallback if no candidate blends moving pieces correctly: one merged buffer, with the moved
+  object's Gaussians re-transformed on the CPU when its pose changes.
+- The result is recorded as an ADR with the numbers.
+
+### 5.3 Conventions
+
+| Quantity | In the bundle | In the viewer |
+|---|---|---|
+| Up axis | z | y. One root node rotated −90° about x holds the whole world, so every pose is applied as recorded |
+| Quaternion | `w x y z` | `x y z w`. Reordered at the loader, nowhere else |
+| Camera | OpenCV axes (x right, y down, z forward), `R` world→camera, `t` | camera→world is `[Rᵀ | −Rᵀt]`, then y and z flipped for a camera that looks down −z |
+| Intrinsics | `fx fy cx cy w h` | a projection matrix built from all six, so an off-centre principal point survives |
+| Pose (7 numbers) | position, then `w x y z` | as above |
+
+- One golden fixture, `tests/fixtures/viewer_conventions.json`, written by a Python test from an
+  asymmetric SimRoom: world points, object poses, cameras and the pixel each point lands on
+  according to `world2.common.camera`.
+- The viewer's unit tests read the same file and must land within 0.5 px. A mirrored or
+  transposed convention cannot pass on an asymmetric scene.
+
+### 5.4 Viewer
+
+`viewer/` holds a TypeScript project with its own `package.json` and lockfile. The built site
+(`viewer/dist`) is not committed.
+
+**Look**
+
+- Orbit and fly cameras; reset; a floor grid; frame-rate readout.
+- Overlays, each with a switch: object boxes from the program, names with the naming confidence,
+  walls and floor outline.
+- An object list. Selecting a row selects the box, and the reverse.
+- The header shows scene, program hash (short) and Gaussian count, so a screenshot identifies
+  what it shows.
+
+**Replay**
+
+- Choose a rollout; play, pause, step, scrub, speed.
+- Objects and robot take the recorded poses. Between frames: linear position, spherical
+  interpolation for rotation. At a frame time the recorded pose is used exactly.
+- Camera: free, or the robot's recorded camera.
+- Blocked steps are marked on the timeline (by shape and colour).
+- The robot is a simple solid with a heading mark, sized from the program's `RobotSpec`.
+
+**Edit**
+
+- Select an object; drag it on the floor plane; turn it about the vertical axis; or type numbers.
+- A list of pending moves, each with undo. A notice stays visible: "Preview only — not simulated.
+  Apply with `world2 edit`."
+- The hole an object leaves behind is shown as it is. That is what the pipeline will produce too
+  (S3 reports it as `hole_fraction`).
+- "Export edit file" downloads `edits.json`:
+  `schema: world2.edits/1`, `base_program_sha` from the bundle, one `move` per object with
+  `to: {pos: [x, y], yaw_deg}`.
+- The JSON schema is generated from the Python `EditFile` model and copied into the viewer at
+  build time. The viewer validates against it before download.
+- Nothing is written anywhere else. An unsaved draft may be kept in the browser's local storage;
+  the page must work when that is unavailable.
+
+**Safety and access**
+
+- Names from the program are inserted as text, never as markup.
+- A loaded edit file (P1) is validated before use.
+- Play, pause, step and scrub work from the keyboard; controls have visible focus.
+
+### 5.5 Performance
+
+- `?bench=1` runs a fixed ten-second orbit, then shows median frame rate, the slowest 1 % and the
+  time to first frame, and exposes them as JSON for the test runner.
+- The acceptance figure is taken on the reference device (PRD §11 Q8) and recorded in
+  `docs/results/viewer.md` with the device, browser and bundle hash.
+- The automated smoke test runs on software rendering and checks behaviour only, not speed.
+
+### 5.6 Checks
+
+```
+make viewer-check     # npm ci, lint, type check, unit tests, build   (in viewer/)
+make viewer-e2e       # browser smoke test on a SimRoom bundle
+```
+
+- Python tests for the exporter run inside `make check` and need no Node.
+- The smoke test builds a SimRoom bundle, serves it locally and drives one browser.
+
+## 6. Acceptance criteria
+
+- [ ] **S5-A1** CPU, Python: export on SimRoom writes the bundle; `bundle.json` validates;
+      `program_sha` equals `SceneProgram.sha()`; upstream artifact hashes are unchanged.
+- [ ] **S5-A2** CPU, Python: the pieces, put back at their program poses, equal the source splat
+      (centres within 1e-5, same count unless `--max-gaussians` is set).
+- [ ] **S5-A3** CPU, Python: given a rollout recorded on a different program hash, export fails
+      and names both hashes.
+- [ ] **S5-A4** Viewer unit test: every point in the golden fixture projects within 0.5 px of the
+      Python pixel.
+- [ ] **S5-A5** Viewer unit test: track sampling returns the recorded pose at each frame time and
+      a unit quaternion between frames.
+- [ ] **S5-A6** Viewer unit test: a move of one object exports a file that validates against the
+      generated schema, carries the bundle's hash, and is accepted by the Python `EditFile` loader.
+- [ ] **S5-A7** Browser smoke test on SimRoom: no console error; the canvas is not blank; the
+      object list shows the program's names; play advances the frame counter; export downloads a
+      valid file; no request goes to another origin.
+- [ ] **S5-A8** Round trip: an edit file exported from the viewer, run through `world2 edit`,
+      puts the object where the viewer showed it (within 1 mm and 0.1°).
+- [ ] **S5-A9** Room bundle: for five frames of one rollout with the robot's camera, box corners
+      drawn by the viewer are within 2 px of their projection through `cameras.json`.
+- [ ] **S5-A10** Room bundle on the reference device: median ≥ 30 frames/s at 1280 × 720, first
+      frame ≤ 10 s from a local server, bundle ≤ 100 MB `[estimate]`; figures recorded.
+- [ ] **S5-A11** `make check` passes without Node installed and within its time limit;
+      `make viewer-check` passes.
+- [ ] **S5-A12** `docs/01` has a viewer section; a runbook covers export, serve and bench; ADRs
+      record the library choice and the bundle format; the glossary has the terms.
+
+## 7. Build order
+
+1. Exporter, bundle schema, golden fixture and their Python tests (S5-A1 … A3). No Node.
+2. Bake-off on SimRoom and room bundles; ADR (§5.2).
+3. Viewer shell: load, splat, cameras, overlays (S5-A4, A9).
+4. Replay (S5-A5).
+5. Edit and export; round trip (S5-A6, A8). Needs S3 slice 1, the edit file.
+6. Bench mode, smoke test, runbook (S5-A7, A10 … A12).
+
+Slices 1–4 do not depend on S3. No GPU time is needed at any point.
+
+## 8. Risks and open questions
+
+| Risk or question | Response |
+|---|---|
+| No library blends many moving pieces correctly | The bake-off tests this first; the merged-buffer fallback is specified (§5.2). |
+| 600 000 Gaussians are too slow on a laptop's built-in graphics | `--max-gaussians`; report the count shown. The target is on the reference device, not every device. |
+| The browser picture differs from gsplat's | Stated in the page and the docs: preview only. Geometry is checked (S5-A9), pixels are not. |
+| A bundle of a private room is shared by accident | Bundles live under `out/`, never in git; no outbound requests. A bundle of an own-place scene holds the splat, so it is an image of the place: it stays on the owner's machines and is never hosted publicly (ADR-025). Public hosting of a benchmark scene is P1 in v1.1 and needs a new ADR (ADR-026). |
+| A web toolchain adds upkeep to a Python project | Isolated in `viewer/`, pinned by lockfile, own make targets, few dependencies. |
+| Mirrored or transposed coordinates | One golden fixture on an asymmetric scene, read by both sides. |
+| The room's labelled splat is not on the development machine `[verify]` | Slices 1 and 3–6 run on SimRoom; the room bundle needs one pull from Kaggle. |
+| **Owner:** which device is the reference device? | PRD default: the owner's laptop. Needed for S5-A10 only. |
+| **Owner:** is a public demo of a benchmark scene wanted? | Not in this step, and not today: no release is public and no licence is chosen (ADR-026, 2026-11-14). If wanted later it needs an ADR that supersedes ADR-026, a licence check on the dataset `[verify]`, and the owner's word. |
+
+## 9. Calls made by the designer, and what is left to the builder
+
+**Calls made**
+
+- The viewer is a static site with no server and no physics.
+- The splat is split per object for every object, not only dynamic ones.
+- The bundle keeps the repo's conventions; conversion happens once, at the viewer's loader.
+- Constant colour per Gaussian by default.
+- The edit schema has one owner, the Python model.
+- The rendering library is chosen by a time-boxed measurement and recorded as an ADR.
+- Speed is judged on one named device.
+
+**Left to the builder**
+
+- The library, the splat file format after the bake-off, and the user-interface toolkit, if any.
+- Layout and styling.
+- Track file format if JSON proves too large.
+- The exact shape of the robot marker and the box labels.

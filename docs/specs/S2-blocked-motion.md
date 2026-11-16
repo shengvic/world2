@@ -1,0 +1,271 @@
+# S2 — Blocked motion and the scene-reliability exit (roadmap step 2)
+
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0 (ADR-022); naming and re-localisation parts are audited, blocked motion is open. Thresholds tagged `[estimate]` await the owner
+- **Last updated:** 2026-11-14
+- **Related:** `docs/05-prd.md` (FR-C3, FR-C5, FR-C6, FR-A5), `docs/runbooks/scene-reliability.md` (evidence), `docs/superpowers/plans/2026-11-12-scene-reliability.md`, `memory/DECISIONS.md` (ADR-013, ADR-014), `src/world2/eval/planning_eval.py`, `src/world2/eval/reliability.py`, `src/world2/jepa/planner.py`, `configs/jepa_plan_eval.yaml`, `configs/rollouts.yaml`
+
+## 1. Intent
+
+Step 2 has three parts. Two are measured and closed (§2). The third, the blocked-step head
+(ADR-013), scores 0.96 AUROC offline and fails in closed loop: AUROC 0.237 and recall 0 of 5.
+
+This spec does not assume the head must be made to work. It asks a narrower question: **does the
+product need a learned blocked-motion detector, and if so, does this one work when measured
+fairly?** It fixes a fair measurement, a short list of cheap fixes, a budget and a rule for
+stopping, so that step 2 ends with a decision either way.
+
+## 2. Where things stand
+
+**Closed parts of step 2** (no further work; numbers from the reliability runbook):
+
+| Part | Result | Decision |
+|---|---|---|
+| Masked naming | Garden spot check 3/7 → 5/5 right, but coverage 9/10 → 6/10; room loses correct labels (24 → 19 names) | Defaults stay. Name precision becomes PRD FR-A5 (P1, v1.1). |
+| Room re-localisation | 20/20 vs 19/20 goals; drift 0.107 vs 0.247 m; blocked moves 14 vs 79; +12.87 s per episode | Kept on. |
+| Garden re-localisation | 20/20 vs 19/20; drift 0.067 vs 0.162 m; blocked moves 4 vs 40; +23.60 s per episode | Kept on. Legacy window-split weights, **no blocked head**. |
+
+**The open part.** How the head is used today (`planning_eval.py`, `planner.py`):
+
+1. **Before acting**, as a planner cost: `blocked_weight` (2.0) × the mean predicted probability
+   over the candidate sequence. The planner also has a geometric cost from the occupancy grid
+   (`collision_weight` 4.0).
+2. **After acting**, to correct dead reckoning: if the probability for the executed action exceeds
+   `blocked_threshold` (0.5), only the rotation is integrated. This decision uses the context and
+   the action alone, although the next camera frame is available by then.
+
+Truth comes from the simulator: a move is blocked when the occupancy grid refuses it
+(`rollout.py`, `planning_eval.py`).
+
+What the audit found on room, 20 goals, 278 executed steps:
+
+- 5 majority-blocked steps (9 with any blocked sub-step). Every one scored between 8.8e-14 and
+  2.1e-6. No threshold between 0.05 and 0.5 catches any.
+- 3 of the 5 misses are reverse actions (35 of 37 without re-localisation). Reverse is about 3.5 %
+  of training frames (`reverse_prob: 0.1`). The scripted back-off (`backoff_speed: -0.5`, taken
+  after 3 blocked steps) issues exactly this kind of action.
+- Planning still succeeds on 20/20 goals, and garden reaches 20/20 with no head at all.
+
+## 3. Why the current measurement cannot settle the question
+
+- **Selection.** The planner avoids actions the head scores as blocked. So the blocked actions
+  that do get executed are, by construction, mostly the ones the head missed. Recall measured on
+  executed actions is biased toward zero for any head the planner listens to.
+- **Sample size.** With 0 of 5, the 95 % upper bound on recall is about 52 %. Five positives
+  cannot separate a broken head from a mediocre one.
+- **Mixed causes.** Back-off actions are scripted, not planned, and lie at the edge of the
+  training distribution. Their misses say something about coverage, not about the head in general.
+- **Reuse.** The 20 audited episodes have been inspected step by step. Any threshold or fix chosen
+  now is tuned on them; they can no longer serve as the test.
+
+## 4. Goals, non-goals, anti-goals
+
+**Goals**
+
+- A measurement of the head that is free of selection and has enough positives.
+- A measurement of what the head is worth to the product: success, drift, blocked moves.
+- A decision, by ADR, to keep the head with thresholds it meets, or to retire it from planning.
+- Step 2 exits within a fixed budget.
+
+**Non-goals**
+
+- A new predictor architecture, or a second scene's retraining (garden stays legacy; FR-C6 is P1 in v1.1).
+- Improving name precision (FR-A5 is P1 in v1.1 and outside this step).
+- Removing re-localisation. It stays on in every arm that reports product numbers.
+
+**Anti-goals**
+
+- Tuning anything on evaluation episodes.
+- Changing planner decisions as a side effect of instrumentation (the plan of 2026-11-12 forbids it).
+- Reporting rounded probabilities. Rounding to three decimals turned 0.237 into 0.465.
+
+## 5. Requirements
+
+All rows belong to release v1.0 (PRD §7). P2 rows are not scheduled in any release; S2-R10 would
+serve FR-C6 (v1.1) if it is taken up.
+
+| ID | Requirement | Pri | PRD |
+|---|---|---|---|
+| S2-R1 | A counterfactual probe: at each visited state, score a fixed panel of actions with the head and label each with simulator truth (§6.1). | P0 | FR-C5 |
+| S2-R2 | Probe metrics with confidence intervals, split by action class (forward, turn, reverse). | P0 | FR-C5 |
+| S2-R3 | Outcome arms on paired goals: head on, head off, and each candidate fix (§6.3). | P0 | FR-C3, FR-C5 |
+| S2-R4 | Four disjoint sets: training rollouts, validation rollouts, tuning episodes, evaluation episodes (§6.2). | P0 | FR-D3 |
+| S2-R5 | Settings are frozen and hashed before the evaluation run starts. | P0 | FR-D3 |
+| S2-R6 | Instrumentation leaves the head-on arm's decisions unchanged. | P0 | — |
+| S2-R7 | A decision report that the acceptance report (S1) reads. | P0 | FR-D1 |
+| S2-R8 | A posterior moved-or-stayed check for dead reckoning (§6.4, fix B). | P1 | FR-C5 |
+| S2-R9 | One retraining attempt with better reverse and pressing coverage (§6.4, fix C). | P1 | FR-C5 |
+| S2-R10 | The same probe and arms on garden. | P2 | FR-C6 |
+
+## 6. Design
+
+### 6.1 Counterfactual probe
+
+At every planning step of a closed-loop episode, in addition to what the planner does:
+
+- Take a fixed panel of K actions in the planner's normalised action space. Proposed K = 12
+  `[estimate]`: forward at three speeds × straight / left / right, turn in place left and right,
+  and reverse at the back-off speed. The panel is configuration (`probe.actions`), recorded in the
+  trace.
+- **Score** each action with the head from the current context, through
+  `planner.evaluate_sequence` (first-step probability). One batched call; no rendering.
+- **Label** each action with truth: from the true pose, integrate the same number of sub-steps the
+  executor would (`DiffDriveController.integrate`, `grid.is_free`), and record the fraction
+  refused. Keep both existing definitions: majority-blocked (> 0.5) and any-blocked (> 0).
+- Truth is used for labels only. Nothing from the probe reaches the planner or the pose estimate.
+
+Trace additions per step: `probe_p` (K, unrounded), `probe_blocked_frac` (K), the panel once per
+episode. `eval.reliability` gains `probe_metrics(trace)`:
+
+- AUROC, average precision, and recall and precision at the operating threshold;
+- the same per action class;
+- 95 % intervals by bootstrap over episodes;
+- the number of positives. Fewer than 200 positives `[estimate]` in the evaluation set makes the
+  result `pending`, not a verdict.
+
+Expected size: 20 goals × up to 40 steps × 12 actions ≈ 9,600 labelled pairs per arm. The
+existing executed-action metrics stay in the report, labelled "selection-biased; diagnostic only".
+
+### 6.2 Data hygiene
+
+| Set | Content | Used for |
+|---|---|---|
+| Training rollouts | 270 (existing split) | fitting the predictor and heads |
+| Validation rollouts | 30 (existing split) | offline metrics, calibrating fix B |
+| Tuning episodes | the 20 audited goals (already inspected), plus any others on the tuning seed | choosing thresholds, margins, the panel |
+| Evaluation episodes | 20 goals on a fresh seed, never run before the frozen launch | the reported numbers and the decision |
+
+Before the evaluation launch, the full configuration (thresholds, margins, panel, arm list,
+checkpoint identity, seed) is written to the package manifest with its hash, as the reliability
+package does today. A report whose configuration hash differs from the frozen one is `pending`.
+
+### 6.3 Outcome arms
+
+All arms use the same goals, starts and initial yaw (the paired check in `eval.reliability`
+already enforces this), with re-localisation on. Added through the existing `protocol_ablations`
+mechanism:
+
+| Arm | Planner cost | Dead-reckoning correction |
+|---|---|---|
+| `head` (today) | head + grid | head, before the fact |
+| `nohead` | grid only (`blocked_weight: 0`) | none; re-localisation corrects |
+| `costonly` | head + grid | none |
+| `posterior` (fix B) | grid only | moved-or-stayed check on the observed frame |
+
+Reported per arm: success of 20, final position error, drift, blocked moves per episode, steps,
+seconds per episode, and executed A* on the same goals.
+
+### 6.4 Candidate fixes, cheapest first
+
+- **A. Retire (no training).** The `nohead` arm. Garden already runs this way.
+- **B. Posterior check (no training).** After an action, the next frame is known. Compare its
+  latent with two predictions from the same context: the predictor's output for the commanded
+  action, and its output for "rotation only". If the observation is closer to "rotation only" by a
+  margin, treat the step as blocked. The margin is calibrated on validation rollouts, which carry
+  per-frame blocked labels, so calibration costs no GPU beyond predictor passes on cached features
+  `[verify]`. This replaces use 2 of the head with evidence instead of a forecast.
+- **C. Coverage and one retrain.** Raise reverse and pressing coverage in `configs/rollouts.yaml`
+  (for example `reverse_prob` 0.1 → 0.25 and pressing segments that end in a reverse at the
+  back-off speed `[estimate]`), regenerate rollouts, features and the predictor once. Cost of one
+  attempt, from the measured chain: rollouts 0.24 + features 0.09 + training 1.15 + evaluation
+  0.30 ≈ 1.8 GPU-hours.
+- **D. Keep the back-off inside the training range (no training).** Check `backoff_speed: -0.5`
+  against the distribution of reverse actions in the training rollouts `[verify]`. If it lies
+  outside, change the manoeuvre to one the predictor has seen. This is tried on tuning episodes
+  with fix A or B, not as a separate arm.
+
+### 6.5 Budget and stop rule
+
+| Run | GPU-h `[estimate]` |
+|---|---|
+| Tuning episodes: probe + arms `head`, `nohead`, `posterior` | 1.0 |
+| Evaluation episodes: probe + the arms still in play | 1.0 |
+| Fix C: one retrain and its evaluation, only if the rule below calls for it | 2.0 |
+| **Ceiling** | **4.0** |
+
+Stop rule:
+
+1. Run A, B and D first. They need no training.
+2. Attempt C **only if** the probe on tuning episodes shows the head is useful somewhere (forward
+   recall ≥ 0.6 `[estimate]`) and its failure is concentrated in reverse or pressing actions. If
+   the head is poor across classes, go straight to the decision.
+3. At most one retrain. At the ceiling, decide with the evidence in hand.
+
+### 6.6 Decision rule (step exit)
+
+On evaluation episodes, with the frozen configuration:
+
+- **Keep the head** if all hold: probe recall ≥ 0.80 at precision ≥ 0.80 on majority-blocked
+  labels `[estimate]`; reverse-class recall ≥ 0.60 `[estimate]`; and the `head` arm is no worse
+  than `nohead` (success not lower, drift not higher by more than 0.02 m `[estimate]`). The ADR
+  then makes these thresholds a binding gate, `M4.blocked_motion`.
+- **Retire the head** otherwise. The ADR sets `blocked_weight: 0` and removes the before-the-fact
+  correction from the default protocol; adopts fix B if it beat `nohead`; keeps the head's
+  training and offline AUROC as a logged value; and states that FR-C5 is carried by the grid cost
+  and re-localisation. Condition: the chosen arm reaches success ≥ 90 % and ≥ executed A*, and
+  drift ≤ 0.15 m `[estimate]`.
+- **Neither arm meets its condition:** step 2 stays open, and that is reported plainly. Steps 3
+  and 5 do not depend on it; step 4 inherits the limit.
+
+Output: `out/reliability/<scene>/blocked-decision.json` (schema `world2.blocked-decision/1`:
+frozen configuration hash, probe metrics, arm table, which rule fired, ADR ID). S1's register
+reads it for `M4.blocked_motion`.
+
+## 7. Acceptance criteria
+
+- [ ] **S2-A1** CPU test: on a literal trace with known probabilities and labels, `probe_metrics`
+      returns the hand-computed AUROC, recall and precision; a sub-0.0005 probability survives
+      serialisation unrounded.
+- [ ] **S2-A2** CPU test: with the probe on, the `head` arm's executed actions, poses and outcome
+      on SimRoom are identical to a run with the probe off (same seed).
+- [ ] **S2-A3** CPU test: probe labels on SimRoom equal an independent recomputation from the
+      occupancy grid; an action into a wall is labelled blocked, the same action in free space is not.
+- [ ] **S2-A4** CPU test: unequal goal sets between arms, a missing probe trace, or a changed
+      frozen configuration fail explicitly.
+- [ ] **S2-A5** The evaluation run was launched after the configuration hash was recorded; the
+      report shows the same hash.
+- [ ] **S2-A6** The evaluation probe has ≥ 200 positives `[estimate]`, or the report says `pending`
+      and names the shortfall.
+- [ ] **S2-A7** Remote outputs were downloaded, matched to their recorded identity and recomputed
+      locally before any number was written to `docs/03`.
+- [ ] **S2-A8** An ADR records the decision of §6.6 with the numbers; `configs/jepa_plan_eval.yaml`,
+      `docs/01` and `docs/03` match it; the acceptance report shows `M4.blocked_motion` as pass,
+      or the head as retired with the outcome numbers of the chosen arm.
+- [ ] **S2-A9** GPU-hours used are recorded and do not exceed the ceiling.
+
+## 8. Build order
+
+1. Probe panel, trace fields and `probe_metrics`, with S2-A1 … S2-A3.
+2. Arms `nohead` and `costonly`; pairing and failure checks (S2-A4).
+3. Fix B offline on the 30 validation rollouts: calibrate the margin, report its precision and
+   recall there. No GPU launch needed if cached features suffice `[verify]`.
+4. Fix D check against the training action distribution.
+5. Package and run tuning episodes; choose thresholds; apply the stop rule for fix C.
+6. Freeze, run evaluation episodes, download, verify, recompute.
+7. ADR, config and docs; regenerate the acceptance report.
+
+## 9. Risks and open questions
+
+| Risk or question | Response |
+|---|---|
+| Too few blocked labels even in the probe (the robot rarely stands next to an obstacle) | The panel includes actions toward obstacles by design; S2-A6 makes a shortfall visible. If needed, add goals near walls on the tuning seed first. |
+| The probe measures the head on states the planner chose | Stated as a limit. It removes selection over actions, not over states. |
+| Fix B confuses "blocked" with "moved through a textureless area" | Calibrated and reported on validation rollouts before any closed-loop run. |
+| Kaggle unreachable from the dev environment | Launch scripts are prepared to run from the owner's terminal, as on 2026-11-12. |
+| 20 evaluation goals give coarse success numbers | Decisions use paired differences and the probe; success alone never decides. |
+| **Owner:** are the thresholds in §6.6 and the 4 GPU-hour ceiling acceptable? | Used as written unless changed before the freeze. |
+
+## 10. Calls made by the designer, and what is left to the builder
+
+**Calls made**
+
+- Retiring the head is an acceptable outcome, not a failure of the step.
+- The probe labels with simulator truth; this is evaluation-only use, like the existing `gt` arm.
+- The 20 audited episodes are demoted to tuning episodes.
+- At most one retrain.
+- Before-the-fact (planner cost) and after-the-fact (dead reckoning) uses are judged separately.
+
+**Left to the builder**
+
+- The exact action panel, and the distance measure and margin form in fix B.
+- How arms are packaged into kernels to stay under the ceiling.
+- Trace field names and the report layout.

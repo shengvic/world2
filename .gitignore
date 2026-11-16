@@ -13,6 +13,9 @@ data/
 artifacts/
 out/
 *.mp4
+*.mov
+*.MOV
+*.insv
 *.ply
 *.pt
 *.npz

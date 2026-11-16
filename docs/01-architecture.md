@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-08
+- **Last updated:** 2026-11-13
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -88,6 +88,17 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
 
 ### 6.1 frames / colmap
 - `frames/images/000123.jpg`, `frames/meta.json` (`source`, `fps`, `downscale`, `count`).
+- **Capture source by ID (ADR-020).** `source: {kind: video, capture: <id>}` resolves the file through
+  the shared registry `sources/captures.json` under the data root named by the `SLI_DATA_ROOT`
+  environment variable (`world2.capture.sli_sources`). `capture` and `path` are mutually exclusive; an
+  unset or unmounted root, a capture that is not `.mp4` (raw `.insv` 360 footage is not supported), or
+  a capture whose size or SHA-256 no longer matches the registry fails before any frame is written.
+  When the stage finishes it appends one record to `<root>/products/world2/ingests.jsonl` (run = the
+  stage manifest, outputs = the stage directory, params include `n_frames` and `registered`; status
+  `failed` when either is zero; `supersedes` the earlier record for the same output directory) and
+  adds `capture_id` / `ingest_id` to the manifest metrics. A record that cannot be written is logged
+  and reported as `ingest_error` in the metrics; it does not fail the stage. Directory ingest skips
+  `._*` AppleDouble sidecars.
 - `colmap/database.db`, `colmap/sparse/0/{cameras,images,points3D}.bin`, `colmap/points.ply`.
 - **`cameras.json`** — the only pose format downstream code reads:
 ```json

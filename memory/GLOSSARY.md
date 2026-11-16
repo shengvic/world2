@@ -1,8 +1,8 @@
 # Glossary
 
 - **Status:** living document
-- **Last updated:** 2026-11-02
-- **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`
+- **Last updated:** 2026-11-16
+- **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`, `docs/05-prd.md`, `docs/specs/`
 
 | Term | Meaning in this repo |
 |---|---|
@@ -30,3 +30,36 @@
 | **SimRoom** | Our synthetic box room with ground-truth cameras, boxes and poses; the CPU test fixture and the hard-gate scene. |
 | **Tier A / Tier B rendering** | Tier A = Gaussian-splat compositor (always); Tier B = diffusion refiner (gated). |
 | **`[verify]` / `[estimate]`** | Tags for unconfirmed facts and first-guess numbers; both must be resolved before they are quoted externally. |
+| **Gate / target** | A gate is a binding threshold in `docs/03` §2, changed only by ADR. A target is a PRD number tagged `[estimate]`: logged, not binding, until an ADR confirms it (ADR-021). |
+| **Definition of done** | PRD §8: when a change, a roadmap step and each release (v1.0, v1.1, v2.0) count as finished, and what never counts. |
+| **Gate register** | `configs/gates.yaml`: every gate as data (ID, scope, comparator, threshold, binding or logged). Proposed in S1; not built. |
+| **Acceptance report** | Output of `world2 acceptance` (`world2.acceptance/1`): one status per gate, `pass`, `fail`, `pending` (no inspected evidence yet) or `exception`. Proposed in S1; not built. |
+| **Gate exception** | A gate that passes only under an opt-in setting or a changed protocol. Valid only with its own accepted ADR; shown as `exception`, never as `pass`. |
+| **Counterfactual probe** | S2's test of the blocked-motion head: at each visited state, score a fixed panel of actions and label each with what the simulator does. Proposed; not built. |
+| **Edit file** | JSON in schema `world2.edits/1`: ordered move / remove / duplicate / add operations against a named program hash. Written by hand or by the viewer, applied by `world2 edit`. Proposed in S3; not built. |
+| **Pre-flight check** | `world2 capture-check`: CPU checks on a capture (format, sharpness, overlap, parallax, loop) before GPU time is spent. Proposed in S4; not built. |
+| **Registered fraction** | Frames in the largest COLMAP model ÷ frames ingested. Proposed in S4 as the capture stage's pass condition for own captures. |
+| **Viewer bundle** | Static files from `world2 viewer export` (`world2.viewer-bundle/1`): one splat piece per object, the program, rollout tracks and the built viewer. Proposed in S5; not built. |
+| **Reference device** | The one named machine on which viewer speed is judged (PRD §11 Q8). |
+| **Release** | A named set of roadmap steps with its own definition of done (PRD §4, §8; ADR-022). v1.0 = steps 1–5, v1.1 = step 6 and carried items, v2.0 = steps 7–8. Each includes the one before and never weakens its gates. |
+| **Spinoff** | Work recorded in the PRD (§6) that is no release, has no step and no gate, and sits outside every definition of done. Today: real-robot execution. No requirement may be justified by the spinoff alone. |
+| **Equirectangular / panorama frame** | A 360 image stored as a 2:1 rectangle (longitude × latitude). One sampled frame of 360 footage is a panorama frame (S6). |
+| **Cut view** | An ideal pinhole image cut from a panorama frame, with exactly known intrinsics and no distortion (S6 §6.3). Cut views are what the rest of the pipeline reads. |
+| **`views.json`** | Sidecar to `cameras.json` (`world2.views/1`) that records which cut views come from which panorama, their direction and masked fraction (S6). `cameras.json` is unchanged. |
+| **Rig** | A set of cameras with a fixed relative pose. The cut views of one panorama form a rig with a shared centre (S6 §6.4). |
+| **Geometry backend** | A feed-forward model that returns cameras and depth from a few images in one pass, behind the `GeometryBackend` protocol with a CPU stand-in (S7 §6.2). |
+| **Few-view world** | A world built from about 2–12 photos `[estimate]` rather than a dense capture (S7). |
+| **View-count ladder** | The same scene rebuilt from 3 / 6 / 12 / 24 views `[estimate]` withheld from a dense capture, to show how quality falls with fewer views (S7 §6.7). |
+| **Observed fraction / coverage map** | How much of a world was seen by at least `min_views` cameras, per Gaussian and per floor cell (S7 §6.5). |
+| **Unknown floor** | Floor cells below the coverage threshold. Blocked for planning, goals and rollouts until completion gives them geometry (S7 §6.6). |
+| **False-free rate** | Share of cells the few-view or completed world calls free that the dense reference calls occupied. The unsafe direction of a free-space error (S7, S8). |
+| **Completion** | Generating geometry and appearance the camera never saw. Three modes: `fill` (the area an edit exposes), `extend` (unobserved regions of a few-view world), `single` (a world from one photo) (S8). |
+| **Provenance** | Per-Gaussian and per-object record of whether content is `observed` or `generated`; it travels through artifacts, reports, renders and the viewer (S8 §6.2, NFR-8). |
+| **Generate once, then freeze** | Generation runs once with a seed and yields a hashed artifact; nothing is generated at render or rollout time, so rollouts stay deterministic (S8 §6.1). |
+| **`plane_patch`** | The model-free completer: it extends fitted planes over missing areas. It is the CPU stand-in and the baseline any generative completer must beat (S8 §6.3). |
+| **Shared-prefix protocol** | How the M1 resume gate is measured: continue one run, and restart twice from a byte-identical step-2,000 checkpoint with optimizer, schedule, strategy and random-number state restored exactly. Every pairwise PSNR difference must be ≤ 0.1 dB. The difference between two independent runs is reported beside it as the noise floor (ADR-023). |
+| **Dense profile** | The committed file `configs/validation/synthetic-dense.yaml`: 0.03 m proxy spacing, `renderer_eps2d: 0.05`, the 20 recorded SimRoom views. The M3 depth gate is measured from it, with no command-line override. Renderer defaults for real scenes are not changed by it (ADR-024). |
+| **Retrospective (RT)** | The list in PRD §6 of tuning that refines the results of a release after it ships. Items are numbered from RT-1. They are outside every definition of done and enter a release only by ADR. RT-1 is per-asset smoothing. |
+| **Paid compute option** | A paid GPU on RunPod running the same stage commands and gates as the free Kaggle T4. Not development work: no release, no build slice, no spend. It may be taken up only when the specs or performance of the T4 cannot satisfy a GPU need of the product (by its own ADR, with a cost cap), or in production under a paid contract. The free T4 stays the default and the reference for every published number. Called "private compute option" until 2026-11-16 (ADR-027, which supersedes that part of ADR-025, and ADR-028; NFR-10, S4 §6.8). |
+| **Production** | A commercial project that applies the product, under a paid contract (ADR-028). It is a condition under which a paid GPU may be used, not a release and not a phase of the development plan. A licence check on every model and dataset the project uses comes first. |
+| **Second-option clip** | The registered Insta360 clip, in flat (single-lens) form, used for step 4 only when no fresh phone clip is available or the fresh clip and its spare both fail (ADR-025, S4 §6.5). |

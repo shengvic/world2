@@ -1,0 +1,301 @@
+# S3 — Object-edit demo (roadmap step 3)
+
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); not started. Thresholds tagged `[estimate]` await the owner
+- **Last updated:** 2026-11-14
+- **Related:** `docs/05-prd.md` (FR-E1 … FR-E7), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
+
+## 1. Intent
+
+The claim that sets world2 apart from a video model is that its world is explicit and editable.
+Today that claim is untested: no code changes a scene after it is built. This step makes one
+thing true and measurable: **a person writes a small file that moves, removes or adds an object,
+runs one command, and gets the edited world, a before/after video and a metrics file that says how
+clean and how physically valid the edit is.**
+
+## 2. Where things stand
+
+| Piece | What exists | Gap |
+|---|---|---|
+| Scene program | `SceneProgram` (pydantic, v1): objects with stable integer IDs, `Pose` (`pos`, `quat` wxyz, `yaw`), `copy_with`, `sha`, a validator for unique non-negative IDs | no edit operation |
+| Splat | `GaussianSet` with per-Gaussian `object_ids`; `by_object`, `subset`, `transformed(T)`, `concat` | nothing moves an object's Gaussians in a saved splat |
+| Compositor | `SceneAssets.from_program(program, splats)` splits out only `mobility: dynamic` objects; static objects stay baked into the background | a moved static object needs an edited splat |
+| Simulator | `World.from_program`, `settle(2.0)`, `max_penetration`, `state_hash` | used as is |
+| Critic | prediction-energy critic, AUROC 0.8578 real vs corrupted; 0.5844 on wrong actions | never run on an edited world |
+| Stage | none | new `edit` stage and command |
+
+## 3. Goals, non-goals, anti-goals
+
+**Goals**
+
+- An edit file format that a person, a script and the browser viewer (S5) can all write.
+- Edits applied to copies: the source program and splat are never changed.
+- One command that produces the edited world, paired renders, a side-by-side video and metrics.
+- Numbers for the three things an edit can get wrong: it disturbs the rest of the scene, it leaves
+  holes, or it puts an object where it cannot be.
+- A first measurement of whether the critic notices an impossible edit.
+
+**Non-goals**
+
+- Filling areas the camera never saw. That is planned for v2.0 (PRD FR-J2, spec S8 mode `fill`).
+  In this step they are measured and shown as they are.
+- Articulated edits, deformation, appearance or lighting changes.
+- Retraining the predictor on the edited world. It is used as trained.
+- Edits by text prompt.
+
+**Anti-goals**
+
+- An edit that silently repairs itself. If an object is placed inside a wall, the stage reports it;
+  it does not move the object somewhere else.
+- A demo video chosen by hand. The video comes from the command, with fixed camera paths.
+- Reusing an ID. A removed object's ID is gone for good in that program's lineage.
+
+## 4. Requirements
+
+All rows belong to release v1.0 unless the Pri cell names another release (PRD §7).
+
+| ID | Requirement | Pri | PRD |
+|---|---|---|---|
+| S3-R1 | Edit file `world2.edits/1` with `move`, `remove`, `duplicate`, `add`; strict validation. | P0 | FR-E1 |
+| S3-R2 | `apply_edits(program, edits)` is a pure function that returns a new program. | P0 | FR-E1 |
+| S3-R3 | `edit_splats(splats, before, after)` returns a new splat consistent with the new program. | P0 | FR-E1 |
+| S3-R4 | An `edit` stage and `world2 edit` command; outputs and manifest under `artifacts/edit/<scene>/`. | P0 | FR-E2 |
+| S3-R5 | Locality, hole and residue metrics on fixed views. | P0 | FR-E3 |
+| S3-R6 | Placement report, settle report and a determinism check. | P0 | FR-E4 |
+| S3-R7 | Critic scores for paired possible and impossible edits; AUROC reported per class. | P0 | FR-E5 |
+| S3-R8 | A threshold for S3-R7, set by ADR after the first measurement. | P1 | FR-E5 |
+| S3-R9 | A* and the latent planner evaluated on the edited scene with the unedited predictor. | P0 (v1.1) | FR-E6 |
+| S3-R10 | A `set` operation for name, class, mobility, mass and colour. | P1 | — |
+| S3-R11 | An "Edits" section on the results page, generated from `metrics.json`. | P1 | FR-D2 |
+| S3-R12 | Fill for exposed areas (plane patch, or the refiner as inpainter). Moved: it is now S8-R5. | v2.0 (S8) | FR-J2 |
+
+## 5. Design
+
+### 5.1 Edit file
+
+```json
+{
+  "schema": "world2.edits/1",
+  "scene": "mipnerf360_room",
+  "name": "chair-to-window",
+  "base_program_sha": "<SceneProgram.sha() of the program the edit was written against>",
+  "ops": [
+    {"op": "move", "id": 7, "to": {"pos": [1.20, 0.40], "yaw_deg": 90}},
+    {"op": "move", "id": 3, "by": {"dpos": [0.50, 0.0, 0.0], "dyaw_deg": -15}},
+    {"op": "remove", "id": 12},
+    {"op": "duplicate", "id": 7, "to": {"pos": [2.0, 1.1], "yaw_deg": 0}, "name": "chair_2"},
+    {"op": "add", "object": {"name": "crate", "cls": "box", "mobility": "dynamic",
+                             "shape": {"type": "box", "size": [0.4, 0.4, 0.4]},
+                             "pose": {"pos": [0.5, 2.0, 0.2], "yaw_deg": 0}}}
+  ]
+}
+```
+
+Rules:
+
+- Units are metres and degrees, world frame, z-up, floor at z=0 (repo invariants).
+- A `move` has exactly one of `to` (absolute) or `by` (relative). `pos` with two numbers keeps the
+  object's height; with three it sets it. Orientation is `yaw_deg`, or a full `quat` (wxyz).
+- Operations apply in order. An unknown ID, an ID removed earlier in the same file, an unknown
+  field, or a wrong `schema` is an error. Nothing is written when validation fails.
+- `base_program_sha` must equal the source program's hash. A mismatch is an error that names both
+  hashes: the edit was written against a different world.
+- New IDs (for `duplicate` and `add`) are `max(existing IDs) + 1`, assigned in operation order, so
+  the same file on the same program always gives the same IDs.
+- The file carries no paths and no free-form code.
+
+### 5.2 Program
+
+New module `src/world2/proxy/edit.py`:
+
+- `EditFile` (pydantic) with `load` / `save` / `sha`.
+- `apply_edits(program: SceneProgram, edits: EditFile) -> SceneProgram`. Pure; the input object is
+  not mutated. Untouched objects keep every field. Added and duplicated objects get
+  `source: "edit"`. The result records its lineage in `meta.edit`:
+  `{name, edits_sha, base_program_sha}`. The schema version stays 1 (only `meta` grows).
+- `placement_report(program, ids) -> dict` for the edited objects, computed from boxes alone:
+  - overlap depth against every other object and every wall;
+  - whether the footprint lies inside the floor polygon;
+  - whether the object is supported (its underside within 2 cm of the floor or of another object's
+    top face).
+  The report describes; it does not reject. This matters because the simulator alone cannot be the
+  judge: a static object pushed into a wall produces no contact between two static bodies
+  `[verify]`, so `max_penetration` would read zero.
+
+### 5.3 Splat
+
+`edit_splats(splats: GaussianSet, before: SceneProgram, after: SceneProgram) -> tuple[GaussianSet, dict]`
+in `src/world2/render/edit.py`, working in the frame the compositor consumes:
+
+| Case | Action on Gaussians with that object ID |
+|---|---|
+| pose changed | `subset` → `transformed(T_after · T_before⁻¹)` |
+| removed | dropped |
+| duplicated | copied, given the new ID, transformed to the new pose |
+| added (primitive or mesh) | sampled from the proxy shape with the palette colour (`mesh2splat`); reported as `appearance: proxy` |
+| untouched, and background (`-1`) | bit-identical |
+
+- The result is consistent with `program_after`, so `SceneAssets.from_program(program_after,
+  splats_after)` and `compose` run unchanged for static and dynamic objects alike.
+- The quality of an edit is bounded by how well Gaussians were assigned to objects in the proxy
+  stage. Two failure shapes are expected and measured (§5.5): Gaussians of the object left behind
+  (a ghost at the old place), and background Gaussians carried along (a torn floor at the old
+  place, a smear at the new one).
+- The returned report lists, per operation, the number of Gaussians affected. Zero Gaussians for a
+  moved or removed object is an error, not an empty success.
+
+### 5.4 Stage, command and outputs
+
+```
+uv run world2 edit --scene mipnerf360_room --edits edits/chair-to-window.json
+make kaggle-push STAGE=edit SCENE=mipnerf360_room -o edits=<path inside world2-src>
+```
+
+- A new `edit` stage in `stages.py`. It reads the program and labelled splat from the proxy stage,
+  and the predictor weights when the critic part runs, only through `find_input`.
+- It hashes the upstream program and splat before and after the run and records that they are
+  unchanged.
+- Two fixed clips per edit, each rendered before and after with identical cameras and seed:
+  - `orbit`: a ring of views around the edit site, nothing moving. Pixel-comparable; the source of
+    the image metrics.
+  - `drive`: the robot follows an A* route that crosses the old or the new place of the object,
+    replanned on each world's own occupancy grid. This is the clip that shows the world changed,
+    not only the picture.
+- Outputs (never in git):
+
+```
+artifacts/edit/<scene>/manifest.json          stage manifest; indexes the edits run
+artifacts/edit/<scene>/<edit name>/
+  edits.json  program_before.json  program_after.json
+  splats_after.pt  splats_after.ply  scene.xml
+  orbit/{before,after}/  drive/{before,after}/     frames, rollout.npz, cameras.json
+  compare.mp4                                       before | after, side by side
+  metrics.json                                      schema world2.edit-metrics/1
+```
+
+- `make e2e-cpu` gains one SimRoom edit (a move, a remove and an add) on the CPU renderer.
+
+### 5.5 Metrics
+
+`metrics.json` (schema `world2.edit-metrics/1`):
+
+| Field | Definition | Use |
+|---|---|---|
+| `source_unchanged` | upstream program and splat hashes equal before and after the run | gate (FR-E1) |
+| `locality_psnr_db` | PSNR between before and after `orbit` renders over pixels outside the object's before and after masks, each dilated by 3 % of the image diagonal `[estimate]`; minimum and median over views | gate: minimum ≥ 40 dB `[estimate]` (FR-E3) |
+| `hole_fraction` | share of pixels inside the before mask whose accumulated opacity in the after render is below 0.5 | reported (FR-E3) |
+| `residue_ratio` | opacity mass of Gaussians still inside the object's old box (shrunk by 10 %) ÷ the mass that was there before | reported; warn above 0.10 `[estimate]` |
+| `placement` | the report of §5.2 | reported; decides "possible" in §5.6 |
+| `settle` | `max_penetration` and largest displacement after `World.settle(2.0)` | gate for a possible edit: penetration ≤ 2 cm (FR-E4) |
+| `determinism` | the stage's `drive/after/rollout.npz` hash equals a second in-process run | gate (FR-E4) |
+| `ops` | per operation: kind, ID, Gaussians affected, `appearance` | reported |
+| `critic`, `planning` | §5.6 and S3-R9, when run | reported |
+
+Masks come from the compositor's `seg` mode, so a Gaussian that sticks out of its proxy box and
+moves with the object lowers `locality_psnr_db`. That is the intended sensitivity.
+
+The four gated fields enter the gate register (S1) as `S3.source_unchanged`, `S3.locality_psnr`,
+`S3.settle_penetration` and `S3.determinism`, with `binding: false` until an ADR confirms them.
+
+### 5.6 Critic on impossible edits
+
+The question: does prediction energy rise when the video shows something that cannot happen?
+
+- **Pairs.** For each of at least 20 object-and-seed combinations, render two `drive` clips with
+  the same route seed:
+  - *possible*: the object moved to a free, supported place (`placement` clean, settle passes);
+  - *impossible*, one of three classes, balanced:
+    1. **floating** — raised 0.3–0.6 m, held in place;
+    2. **embedded** — pushed halfway into a wall or another object, held in place;
+    3. **ghost** — the picture shows the object at its new place while the simulator still has it
+       at the old one, so the robot drives through what the camera sees.
+- **Score.** The existing critic, unchanged, with the unedited predictor. AUROC of impossible
+  against possible, overall and per class, with a bootstrap interval over pairs.
+- **Why possible against impossible, not edited against unedited:** any edit moves the scene away
+  from what the predictor was trained on, so energy rises for possible edits too. Only the paired
+  comparison isolates impossibility.
+- **Expectation, stated before measuring.** The critic scores dynamics. Classes 1 and 2 are wrong
+  layouts with ordinary dynamics, so little separation is expected there. Class 3 is a dynamics
+  violation and is the fair test. The measurement is P0; the threshold (0.70 `[estimate]`) is P1
+  and is set by ADR after the first result (S3-R8).
+- **What the product promises meanwhile.** Physical validity of an edit is carried by `placement`
+  and `settle`, which are geometric and exact. The critic result is a research finding and is
+  published as such, whatever it is.
+
+### 5.7 Compute
+
+One edit on room: two short clips twice, plus the critic pairs (about 48 clips of 64 frames and
+their features). Estimated 0.5 GPU-hours per full run `[estimate]`; the step ceiling is 2 GPU-hours.
+Everything except the critic part and real-scene rendering runs on CPU.
+
+## 6. Acceptance criteria
+
+- [ ] **S3-A1** CPU: `apply_edits` on SimRoom — a move changes one object's pose and nothing else;
+      a remove deletes one object; a duplicate and an add get IDs `max + 1`, `max + 2`; the input
+      program object and its file hash are unchanged.
+- [ ] **S3-A2** CPU: given a wrong `base_program_sha`, an unknown ID, a `move` with both `to` and
+      `by`, or an unknown field, the command fails with a message naming the problem and writes nothing.
+- [ ] **S3-A3** CPU: applying the same file twice from the same source gives byte-identical
+      `program_after.json`; applying it to its own output fails on the hash check.
+- [ ] **S3-A4** CPU: `edit_splats` — the moved object's Gaussian centres equal the originals under
+      the rigid transform to 1e-5; all other Gaussians are bit-identical; a move of an object with
+      no Gaussians is an error.
+- [ ] **S3-A5** CPU: `SceneAssets.from_program(program_after, splats_after)` followed by `compose`
+      shows the object at the new pose in `rgb`, `depth` and `seg`, for one static and one dynamic object.
+- [ ] **S3-A6** CPU: SimRoom move — `locality_psnr_db` minimum ≥ 40 dB `[estimate]`; `hole_fraction`
+      and `residue_ratio` are present; a test edit that drags background Gaussians along fails the
+      locality gate.
+- [ ] **S3-A7** CPU: an object placed inside a wall is reported by `placement` with a positive
+      overlap depth; a floating object is reported as unsupported; neither is moved by the stage.
+- [ ] **S3-A8** CPU: a possible edit settles with penetration ≤ 2 cm, and `determinism` is true.
+- [ ] **S3-A9** `make e2e-cpu` runs the SimRoom edit and passes.
+- [ ] **S3-A10** Room: one `move` and one `remove` of real objects produce every output of §5.4
+      from one command; `source_unchanged` is true; the locality gate passes or the failure is
+      reported with the view that failed.
+- [ ] **S3-A11** Room: critic AUROC over ≥ 20 pairs is reported overall and per class with its
+      interval; remote outputs were downloaded and recomputed locally.
+- [ ] **S3-A12** `docs/01` describes the edit file and the `edit` stage; `docs/03` lists the edit
+      measurements; the glossary has the terms; an ADR records the format.
+
+## 7. Build order
+
+1. `EditFile`, `apply_edits`, `placement_report` and tests (S3-A1 … A3, A7). No rendering.
+2. `edit_splats` and tests (S3-A4, A5).
+3. The stage on SimRoom with the CPU renderer: clips, metrics, `compare.mp4` (S3-A6, A8, A9).
+4. The command and the Kaggle stage config; room run (S3-A10).
+5. Critic pairs (S3-A11); then the ADR for S3-R8.
+6. Docs (S3-A12). P1 items after the exit.
+7. After the v1.0 exit: planning in the edited world (S3-R9), a P0 of release v1.1.
+
+Slices 1–3 need no GPU and no owner input. Slice 1 fixes the format S5 depends on.
+
+## 8. Risks and open questions
+
+| Risk or question | Response |
+|---|---|
+| Object-to-Gaussian assignment on real scenes is loose, so edits tear or leave ghosts | Measured by `locality_psnr_db` and `residue_ratio`. Choose the demo objects from those that pass; report the share of room objects that pass as a finding. Improving the assignment is outside this step. |
+| The critic does not separate impossible edits (wrong-action AUROC is 0.58) | Expected for two of three classes (§5.6). The measurement is the deliverable; validity is carried by geometry. |
+| Holes behind a moved object look bad in the video | Shown, with `hole_fraction` on screen in `compare.mp4`. Fill is planned for v2.0 (S8). |
+| Colour that depends on view direction does not turn with a rotated object | Checked in `recon/gaussians.py`: `transformed` rotates centres and orientations and passes the colour coefficients through unchanged, so after a rotation the view-dependent part stays aligned to the world, not to the object. Record in `ops` when the splat has view-dependent colour and the edit rotates; rotating the coefficients is not in this step. |
+| A removed object was holding something up | `settle` displacement reports what fell. No special handling. |
+| The 40 dB threshold is arbitrary | Calibrate on SimRoom, where a clean edit is known, then fix by ADR with the room numbers beside it. |
+| **Owner:** which room objects make the demo? | Default: the builder picks the two with the best locality from a scan of all objects. |
+
+## 9. Calls made by the designer, and what is left to the builder
+
+**Calls made**
+
+- Edits change the saved splat, not the compositor. This keeps one render path for everything.
+- Validation is strict, and impossible placements are reported, not refused: the critic test needs them.
+- The schema of `scene_program.json` stays at v1; lineage goes in `meta`.
+- The stage manifest stays at `artifacts/edit/<scene>/manifest.json` and indexes named edits, so
+  the one-manifest-per-stage invariant holds.
+- The critic threshold is P1 and follows the first measurement.
+- Planning in the edited world (S3-R9) is specified here and counted in v1.1; fill of exposed
+  areas is specified in S8 and counted in v2.0 (ADR-022).
+
+**Left to the builder**
+
+- Camera paths for `orbit` and `drive`, clip length and resolution.
+- The exact overlap and support computations.
+- How added shapes are sampled, and the layout of `compare.mp4`.
+- Whether `edit.py` lives in `proxy/` and `render/` as proposed, or in one module.

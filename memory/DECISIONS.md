@@ -411,3 +411,414 @@ the confidence threshold trades coverage for precision and is reported with ever
 proxy videos were rendered with the fallback palette; a future proxy render of a *named* program uses
 Mundo's category colours, so a refiner trained on unnamed proxies must not be applied to named ones (or
 be retrained on them).
+
+
+## ADR-016 — Auditable validation before further product development (accepted, 2026-11-09)
+**Context.** The M0–M6 summary masks unmeasured synthetic gates, overlapping
+training/evaluation rollouts, and an A* "success" field assigned from reachability.
+The user authorized validation, scene reliability, an edit demonstration, fresh
+phone capture, then a browser viewer, in that order.
+**Decision.** Keep acceptance thresholds unchanged. Count proxy recovery only when
+both geometry and class match; report geometry-only recovery separately. Implement
+camera pose accuracy after proper Sim(3) alignment. Require at least two rollouts
+for a rollout split, fit normalization on training frames, and persist split/data
+provenance and normalization in predictor checkpoints. Refuse incompatible or
+unrecorded resumes; preserve historical checkpoints for evaluation. New reports
+label unverified holdouts and legacy A* reachability explicitly.
+**Consequences.** Earlier result files remain historical records. Existing predictor
+checkpoints cannot be resumed under the new clean-training protocol; a fresh run
+is required. CPU integration checks, synthetic gates, measured A* execution and
+new GPU results are still pending. No improved model quality is claimed by these
+source changes.
+
+## ADR-017 — Preserve reconstruction state and bound coarse-mask refinement (accepted, 2026-11-09)
+**Context.** Installed dependencies exposed three baseline failures and incomplete synthetic validation.
+CPU reconstruction discarded sampling metadata and reset Adam/view RNG on resume. At 20 cm sampling,
+small objects fall below real-scene point-count thresholds; unrestricted 2D silhouette fitting distorted
+otherwise accurate 3D boxes. The CPU colour naming stand-in was dominated by crop background.
+**Decision.** Preserve CPU reconstruction metadata, Adam and sampling state; completed runs retain their
+step count. Keep GPU resume explicitly unverified. SimRoom uses a ten-point minimum and refinement limits
+of 5 cm translation, 10% size and 0.1 rad yaw; real-scene defaults remain unchanged. Add optional
+`background=mean` naming crops, preserving foreground pixels and projection-box fallback.
+Executed A* and CEM both score arrivals on every frame under equal maximum frame budgets.
+**Evidence.** Ruff, mypy and 129 CPU tests pass; full CPU e2e completes. Reconstructed object recovery is
+7/8 (87.5%) at the original class + IoU gate. Independent textured ray-box SimRoom images register 52/52
+views with COLMAP (median 0.000984 m / 0.0167 degrees). The coarse splat images register zero cameras,
+and their preliminary depth error against exact surfaces is 0.181 m; no dense-render gate pass is claimed.
+**Consequences.** Synthetic reference pose success does not establish phone-capture quality. Clean GPU
+retraining remains necessary. Its prepared private snapshot identifies uncommitted source by SHA-256,
+rather than falsely treating the current HEAD archive as the new implementation. Upload is blocked by
+session DNS; no new GPU run or later roadmap milestone has been completed.
+
+
+## ADR-018 — Complete reconstruction checkpoints and independently sampled critic (accepted, 2026-11-11)
+**Context.** The clean planning audit passed navigation but its critic sampled the first 200 clips,
+including training trajectories. GPU reconstruction checkpoints saved only weights and step number.
+**Decision.** For rollout-trained checkpoints with provenance, the critic verifies the dataset hash
+and training-frame normalization then scores recorded validation trajectories only. Legacy scores
+carry no independence claim. GPU training persists Adam, schedule, strategy and random state;
+legacy or changed-config continuation is rejected rather than called reproducible.
+**Evidence.** CPU regressions cover critic overlap/content rejection, exact stochastic state restoration,
+and real subprocess termination/restart plus completed-run step preservation. Actual CUDA acceptance
+is pending the prepared 2,000/7,000-step room experiment; no GPU quality pass is inferred.
+**Consequences.** Historical artifacts are retained. The new source snapshot and fresh GPU kernels
+must be executed before closing Step 1. Dense ray-box depth and complete-session throughput measurements
+retain their original thresholds; silhouette review and later roadmap work remain open.
+
+
+## ADR-019 — Explicit projection smoothing for dense synthetic depth (accepted, 2026-11-12)
+**Context.** Increasing surface density alone left four of twenty views above the 2 cm depth gate.
+**Decision.** Expose finite, nonnegative `eps2d` in both renderer constructors/factory and
+`renderer_eps2d` in stage configuration. Use 0.05 with 0.03 m sampling for the validated synthetic
+profile; preserve the 0.3 default for existing real-scene rendering and reconstruction training.
+**Evidence.** Controlled T4 comparison passes 20/20 views at 0.03 m / 0.05, worst median 0.017452 m.
+All 80 saved case/view arrays reproduce reported metrics; coverage and proxy/seg agreement are 1.0.
+CPU integration passes 153 tests and full e2e; narrow independent review approves.
+**Consequences.** Original failed experiments remain intact. GPU evidence uses the frozen source
+with an override; the new API itself has CPU/adapter validation. Real-scene appearance at 0.05 is
+unvalidated. The queued throughput baseline retains frozen source and default real-scene smoothing.
+
+
+## ADR-020 — Shared capture registry, index only (accepted, 2026-11-13)
+**Context.** Spatial Data Foundry, WLdex and world2 read the same raw captures on the external data
+root (`6.SLI`). Products kept private copies (one clip exists five times) and nothing recorded which
+capture a result came from. The copy on the drive is not fully content-verified and other products'
+records point at its current paths.
+**Decision.** Leave every file in place. Add `sources/captures.json` (one entry per raw capture: ID =
+file stem, size, SHA-256, companions, copies) and an append-only `products/<product>/ingests.jsonl`
+per product. One standard-library tool, `world2.capture.sli_sources` (copied to `tools/` on the drive),
+provides `scan`, `verify`, `record`, `report`. The world2 capture stage accepts
+`source: {kind: video, capture: <id>}` with the root from `SLI_DATA_ROOT` and appends its own record.
+Rejected: reorganising `sources/` and replacing duplicates with references (changes paths other
+products rely on, on an unverified copy; can follow later using the registry); a content-addressed
+store (unreadable when browsing, forces every product to change at once).
+**Evidence.** Drive scan registers 22 captures (8.09 GB), finds 7 copies and backfills 5 records;
+`verify --full` reports 0 problems; a before/after listing shows only added files. 24 CPU tests.
+**Consequences.** `scan` never rewrites the id, path, size or hash of an existing entry (companions
+and copies are refreshed): a changed file is reported by `verify`, and a deliberately replaced capture
+needs its entry removed by hand. `record` re-hashes the capture by default (`--skip-hash` opts out).
+The world2 stage accepts `.mp4` captures only and hashes the capture before writing any frame; its
+record carries `n_frames`/`registered`, is `failed` when either is zero, and supersedes the earlier
+record for the same output directory; a record that cannot be written is logged and put in the
+manifest as `ingest_error`, it does not fail the stage. The record is appended before the stage
+runner writes the `done` manifest. `report` flags unreadable record lines and records whose capture
+is unregistered or has different content. Backfilled records claim only that a
+product holds a copy. Foundry and WLdex code is unchanged, so their future ingests are recorded only
+if someone runs `record`. world2 still cannot reconstruct from 360 footage; that is separate work.
+
+## ADR-021 — Product requirements, step specs and a definition of done (proposed, 2026-11-13)
+**Context.** The repo had gates (`docs/03` §2) and an approved order of five steps (ADR-016), but
+no statement of who the product is for, what v1.0 contains, or when a step counts as finished. A
+review against the gates on 2026-11-13 found: the milestone summary and README say every gate is
+met, while two gates fail as written (M1 resume, M3 depth on default settings) and the
+blocked-motion detector fails in closed loop; step 1 has evidence but is not closed; steps 3–5
+have no contract to build against.
+**Decision.**
+1. `docs/05-prd.md` is the product requirements document: problem, goals and non-goals, personas,
+   v1.0 scope, roadmap, functional and non-functional requirements with acceptance criteria,
+   success metrics, risks, open questions.
+2. `docs/specs/` holds one spec per roadmap step: S1 audited baseline, S2 blocked motion, S3
+   object edit, S4 own-place capture, S5 browser viewer. Each has requirements traced to the PRD,
+   data contracts, acceptance criteria and a build order.
+3. The definition of done (PRD §8) has three levels: a change, a roadmap step, v1.0. It also lists
+   what never counts as done.
+4. Two vocabularies stay separate. A **gate** is a binding threshold in `docs/03`; none changes
+   here (ADR-016). A **target** is a PRD number tagged `[estimate]`; it is logged, not binding,
+   until an ADR confirms it when its step exits. New step thresholds enter the gate register with
+   `binding: false`.
+5. Reports use four statuses: `pass`, `fail`, `pending`, `exception`. An exception needs its own
+   accepted ADR.
+6. The specs name these contracts: `world2.acceptance/1`, `world2.blocked-decision/1`,
+   `world2.edits/1`, `world2.edit-metrics/1`, `world2.preflight/1`, `world2.viewer-bundle/1`.
+**Evidence.** No new measurement; this ADR records documents. The review used the audited numbers
+already in `docs/03` and the two runbooks. Facts checked in code while writing: the capture stage
+keeps `fx fy cx cy` and drops the distortion term COLMAP estimates, with no undistortion;
+`relocalize` searches x, y and yaw only, on a 0.1 m / 5° refined grid; `GaussianSet.transformed`
+does not rotate colour coefficients; rollout metadata carries `program_sha` and `fps`.
+**Consequences.** No gate, threshold, code or result changes with this ADR. It stays *proposed*
+until the owner answers PRD §11 (Q1–Q9); the defaults written there apply meanwhile. The two
+failing gates stay `fail` until the owner decides on the drafts in S1 §6. README and the results
+pages are not edited here; regenerating them from the acceptance report is S1 work. When a step
+exits, its `[estimate]` tags are settled by ADR and removed from the PRD in the same commit.
+
+## ADR-022 — Release plan v1.0 / v1.1 / v2.0; real-robot execution as a potential spinoff (proposed, 2026-11-14)
+
+**Context.** ADR-021 gave the project a PRD whose scope and definition of done covered v1.0
+only (roadmap steps 1–5). Everything after it sat in one list of non-goals: 360 footage,
+few-view and single-image worlds, filling areas the camera never saw, a real robot. The owner
+asked what later versions would hold, then decided: the PRD and specs should carry v1.0, v1.1
+and v2.0, and real-robot work should be a potential spinoff project, not a version and not part
+of any definition of done.
+
+**Decision.**
+- Three releases, each with its own definition of done in PRD §8. **v1.0 "One measured place"**
+  = steps 1–5 (S1–S5); its definition of done is unchanged from ADR-021. **v1.1 "The captures
+  you already have"** = step 6 (S6, 360 footage) plus a second own-place scene (FR-F5), the
+  scale check (FR-F4) and planning in an edited world (FR-E6). **v2.0 "Less capture"** = step 7
+  (S7, few-view worlds) and step 8 (S8, single-image worlds and completion).
+- Each release includes the one before. A later release never weakens an earlier gate. Releases
+  exit in order; a slice with no dependency on the open release may start early.
+- The spec number is the roadmap step number. Three specs are added: `S6-360-footage.md`,
+  `S7-few-view-worlds.md`, `S8-single-image-worlds.md`.
+- Every requirement in PRD §7 names its release in a **Rel** column. Within a release, P0 = the
+  release cannot ship without it, P1 = wanted and may slip to the next release, P2 = not
+  scheduled, and the design must not block it. A requirement moves between releases only by ADR.
+- Rows re-mapped: FR-A5, FR-C6 and FR-G5 are P1 in v1.1; FR-E6, FR-F4 and FR-F5 are P0 in v1.1;
+  FR-A6 is superseded by groups H and I; the fill that FR-E7 and S3-R12 carried is now FR-J2 and
+  S8-R5; S4-R13 is now spec S6. New groups: **H** (360 footage, v1.1), **I** (few-view, v2.0),
+  **J** (single image and completion, v2.0). New NFR-8 (provenance) and NFR-9 (model licences).
+- **Real-robot execution is a potential spinoff project** (PRD §6). It is no release, has no
+  step and no gate, and is outside every definition of done. No requirement in the PRD may be
+  justified by the spinoff alone. If it is ever taken up, it starts with its own PRD and ADR,
+  and a robot acts only on observed geometry.
+- Two contracts are proposed with the new specs: the sidecar `views.json` (`world2.views/1`,
+  S6), which leaves `cameras.json` untouched, and `scene_program.json` **v2** (S8), which adds
+  provenance and loads v1 files as fully observed. Neither exists in code yet.
+
+**Evidence.**
+- At least 11 of the 22 registered captures are 360 footage (10 raw `.insv`, at least one
+  7680 × 3840 equirectangular `.mp4`), and the capture stage refuses or cannot use them
+  (`src/world2/stages.py`; `run_colmap` takes one pinhole-family camera and no rig). The team
+  already holds the input v1.1 needs.
+- `docs/04` §4 already lists single-image worlds as longer-roadmap work. `capture/vggt.py` is a
+  stub that raises `NotImplementedError` (ADR-006), and the reconstruction loss has no depth
+  term and no mask support, so few-view input is new work, not a setting.
+- Nothing in v1.0–v2.0 needs robot hardware: planning, re-localisation and the critic are
+  judged in simulation and against held-out photos. A robot would add safety, hardware and
+  sim-to-real work that no current gate measures.
+
+**Consequences.** Docs only. No code, config, gate, threshold or result changes; `docs/03`
+gates stay as they are (ADR-016). Every new number is tagged `[estimate]` and every unchecked
+fact about a third-party model or library `[verify]`; new thresholds would enter the gate
+register with `binding: false` and become binding by ADR at the exit of their step. This ADR
+stays `proposed` until the owner answers PRD §11 Q10–Q15 (the release plan itself, which 360
+capture, the few-view count, T4-only generation, model licences, the spinoff); the defaults
+written there apply meanwhile. v2.0 carries the largest unknowns: both of its steps open with a
+probe and a licence check, and S8 has a stop rule under which the model-free `plane_patch`
+completer still ships if no generative candidate fits a T4. The order of steps 1–5 and the
+v1.0 definition of done are untouched, so work in progress is not re-planned.
+
+## ADR-023 — M1 resume gate is measured on the shared-prefix protocol (accepted, 2026-11-14)
+
+**Context.** The M1 resumability gate reads "kill at 2k steps, re-run, identical final step
+count and PSNR within 0.1 dB" (`docs/03` §2). Two GPU runs trained independently from step 0
+differ by 0.1535 dB, so the gate fails as written. S1 §6.1 set out three options: (a) make GPU
+training bit-deterministic, (b) keep the threshold and name a protocol that measures the restart
+alone, (c) widen the threshold. The owner chose (b) on 2026-11-14 (PRD §11 Q3).
+
+**Decision.** `M1.resume_psnr` is measured on the **shared-prefix protocol**: continue one run
+to the end; restart twice from a byte-identical copy of its step-2,000 checkpoint; require exact
+restoration of optimizer, schedule, strategy and RNG state, the same final step count, and every
+pairwise PSNR difference ≤ 0.1 dB. The threshold stays 0.1 dB. The difference between
+independent runs is reported beside it as the noise floor and is not gated.
+
+**Evidence.** `out/validation/gpu-diagnostic-audit.json` (2026-11-13): both restarts restore
+state exactly; all three runs end at step 7,000; the pairwise differences are 0.0108 dB
+(continuous vs restart A), 0.0746 dB (continuous vs restart B) and 0.0639 dB (A vs B). Two
+restarts from the same bytes still differ by 0.06 dB, so the noise of GPU training alone is of
+that size and no two independent runs can meet 0.1 dB reliably, resumed or not.
+
+**Consequences.** The acceptance report shows this gate as `exception`, never as `pass`, and
+keeps the 0.1535 dB default-protocol result beside it (S1-R4). The evidence file calls itself
+`diagnostic_only`: that described its role before this ADR; it is the first measurement under
+the protocol and the report may read it as the exception's evidence without a new run. The gate
+text and threshold in `docs/03` §2 are unchanged; a note there names the protocol. Option (a) is
+not scheduled. No code, config or result changes with this ADR; the exception entry in
+`configs/gate_exceptions.yaml` is S1 work.
+
+## ADR-024 — M3 depth gate is bound to a committed dense profile; per-asset smoothing goes to the retrospective (accepted, 2026-11-14)
+
+**Context.** The M3 render-alignment gate asks for a median absolute depth difference under 2 cm
+on SimRoom (`docs/03` §2). With the default 0.3-pixel projection smoothing it fails in 12 of 20
+views at 0.03 m proxy spacing. ADR-019 added an opt-in smoothing value and showed that 0.05
+passes all 20 views, and kept 0.3 as the default because trained splats were optimised with it.
+S1 §6.2 set out three options: (a) one global smoothing value, (b) smoothing per asset, (c) bind
+the gate to a committed dense profile. The owner chose (c) on 2026-11-14 (PRD §11 Q3) and asked
+for (b) to be listed as later work in a retrospective section.
+
+**Decision.**
+- `M3.depth_alignment` is measured with the profile in a committed file,
+  `configs/validation/synthetic-dense.yaml`: 0.03 m spacing, `renderer_eps2d: 0.05`, the 20
+  recorded views. The run reads that file and takes no command-line override. The threshold
+  stays 2 cm. The default-profile result is reported beside it.
+- Renderer defaults do not change: real scenes keep 0.3 (ADR-019).
+- Per-asset smoothing (mesh-derived proxies at 0.05 and trained splats at 0.3 in one image) is
+  item **RT-1** of the retrospective list in PRD §6: tuning that refines the results of a release
+  after it ships. It is outside every definition of done and enters a release only by ADR.
+
+**Evidence.** `out/validation/depth-filter-audit.json` (2026-11-13, ADR-019): at 0.03 m spacing,
+8/20 views pass with 0.3 (worst per-view median 2.36 cm) and 20/20 with 0.05 (worst 1.745 cm);
+at 0.015 m, 16/20 with 0.3 and 20/20 with 0.05 (worst 1.00 cm). All 80 saved arrays reproduce
+the reported values. That run used the frozen source with a command-line override.
+
+**Consequences.** The report shows `exception` once a run from the committed profile passes;
+until the file exists and that run is inspected the gate is `pending`, with the 2026-11-13
+figures as the expected result. The file and the run are S1 work (the step's 0–0.5 GPU-hour
+allowance covers it). Known limit, to be stated in `docs/03`: the depth channel of real-scene
+rollouts is outside this gate. Proxy objects there are rendered at the scene's spacing with 0.3
+smoothing, so their depth edges can be off by more than 2 cm. RGB and segmentation are not
+affected by this decision. When RT-1 is taken up and the gate passes on the default profile,
+a new ADR supersedes this one and the exception is removed.
+
+## ADR-025 — Step-4 capture: source, privacy and compute (accepted, 2026-11-14)
+
+**Context.** Step 4 (S4) needs one capture of a place the team controls, and nothing own-place
+has been uploaded anywhere yet. PRD §11 Q4 asked which capture; Q5 asked whether it may go to a
+private Kaggle dataset and whether an own-place world may be hosted publicly. All 22 registered
+captures are Insta360 footage; the flat clips among them are wide-angle and no ordinary phone
+clip exists (S4 §2). The owner answered both questions on 2026-11-14.
+
+**Decision.**
+- **Source.** The step-4 scene is a fresh phone clip recorded to the S4 guide. The second option
+  is an existing registered Insta360 clip in flat (single-lens) form. It is used when no fresh
+  clip is available once the CPU slices of S4 are built, or when the fresh clip and its spare
+  take both fail pre-flight or registration. 360 exports of those captures wait for S6 (v1.1).
+- **Privacy, now.** The capture may be uploaded to a private Kaggle dataset. No image of the
+  place enters git: no frame, splat, render or thumbnail; results pages for the scene carry
+  numbers only. Because the footage sits on a hosted third-party service in exchange for free
+  GPU time, the room is chosen so that nothing sensitive is in view. The same test applies to
+  the second option: an existing clip is looked through by the owner before any upload.
+- **Why this is enough for now.** The hypothesis under test is that the pipeline turns an own
+  place into a passing world (S4 exit). A room with nothing sensitive in view tests it at no
+  cost on the free T4.
+- **Privacy, later.** Once that hypothesis holds, a stricter path is added: the same stages on a
+  **paid GPU rented on RunPod**, offered as an advanced option beside the free T4, so that a
+  sensitive place never has to be uploaded to Kaggle. Recorded as PRD NFR-10 and S4-R14.
+- **The free T4 stays the default and the reference.** Gates, GPU-hour budgets and published
+  numbers are judged on the free path (NFR-1, G5). No gate may depend on the paid option.
+- **Public hosting of an own-place world is not granted.** It stays out of every release until
+  the owner says otherwise.
+
+**Evidence.** Registry report under ADR-020 (22 captures, all Insta360: 10 raw `.insv`, 12
+`.mp4`). The capture stage keeps `fx fy cx cy` and drops the distortion term with no
+undistortion today (S4 §2), so a wide-angle clip depends on the lens work in S4 §6.3. One clean
+room chain took about 2.5 GPU-hours on a T4.
+
+**Consequences.** S4 slices 5 and 6 are unblocked except for two facts the owner still owes: who
+records, and which room. If the second option is used, the report names the source and its lens,
+and undistortion may crop the view; a clip that loses more than a third of its area is treated
+as unsuitable (S4 §9). The private compute option is not built and has no spec beyond S4 §6.8;
+its placement (v1.1, P1), its cost cap and the choice of GPU are proposals tagged `[estimate]`,
+and facts about RunPod are `[verify]` (PRD §11 Q16). It needs a second runner beside
+`src/world2/kaggle` that reuses the stage commands, manifests and artifact layout, and its API
+key follows the rule for all secrets (NFR-4). PRD §11 Q13 (may the one-off generation stage of
+step 8 use a larger GPU?) is a separate question and stays open. Docs only.
+
+## ADR-026 — v1.0 is not a public release; no licence is chosen (accepted, 2026-11-14)
+
+**Context.** PRD §11 Q9 asked whether v1.0 is a public release, which would need a licence and
+a sanitising pass. The repository has no licence file. The owner answered on 2026-11-14: no
+public licence.
+
+**Decision.** v1.0 is not a public release. No licence is added and the repository stays
+private. Later releases inherit this until an ADR changes it.
+
+**Evidence.** No `LICENSE` or `COPYING` file exists at the repository root. Third-party models
+in use or planned carry their own terms (NFR-9), some of them research-only `[verify]`.
+
+**Consequences.** Nothing in the v1.0 definition of done depends on publication. "Public" in
+FR-D2 and PRD §9 means the README and results pages as the team reads them, not a published
+site. The default of PRD §11 Q14 applies: research-only model licences are acceptable while no
+release is public, and each is recorded in the manifest of the stage that uses the model.
+`README.md` and `CLAUDE.md` describe world2 as open-source: that is the aim, not the present
+state, and the wording is left as it is. Before any future public release: an ADR that
+supersedes this one, a licence, a sanitising pass over history and docs, a licence check on
+every model and dataset shipped or shown, and no own-place data (ADR-025). Docs only.
+
+## ADR-027 — Paid GPU is a fallback and a production path, not development work; the owner records the step-4 clip (accepted, 2026-11-16)
+
+**Context.** ADR-025 added a paid GPU rented on RunPod as a stricter privacy path, to follow
+once step 4 had passed. PRD NFR-10 and S4-R14 placed it in v1.1 at P1, as a proposal (PRD §11
+Q16). On 2026-11-16 the owner said that the RunPod choices are optional once the Kaggle T4
+cannot satisfy the needs, because RunPod may be an extra cost in the project development plan,
+and that RunPod could be used at production time once there is a corresponding paid contract.
+In the same message the owner said they can record the room clip, which answers the part of Q4
+that ADR-025 left open.
+
+**Decision.**
+- **Development runs on the free Kaggle T4.** The paid GPU is not development work. It belongs
+  to no release, has no build slice, and nothing is spent on it in the development plan.
+  NFR-10 and S4-R14 become P2: not scheduled, but the design must not block it.
+- **Case 1: the T4 cannot meet a need.** During development the paid GPU may be taken up only
+  when a measurement shows that a requirement of the release in hand cannot be met on the T4.
+  It then needs its own ADR, which names the need, the measurement and a cost cap, and the
+  owner's go-ahead for the spend.
+- **Case 2: production under a paid contract.** The paid GPU may be used at production time
+  once a corresponding paid contract exists. The contract carries the cost.
+- **A sensitive place waits.** The stricter privacy path of ADR-025 is no longer scheduled.
+  During development an own-place capture is a room with nothing sensitive in view, as before.
+  A place that fails that test is not captured during development. It waits for case 2.
+- **Unchanged.** The free T4 is the default and the reference for every gate, GPU-hour budget
+  and published number. Whenever the paid GPU is used, the rules of S4 §6.8 apply: the same
+  stage commands and gates, a labelled report, the API key in no tracked file, kernel, manifest
+  or log, and storage in the owner's account that is removed when the run ends.
+- **Who records.** The owner records the step-4 clip to the S4 guide (§5) and chooses the room
+  under the rule of ADR-025.
+
+**Supersedes.** The "Privacy, later" clause of ADR-025 and the placement "v1.1, P1" in its
+consequences. The rest of ADR-025 stands: the order of the two sources, the privacy rules for
+the free path, the free T4 as default and reference, and no public hosting of an own-place
+world.
+
+**Evidence.** No measurement was needed for this decision. M0–M6 took about 21 T4 GPU-hours,
+one clean room chain about 2.5, and the throughput run produced 1,000 × 64 frames in 47.61
+minutes. None of the gates that fail today fails for lack of GPU capacity.
+
+**Consequences.** PRD §11 Q16 is answered: no release; the cost cap, the GPU and the hosting
+tier are set by the ADR of case 1 or by the contract of case 2, and the figures in S4 §6.8 stay
+as notes tagged `[estimate]` and `[verify]`. Q4 is answered in full. The option is renamed from
+"private compute option" to "paid compute option" in the PRD, the specs and the glossary,
+because privacy is no longer what starts it. S4 build slice 8 loses the option, and slice 5
+waits only for the owner's clip. Q13 (may the one-off generation stage of step 8 use a larger
+GPU?) stays open: case 1 is the rule under which it would be decided, and its default stays T4
+only. "Production" and "paid contract" are conditions, not a plan: the PRD defines no
+production phase and no release is public (ADR-026). Work for a paying party is commercial use,
+so the default of Q14 (research-only model licences are acceptable while no release is public)
+would not cover it; a licence check on every model and dataset comes before any production run
+`[verify]`. Reading "cannot satisfy the needs" as a measured shortfall recorded by ADR is the
+writer's reading; the owner corrects it if it is wrong. Docs only.
+
+## ADR-028 — The owner defines the two cases of ADR-027: a T4 shortfall, and production (accepted, 2026-11-16)
+
+**Context.** ADR-027 named two cases in which a paid GPU may be used. It worded case 1 as "a
+measurement shows that a requirement of the release in hand cannot be met on the T4" and marked
+that wording as the writer's reading. It worded case 2 as "production under a paid contract"
+without saying what production is. On 2026-11-16 the owner gave both meanings: "cannot satisfy
+the needs" means that the specs and performance of the Kaggle T4 cannot satisfy the GPU needs of
+the product; "paid work" means the commercial projects that apply the product.
+
+**Decision.**
+- **Case 1, in the owner's words.** The specs or the performance of the Kaggle T4 cannot satisfy
+  a GPU need of the product. Specs are what the card has, for example its 16 GB of memory.
+  Performance is how long the product's work takes on it.
+- **Case 2, in the owner's words.** Production is a commercial project that applies the product.
+  The paid GPU may be used in such a project once its paid contract exists. The contract carries
+  the cost.
+- **Procedure for case 1, carried over from ADR-027.** The shortfall is shown on the T4 by a
+  failed run or a measurement. Its own ADR names the need, the evidence and a cost cap, and the
+  owner approves the spend.
+
+**Supersedes.** The wording of case 1 and case 2 in ADR-027, and its sentence that marks case 1
+as the writer's reading. The rest of ADR-027 stands.
+
+**Evidence.** None needed. As of 2026-11-16 no case-1 shortfall is on record: M0–M6 and the
+validation runs fit the T4 (ADR-027, Evidence).
+
+**Consequences.**
+- The wording is replaced in PRD NFR-10, the risk row, Q13 and Q16; in S4-R14 and S4 §6.8, §9
+  and §10; in `docs/04`, `CLAUDE.md` and the glossary, which gains the term "production".
+- A GPU need of the product is something the product must do, written as a requirement in the
+  PRD or a spec. A shorter wait for the developer is not one. This sentence is the writer's
+  reading of "the GPU needs of the product".
+- Commercial use is now the owner's stated meaning of production, so a licence check on every
+  model and dataset the project uses is a precondition of case 2. What each licence allows is
+  still to be checked `[verify]`.
+- PRD §11 Q14 stays open, and its default now has a cost: a feature built on a model whose
+  licence forbids commercial use could not be used in a commercial project. The row says so.
+- Commercial projects are a condition, not a plan. The PRD has no production phase, no persona
+  and no requirement for them, and no release is public (ADR-026). Making commercial use a goal
+  of the product would be a PRD change with its own ADR.
+- Q13 stays open, with its default T4 only. A generation stage that does not fit the T4 would be
+  a case-1 shortfall; whether a release may depend on a paid GPU is the part still to decide,
+  because NFR-1 keeps every GPU stage on one free T4 session.
+- Docs only.
