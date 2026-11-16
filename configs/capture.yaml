@@ -1,4 +1,12 @@
 # capture stage defaults: frames + cameras.json
 source:
   kind: simroom          # simroom | photos | video | dataset | fetched
+  # A scene file replaces this `source` mapping whole, so its S4 keys default in code
+  # (world2.capture.settings.CaptureSettings): min_sharpness 20.0, camera_model SIMPLE_RADIAL,
+  # undistort auto, matcher exhaustive, target_frames 120, max_side 1024.
 renderer: auto
+# Registration gate (S4 §6.4): for kinds photos/video with pose_source colmap, the stage fails when
+# COLMAP's largest model holds fewer than this share of the ingested frames.
+min_registered_frac: 0.9
+# Pre-flight (S4 §6.2): enforce stops a clip that fails; report records the result and carries on.
+preflight: enforce

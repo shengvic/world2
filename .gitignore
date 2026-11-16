@@ -15,6 +15,9 @@ data/
 artifacts/
 out/
 *.mp4
+*.MP4
+*.avi
+*.mkv
 *.mov
 *.MOV
 *.insv

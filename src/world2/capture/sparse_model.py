@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -17,6 +18,10 @@ class SparseModel:
     points_rgb: np.ndarray  # (P, 3) float [0,1]
     n_registered: int
     n_images: int
+    camera_model: str = "PINHOLE"  # COLMAP model of the (single) camera; cameras.json stays pinhole
+    camera_params: list[float] = field(default_factory=list)  # that camera's full COLMAP parameter list
+    model_sizes: list[int] = field(default_factory=list)  # registered images per COLMAP model, largest first
+    mean_reproj_error: float | None = None  # px, of this model
 
     def save(self, out_dir: Path) -> None:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -24,8 +29,19 @@ class SparseModel:
         np.savez_compressed(out_dir / "points.npz", xyz=self.points_xyz, rgb=self.points_rgb)
 
 
+def intrinsics_from_camera(cam: Any) -> tuple[float, float, float, float]:
+    """``fx, fy, cx, cy`` of a ``pycolmap.Camera`` of any model (single-focal models give ``fx == fy``)."""
+    return (
+        float(cam.focal_length_x),
+        float(cam.focal_length_y),
+        float(cam.principal_point_x),
+        float(cam.principal_point_y),
+    )
+
+
 def read_pycolmap_reconstruction(rec: object, image_name_to_camera_name: dict[str, str] | None = None) -> SparseModel:
-    """pycolmap.Reconstruction → SparseModel. Supports pinhole-like models (uses fx, fy, cx, cy)."""
+    """pycolmap.Reconstruction → SparseModel. Keeps fx, fy, cx, cy per camera; the distortion terms are carried
+    on ``camera_model`` / ``camera_params`` only, never in ``cameras.json``."""
     import pycolmap
 
     assert isinstance(rec, pycolmap.Reconstruction)
@@ -34,13 +50,7 @@ def read_pycolmap_reconstruction(rec: object, image_name_to_camera_name: dict[st
         if not img.has_pose if hasattr(img, "has_pose") else False:  # pragma: no cover - API variants
             continue
         cam = rec.cameras[img.camera_id]
-        params = list(cam.params)
-        model = str(getattr(cam, "model_name", cam.model))
-        if "SIMPLE" in model:
-            fx = fy = params[0]
-            cx, cy = params[1], params[2]
-        else:
-            fx, fy, cx, cy = params[0], params[1], params[2], params[3]
+        fx, fy, cx, cy = intrinsics_from_camera(cam)
         pose = img.cam_from_world() if callable(getattr(img, "cam_from_world", None)) else img.cam_from_world
         R = np.asarray(pose.rotation.matrix())
         t = np.asarray(pose.translation)
@@ -56,7 +66,22 @@ def read_pycolmap_reconstruction(rec: object, image_name_to_camera_name: dict[st
     else:
         xyz = np.zeros((0, 3))
         rgb = np.zeros((0, 3), np.float32)
-    return SparseModel(cams, xyz, rgb, len(cams), len(rec.images))
+    camera_model, camera_params = "PINHOLE", []
+    if len(rec.cameras):
+        first = rec.cameras[min(rec.cameras)]  # the stage fits one shared camera (single_camera=True)
+        camera_model = str(getattr(first, "model_name", first.model))
+        camera_params = [float(p) for p in first.params]
+    return SparseModel(
+        cams,
+        xyz,
+        rgb,
+        len(cams),
+        len(rec.images),
+        camera_model=camera_model,
+        camera_params=camera_params,
+        model_sizes=[len(cams)],
+        mean_reproj_error=float(rec.compute_mean_reprojection_error()) if len(pts) else None,
+    )
 
 
 def read_colmap_dir(sparse_dir: Path) -> SparseModel:

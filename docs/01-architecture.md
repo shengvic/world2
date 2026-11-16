@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-13
+- **Last updated:** 2026-11-16
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -85,6 +85,10 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
  "status": "done", "metrics": {"psnr": 0.0}, "started": "<iso8601>", "finished": "<iso8601>"}
 ```
 `status` is `partial` when a `TimeBudget` stopped the stage early; the next run resumes.
+`metrics` holds scalars only. A stage may also fill `diagnostics` (`StageContext.diagnostics`): lists
+and nested values that `metrics` cannot hold, such as the capture stage's registration report. It is
+written on success and on failure (a failed manifest's `metrics` is only `{"error": …}`), and the key
+is present only when the stage filled it, so other manifests keep their shape.
 
 ### 6.1 frames / colmap
 - `frames/images/000123.jpg`, `frames/meta.json` (`source`, `fps`, `downscale`, `count`).
@@ -99,6 +103,37 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   adds `capture_id` / `ingest_id` to the manifest metrics. A record that cannot be written is logged
   and reported as `ingest_error` in the metrics; it does not fail the stage. Directory ingest skips
   `._*` AppleDouble sidecars.
+- **Capture settings (S4 §6.1).** `world2.capture.settings.capture_settings` reads, once per run,
+  `source.{min_sharpness, camera_model, undistort, matcher, target_frames, max_side}` and the top-level
+  `min_registered_frac`, `preflight`, `preflight_thresholds`; an unknown value raises `ValueError`
+  naming the key. `configs/capture.yaml`'s `source` mapping is replaced whole by a scene file, so the
+  `source` keys default in code (20.0, `SIMPLE_RADIAL`, `auto`, `exhaustive`, 120, 1024). `min_sharpness`
+  reaches `ingest` (video blur filter) and `camera_model` reaches `run_colmap`.
+- **Registration gate (S4 §6.4).** Applies when COLMAP fits the poses: kinds `video` and `photos`
+  with `pose_source: colmap` (the default). Supplied poses (`cameras_json`, `colmap_dir`) and the kinds
+  `simroom`, `fetched` and `dataset` keep the earlier rule (`registered > 0` marks the registry record
+  `ok`). `registered_frac` = registered ÷ ingested, where *ingested* is `ingest`'s frame stems
+  (`meta["names"]`, e.g. `00000`) and *registered* is the camera names of the largest COLMAP model
+  (also stems); 0 when nothing was ingested. Below `capture.min_registered_frac` (default 0.9;
+  exactly 0.9 passes; nothing registered never passes) the stage fails with `CaptureRejected`. A
+  run where COLMAP produces no model at all (`ColmapNoModel`) counts as `registered_frac` 0 with
+  every frame unregistered. Order: ingest → COLMAP → registration report → on failure, the failed
+  registry record and the rejection → (lens step, S4 §6.3) → the success registry record. The
+  report goes to the manifest's `diagnostics.registration` (`registered_frac`, `n_ingested`,
+  `n_registered`, `n_models`, `model_sizes` largest first, `unregistered` frame names,
+  `mean_reproj_error`, `min_registered_frac`, `passed`) on failure and on success; a successful
+  manifest also carries `registered_frac`, `n_models` and `mean_reproj_error` in `metrics`. With a
+  capture ID the registry record's params gain `registered_frac`, `n_models`, `model_sizes`,
+  `unregistered`, `mean_reproj_error`, `min_sharpness` and `camera_model`; a failed record that cannot
+  be written is logged and does not mask the rejection. The message gives the fraction (two decimals),
+  the threshold, the number and sizes of models, the lost stretches by frame name (`00003–00007`) and,
+  in order, the suggestions `matcher: exhaustive`, a higher `target_frames`, the spare take. No
+  automatic retry.
+- `colmap/colmap_info.json`: `registered`, `images`, `points`, `matcher`, `maps`, `model_sizes`,
+  `mean_reproj_error` (largest model, px), `camera_model` and `params` (its single camera's model and
+  full COLMAP parameter list). Intrinsics are read per model through `pycolmap.Camera`'s focal length
+  and principal point, so `RADIAL` and `RADIAL_FISHEYE` read correctly; the distortion terms never
+  reach `cameras.json`.
 - `colmap/database.db`, `colmap/sparse/0/{cameras,images,points3D}.bin`, `colmap/points.ply`.
 - **`cameras.json`** — the only pose format downstream code reads:
 ```json

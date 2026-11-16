@@ -12,6 +12,10 @@ from world2.common.log import get_logger
 log = get_logger("world2.capture")
 
 
+class ColmapNoModel(RuntimeError):  # noqa: N818 - name fixed by the S4 plan
+    """``incremental_mapping`` produced no model at all."""
+
+
 def run_colmap(
     images_dir: Path,
     out_dir: Path,
@@ -48,13 +52,15 @@ def run_colmap(
     sparse.mkdir(exist_ok=True)
     maps = pycolmap.incremental_mapping(str(db), str(images_dir), str(sparse))
     if not maps:
-        raise RuntimeError("COLMAP registered no images")
+        raise ColmapNoModel("COLMAP registered no images")
+    model_sizes = sorted((int(m.num_reg_images()) for m in maps.values()), reverse=True)
     best_idx = max(maps, key=lambda k: maps[k].num_reg_images())
     rec = maps[best_idx]
     model_dir = sparse / "0"
     model_dir.mkdir(exist_ok=True)
     rec.write(str(model_dir))
     sm = read_pycolmap_reconstruction(rec)
+    sm.model_sizes = model_sizes
     sm.save(out_dir)
     n_images = len(list(images_dir.glob("*.jpg"))) + len(list(images_dir.glob("*.png")))
     info: dict[str, Any] = {
@@ -63,6 +69,10 @@ def run_colmap(
         "points": int(sm.points_xyz.shape[0]),
         "matcher": matcher,
         "maps": len(maps),
+        "model_sizes": model_sizes,
+        "mean_reproj_error": sm.mean_reproj_error,
+        "camera_model": sm.camera_model,
+        "params": sm.camera_params,
     }
     save_json(out_dir / "colmap_info.json", info)
     log.info("COLMAP: %s", info)

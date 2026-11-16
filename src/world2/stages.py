@@ -11,7 +11,7 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import torch
@@ -22,6 +22,9 @@ from world2.common.io import load_json, load_npz, read_image, save_json, write_i
 from world2.common.log import get_logger
 from world2.common.paths import Workspace
 from world2.kaggle.artifacts import find_input, read_manifest
+
+if TYPE_CHECKING:
+    from world2.capture.sparse_model import SparseModel
 
 log = get_logger("world2.stages")
 
@@ -38,6 +41,8 @@ class StageContext:
         self.budget = budget
         self.out = ws.stage_dir(stage, scene)
         self.inputs: list[dict[str, Any]] = []
+        # Lists and nested values for the manifest's ``diagnostics`` key, kept on success and on failure.
+        self.diagnostics: dict[str, Any] = {}
 
     def input(self, stage: str, required: bool = True) -> Path | None:
         d = find_input(stage, self.scene, self.ws)
@@ -78,6 +83,10 @@ def stage(name: str) -> Callable[[StageFn], StageFn]:
 def stage_capture(ctx: StageContext) -> dict[str, Any]:
     """Frames + cameras.json. Sources: simroom (synthetic), photos/video dir (ingest + COLMAP),
     dataset (images + existing cameras.json or COLMAP sparse)."""
+    from world2.capture.registration import registration_report, rejection_message
+    from world2.capture.settings import CaptureRejected, capture_settings
+
+    settings = capture_settings(ctx.cfg)
     src = ctx.cfg.get("source", {"kind": "simroom"})
     kind = src.get("kind", "simroom")
     out = ctx.out
@@ -138,14 +147,17 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         meta = ingest(
             source_path,
             frames,
-            max_side=int(src.get("max_side", 1024)),
-            target_frames=int(src.get("target_frames", 120)),
+            max_side=settings.max_side,
+            target_frames=settings.target_frames,
+            min_sharpness=settings.min_sharpness,
         )
     elif kind == "dataset":
-        meta = ingest(src["images"], frames, max_side=int(src.get("max_side", 1024)))
+        meta = ingest(src["images"], frames, max_side=settings.max_side)
     else:
         raise ValueError(f"unknown capture source kind {kind!r}")
     pose_source = src.get("pose_source", "colmap")
+    report: dict[str, Any] | None = None  # the registration gate's report, when it ran
+    sm: SparseModel | None
     if pose_source == "cameras_json":
         from world2.capture.colmap import sparse_from_cameras_json
 
@@ -156,47 +168,103 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         sm = read_colmap_dir(Path(src["colmap_dir"]))
         sm.save(out)
     else:
-        from world2.capture.colmap import run_colmap
+        from world2.capture import colmap
 
-        sm = run_colmap(frames / "images", out / "colmap", matcher=src.get("matcher", "exhaustive"))
-        (out / "cameras.json").write_bytes((out / "colmap" / "cameras.json").read_bytes())
-        (out / "points.npz").write_bytes((out / "colmap" / "points.npz").read_bytes())
-    metrics = {"n_frames": meta["n_frames"], "registered": sm.n_registered, "kind": kind, "pose_source": pose_source}
-    if sli_root is not None:
-        from world2.capture import sli_sources
-
-        metrics.update({"capture_id": capture_id, "ingest_id": None})
+        # The registration gate (S4 §6.4) applies when COLMAP fits the poses of a clip or photo folder;
+        # supplied poses and the `dataset` kind keep the earlier rule (registered > 0).
+        gated = kind in ("photos", "video")
+        matcher: Literal["exhaustive", "sequential"] = (
+            "sequential" if settings.matcher == "sequential" else "exhaustive"
+        )
         try:
-            # A re-run into the same output replaces the earlier result: link the records.
-            earlier = [
-                r["ingest_id"]
-                for r in sli_sources.read_ingests(sli_root, "world2", bad=[])
-                if r["capture_id"] == capture_id and r.get("outputs") == str(out)
-            ]
-            rec = sli_sources.record(
-                sli_root,
-                "world2",
-                str(capture_id),
-                run=str(out / "manifest.json"),
-                outputs=str(out),
-                params={
-                    "scene": ctx.scene,
-                    "max_side": int(src.get("max_side", 1024)),
-                    "target_frames": int(src.get("target_frames", 120)),
-                    "pose_source": pose_source,
-                    "n_frames": meta["n_frames"],
-                    "registered": sm.n_registered,
-                },
-                status="ok" if meta["n_frames"] > 0 and sm.n_registered > 0 else "failed",
-                supersedes=earlier[-1] if earlier else None,
-                check_hash=False,  # hashed before ingest; the size is re-checked here
+            sm = colmap.run_colmap(
+                frames / "images", out / "colmap", matcher=matcher, camera_model=settings.camera_model
             )
+        except colmap.ColmapNoModel:
+            if not gated:
+                raise
+            sm = None
+        if sm is not None:
+            (out / "cameras.json").write_bytes((out / "colmap" / "cameras.json").read_bytes())
+            (out / "points.npz").write_bytes((out / "colmap" / "points.npz").read_bytes())
+        if gated:
+            report = registration_report(
+                list(meta["names"]),
+                [c.name for c in sm.cameras] if sm is not None else [],
+                sm.model_sizes if sm is not None else [],
+                sm.mean_reproj_error if sm is not None else None,
+                settings.min_registered_frac,
+            )
+            ctx.diagnostics["registration"] = report
+    record_params: dict[str, Any] = {
+        "scene": ctx.scene,
+        "max_side": settings.max_side,
+        "target_frames": settings.target_frames,
+        "pose_source": pose_source,
+        "n_frames": meta["n_frames"],
+        "registered": sm.n_registered if sm is not None else 0,
+    }
+    if report is not None:
+        record_params.update({k: report[k] for k in _REGISTRATION_RECORD_KEYS})
+        record_params.update({"min_sharpness": settings.min_sharpness, "camera_model": settings.camera_model})
+        if not report["passed"]:
+            if sli_root is not None:
+                try:
+                    _record_capture_ingest(ctx, sli_root, str(capture_id), record_params, "failed")
+                except (OSError, ValueError, KeyError) as e:
+                    log.warning("capture %s: failed-run record not written: %s", capture_id, e)
+            raise CaptureRejected(rejection_message(report))
+    # (S4 Task 3: the lens step runs here, between the gate and the success record.)
+    assert sm is not None  # a missing model always fails the gate above
+    metrics: dict[str, Any] = {
+        "n_frames": meta["n_frames"],
+        "registered": sm.n_registered,
+        "kind": kind,
+        "pose_source": pose_source,
+    }
+    if report is not None:
+        metrics.update({"registered_frac": report["registered_frac"], "n_models": report["n_models"]})
+        if report["mean_reproj_error"] is not None:
+            metrics["mean_reproj_error"] = report["mean_reproj_error"]
+    if sli_root is not None:
+        metrics.update({"capture_id": capture_id, "ingest_id": None})
+        status = "ok" if meta["n_frames"] > 0 and sm.n_registered > 0 else "failed"
+        try:
+            rec = _record_capture_ingest(ctx, sli_root, str(capture_id), record_params, status)
             metrics["ingest_id"] = rec["ingest_id"]
         except (OSError, ValueError, KeyError) as e:
             # The frames and poses are done; losing the bookkeeping line must not throw them away.
             log.warning("capture %s: ingest record not written: %s", capture_id, e)
             metrics["ingest_error"] = str(e)
     return metrics
+
+
+# Registration counts copied into the capture registry record (S4 §6.4).
+_REGISTRATION_RECORD_KEYS = ("registered_frac", "n_models", "model_sizes", "unregistered", "mean_reproj_error")
+
+
+def _record_capture_ingest(
+    ctx: StageContext, sli_root: Path, capture_id: str, params: dict[str, Any], status: str
+) -> dict[str, Any]:
+    """Append this run's record to the shared registry; a re-run into the same output supersedes the earlier one."""
+    from world2.capture import sli_sources
+
+    earlier = [
+        r["ingest_id"]
+        for r in sli_sources.read_ingests(sli_root, "world2", bad=[])
+        if r["capture_id"] == capture_id and r.get("outputs") == str(ctx.out)
+    ]
+    return sli_sources.record(
+        sli_root,
+        "world2",
+        capture_id,
+        run=str(ctx.out / "manifest.json"),
+        outputs=str(ctx.out),
+        params=params,
+        status=status,
+        supersedes=earlier[-1] if earlier else None,
+        check_hash=False,  # hashed before ingest; the size is re-checked here
+    )
 
 
 @stage("recon")
@@ -1286,7 +1354,9 @@ def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget:
     try:
         metrics = fn(ctx)
     except Exception as e:
-        write_manifest(ctx.out, stage_name, scene, "failed", cfg, ctx.inputs, {"error": repr(e)})
+        write_manifest(
+            ctx.out, stage_name, scene, "failed", cfg, ctx.inputs, {"error": repr(e)}, diagnostics=ctx.diagnostics
+        )
         raise
     status = "done" if metrics.get("complete", True) else "partial"
     metrics["seconds"] = time.time() - started
@@ -1299,6 +1369,7 @@ def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget:
         cfg,
         ctx.inputs,
         {k: v for k, v in metrics.items() if isinstance(v, (int, float, str, bool))},
+        diagnostics=ctx.diagnostics,
     )
     log.info("stage %s/%s %s in %.1fs", stage_name, scene, status, metrics["seconds"])
     return metrics

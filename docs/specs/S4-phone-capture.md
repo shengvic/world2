@@ -89,7 +89,8 @@ through the pipeline yet.
 - Use the main (1×) lens. Not ultra-wide, not a 360 camera, no portrait or cinematic mode.
   (A 360 camera has its own guide in S6 §5.)
 - Hold the phone in landscape. Record 4K or 1080p at 30 frames a second. 1080p is enough: frames
-  are shrunk to 1,280 px on the long side before use.
+  are shrunk to 1,280 px on the long side before use (the scene file's `max_side`; the code
+  default stays 1,024).
 - One lens for the whole clip. Do not zoom, and do not let the phone switch lenses: the pipeline
   fits a single camera to every frame.
 - Save in the phone's most compatible format: H.264, standard dynamic range, `.mp4` or `.mov`
@@ -144,7 +145,7 @@ through the pipeline yet.
 - Copy the original file, not a version sent through a messaging app. Keep the spare take too.
 - Put it under `data/captures/` in the repository. That folder is ignored by git. The scene file
   names it with `capture.source.path`. Keep clips nowhere else in the repository. As a second
-  guard, `.gitignore` lists `*.mp4`, `*.mov`, `*.MOV` and `*.insv`.
+  guard, `.gitignore` lists `*.mp4`, `*.MP4`, `*.mov`, `*.MOV`, `*.avi`, `*.mkv` and `*.insv`.
 - The shared capture registry does not take a phone clip yet (§2). When it does, the clip is
   registered there and named by ID. Nothing already on the drive is moved, renamed or deleted
   (ADR-020).
@@ -174,7 +175,7 @@ capture:
     kind: video
     capture: <registered capture ID>     # or  path: data/captures/<file>.mp4
     target_frames: 240
-    max_side: 1280
+    max_side: 1280                       # the guide's size; the code default stays 1024
     min_sharpness: 20.0                  # new: passed to ingest
     matcher: sequential
     camera_model: OPENCV                 # new: default stays SIMPLE_RADIAL
@@ -250,8 +251,9 @@ Scenes whose poses are fetched or supplied (`pose_source: cameras_json | colmap_
 ### 6.4 Registration gate
 
 - `registered_frac` = frames registered in the largest COLMAP model ÷ frames ingested.
-- For kinds `video` and `photos`, below `min_registered_frac` the stage ends `failed`. Today's
-  rule (`registered > 0`) stays for other kinds.
+- The gate applies when COLMAP fits the poses (kinds `video` and `photos` with `pose_source:
+  colmap`); below `min_registered_frac` the stage ends `failed`. Supplied poses keep the earlier rule
+  (`registered > 0`), as do the other kinds.
 - On failure and on success the manifest carries: `registered_frac`, the number of models COLMAP
   produced, the size of each, the names of unregistered frames, and the mean reprojection error.
 - The registry record gets the same counts. A failed run tells the operator which stretch of the
@@ -445,7 +447,7 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 | **Owner:** who records, and which room? | **Answered 2026-11-16 (ADR-027):** the owner records and chooses the room. The room must have nothing sensitive in view (ADR-025). |
 | A phone clip cannot enter the capture registry | `scan` reads four fixed Insta360 folders and `.mp4` / `.insv` only (§2). Until the registry takes a folder for phone clips, the clip sits under `data/captures/` and the scene file names it by `path`. Registry support is the builder's call in slice 1. |
 | No route yet takes an own clip into a Kaggle capture kernel | `configs/kaggle/capture.yaml` lists `world2-src` only, and the benchmark scenes arrive through `fetch_data`. Two routes for the builder in slice 6: run the capture stage on the development machine (it is CPU work) and promote its output to the private `world2-data` dataset; or attach a private dataset that holds the clip. The first sends frames and poses to Kaggle, not the original clip. |
-| A clip saved outside `data/` is committed by mistake | Clips stay under `data/`, which is ignored whole. Since 2026-11-16 `.gitignore` also lists `*.mov`, `*.MOV` and `*.insv` beside `*.mp4`, on the owner's word. Other spellings that `ingest` reads (`.MP4`, `.avi`, `.mkv`) are not listed. |
+| A clip saved outside `data/` is committed by mistake | Clips stay under `data/`, which is ignored whole. Since 2026-11-16 `.gitignore` also lists `*.mov`, `*.MOV` and `*.insv` beside `*.mp4`, on the owner's word, and the other spellings that `ingest` reads (`*.MP4`, `*.avi`, `*.mkv`). |
 | A place with something sensitive in view cannot be captured during development | Accepted (ADR-027). It waits for production under a paid contract. |
 | **Owner:** may the capture be uploaded to a private Kaggle dataset? | **Answered 2026-11-14 (ADR-025):** yes. |
 | **Owner:** may rendered images of the place appear in `docs/results/` and the README? | **Answered 2026-11-14 (ADR-025):** no. No image of the place in git; numbers only. |

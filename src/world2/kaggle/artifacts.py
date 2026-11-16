@@ -70,7 +70,9 @@ def write_manifest(
     inputs: list[dict[str, Any]],
     metrics: dict[str, Any] | None = None,
     started: str | None = None,
+    diagnostics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """``diagnostics`` holds lists and nested values ``metrics`` cannot; the key is written only when non-empty."""
     now = datetime.now(UTC).isoformat()
     m = {
         "stage": stage,
@@ -83,6 +85,8 @@ def write_manifest(
         "started": started or now,
         "finished": now if status in ("done", "failed") else None,
     }
+    if diagnostics:
+        m["diagnostics"] = diagnostics
     save_json(stage_dir / "manifest.json", m)
     return m
 
