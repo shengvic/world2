@@ -207,8 +207,11 @@ artifacts/edit/<scene>/<edit name>/
 | `ops` | per operation: kind, ID, Gaussians affected, `appearance` | reported |
 | `critic`, `planning` | §5.6 and S3-R9, when run | reported |
 
-Masks come from the compositor's `seg` mode, so a Gaussian that sticks out of its proxy box and
-moves with the object lowers `locality_psnr_db`. That is the intended sensitivity.
+Masks are the rendered proxy geometry of the edited objects, before and after, joined and dilated, so
+Gaussians that stick out of the proxy box and move with the object lower the number. That is the intended
+sensitivity. `residue_ratio` is always an object; when no Gaussian of the object lies inside its shrunk box
+before the edit, its `max` is `null` and its `measurable` is `false`, and the residue is reported as not
+measured, never as a pass.
 
 The four gated fields enter the gate register (S1) as `S3.source_unchanged`, `S3.locality_psnr`,
 `S3.settle_penetration` and `S3.determinism`, with `binding: false` until an ADR confirms them.

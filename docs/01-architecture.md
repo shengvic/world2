@@ -268,6 +268,22 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   moved, removed or root ID is an `EditError`. The report has one entry per op (`n_gaussians`, `appearance`,
   `view_dependent`, `sh_rotated`, `transient`) plus `n_before`, `n_after`, `transient`. Callers save the result
   with `save_pt`, which is authoritative (it keeps `object_ids`); a `.ply` export carries no object IDs.
+- `world2.render.edit_clips` fixes the cameras of edit clips and renders view stacks. `edit_site` gives the
+  centre, orbit radius (`max(1.2, 1.5 × largest half-diagonal + half the largest move)` m) and eye height
+  (`top + 0.8` m, capped at `ceiling_height − 0.2`); `orbit_cameras` rings it from azimuth 0 and drops eyes
+  that are not free in both `camera_grid`s; `primary_site`, `drive_candidates` (24 straight routes through the
+  site), `drive_camera` (one fixed camera beside the route, 8 tries) and `crosses` (frames inside the inflated
+  footprint) serve the drive clip. `proxy_masks` renders the proxy geometry of the edited IDs (moved, removed,
+  created and duplicate roots) through `render(..., colors=...)` and classifies it with `seg_from_channels`, so
+  masks come from shapes, not labels. `renderer_kind`/`renderer_device` name the renderer.
+- `world2.eval.edit_metrics`: `locality_psnr` is the PSNR outside the dilated (3 % of the diagonal) before ∪
+  after proxy mask, per view, capped at 100 dB, `None` for a view with no pixel left; it passes at min ≥ 40 dB
+  `[estimate]`. `hole_fraction` is the share of the before mask whose after alpha is below 0.5 (`None` for an
+  add only). `residue_ratio` is the opacity mass strictly inside each old box shrunk by 10 %, after ÷ before,
+  `{per_id, max, measurable, warn, threshold}`, with `null` ratios when nothing was inside. `order_check_psnr_db`
+  compares a render with one where an object's rows are moved last: the renderer's order dependence among depth
+  ties, a diagnostic. `CpuSplatRenderer` sorts by camera depth with a stable sort, so tied Gaussians composite in
+  row order and an edit cannot reorder untouched ones.
 
 ## 7. One-call compositor (ADR-002)
 
