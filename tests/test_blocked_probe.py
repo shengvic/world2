@@ -18,6 +18,7 @@ from world2.common.config import load_yaml
 from world2.eval import blocked_motion as bm
 from world2.eval.planning_eval import PROBE_CLASSES, planning_grid, probe_classes, step_blocked_fraction
 from world2.eval.reliability import probe_metrics
+from world2.jepa.encoder import TinyEncoder
 from world2.jepa.planner import CemConfig, evaluate_sequence, probe_first_step
 from world2.jepa.predictor import ActionConditionedPredictor, PredictorConfig
 from world2.sim.occupancy import OccupancyGrid
@@ -471,3 +472,77 @@ def test_posterior_correction_waits_for_task_5() -> None:
         planning_success(*args, blocked_correction="posterior")
     with pytest.raises(ValueError, match="blocked_correction"):
         planning_success(*args, blocked_correction="maybe")
+
+
+# ---------------------------------------------------------------- the next-encoding cache (B10, D8 step 1)
+
+
+class _CountingEncoder(TinyEncoder):
+    """A ``TinyEncoder`` that counts its ``encode`` calls (a test helper; production code has no counter)."""
+
+    calls = 0
+
+    def encode(self, frames: torch.Tensor) -> torch.Tensor:
+        self.calls += 1
+        return super().encode(frames)
+
+
+def _counted_run(arm: str, **over: Any) -> tuple[dict[str, Any], _CountingEncoder]:
+    from world2.eval.planning_eval import planning_success
+    from world2.eval.relocalize import RelocConfig
+    from world2.render.backend import CpuSplatRenderer
+
+    room, assets, _enc, model = golden._tiny_world()
+    enc = _CountingEncoder()
+    proto, cem = bm.build_arm(PROTOCOL, {**golden.TINY_CEM, **golden.PRODUCTION_WEIGHTS}, arm)
+    kw: dict[str, Any] = {
+        "n_goals": 1, "max_steps": 4, "image": (64, 48), "seed": 1, "context": 2, "clip_len": 8,
+        "localization": "deadreckon", "yaw_source": "command", "backoff_after": 3, "reloc": RelocConfig(every=5),
+    }  # fmt: skip
+    kw.update(over)
+    out = planning_success(
+        room.program, assets, CpuSplatRenderer(), enc, model, {"mean": [0.0] * 64, "std": [1.0] * 64},
+        cem=cem, blocked_correction=proto["blocked_correction"], **kw,
+    )  # fmt: skip
+    return golden.strip_timing(out), enc
+
+
+@pytest.mark.parametrize("arm", ["head", "nohead"])
+def test_encoder_calls_are_one_plus_steps_per_episode(arm: str) -> None:
+    out, enc = _counted_run(arm)
+    rows = out["per_goal"]
+    assert rows and sum(len(r["action_trace"]) for r in rows) > 0
+    assert enc.calls == sum(1 + len(r["action_trace"]) for r in rows)  # goal latent + one context per step
+    assert all(len(r["context_trace"]) == len(r["action_trace"]) for r in rows)
+
+
+def test_goal_reached_at_the_first_step_makes_no_context_encode() -> None:
+    out, enc = _counted_run("head", n_goals=1, goal_radius=100.0)  # terminal before any step
+    assert out["per_goal"][0]["action_trace"] == [] and out["per_goal"][0]["success"]
+    assert enc.calls == 1  # the goal latent only
+
+
+def test_cached_context_equals_a_fresh_encode() -> None:
+    from world2.eval.planning_eval import encode_context
+
+    room, assets, _e, _m = golden._tiny_world()
+    from world2.render.backend import CpuSplatRenderer
+    from world2.sim.world import World
+
+    world = World.from_program(room.program)
+    from world2.eval.planning_eval import _observe
+
+    frames = [_observe(world, assets, CpuSplatRenderer(), 64, 48) for _ in range(5)]
+    acts = [np.array([0.3, -0.1], np.float32) for _ in range(4)]
+    enc = _CountingEncoder()
+    cache: dict[int, Any] = {}
+    first = encode_context(enc, frames, acts, 2, 2, 8, None, cache=cache)
+    assert enc.calls == 1 and list(cache) == [len(frames)]
+    again = encode_context(enc, frames, acts, 2, 2, 8, None, cache=cache)
+    assert enc.calls == 1 and again is first  # reused, not re-encoded
+    fresh = encode_context(enc, frames, acts, 2, 2, 8, None)
+    assert enc.calls == 2 and fresh is not first
+    assert torch.equal(first.z_ctx, fresh.z_ctx) and first.info == fresh.info
+    assert (first.past is None) == (fresh.past is None) and torch.equal(first.past, fresh.past)  # type: ignore[arg-type]
+    encode_context(enc, frames + frames[:1], acts + acts[:1], 2, 2, 8, None, cache=cache)
+    assert enc.calls == 3 and sorted(cache) == [5, 6]  # a new length is a new key

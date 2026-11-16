@@ -305,12 +305,15 @@ def encode_context(
     tb: int,
     clip_len: int,
     norm: dict[str, Any] | None,
+    *,
+    cache: dict[int, ContextOut] | None = None,
 ) -> ContextOut:
     """Encode the last ``max(context · tb, clip_len)`` observed ``frames`` as one clip (the first view
     repeated in front while the history is short), keep its last ``context`` latents normalised with
     ``norm``, and average the ``actions`` between the context frames over each tubelet (zeros in front
-    while the history is short), as ``jepa.features`` does."""
-    return _encode_context(encoder, frames, actions, context, tb, clip_len, _normalizer(norm))
+    while the history is short), as ``jepa.features`` does. With a ``cache`` (one episode's, keyed on
+    ``len(frames)``) an entry is reused instead of re-encoded and a new one is stored."""
+    return _encode_context(encoder, frames, actions, context, tb, clip_len, _normalizer(norm), cache=cache)
 
 
 def _encode_context(
@@ -321,7 +324,11 @@ def _encode_context(
     tb: int,
     clip_len: int,
     _norm: Callable[[torch.Tensor], torch.Tensor],
+    *,
+    cache: dict[int, ContextOut] | None = None,
 ) -> ContextOut:
+    if cache is not None and len(frames) in cache:
+        return cache[len(frames)]
     need = context * tb
     n_clip = max(need, clip_len)
     ctx_frames = np.stack(frames[-n_clip:])
@@ -341,7 +348,10 @@ def _encode_context(
     }
     # per-step action of the context transitions = mean over each tubelet (as in features.py)
     past = torch.from_numpy(ctx_acts[: (context - 1) * tb].reshape(context - 1, tb, 2).mean(1)) if context > 1 else None
-    return ContextOut(z_ctx, past, info)
+    out = ContextOut(z_ctx, past, info)
+    if cache is not None:
+        cache[len(frames)] = out
+    return out
 
 
 def planning_success(
@@ -511,6 +521,7 @@ def planning_success(
         poses: list[np.ndarray] = []  # robot (x, y, yaw) at each observed frame (simulator truth)
         est: list[np.ndarray] = []  # the planner's pose estimate per frame (= poses under ``gt``)
         acts: list[np.ndarray] = []  # normalised action executed after each observed frame
+        ctx_cache: dict[int, ContextOut] = {}  # this episode's context encodings, keyed on len(frames)
         success = False
         prev: torch.Tensor | None = None
         steps_used = 0
@@ -554,7 +565,7 @@ def planning_success(
             if success or np.linalg.norm(pos[:2] - goal) < goal_radius:
                 success = True
                 break
-            ctx = _encode_context(encoder, frames, acts, context, tb, clip_len, _norm)
+            ctx = _encode_context(encoder, frames, acts, context, tb, clip_len, _norm, cache=ctx_cache)
             z_ctx, past = ctx.z_ctx, ctx.past
             context_trace.append(ctx.info)
             trace.append(round(float((z_ctx[-1] - z_goal).pow(2).mean()), 4))
@@ -650,6 +661,8 @@ def planning_success(
                 k2, ky = DiffDriveController.integrate(kin, float(kin[2]), v, w, 1.0 / fps)
                 kin = np.array([k2[0], k2[1], ky], np.float64)
             pos, yaw = world.robot_pose()
+            if not success and step + 1 < max_steps:  # the next iteration's context, encoded once and reused there
+                _encode_context(encoder, frames, acts, context, tb, clip_len, _norm, cache=ctx_cache)
             consec_blocked = consec_blocked + 1 if last_step_blocked > 0 else 0
             if p_blk is not None:
                 blk_true_trace.append(last_step_blocked / tb)

@@ -334,3 +334,32 @@ def test_replay_check_reproduces_and_rejects(tmp_path: Path, capsys: pytest.Capt
     sha2 = hashlib.sha256(trace.read_bytes()).hexdigest()
     assert main([*base, "--sha256", sha2]) != 0
     assert "goal 1" in capsys.readouterr().out
+
+
+@pytest.mark.slow
+def test_cached_head_arm_equals_the_weighted_golden() -> None:
+    """The head arm with the next-encoding cache on (the closed loop's only path) reproduces the weighted golden
+    and still calls the encoder once for the goal latent plus once per executed step."""
+    from world2.eval.planning_eval import planning_success
+    from world2.eval.relocalize import RelocConfig
+    from world2.jepa.planner import CemConfig
+    from world2.render.backend import CpuSplatRenderer
+
+    class Counting(type(golden._tiny_world()[2])):  # TinyEncoder
+        calls = 0
+
+        def encode(self, frames: torch.Tensor) -> torch.Tensor:
+            self.calls += 1
+            return super().encode(frames)
+
+    room, assets, _enc, model = golden._tiny_world()
+    enc = Counting()
+    out = planning_success(
+        room.program, assets, CpuSplatRenderer(), enc, model, {"mean": [0.0] * 64, "std": [1.0] * 64},
+        n_goals=2, max_steps=6, image=(64, 48), cem=CemConfig(**golden.TINY_CEM, **golden.PRODUCTION_WEIGHTS),
+        seed=0, context=2, clip_len=8, localization="deadreckon", yaw_source="command", backoff_after=3,
+        reloc=RelocConfig(every=5), blocked_correction="head",
+    )  # fmt: skip
+    out = golden.strip_timing(out)
+    golden.compare_values(json.loads(golden.GOLDEN_WEIGHTED.read_text()), out)
+    assert enc.calls == sum(1 + len(r["action_trace"]) for r in out["per_goal"])
