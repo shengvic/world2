@@ -133,7 +133,9 @@ Every number is an `[estimate]`. A scene file without these keys behaves as toda
 class GeometryBackend(Protocol):
     name: str
     licence: str
+
     def infer(self, images: list[Path]) -> GeometryResult: ...
+
 
 # GeometryResult
 #   cameras   R (world→cam), t, fx fy cx cy, w h      OpenCV axes, one per photo

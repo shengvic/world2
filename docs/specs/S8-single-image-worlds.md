@@ -125,8 +125,8 @@ All rows belong to release v2.0 (PRD §7).
 class Completer(Protocol):
     name: str
     licence: str
-    def complete(self, splat: GaussianSet, cameras: Cameras,
-                 region: CompletionRegion, seed: int) -> GaussianSet: ...
+
+    def complete(self, splat: GaussianSet, cameras: Cameras, region: CompletionRegion, seed: int) -> GaussianSet: ...
 ```
 
 - It returns only new Gaussians, all marked generated. A test checks that the observed Gaussians
