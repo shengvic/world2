@@ -1,9 +1,9 @@
 # Scene reliability experiments
 
 - **Status:** all three experiments audited; garden re-localisation improves; blocked-head failure unresolved
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-17
 - **Related:** validation-first.md; ../superpowers/plans/2026-11-12-scene-reliability.md
-- **Current checks (2026-11-16):** `make check` passes 425 CPU tests (plus lint, mypy and `docs-check`). The closed-loop blocked-motion failure below is outside the gate register; the register's logged `M4.blocked_auroc` reads the offline value (S1 reports). Its follow-up is S2
+- **Current checks (2026-11-16):** `make check` passes 489 CPU tests (plus lint, mypy and `docs-check`). The closed-loop blocked-motion failure below is outside the gate register; the register's logged `M4.blocked_auroc` reads the offline value (S1 reports). Its follow-up is S2
 
 ## Findings so far
 

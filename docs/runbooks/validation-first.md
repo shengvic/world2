@@ -1,7 +1,7 @@
 # Validation-first audit
 
 - **Status:** clean planning, independent critic, controlled resume, opt-in dense depth and throughput pass; scene reliability next
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-17
 - **Related:** docs/03-eval-plan.md, docs/specs/S1-audited-baseline.md, configs/gates.yaml, docs/superpowers/plans/2026-11-09-validation-first.md
 
 ## Environment and baseline
@@ -15,7 +15,7 @@ make e2e-cpu
 ```
 
 The user installed the locked dependencies. `make check` now passes Ruff, mypy,
-425 CPU tests and `docs-check` (2026-11-16, S1 closure); the full CPU pipeline completes.
+489 CPU tests and `docs-check` (2026-11-16, S1 closure); the full CPU pipeline completes.
 On 2026-11-12 it was 153 tests (one GPU test deselected); those logs are
 `out/validation/smoothing-full-check.log` and `out/validation/e2e-smoothing.log`.
 The tiny e2e planner is a smoke diagnostic, not a model-quality gate.

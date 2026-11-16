@@ -151,7 +151,7 @@ scoreboard is generated from them.
 
 | Capability | Audited evidence | State |
 |---|---|---|
-| Acceptance reports (2026-11-16, UTC `generated.when`) | room 21 pass · 1 fail · 3 pending · 2 exception; garden 17 pass · 0 fail · 6 pending · 1 exception · 3 not in scope (no refiner); simroom 3 pass · 0 fail · 1 pending · 1 exception | room **`fail`**: `M6.report_regenerated` (the clean eval kernel the room page is built from has no `refiner_probe` block, which the room evidence map declares); garden and simroom **`pending`**. Waits on the owner: `M1.ply_opens` (attestation, room and garden), `M3.silhouette_alignment` (decision, every scene), the push that lets CI run for `M0.check_green` (`make check-record`). Waits on a GPU run: garden `M1.resume_steps`, `M1.resume_psnr`, `M3.throughput` |
+| Acceptance reports (2026-11-16, UTC `generated.when`) | room 22 pass · 0 fail · 3 pending · 2 exception; garden 17 pass · 0 fail · 6 pending · 1 exception · 3 not in scope (no refiner); simroom 3 pass · 0 fail · 1 pending · 1 exception | room, garden and simroom **`pending`** (room `M6.report_regenerated` passes since the S1 closure: eval `-clean` v3 mounts `refiner_probe`). Waits on the owner: `M1.ply_opens` (attestation, room and garden), `M3.silhouette_alignment` (decision, every scene), the push that lets CI run for `M0.check_green` (`make check-record`). Waits on a GPU run: garden `M1.resume_steps`, `M1.resume_psnr`, `M3.throughput` |
 | Reconstruction quality | room 31.87 dB / 0.937, garden 25.08 dB / 0.802 (gate 24 / 0.80) | met |
 | Camera poses from COLMAP | 52/52 views, 0.98 mm / 0.017° median on the textured reference | met |
 | Reconstruction resume | 0.1535 dB on independent prefixes (gate 0.1); 0.0108 / 0.0746 dB on a shared prefix | room `exception` (ADR-023, shared-prefix: 0.0746 dB; default 0.1535 dB fails as written, reported beside it); garden `pending` (no garden run) |
@@ -168,7 +168,7 @@ scoreboard is generated from them.
 | Edit, own capture, viewer | — | not built (v1.0) |
 | 360 footage input | `.insv` is refused at capture; an equirectangular `.mp4` would be read as a flat video | not built (v1.1) |
 | Few-view and single-image input | `capture/vggt.py` is a stub that raises `NotImplementedError` (ADR-006); no completion step, no provenance field | not built (v2.0) |
-| Repository | `make check` green locally: Ruff, mypy, 425 CPU tests (one GPU test deselected) and `docs-check`; `make e2e-cpu` green; S1 work committed on `codex/new-approach` | local half done; CI waits on the owner's go-ahead to push, and CI has no `docs-check` step of its own yet, though `make test`, which CI runs, covers the same check through `tests/test_docs_sync.py` |
+| Repository | `make check` green locally: Ruff, mypy, 489 CPU tests (one GPU test deselected) and `docs-check`; `make e2e-cpu` green; S1 work committed on `codex/new-approach` | local half done; CI waits on the owner's go-ahead to push, and CI has no `docs-check` step of its own yet, though `make test`, which CI runs, covers the same check through `tests/test_docs_sync.py` |
 
 ## 6. Roadmap
 
@@ -178,7 +178,7 @@ on 2026-11-14 (ADR-022, proposed). A spec carries the number of its step.
 
 | Step | Release | Outcome | Spec | State | Exit (short form; the spec is binding) | Needs | GPU-h `[estimate]` |
 |---|---|---|---|---|---|---|---|
-| 1 | v1.0 | Audited baseline | `docs/specs/S1-audited-baseline.md` | built 2026-11-16, not accepted (S1-A10 CI, S1-A11 pending and failing gates open); exceptions decided 2026-11-14 | acceptance report generated; the two failing gates shown as exceptions under ADR-023 and ADR-024, the second after one passing run from the committed dense profile; README and results pages regenerated; work committed, CI green | owner: attestation, silhouette decision, the push for CI; room M6 (`refiner_probe` in the eval report) | 0–0.5 |
+| 1 | v1.0 | Audited baseline | `docs/specs/S1-audited-baseline.md` | built 2026-11-16, not accepted (S1-A10 CI, S1-A11 pending gates open); exceptions decided 2026-11-14 | acceptance report generated; the two failing gates shown as exceptions under ADR-023 and ADR-024, the second after one passing run from the committed dense profile; README and results pages regenerated; work committed, CI green | owner: attestation, silhouette decision, the push for CI | 0–0.5 |
 | 2 | v1.0 | Scene reliability | `docs/specs/S2-blocked-motion.md` | naming and re-localisation audited; blocked motion open | detection meets its thresholds on untouched episodes, **or** the head is retired by ADR after a bounded attempt | step 1 | ≤ 4 |
 | 3 | v1.0 | Object-edit demo | `docs/specs/S3-object-edit.md` | not started | move / remove / add from an edit file; one command; locality, physics and critic measured | step 1 | ≤ 2 |
 | 4 | v1.0 | Own-place capture | `docs/specs/S4-phone-capture.md` | capture path exists, never run on a real capture; source and privacy decided 2026-11-14 (ADR-025); the owner records the clip (ADR-027) | one team capture passes M1–M4 with only a new scene YAML; real-photo re-localisation measured | the owner's clip, recorded to the guide (S4 §5) | ≤ 6 |
@@ -486,7 +486,7 @@ Leading metrics move with each run. Lagging metrics show whether the product exi
 | Edit locality (PSNR outside footprint) | not measured | — | ≥ 40 dB `[estimate]` (v1.0) | S3 `metrics.json` |
 | Real-photo re-localisation error | not measured | — | ≤ 10 cm / 5° median `[estimate]` (v1.0) | S4 report |
 | Viewer frame rate / first frame | not measured | — | ≥ 30 fps / ≤ 10 s `[estimate]` (v1.0) | S5 smoke test |
-| CPU checks | 425 tests pass, lint and `docs-check` clean (2026-11-16, locally; ≈ 2 minutes for the tests alone); CI not yet run | green | green, under 2 minutes | `make check`, CI |
+| CPU checks | 489 tests pass, lint and `docs-check` clean (2026-11-16, locally; ≈ 2 minutes for the tests alone); CI not yet run | green | green, under 2 minutes | `make check`, CI |
 | Scale error, own-place scenes | not measured | — | ≤ 10 % `[estimate]` (v1.1) | S4 scale check |
 | Planning success in an edited world | not measured | — | reported (v1.1) | S3 `metrics.json` |
 | Panorama frames registered | not measured | — | ≥ 90 % `[estimate]` (v1.1) | S6 capture manifest |

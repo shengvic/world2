@@ -1323,3 +1323,22 @@ Newest first. Each entry: date, what changed, what's next, open threads.
 - Open: room M6 (a clean eval run that mounts `refiner_probe`, or an owner ruling); everything open on
   2026-11-16 stays open (S1-A10, S1-A11); docs/03 §2 prose for `M2.named_objects` ("24 named") and
   `M6.report_regenerated` ("passed 2026-11-09") is gate wording and was left unchanged.
+
+## 2026-11-17 — S1 closure: room page from eval -clean v3, clean-tree acceptance reports
+
+- Done: the residuals of the S1 final re-review (brief
+  `.superpowers/sdd/2026-11-16-s1-audited-baseline/closure-brief.md`). The controller pushed the CPU eval kernel
+  `shengruan/world2-eval-mipnerf360-room-clean` v3 (`world2-src` v59 = d52fcfd) with `refiner_probe` in an explicit
+  `--upstream`; `docs/results/mipnerf360_room.json` is its byte-for-byte `report.json` (SHA-256 `3bf45831…`) and
+  the room page is rebuilt from it. `git_state` no longer counts the tracked `docs/results/*.acceptance.json`
+  copies as dirty (test first), so the three reports are made from a clean tree at commit 190e425 and record
+  `dirty: false`; `check_record.git_head` is unchanged. docs/03's M6 result note is marked historical; report
+  dates follow the UTC `generated.when` (2026-11-16).
+- Audited state after regeneration: room `pending` (22 pass · 0 fail · 3 pending · 2 exception;
+  `M6.report_regenerated` passes, the only gate that changed); garden (17 pass · 6 pending · 1 exception ·
+  3 not in scope) and simroom (3 pass · 1 pending · 1 exception) unchanged, both `pending`.
+- Checks: `make check` 489 passed, 1 deselected; Ruff, mypy, docs-check clean.
+- Next: owner review of S1; S2–S5 continue in `.worktrees/`.
+- Open: the owner items of S1 — the push that lets CI run (S1-A10, then `make check-record` for
+  `M0.check_green`), the `M1.ply_opens` attestation, a decision on `M3.silhouette_alignment`; garden resume and
+  throughput runs; re-review Minor 2 (`outside_evidence` table) and Minor 3 (ADR-023 conditions) are owner items.
