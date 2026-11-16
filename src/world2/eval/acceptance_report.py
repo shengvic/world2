@@ -336,8 +336,13 @@ def attest(gate: Gate, scene: str, emap: EvidenceMap, ctx: Context) -> Measureme
     sha = sha256_file(attestations_file) if attestations_file.is_file() else None
     found: dict[str, Any] = {"path": ctx.attestations_path, "sha256": sha, "key": gate.id, "record": record}
     if entry.source is not None:
-        _, file = _load_source(emap, entry.source, ctx)
-        if file is not None and file.is_file() and sha256_file(file) != entry.sha256:
+        source, file = _load_source(emap, entry.source, ctx)
+        if source is None or file is None:
+            reason = f"attested source {entry.source} is not in the evidence map of {emap.scene}"
+            return Measurement(value=None, reason=reason, **found)
+        if not file.is_file():
+            return Measurement(value=None, reason=f"attested file missing: {source.path}", **found)
+        if sha256_file(file) != entry.sha256:
             return Measurement(value=None, reason="attested file changed", **found)
     return Measurement(value=True, **found)
 
@@ -522,6 +527,11 @@ def git_state(repo_root: Path) -> dict[str, Any]:
 # --- the command -------------------------------------------------------------------------------------------
 
 
+def _json_text(obj: Any) -> str:
+    """The report as `world2.common.io.save_json` writes it (indent 2, sorted keys)."""
+    return json.dumps(obj, indent=2, sort_keys=True)
+
+
 def _verify(report_path: Path, evidence_root: Path, repo_root: Path, echo: Callable[[str], None]) -> int:
     if not report_path.is_file():
         echo(f"configuration error: no report to verify at {report_path}")
@@ -556,7 +566,8 @@ def run_acceptance(
     verify: bool = False,
     echo: Callable[[str], None] = print,
 ) -> int:
-    """`world2 acceptance`: 0 pass, 1 fail, 2 pending; 3 for a configuration error (nothing written)."""
+    """`world2 acceptance`: 0 pass, 1 fail, 2 pending; 3 for a configuration error or any other error while
+    building or writing the report (nothing written; 1 means only that a binding gate failed)."""
     if verify:
         return _verify(out / f"{scene}.json", evidence_root, repo_root, echo)
     try:
@@ -570,7 +581,13 @@ def run_acceptance(
         reference = None
         if emap.kind == "real":
             assert emap.synthetic is not None
-            reference = load_evidence_map(evidence_map.parent / f"{emap.synthetic}.yaml", ids)
+            reference_path = evidence_map.parent / f"{emap.synthetic}.yaml"
+            reference = load_evidence_map(reference_path, ids)
+            if reference.kind != "synthetic":
+                raise GateRegisterError(
+                    f"{evidence_map}: synthetic: {emap.synthetic} names {reference_path}, "
+                    f"which is kind {reference.kind}, not synthetic"
+                )
         attested = load_attestations(attestations)
         generated = git_state(repo_root)
         if require_clean and generated["dirty"] is not False:
@@ -584,15 +601,29 @@ def run_acceptance(
     except ValueError:
         attestations_rel = attestations.name
     ctx = Context(evidence_root, repo_root, attested, attestations_rel)
-    report = build_report(gates, exceptions, emap, ctx, reference=reference, generated=generated)
-    out.mkdir(parents=True, exist_ok=True)
-    from world2.common.io import save_json
-
-    save_json(out / f"{scene}.json", report)
-    (out / f"{scene}.md").write_text(to_markdown(report), encoding="utf-8")
-    if docs_out is not None:
-        docs_out.mkdir(parents=True, exist_ok=True)
-        save_json(docs_out / f"{scene}.acceptance.json", docs_copy(report))
+    # Exit 1 means only "a binding gate failed": any other error building or writing the report is
+    # reported as a configuration error (3) and leaves no report behind.
+    written: list[Path] = []
+    try:
+        report = build_report(gates, exceptions, emap, ctx, reference=reference, generated=generated)
+        outputs: list[tuple[Path, str]] = [
+            (out / f"{scene}.json", _json_text(report)),
+            (out / f"{scene}.md", to_markdown(report)),
+        ]
+        if docs_out is not None:
+            outputs.append((docs_out / f"{scene}.acceptance.json", _json_text(docs_copy(report))))
+        for path, text in outputs:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            written.append(path)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(path)
+    except Exception as exc:  # every unexpected error becomes exit 3, never exit 1
+        for path in written:
+            path.with_name(path.name + ".tmp").unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+        echo(f"error: the acceptance report for {scene} could not be built or written: {type(exc).__name__}: {exc}")
+        return CONFIG_ERROR
     counts = report["counts"]
     echo(
         f"acceptance {scene}: {report['status']} ({counts['pass']} pass, {counts['fail']} fail, "

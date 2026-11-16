@@ -403,6 +403,22 @@ def test_attested_file_changed_is_pending(setup: dict[str, Path]) -> None:
     assert ply["status"] == "pending" and ply["default"]["reason"] == "attested file changed"
 
 
+def test_attestation_naming_a_source_outside_the_map_is_pending(setup: dict[str, Path]) -> None:
+    _attest(setup, source="recon_ply", sha256="0" * 64)
+    ply = _by_id(_report(setup))["M1.ply_opens"]
+    assert ply["status"] == "pending"
+    assert "recon_ply" in ply["default"]["reason"] and "evidence map" in ply["default"]["reason"]
+
+
+def test_attestation_whose_file_is_absent_is_pending(setup: dict[str, Path]) -> None:
+    metrics = setup["evidence"] / "kaggle" / "recon" / "room" / "metrics.json"
+    _attest(setup, source="recon_metrics", sha256=sha256_file(metrics))
+    metrics.unlink()
+    ply = _by_id(_report(setup))["M1.ply_opens"]
+    assert ply["status"] == "pending"
+    assert "kaggle/recon/room/metrics.json" in ply["default"]["reason"] and "missing" in ply["default"]["reason"]
+
+
 def test_malformed_attestation_is_a_configuration_error(tmp_path: Path) -> None:
     path = _write(tmp_path / "attestations.yaml", [{"gate": "M1.ply_opens", "scene": "room"}])
     with pytest.raises(GateRegisterError, match="who"):
@@ -481,6 +497,29 @@ def test_map_for_another_scene_exits_3(setup: dict[str, Path]) -> None:
     ])  # fmt: skip
     assert result.exit_code == 3 and "room" in result.output
     assert _no_output(setup)
+
+
+def test_synthetic_reference_that_is_not_synthetic_exits_3(setup: dict[str, Path]) -> None:
+    _write(setup["simroom"], {**ROOM_MAP, "scene": "simroom"})
+    result = _invoke(setup, "room")
+    assert result.exit_code == 3, result.output
+    assert "simroom" in result.output and "synthetic" in result.output
+    assert _no_output(setup)
+
+
+@pytest.mark.parametrize("target", ["build_report", "to_markdown", "docs_copy"])
+def test_unexpected_error_exits_3_and_leaves_no_report(
+    setup: dict[str, Path], monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("boom in " + target)
+
+    monkeypatch.setattr(ar, target, boom)
+    result = _invoke(setup, "room")
+    assert result.exit_code == 3, result.output
+    assert "boom in " + target in result.output
+    assert not (setup["out"] / "room.json").exists() and not (setup["out"] / "room.md").exists()
+    assert not (setup["docs"] / "room.acceptance.json").exists()
 
 
 def test_require_clean(setup: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
