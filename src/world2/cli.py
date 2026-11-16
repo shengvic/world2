@@ -256,8 +256,9 @@ def capture_check(
     out: Annotated[Path, typer.Option("--out", help="writes <out>/<scene>/preflight.json")] = Path("out/preflight"),
     configs: Annotated[Path | None, typer.Option("--configs", help="configs root (default: repo configs/)")] = None,
 ) -> None:
-    """Pre-flight a video or photo capture (S4 §6.2): exit 0 on pass or warn, 1 on fail, 2 for other kinds."""
-    from world2.capture.preflight import run_preflight, write_preflight
+    """Pre-flight a video or photo capture (S4 §6.2): exit 0 on pass or warn, 1 on fail, 2 for other kinds
+    or for a configuration or source error."""
+    from world2.capture.preflight import merge_thresholds, run_preflight, write_preflight
     from world2.capture.settings import capture_settings
     from world2.capture.source import resolve_capture_source
     from world2.common.paths import configs_dir
@@ -269,8 +270,14 @@ def capture_check(
     if kind not in ("video", "photos"):
         typer.echo(f"pre-flight applies to video and photo captures only; scene {scene!r} has kind {kind!r}", err=True)
         raise typer.Exit(2)
-    source_path, _ = resolve_capture_source(src)
-    report = run_preflight(source_path, kind, capture_settings(cfg))
+    try:  # a configuration or source problem is exit 2, not a failed clip (exit 1)
+        source_path, _ = resolve_capture_source(src)
+        settings = capture_settings(cfg)
+        merge_thresholds(settings.preflight_thresholds)
+    except (ValueError, RuntimeError) as e:
+        typer.echo(f"capture-check {scene}: {e}", err=True)
+        raise typer.Exit(2) from None
+    report = run_preflight(source_path, kind, settings)
     path = write_preflight(report, out / scene / "preflight.json")
     typer.echo(f"pre-flight {report['status']} ({report['seconds']:.1f} s) → {path}")
     for c in report["checks"]:

@@ -324,3 +324,82 @@ def test_preflight_rejection_registry_record(
     report = json.loads((tmp_path / "ws" / "artifacts" / "capture" / "s" / "preflight.json").read_text())
     assert params["preflight_failed"] == [c["name"] for c in report["checks"] if c["status"] == "fail"]
     assert not (tmp_path / "ws" / "artifacts" / "capture" / "s" / "frames").exists()
+
+
+# ------------------------------------------------------------------------------------- robustness (task 2 review)
+@pytest.fixture(scope="module")
+def walk_photos(clips: dict[str, Path], tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The first 8 frames of the walk clip as a photo folder: neighbours link, and the run is fast."""
+    d = tmp_path_factory.mktemp("walk_photos")
+    cap = cv2.VideoCapture(str(clips["walk"]))
+    for i in range(8):
+        ok, frame = cap.read()
+        assert ok
+        cv2.imwrite(str(d / f"{i:03d}.png"), frame)
+    cap.release()
+    return d
+
+
+def test_pair_without_fundamental_model_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    from world2.capture import preflight as pf
+
+    rng = np.random.default_rng(0)
+    a = rng.uniform(0, 600, (40, 2)).astype(np.float32)
+    matcher = pf._Matcher([np.zeros((480, 640), np.uint8)] * 2)
+    monkeypatch.setattr(matcher, "matches", lambda i, j: (a, a + 5.0))
+    monkeypatch.setattr(cv2, "findFundamentalMat", lambda *args, **kw: (None, None))
+    pairs = pf._pair_tests(matcher)
+    assert pairs[0]["linked"] and pairs[0]["rotation"] is None  # neither a rotation nor a translation
+    th = DEFAULT_THRESHOLDS["parallax"]
+    assert pf._check_parallax(pairs, th)["status"] == "not_checked"
+    travel = {"linked": True, "shift": 0.01, "rotation": False}
+    assert pf._check_parallax([*pairs, *pairs, travel], th)["value"] == 0.0  # out of the denominator too
+    assert pf._check_overlap(pairs, DEFAULT_THRESHOLDS["overlap"])["status"] == "pass"  # the pair still links
+
+
+def test_analysis_error_makes_checks_not_checked(walk_photos: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from world2.capture import preflight as pf
+
+    def boom(*args: Any, **kw: Any) -> Any:
+        raise cv2.error("synthetic failure")
+
+    monkeypatch.setattr(cv2, "findHomography", boom)
+    report = run_preflight(walk_photos, "photos", CaptureSettings())
+    for name in ("overlap", "parallax"):
+        c = _check(report, name)
+        assert c["status"] == "not_checked" and "error" in c["sentence"] and "synthetic failure" in c["sentence"], c
+    assert _check(report, "loop")["status"] in ("pass", "warn")
+    monkeypatch.undo()
+    monkeypatch.setattr(pf._Matcher, "links", boom)
+    report = run_preflight(walk_photos, "photos", CaptureSettings())
+    loop = _check(report, "loop")
+    assert loop["status"] == "not_checked" and "synthetic failure" in loop["sentence"], loop
+    assert _check(report, "overlap")["status"] in ("pass", "warn")
+
+
+def test_capture_check_source_and_config_errors_exit_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from world2.cli import app
+
+    root = tmp_path / "configs"
+    (root / "scene").mkdir(parents=True)
+    clip = _noise_clip(tmp_path / "n.mp4", 4, 32, 24)
+    scenes = {
+        "nopath": {"source": {"kind": "video"}},
+        "noroot": {"source": {"kind": "video", "capture": "clip"}},
+        "badth": {"source": {"kind": "video", "path": str(clip)}, "preflight_thresholds": {"frame_cnt": {}}},
+        "badkey": {"source": {"kind": "video", "path": str(clip), "camera_model": "NOPE"}},
+    }
+    for name, cfg in scenes.items():
+        (root / "scene" / f"{name}.yaml").write_text(json.dumps({"capture": cfg}))
+    monkeypatch.delenv("SLI_DATA_ROOT", raising=False)
+    runner = CliRunner()
+    expected = {"nopath": "give `capture`", "noroot": "SLI_DATA_ROOT", "badth": "frame_cnt", "badkey": "NOPE"}
+    for name, words in expected.items():
+        res = runner.invoke(
+            app, ["capture-check", "--scene", name, "--out", str(tmp_path / "o"), "--configs", str(root)]
+        )
+        assert res.exit_code == 2, (name, res.output, res.exception)
+        assert words in res.output and "Traceback" not in res.output, (name, res.output)
+    assert not (tmp_path / "o").exists()

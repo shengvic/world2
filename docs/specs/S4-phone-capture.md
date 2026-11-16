@@ -205,7 +205,7 @@ uv run world2 capture-check --scene <name> [--out out/preflight]
   limit holds for a four-minute 4K clip `[estimate]`.
 - Writes `out/preflight/<scene>/preflight.json` (schema `world2.preflight/1`): overall status and,
   per check, the value, the threshold and one plain sentence.
-- Exit code 0 for pass or warn, 1 for fail.
+- Exit code 0 for pass or warn, 1 for fail, 2 for a configuration or source error.
 - The capture stage runs the same checks first when COLMAP fits the poses (kind `video` or
   `photos` with `pose_source: colmap`); a run with supplied poses never reaches COLMAP and records
   pre-flight as not checked. With `preflight: enforce` it stops on a fail,

@@ -151,13 +151,17 @@ is present only when the stage filled it, so other manifests keep their shape.
   RANSAC inliers, both RANSAC thresholds `2.0 × width / 640` px (the plan's 1.0 left a pure turn at a
   median inlier ratio of 0.87 on mp4v frames; at 2.0 the synthetic turn reads 0.98–1.00 and the walk
   0.66–0.82, 10th–90th percentile on 320 × 240 frames); loop = any of the first 3 kept frames links
-  to any of the last 3 (`not_checked` under 6 kept frames; overlap and parallax are `not_checked` with no pair or no linked pair); a pixel is
+  to any of the last 3 (`not_checked` under 6 kept frames; overlap and parallax are `not_checked` with no pair or no linked pair;
+  a linked pair for which `findFundamentalMat` fits no model is left out of the parallax share, numerator
+  and denominator; an error raised by SIFT, matching, RANSAC or the loop check makes the checks it
+  feeds `not_checked`, with a sentence naming the error, instead of escaping); a pixel is
   clipped at grey ≤ 5 or ≥ 250 and a frame counts as clipped above `clipped_pixel_share`.
   **Command:** `world2 capture-check --scene <name> [--out out/preflight] [--configs PATH]` loads the
   capture config through `load_stage_config` (configs root default `configs/`), resolves the source
   (`world2.capture.source.resolve_capture_source`, shared with the stage: `path`, or a registered
   `capture` id), writes `<out>/<scene>/preflight.json`, prints the status and one line per check, and
-  exits 0 on pass or warn, 1 on fail, 2 when the kind is not `video` or `photos`; it ignores
+  exits 0 on pass or warn, 1 on fail, 2 when the kind is not `video` or `photos` or for a configuration
+  or source error (no `path` or `capture`, `SLI_DATA_ROOT` unset, an unknown key or threshold); it ignores
   `pose_source`. **Stage hook:** for kinds `video` and `photos` with `pose_source: colmap`, after
   source resolution and before `ingest` (so before COLMAP), the stage writes
   `artifacts/capture/<scene>/preflight.json`, puts the report in `diagnostics.preflight` and

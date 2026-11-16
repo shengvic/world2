@@ -269,8 +269,11 @@ def _pair_tests(m: _Matcher) -> list[dict[str, Any]]:
         thr = RANSAC_PX_PER_640 * width / 640.0
         _, hmask = cv2.findHomography(a, b, cv2.RANSAC, thr)
         _, fmask = cv2.findFundamentalMat(a, b, cv2.FM_RANSAC, thr, 0.999)
+        if fmask is None:  # no fundamental matrix: the pair says nothing about rotation versus travel
+            pairs.append({"linked": True, "shift": shift, "rotation": None})
+            continue
         h_in = int(hmask.sum()) if hmask is not None else 0
-        f_in = int(fmask.sum()) if fmask is not None else 0
+        f_in = int(fmask.sum())
         pairs.append({"linked": True, "shift": shift, "rotation": h_in >= ROTATION_INLIER_RATIO * f_in})
     return pairs
 
@@ -294,9 +297,11 @@ def _check_overlap(pairs: list[dict[str, Any]], th: dict[str, Any]) -> dict:
 
 
 def _check_parallax(pairs: list[dict[str, Any]], th: dict[str, Any]) -> dict:
-    linked = [p for p in pairs if p["linked"]]
+    # A linked pair with no fundamental-matrix model (``rotation`` None) is left out of the share.
+    linked = [p for p in pairs if p["linked"] and p["rotation"] is not None]
     if not linked:
-        return _entry("parallax", "not_checked", None, th, "no neighbouring frames link, so parallax is not measured")
+        why = "no neighbouring frames link with a fitted motion model, so parallax is not measured"
+        return _entry("parallax", "not_checked", None, th, why)
     share = round(sum(p["rotation"] for p in linked) / len(linked), 4)
     if share > th["fail_rotation_share_above"]:
         return _entry("parallax", "fail", share, th, "the camera turns but does not travel")
@@ -318,6 +323,11 @@ def _check_loop(m: _Matcher, th: dict[str, Any]) -> dict:
     return _entry("loop", "warn", False, th, msg)
 
 
+def _analysis_error(e: Exception) -> str:
+    detail = " ".join(str(e).split()) or "no message"
+    return f"not measured: the image analysis raised an error ({type(e).__name__}: {detail})"
+
+
 def run_preflight(source: Path, kind: str, settings: CaptureSettings) -> dict[str, Any]:
     """The pre-flight report for a ``video`` file or a ``photos`` folder (schema ``world2.preflight/1``)."""
     t0 = time.perf_counter()
@@ -331,16 +341,23 @@ def run_preflight(source: Path, kind: str, settings: CaptureSettings) -> dict[st
     else:
         keep = [i for i, s in enumerate(sample.sharp) if sample.photos or s >= settings.min_sharpness]
         matcher = _Matcher([sample.grey[i] for i in keep])
-        pairs = _pair_tests(matcher)
         checks += [
             _check_projection(sample, th["projection"]),
             _check_frame_count(_kept_count(sample, settings.min_sharpness), th["frame_count"]),
             _check_sharpness(sample, settings.min_sharpness, th["sharpness"]),
             _check_exposure(sample, th["exposure"]),
-            _check_overlap(pairs, th["overlap"]),
-            _check_parallax(pairs, th["parallax"]),
-            _check_loop(matcher, th["loop"]),
         ]
+        try:
+            pairs = _pair_tests(matcher)
+        except Exception as e:  # a feature or RANSAC error makes the two pair checks not_checked (ruling 11)
+            why = _analysis_error(e)
+            checks += [_entry(n, "not_checked", None, th[n], why) for n in ("overlap", "parallax")]
+        else:
+            checks += [_check_overlap(pairs, th["overlap"]), _check_parallax(pairs, th["parallax"])]
+        try:
+            checks.append(_check_loop(matcher, th["loop"]))
+        except Exception as e:
+            checks.append(_entry("loop", "not_checked", None, th["loop"], _analysis_error(e)))
     statuses = {c["status"] for c in checks}
     status = "fail" if "fail" in statuses else "warn" if "warn" in statuses else "pass"
     return {

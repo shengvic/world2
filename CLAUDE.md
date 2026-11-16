@@ -109,7 +109,7 @@ make kaggle-src kaggle-smoke kaggle-push STAGE=… SCENE=… kaggle-status kaggl
 uv run world2 kaggle push --stage … --scene … --suffix -vN --upstream-suffix stage=-vN,… --pin world2-src=N -o key=value
 uv run world2 report --json <pulled report.json> --scene … --out docs/results/<scene>.md   # results page
 SLI_DATA_ROOT=<data root> python -m world2.capture.sli_sources scan|verify|record|report   # shared capture registry (ADR-020)
-uv run world2 capture-check --scene <name> [--out out/preflight]   # pre-flight a video/photo capture (S4 §6.2): exit 0 pass/warn, 1 fail
+uv run world2 capture-check --scene <name> [--out out/preflight]   # pre-flight a video/photo capture (S4 §6.2): exit 0 pass/warn, 1 fail, 2 config/source error
 ```
 
 ## Invariants the code relies on
