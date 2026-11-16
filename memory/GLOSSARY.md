@@ -37,7 +37,7 @@
 | **Gate exception** | A gate that passes only under an opt-in setting or a changed protocol. Valid only with its own accepted ADR; shown as `exception`, never as `pass`. |
 | **Counterfactual probe** | S2's test of the blocked-motion head: at each visited state, score a fixed panel of actions and label each with what the simulator does. Proposed; not built. |
 | **Edit file** | JSON in schema `world2.edits/1`: ordered move / remove / duplicate / add operations against a named program hash. Written by hand or by the viewer, applied by `world2 edit`. Proposed in S3; not built. |
-| **Pre-flight check** | `world2 capture-check`: CPU checks on a capture (format, sharpness, overlap, parallax, loop) before GPU time is spent. Proposed in S4; not built. |
+| **Pre-flight check** | `world2 capture-check --scene <name>`: CPU checks on a video or photo capture (format, projection, frame count, sharpness, exposure, overlap, parallax, loop) before GPU time is spent; writes `preflight.json` (`world2.preflight/1`). The capture stage runs the same checks before COLMAP. Built in S4 (docs/01 §6.1). |
 | **Registered fraction** | Frames in the largest COLMAP model ÷ frames ingested. Proposed in S4 as the capture stage's pass condition for own captures. |
 | **Viewer bundle** | Static files from `world2 viewer export` (`world2.viewer-bundle/1`): one splat piece per object, the program, rollout tracks and the built viewer. Proposed in S5; not built. |
 | **Reference device** | The one named machine on which viewer speed is judged (PRD §11 Q8). |

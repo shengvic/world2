@@ -24,6 +24,7 @@ from world2.common.paths import Workspace
 from world2.kaggle.artifacts import find_input, read_manifest
 
 if TYPE_CHECKING:
+    from world2.capture.settings import CaptureSettings
     from world2.capture.sparse_model import SparseModel
 
 log = get_logger("world2.stages")
@@ -122,28 +123,13 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
     frames = out / "frames"
     capture_id = src.get("capture")
     sli_root: Path | None = None
+    pose_source = src.get("pose_source", "colmap")
     if kind in ("photos", "video"):
-        source_path = src.get("path")
-        if capture_id is not None:
-            # A capture registered on the shared data root (docs/01 §capture): resolve the id to a file.
-            from world2.capture import sli_sources
+        from world2.capture.source import resolve_capture_source
 
-            if source_path is not None:
-                raise ValueError("capture source: give either `capture` (a registered id) or `path`, not both")
-            env_root = os.environ.get("SLI_DATA_ROOT")
-            if not env_root:
-                raise RuntimeError(f"capture {capture_id!r} needs SLI_DATA_ROOT set to the shared data root")
-            sli_root = Path(env_root)
-            if not sli_root.is_dir():
-                raise RuntimeError(f"SLI_DATA_ROOT={sli_root} is not a directory (is the drive mounted?)")
-            suffix = sli_sources.resolve(sli_root, str(capture_id)).suffix.lower()
-            if suffix != ".mp4":
-                raise ValueError(
-                    f"capture {capture_id!r} is a {suffix} file; world2 ingests flat .mp4 captures only "
-                    "(.insv is raw dual-fisheye 360 footage and needs exporting first)"
-                )
-            # Hash now, before any frame is written: a changed capture must not cost a full ingest + COLMAP.
-            source_path = sli_sources.check(sli_root, str(capture_id), full=True)
+        # A registered capture id resolves on the shared data root and is hashed before any frame is written.
+        source_path, sli_root = resolve_capture_source(src)
+        preflight_status = _capture_preflight(ctx, settings, kind, source_path, pose_source, sli_root, capture_id)
         meta = ingest(
             source_path,
             frames,
@@ -153,9 +139,9 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         )
     elif kind == "dataset":
         meta = ingest(src["images"], frames, max_side=settings.max_side)
+        preflight_status = None
     else:
         raise ValueError(f"unknown capture source kind {kind!r}")
-    pose_source = src.get("pose_source", "colmap")
     report: dict[str, Any] | None = None  # the registration gate's report, when it ran
     sm: SparseModel | None
     if pose_source == "cameras_json":
@@ -222,6 +208,8 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         "kind": kind,
         "pose_source": pose_source,
     }
+    if preflight_status is not None:
+        metrics["preflight_status"] = preflight_status
     if report is not None:
         metrics.update({"registered_frac": report["registered_frac"], "n_models": report["n_models"]})
         if report["mean_reproj_error"] is not None:
@@ -237,6 +225,57 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
             log.warning("capture %s: ingest record not written: %s", capture_id, e)
             metrics["ingest_error"] = str(e)
     return metrics
+
+
+def _capture_preflight(
+    ctx: StageContext,
+    settings: CaptureSettings,
+    kind: str,
+    source_path: Path,
+    pose_source: str,
+    sli_root: Path | None,
+    capture_id: Any,
+) -> str:
+    """Pre-flight inside the stage (S4 §6.2), before ingest and COLMAP; returns the status for the metrics.
+
+    It runs only when COLMAP fits the poses (plan ruling 4): supplied poses never reach COLMAP, so the run
+    records pre-flight as not checked. Under ``enforce`` a fail writes the failed registry record (when a
+    capture id was used) and stops the stage; under ``report`` the stage carries on.
+    """
+    from world2.capture.preflight import failed_checks, run_preflight, write_preflight
+    from world2.capture.settings import CaptureRejected
+
+    if pose_source in ("cameras_json", "colmap_dir"):
+        reason = f"poses supplied by pose_source: {pose_source}; pre-flight runs only before COLMAP"
+        ctx.diagnostics["preflight"] = {"status": "not_checked", "reason": reason}
+        (ctx.out / "preflight.json").unlink(missing_ok=True)  # a report from an earlier run would mislead
+        return "not_checked"
+    report = run_preflight(source_path, kind, settings)
+    write_preflight(report, ctx.out / "preflight.json")
+    ctx.diagnostics["preflight"] = report
+    failed = failed_checks(report)
+    log.info("capture %s: pre-flight %s%s", ctx.scene, report["status"], f" ({', '.join(failed)})" if failed else "")
+    if report["status"] == "fail" and settings.preflight == "enforce":
+        if sli_root is not None:
+            params = {
+                "scene": ctx.scene,
+                "max_side": settings.max_side,
+                "target_frames": settings.target_frames,
+                "pose_source": pose_source,
+                "min_sharpness": settings.min_sharpness,
+                "preflight_status": report["status"],
+                "preflight_failed": failed,
+            }
+            try:
+                _record_capture_ingest(ctx, sli_root, str(capture_id), params, "failed")
+            except (OSError, ValueError, KeyError) as e:
+                log.warning("capture %s: failed-run record not written: %s", capture_id, e)
+        sentences = "; ".join(f"{c['name']}: {c['sentence']}" for c in report["checks"] if c["status"] == "fail")
+        raise CaptureRejected(
+            f"pre-flight failed on {', '.join(failed)} ({sentences}); see {ctx.out / 'preflight.json'}, "
+            "or set capture.preflight: report to continue anyway"
+        )
+    return str(report["status"])
 
 
 # Registration counts copied into the capture registry record (S4 §6.4).

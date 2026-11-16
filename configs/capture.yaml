@@ -10,3 +10,15 @@ renderer: auto
 min_registered_frac: 0.9
 # Pre-flight (S4 §6.2): enforce stops a clip that fails; report records the result and carries on.
 preflight: enforce
+# Pre-flight thresholds (S4 §6.2 table; plan ruling 1). A scene's partial mapping is merged over this
+# one key by key (world2.capture.preflight.DEFAULT_THRESHOLDS mirrors it; a test keeps them equal).
+# The projection comparison is inclusive ("within 2 %"); every other comparison is strict.
+preflight_thresholds:
+  format: {warn_min_duration_s: 60}
+  projection: {fail_aspect: 2.0, fail_tolerance: 0.02}
+  frame_count: {warn_below: 150, fail_below: 80}
+  sharpness: {warn_share_above: 0.20, fail_share_above: 0.40}
+  exposure: {clipped_pixel_share: 0.10, warn_share_above: 0.20}
+  overlap: {warn_median_shift_above: 0.25, fail_unlinked_share_above: 0.10}
+  parallax: {warn_rotation_share_above: 0.50, fail_rotation_share_above: 0.80}
+  loop: {}               # warns when the end of the walk does not see the start

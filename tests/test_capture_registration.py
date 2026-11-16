@@ -195,7 +195,7 @@ def test_gate_skips_supplied_poses_and_other_kinds(photos10: Path, tmp_path: Pat
     metrics = _run(tmp_path / "a", "s", {"source": src})
     m = _manifest(tmp_path / "a", "s")
     assert m["status"] == "done" and metrics["registered"] == 2 and "registered_frac" not in metrics
-    assert "diagnostics" not in m
+    assert "registration" not in m.get("diagnostics", {})  # pre-flight records not_checked here (S4 Task 2)
 
     room = {"kind": "simroom", "spacing": 0.25, "image_w": 32, "image_h": 24, "n_ring": 4, "n_corner": 0}
     _run(tmp_path / "b", "simroom", {"source": room, "renderer": "cpu"})

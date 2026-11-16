@@ -206,7 +206,9 @@ uv run world2 capture-check --scene <name> [--out out/preflight]
 - Writes `out/preflight/<scene>/preflight.json` (schema `world2.preflight/1`): overall status and,
   per check, the value, the threshold and one plain sentence.
 - Exit code 0 for pass or warn, 1 for fail.
-- The capture stage runs the same checks first. With `preflight: enforce` it stops on a fail,
+- The capture stage runs the same checks first when COLMAP fits the poses (kind `video` or
+  `photos` with `pose_source: colmap`); a run with supplied poses never reaches COLMAP and records
+  pre-flight as not checked. With `preflight: enforce` it stops on a fail,
   before COLMAP. With `report` it records the result and continues.
 
 | Check | Measure | Warn | Fail `[estimate]` |
@@ -223,7 +225,8 @@ uv run world2 capture-check --scene <name> [--out out/preflight]
 The Projection row describes v1.0. Once S6 lands (v1.1), a 2:1 file is routed to the 360 path
 and checked by S6 §6.7; it is no longer refused.
 
-- Thresholds live in `configs/capture.yaml` under `preflight:`; a scene file may override them.
+- Thresholds live in `configs/capture.yaml` under `preflight_thresholds:` (`preflight:` holds the
+  mode); a scene file may override them key by key.
 - Not detected: moving people, mirrors, something moved mid-capture. The guide covers these; the
   report says they were not checked.
 

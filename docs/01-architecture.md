@@ -129,6 +129,49 @@ is present only when the stage filled it, so other manifests keep their shape.
   the threshold, the number and sizes of models, the lost stretches by frame name (`00003–00007`) and,
   in order, the suggestions `matcher: exhaustive`, a higher `target_frames`, the spare take. No
   automatic retry.
+- **Pre-flight (S4 §6.2).** `world2.capture.preflight.run_preflight(source, kind, settings)` checks a
+  `video` file or `photos` folder on CPU (numpy and cv2; no pycolmap) and never raises on a bad file.
+  Report `preflight.json`, schema `world2.preflight/1`: `schema`, `source` (file name only), `kind`,
+  `status` (`pass | warn | fail`: fail if any check fails, else warn if any warns), `seconds`,
+  `checks` (in order format, projection, frame_count, sharpness, exposure, overlap, parallax, loop;
+  each `name`, `status` `pass | warn | fail | not_checked`, `value`, `threshold`, `sentence`) and
+  `not_checked` (moving people, mirrors, something moved mid-capture). When format fails (does not
+  open, no frame decodes, or a `.insv` suffix) the other seven are `not_checked`. Thresholds:
+  `capture.preflight_thresholds` in `configs/capture.yaml` (the §6.2 table), mirrored by
+  `DEFAULT_THRESHOLDS` (a test keeps them equal); a scene's partial mapping is merged over it key by
+  key, and an unknown check or key raises `ValueError`. The projection comparison is inclusive
+  (`|w/h − 2| ≤ 0.02 × 2`: 2 × 1.02 fails); every other comparison is strict (exactly 150 kept frames
+  does not warn). Sampling predicts `ingest`: stride `max(1, n // target_frames)`, Laplacian variance
+  on the full-resolution grey frame against `min_sharpness`; photos count every readable image.
+  Internal constants (module constants, not config): at most 240 decoded frames (`grab()` for the
+  skipped ones; when the stride gives more, 240 evenly and the kept count scaled); image checks on
+  frames shrunk to 640 px on the long side; SIFT ≤ 2000 features, brute-force L2, Lowe ratio 0.75; a
+  neighbour pair of kept frames links with ≥ 30 matches; feature shift = median displacement ÷
+  width; a linked pair is a pure rotation when homography RANSAC inliers ≥ 0.9 × fundamental-matrix
+  RANSAC inliers, both RANSAC thresholds `2.0 × width / 640` px (the plan's 1.0 left a pure turn at a
+  median inlier ratio of 0.87 on mp4v frames; at 2.0 the synthetic turn reads 0.98–1.00 and the walk
+  0.66–0.82, 10th–90th percentile on 320 × 240 frames); loop = any of the first 3 kept frames links
+  to any of the last 3 (`not_checked` under 6 kept frames; overlap and parallax are `not_checked` with no pair or no linked pair); a pixel is
+  clipped at grey ≤ 5 or ≥ 250 and a frame counts as clipped above `clipped_pixel_share`.
+  **Command:** `world2 capture-check --scene <name> [--out out/preflight] [--configs PATH]` loads the
+  capture config through `load_stage_config` (configs root default `configs/`), resolves the source
+  (`world2.capture.source.resolve_capture_source`, shared with the stage: `path`, or a registered
+  `capture` id), writes `<out>/<scene>/preflight.json`, prints the status and one line per check, and
+  exits 0 on pass or warn, 1 on fail, 2 when the kind is not `video` or `photos`; it ignores
+  `pose_source`. **Stage hook:** for kinds `video` and `photos` with `pose_source: colmap`, after
+  source resolution and before `ingest` (so before COLMAP), the stage writes
+  `artifacts/capture/<scene>/preflight.json`, puts the report in `diagnostics.preflight` and
+  `preflight_status` in the metrics. `capture.preflight: enforce` (default) stops on a fail with
+  `CaptureRejected` naming the failed checks, after appending a `failed` registry record when a
+  capture ID was used (params `scene`, `max_side`, `target_frames`, `pose_source`, `min_sharpness`,
+  `preflight_status`, `preflight_failed`); `report` records it and continues. Supplied poses
+  (`cameras_json`, `colmap_dir`) run no pre-flight and record `diagnostics.preflight =
+  {status: not_checked, reason}` and `preflight_status: not_checked`; `simroom`, `fetched` and
+  `dataset` record nothing. Synthetic test clips (`world2.capture.synthetic_clip`, fixture values):
+  SimRoom boxes ray-cast with seeded two-scale value noise (0.05 m and 0.2 m cells), field of view
+  70°, eye height 1.4 m, 256 × 192 frames at 2 fps; walk loop of 160 frames on a 1.5 × 1.1 m ellipse
+  looking at (0, 0, 0.8); a Gaussian-blurred copy (sigma 4); a turn on the spot of 80 frames; a
+  320 × 160 noise file for the 2:1 case.
 - `colmap/colmap_info.json`: `registered`, `images`, `points`, `matcher`, `maps`, `model_sizes`,
   `mean_reproj_error` (largest model, px), `camera_model` and `params` (its single camera's model and
   full COLMAP parameter list). Intrinsics are read per model through `pycolmap.Camera`'s focal length
