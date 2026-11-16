@@ -196,6 +196,10 @@ without one raises, and a protocol holding another `posterior_margin` raises lik
   against the distribution of reverse actions in the training rollouts `[verify]`. If it lies
   outside, change the manoeuvre to one the predictor has seen. This is tried on tuning episodes
   with fix A or B, not as a separate arm.
+  Amended 2026-11-17 by plan D7 (`blocked_motion.backoff_coverage`, `fix_d` in `configs/blocked_motion.yaml`): a
+  training reverse frame is near the back-off speed when `|v − backoff_speed| ≤ 0.05`; fix D fires when fewer
+  than 1 % `[estimate]` of the reverse frames are near, and the back-off speed becomes minus the 90th
+  percentile of `|v|` of the reverse frames, rounded to 0.01. The distribution claim stays `[verify]`.
 
 ### 6.5 Budget and stop rule
 

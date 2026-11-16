@@ -393,6 +393,76 @@ def calibrate_posterior_cached(
     }
 
 
+def backoff_coverage(
+    rollouts_dir: Path | str,
+    names: Sequence[str],
+    backoff_speed: float = -0.5,
+    near: float = 0.05,
+    min_frac: float = 0.01,
+    replacement: str = "p90",
+) -> dict[str, Any]:
+    """Fix D (S2 §6.4 D, plan D7): is the back-off speed inside the training range of reverse actions?
+
+    Over the action frames of ``<rollouts_dir>/<name>/rollout.npz`` for ``names``: ``v`` is column 0 of its
+    ``action`` array, the normalised (v, ω) the executor was commanded each frame, the space the planner's
+    ``backoff_speed`` is in (the predictor's per-step actions are tubelet means of these frames). A reverse frame
+    has ``v < 0``; it is *near* the back-off speed when ``|v - backoff_speed| <= near``. Returns ``n_frames``,
+    ``n_reverse``, ``reverse_frac``, ``n_near``, ``near_frac`` (of the reverse frames), ``n_reverse_blocked`` (reverse
+    frames with the ``blocked`` flag; a rollout without it counts 0), ``p90_abs_v`` (90th percentile of ``|v|`` over
+    reverse frames), ``fires`` (``near_frac < min_frac``) and ``replacement_speed``: ``-round(p90_abs_v, 2)`` when
+    it fires, else ``None``. Without a reverse frame ``near_frac`` and ``p90_abs_v`` are ``None`` and it does not
+    fire. Raises ``ValueError`` for no names, no action frames, a missing rollout, ``replacement`` other than
+    ``"p90"``, ``near < 0`` or ``min_frac`` outside [0, 1]."""
+    import numpy as np
+
+    from world2.common.io import load_npz
+
+    if replacement != "p90":
+        raise ValueError(f"replacement must be 'p90', got {replacement!r}")
+    if near < 0:
+        raise ValueError(f"near must be >= 0, got {near}")
+    if not 0.0 <= min_frac <= 1.0:
+        raise ValueError(f"min_frac must be in [0, 1], got {min_frac}")
+    if not names:
+        raise ValueError("backoff_coverage needs at least one rollout name (names is empty)")
+    vs: list[Any] = []
+    flags: list[Any] = []
+    for name in names:
+        f = Path(rollouts_dir) / name / "rollout.npz"
+        if not f.exists():
+            raise ValueError(f"{name}: no rollout.npz under {rollouts_dir}")
+        d = load_npz(f)
+        v = np.asarray(d["action"], np.float64).reshape(-1, np.asarray(d["action"]).shape[-1])[:, 0]
+        b = np.asarray(d["blocked"], bool).reshape(-1)[: v.shape[0]] if "blocked" in d else np.zeros(0, bool)
+        vs.append(v)
+        flags.append(np.concatenate([b, np.zeros(v.shape[0] - b.shape[0], bool)]))
+    v_all, blocked = np.concatenate(vs), np.concatenate(flags)
+    n_frames = int(v_all.shape[0])
+    if n_frames == 0:
+        raise ValueError("no action frames in the named rollouts")
+    rev = v_all < 0
+    n_reverse = int(rev.sum())
+    n_near = int((rev & (np.abs(v_all - backoff_speed) <= near)).sum())
+    out: dict[str, Any] = {
+        "n_frames": n_frames,
+        "n_reverse": n_reverse,
+        "reverse_frac": float(n_reverse / n_frames),
+        "n_near": n_near,
+        "near_frac": None,
+        "n_reverse_blocked": int((rev & blocked).sum()),
+        "p90_abs_v": None,
+        "fires": False,
+        "replacement_speed": None,
+    }
+    if n_reverse:
+        out["near_frac"] = float(n_near / n_reverse)
+        out["p90_abs_v"] = float(np.percentile(np.abs(v_all[rev]), 90))
+        out["fires"] = bool(out["near_frac"] < min_frac)
+        if out["fires"]:
+            out["replacement_speed"] = -round(out["p90_abs_v"], 2)
+    return out
+
+
 def _run_config(trace: Path) -> dict[str, Any]:
     man = trace.parent / "manifest.json"
     cfg = json.loads(man.read_text()).get("config", {}) if man.exists() else {}

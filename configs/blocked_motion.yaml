@@ -18,3 +18,12 @@ probe:
     - [-0.5, 0.0]   # reverse at the back-off speed: w ∈ {0, +0.5, -0.5}
     - [-0.5, 0.5]
     - [-0.5, -0.5]
+
+# fix D (S2 §6.4 D, plan D7): is the back-off speed inside the training range of reverse actions?
+# A training reverse frame is near it when |v - backoff_speed| <= near; fix D fires when the near share of
+# reverse frames is below min_frac, and the back-off becomes minus the p90 of |v| of the reverse frames.
+# `eval.blocked_motion.backoff_coverage` computes it; the back-off speed itself stays in the stage config.
+fix_d:
+  near: 0.05
+  min_frac: 0.01   # [estimate]
+  replacement: p90

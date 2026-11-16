@@ -779,3 +779,102 @@ def test_posterior_margin_extremes(margin: float) -> None:
         assert {k: v for k, v in prow.items() if k != "posterior_trace"} == nrow
     else:
         assert all(stayed) and prow["n_est_blocked"] == len(stayed) > 0
+
+
+# ---------------------------------------------------------------- fix D: back-off coverage (D7)
+
+
+def _write_rollout(root: Path, name: str, v: list[float], blocked: list[bool] | None) -> None:
+    from world2.common.io import save_npz
+
+    a = np.stack([np.asarray(v, np.float32), np.full(len(v), 0.3, np.float32)], 1)  # w is never read
+    arrays: dict[str, Any] = {"action": a}
+    if blocked is not None:
+        arrays["blocked"] = np.asarray(blocked, bool)
+    (root / name).mkdir(parents=True)
+    save_npz(root / name / "rollout.npz", **arrays)
+
+
+@pytest.fixture
+def d_rollouts(tmp_path: Path) -> Path:
+    """Three rollouts; the worked counts are in ``test_backoff_coverage_literal``."""
+    _write_rollout(tmp_path, "r0", [0.5, -0.5, -0.5, -0.3, 0.0], [False, False, True, False, False])
+    _write_rollout(tmp_path, "r1", [-0.2, -0.48, -0.46, 1.0], [True, False, False, False])
+    _write_rollout(tmp_path, "r2", [-0.5, 0.2], None)  # no blocked flag: its reverse frame counts 0
+    return tmp_path
+
+
+def test_backoff_coverage_literal(d_rollouts: Path) -> None:
+    # frames 5 + 4 + 2 = 11. reverse (v < 0): r0 -0.5, -0.5, -0.3; r1 -0.2, -0.48, -0.46; r2 -0.5 -> 7.
+    # near -0.5 (|v + 0.5| <= 0.05): -0.5, -0.5, -0.48, -0.46, -0.5 -> 5 (-0.3 and -0.2 are not).
+    # reverse and blocked: r0's second -0.5 and r1's -0.2 -> 2. |v| sorted 0.2 0.3 0.46 0.48 0.5 0.5 0.5:
+    # p90 at index 0.9 * 6 = 5.4, between 0.5 and 0.5 -> 0.5
+    r = bm.backoff_coverage(d_rollouts, ["r0", "r1", "r2"])
+    assert (r["n_frames"], r["n_reverse"], r["n_near"], r["n_reverse_blocked"]) == (11, 7, 5, 2)
+    assert r["reverse_frac"] == pytest.approx(7 / 11) and r["near_frac"] == pytest.approx(5 / 7)
+    assert r["p90_abs_v"] == pytest.approx(0.5)
+    assert r["fires"] is False and r["replacement_speed"] is None
+    assert set(r) == {
+        "n_frames", "n_reverse", "reverse_frac", "n_near", "near_frac", "n_reverse_blocked",
+        "p90_abs_v", "fires", "replacement_speed",
+    }  # fmt: skip
+    json.dumps(r)  # plain Python values only
+    for k in ("n_frames", "n_reverse", "n_near", "n_reverse_blocked"):
+        assert type(r[k]) is int
+    for k in ("reverse_frac", "near_frac", "p90_abs_v"):
+        assert type(r[k]) is float
+
+
+def test_backoff_coverage_fires_with_the_p90_replacement(d_rollouts: Path) -> None:
+    # back-off -0.9: no reverse frame within 0.05 -> near_frac 0 < 0.01 -> fires; p90 0.5 -> -0.5
+    r = bm.backoff_coverage(d_rollouts, ["r0", "r1", "r2"], backoff_speed=-0.9)
+    assert r["n_near"] == 0 and r["near_frac"] == 0.0 and r["fires"] is True
+    assert r["replacement_speed"] == -round(r["p90_abs_v"], 2) == -0.5 and type(r["replacement_speed"]) is float
+    # one rollout, reverse |v| 0.2 0.3 0.4 0.5 0.6: p90 at index 0.9 * 4 = 3.6 -> 0.5 + 0.6 * 0.1 = 0.56
+    _write_rollout(d_rollouts, "r3", [-0.2, -0.3, -0.4, -0.5, -0.6], None)
+    r3 = bm.backoff_coverage(d_rollouts, ["r3"], backoff_speed=-0.9)
+    assert r3["p90_abs_v"] == pytest.approx(0.56) and r3["replacement_speed"] == -0.56
+
+
+def test_backoff_coverage_one_percent_and_near_edges(d_rollouts: Path) -> None:
+    names = ["r0", "r1", "r2"]
+    # near_frac 5/7 and min_frac 5/7: not below it, so no fire; just above it, fires
+    assert bm.backoff_coverage(d_rollouts, names, min_frac=5 / 7)["fires"] is False
+    assert bm.backoff_coverage(d_rollouts, names, min_frac=0.72)["fires"] is True
+    assert bm.backoff_coverage(d_rollouts, names, backoff_speed=-0.9, min_frac=0.0)["fires"] is False
+    # the near band is closed: |-0.25 + 0.5| = 0.25 <= near 0.25 (exact in binary), -0.2 is 0.3 away
+    _write_rollout(d_rollouts, "e", [-0.25, -0.2], None)
+    assert bm.backoff_coverage(d_rollouts, ["e"], near=0.25)["n_near"] == 1
+    assert bm.backoff_coverage(d_rollouts, ["e"], near=0.2)["n_near"] == 0
+
+
+def test_backoff_coverage_without_reverse_frames(tmp_path: Path) -> None:
+    _write_rollout(tmp_path, "fwd", [0.0, 0.4, 1.0], [False, True, False])
+    r = bm.backoff_coverage(tmp_path, ["fwd"])
+    assert (r["n_frames"], r["n_reverse"], r["n_near"], r["n_reverse_blocked"]) == (3, 0, 0, 0)
+    assert r["reverse_frac"] == 0.0
+    assert r["near_frac"] is None and r["p90_abs_v"] is None
+    assert r["fires"] is False and r["replacement_speed"] is None
+    json.dumps(r)
+
+
+def test_backoff_coverage_rejects_bad_arguments(d_rollouts: Path, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="names"):
+        bm.backoff_coverage(d_rollouts, [])
+    with pytest.raises(ValueError, match="replacement"):
+        bm.backoff_coverage(d_rollouts, ["r0"], replacement="mean")
+    with pytest.raises(ValueError, match="near"):
+        bm.backoff_coverage(d_rollouts, ["r0"], near=-0.01)
+    for bad in (-0.1, 1.5):
+        with pytest.raises(ValueError, match="min_frac"):
+            bm.backoff_coverage(d_rollouts, ["r0"], min_frac=bad)
+    with pytest.raises(ValueError, match="ghost"):
+        bm.backoff_coverage(d_rollouts, ["ghost"])
+    _write_rollout(tmp_path, "empty", [], None)
+    with pytest.raises(ValueError, match="no action frames"):
+        bm.backoff_coverage(tmp_path, ["empty"])
+
+
+def test_fix_d_config_section() -> None:
+    cfg = load_yaml(Path(__file__).resolve().parents[1] / "configs" / "blocked_motion.yaml")
+    assert cfg["fix_d"] == {"near": 0.05, "min_frac": 0.01, "replacement": "p90"}
