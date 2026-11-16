@@ -3,10 +3,13 @@
 # repository. `kernel` names the Kaggle kernel that wrote the file (owner/slug; the version is the one
 # pulled). `world2 acceptance --scene mipnerf360_room` reads this map.
 #
-# docs/results/mipnerf360_room.json is the committed results page of `world2-eval-mipnerf360-room-final`
-# v1: it nests each stage's metrics.json under `stages.<stage>` and names the kernel of each under
-# `sources.<stage>.kernel`. One source per stage points at it with that stage's kernel, and `overrides`
-# move the register's keys under `stages.<stage>`.
+# docs/results/mipnerf360_room.json is the committed results page of `world2-eval-mipnerf360-room-clean`
+# v2 (CPU, 2026-11-17; a byte-for-byte copy of its report.json): it nests each stage's metrics.json under
+# `stages.<stage>` and names the kernel and version of each under `sources.<stage>` — recon v1, proxy v2,
+# name_objects v7, rollouts -v6 v2, jepa_features -v6 v1, jepa_train -clean-20261109 v1, jepa_plan_eval
+# -clean-1111 v1, refiner_train -v2 v1 (partial), refiner_eval -v2 v1; it has no refiner_probe block.
+# One source per stage points at it with that stage's kernel, and `overrides` move the register's keys
+# under `stages.<stage>`.
 #
 # Later runs replace the stage page where the register's measure is defined by them:
 #   - the GPU resume run and its shared-prefix diagnostic (world2-validation-room-1111, -diagnose-room-1111);
@@ -55,7 +58,7 @@ sources:
   eval_report:
     path: docs/results/mipnerf360_room.json
     base: repo
-    kernel: shengruan/world2-eval-mipnerf360-room-final
+    kernel: shengruan/world2-eval-mipnerf360-room-clean
   # --- later runs ---
   recon_resume:
     path: validation/remaining-gpu-results/artifacts/validation/mipnerf360_room/metrics.json

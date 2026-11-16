@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-11-16 (§4: `report --acceptance` keeps the generated gate block)
+- **Last updated:** 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -142,7 +142,12 @@ uv run world2 docs-sync                                                  # refre
 ```
 
 `--acceptance` writes the marked gate block into the page; without it the regenerated page has no markers and
-`make docs-check` fails.
+`make docs-check` fails. `--eval-kernel <owner/slug> --eval-version N` name the eval kernel in the page's status line,
+and `--evidence-map configs/evidence/<scene>.yaml` (paths resolved under `--evidence-root`, default `out`) adds the
+section "Gate evidence outside this page": every gate whose evidence file is not this `report.json`, with its file,
+kernel and key, so a figure in the page is never mistaken for the one a gate reads. The room page today:
+`--eval-kernel shengruan/world2-eval-mipnerf360-room-clean --eval-version 2 --evidence-map
+configs/evidence/mipnerf360_room.yaml`.
 
 The kernel log lists `eval: <stage> ← <kernel> (<status>, commit …)` per stage; `n_stages` in its metrics must equal the
 number of upstream kernels, otherwise a mount is missing (check `kernel_sources` in the rendered `kernel-metadata.json`).

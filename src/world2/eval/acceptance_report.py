@@ -14,7 +14,7 @@ import copy
 import hashlib
 import json
 import math
-import subprocess
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -23,14 +23,17 @@ from typing import Any
 
 import yaml
 
+from world2.eval import check_record
 from world2.eval.gates import (
     SPLIT_LABELS,
+    Condition,
     EvidenceRef,
     Gate,
     GateException,
     GateRegisterError,
     Measurement,
     _check_fields,
+    _judge,
     _str,
     accepted_adrs,
     check_exceptions,
@@ -52,6 +55,7 @@ KINDS = ("synthetic", "real")
 BASES = ("evidence", "repo")
 ATTESTATIONS = "attestations"  # the reserved evidence source of attestation gates
 CONFIG_ERROR = 3
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 _MAP_FIELDS = {"scene", "kind", "stages", "synthetic", "sources", "overrides"}
 _SOURCE_FIELDS = {"path", "base", "kernel", "split_key", "split"}
@@ -103,6 +107,7 @@ class Context:
     repo_root: Path
     attestations: Sequence[Attestation]
     attestations_path: str  # relative to repo_root; recorded as the attestation gates' evidence path
+    head: str | None = None  # git HEAD at report time (`build_report` fills it from `generated.commit`)
 
 
 # --- loading -----------------------------------------------------------------------------------------
@@ -199,7 +204,9 @@ def load_attestations(path: Path) -> list[Attestation]:
             when = when.isoformat()
         sha = entry.get("sha256")
         source = _optional_str(entry, "source", name)
-        if source is not None and (not isinstance(sha, str) or len(sha) != 64):
+        if sha is not None and (not isinstance(sha, str) or not _SHA256.fullmatch(sha)):
+            raise GateRegisterError(f"{name}: sha256 must be 64 lowercase hex digits, got {sha!r}")
+        if source is not None and sha is None:
             raise GateRegisterError(f"{name}: an attestation that names a source needs its sha256")
         attestation = Attestation(
             gate=_str(entry, "gate", name),
@@ -214,6 +221,16 @@ def load_attestations(path: Path) -> list[Attestation]:
             raise GateRegisterError(f"{name}: duplicate attestation for {attestation.gate} on {attestation.scene}")
         entries.append(attestation)
     return entries
+
+
+def check_attestations(attested: Sequence[Attestation], gate_ids: set[str], maps_dir: Path) -> None:
+    """Every attestation names a gate of the register and a scene with an evidence map (else a config error)."""
+    for a in attested:
+        if a.gate not in gate_ids:
+            raise GateRegisterError(f"attestation for {a.gate} on {a.scene}: gate {a.gate} is not in the register")
+        if not (Path(maps_dir) / f"{a.scene}.yaml").is_file():
+            raise GateRegisterError(f"attestation for {a.gate} on {a.scene}: scene {a.scene} has no evidence map "
+                                    f"in {Path(maps_dir).name}/")  # fmt: skip
 
 
 # --- reading values ------------------------------------------------------------------------------------
@@ -263,6 +280,8 @@ def _reduce(reduce: str, values: list[Any], label: str) -> Any:
         if not all(isinstance(v, str | int | float | bool) for v in values):
             raise LookupError(f"{label}: distinct needs plain values, got {values!r}")
         return sorted(set(values), key=lambda v: (type(v).__name__, v))
+    if reduce == "is_sha256":
+        return all(isinstance(v, str) and _SHA256.fullmatch(v) is not None for v in values)
     raise LookupError(f"{label}: unknown reduce {reduce!r}")
 
 
@@ -294,12 +313,22 @@ def _load_source(emap: EvidenceMap, name: str, ctx: Context) -> tuple[EvidenceSo
 
 
 def measure(
-    ref: EvidenceRef, threshold_key: str | None, emap: EvidenceMap, ctx: Context, profile_sha256: str | None = None
+    ref: EvidenceRef,
+    threshold_key: str | None,
+    emap: EvidenceMap,
+    ctx: Context,
+    profile_sha256: str | None = None,
+    n_views: int | None = None,
+    commit_key: str | None = None,
+    stages_key: str | None = None,
 ) -> Measurement:
     """Read one evidence reference (and the threshold key, if any) from the map's source file.
 
     With `profile_sha256` (an exception that names a profile), the file counts only when it records
-    that hash and no override (`gates.profile_problem`); otherwise the measurement is missing.
+    that hash, no override, the GPU and the profile's `n_views` (`gates.profile_problem`); otherwise the
+    measurement is missing. With `commit_key` the value counts only when the file's commit at that key is
+    `ctx.head` (A7). With `stages_key` every declared stage `report.STAGES` knows must be a key under it;
+    a missing one adds `missing` to the value, so a `subset` comparison fails, and is named (A10).
     """
     source, file = _load_source(emap, ref.source, ctx)
     selected: dict[str, Any] = {"key": ref.key, "keys": ref.keys, "reduce": ref.reduce}
@@ -326,20 +355,41 @@ def measure(
     except (UnicodeDecodeError, ValueError, yaml.YAMLError) as exc:
         return Measurement(value=None, reason=f"evidence file unreadable: {type(exc).__name__}", **found)
     if profile_sha256 is not None:
-        problem = profile_problem(data, profile_sha256)
+        problem = profile_problem(data, profile_sha256, n_views)
         if problem is not None:
             return Measurement(value=None, reason=f"{source.path}: {problem}", **found)
     try:
         value = read_value(data, ref)
     except LookupError as exc:
         return Measurement(value=None, reason=f"{source.path}: {exc.args[0]}", **found)
+    if commit_key is not None:
+        try:
+            commit = select_values(data, commit_key)[0]
+        except LookupError as exc:
+            return Measurement(value=None, reason=f"{source.path}: commit {exc.args[0]}", **found)
+        if commit != ctx.head:
+            return Measurement(value=None, reason=f"record is of commit {commit}, HEAD is {ctx.head}", **found)
+    reason: str | None = None
+    if stages_key is not None:
+        from world2.eval.report import STAGES
+
+        try:
+            listed = select_values(data, stages_key)[0]
+        except LookupError as exc:
+            return Measurement(value=None, reason=f"{source.path}: {exc.args[0]}", **found)
+        present = set(listed) if isinstance(listed, dict) else set()
+        missing = [s for s in emap.stages if s in STAGES and s not in present]
+        if missing:
+            value = sorted({*value, "missing"}) if isinstance(value, list) else value
+            found["record"] = {**record, "missing_stages": missing}
+            reason = f"declared stage(s) not in the report's {stages_key}: {', '.join(missing)}"
     threshold: float | None = None
     if threshold_key is not None:
         try:
             threshold = select_values(data, threshold_key)[0]
         except LookupError as exc:
             return Measurement(value=value, reason=f"{source.path}: threshold {exc.args[0]}", **found)
-    return Measurement(value=value, threshold=threshold, **found)
+    return Measurement(value=value, threshold=threshold, reason=reason, **found)
 
 
 def attest(gate: Gate, scene: str, emap: EvidenceMap, ctx: Context) -> Measurement:
@@ -350,19 +400,20 @@ def attest(gate: Gate, scene: str, emap: EvidenceMap, ctx: Context) -> Measureme
                            record={"source": ATTESTATIONS})  # fmt: skip
     attestations_file = Path(ctx.repo_root) / ctx.attestations_path
     record: dict[str, Any] = {"source": ATTESTATIONS, "base": "repo", "who": entry.who, "when": entry.when}
-    if entry.sha256 is not None:
-        record["attested_sha256"] = entry.sha256
     sha = sha256_file(attestations_file) if attestations_file.is_file() else None
     found: dict[str, Any] = {"path": ctx.attestations_path, "sha256": sha, "key": gate.id, "record": record}
-    if entry.source is not None:
-        source, file = _load_source(emap, entry.source, ctx)
-        if source is None or file is None:
-            reason = f"attested source {entry.source} is not in the evidence map of {emap.scene}"
-            return Measurement(value=None, reason=reason, **found)
-        if not file.is_file():
-            return Measurement(value=None, reason=f"attested file missing: {source.path}", **found)
-        if sha256_file(file) != entry.sha256:
-            return Measurement(value=None, reason="attested file changed", **found)
+    if entry.source is None or entry.sha256 is None:  # A1: the inspected file and its hash are part of it
+        return Measurement(value=None, reason="attestation names no file and SHA-256", **found)
+    record.update({"attested_source": entry.source, "attested_sha256": entry.sha256})
+    source, file = _load_source(emap, entry.source, ctx)
+    if source is None or file is None:
+        reason = f"attested source {entry.source} is not in the evidence map of {emap.scene}"
+        return Measurement(value=None, reason=reason, **found)
+    record.update({"attested_path": source.path, "attested_base": source.base})
+    if not file.is_file():
+        return Measurement(value=None, reason=f"attested file missing: {source.path}", **found)
+    if sha256_file(file) != entry.sha256:
+        return Measurement(value=None, reason="attested file changed", **found)
     return Measurement(value=True, **found)
 
 
@@ -395,9 +446,10 @@ def _evaluate(
     if ref.source == ATTESTATIONS:
         default = attest(gate, scene, emap, ctx)
     else:
-        default = measure(ref, gate.threshold_key, emap, ctx)
+        default = measure(ref, gate.threshold_key, emap, ctx, commit_key=gate.commit_key, stages_key=gate.stages_key)
     exception_measurement = None
     profile_sha256: str | None = None
+    conditions: list[dict[str, Any]] = []
     if exception is not None:
         if exception.profile is None:
             exception_measurement = measure(exception.evidence, exception.threshold_key, emap, ctx)
@@ -406,17 +458,53 @@ def _evaluate(
             if profile_file.is_file():
                 profile_sha256 = sha256_file(profile_file)
                 exception_measurement = measure(
-                    exception.evidence, exception.threshold_key, emap, ctx, profile_sha256=profile_sha256
-                )
+                    exception.evidence, exception.threshold_key, emap, ctx, profile_sha256=profile_sha256,
+                    n_views=_profile_views(profile_file),
+                )  # fmt: skip
             else:
                 exception_measurement = Measurement.missing(f"profile file missing: {exception.profile}")
+        conditions = [_condition(c, emap, ctx) for c in exception.conditions]
+        unshown = next((c for c in conditions if c["passes"] is not True), None)
+        if unshown is not None and exception_measurement.value is not None:  # A5: never an exception on trust
+            exception_measurement = replace(
+                exception_measurement, value=None, reason=f"condition not shown: {unshown['text']}"
+            )
     split, declared = _split(gate, ref, emap, ctx) if gate.learned_model else (None, False)
     result = evaluate_gate(gate, default, exception, exception_measurement, split=split)
     if exception is not None and exception.profile is not None:
         result["exception"]["profile_sha256"] = profile_sha256
+    if conditions:
+        result["exception"]["conditions"] = conditions
     if declared:
         result["split_declared"] = True
     return result
+
+
+def _profile_views(profile_file: Path) -> int | None:
+    """The profile's `n_views`, when it names one (the dense profile does: ADR-024 compares every view)."""
+    try:
+        data = yaml.safe_load(profile_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return None
+    views = data.get("n_views") if isinstance(data, dict) else None
+    return views if isinstance(views, int) and not isinstance(views, bool) else None
+
+
+def _condition(condition: Condition, emap: EvidenceMap, ctx: Context) -> dict[str, Any]:
+    """One condition of an exception's ADR measured on the evidence: shown (passes true) or not."""
+    m = measure(condition.evidence, None, emap, ctx)
+    passes, reason = _judge(condition.comparator, condition.threshold, m)
+    entry: dict[str, Any] = {
+        "text": condition.text,
+        "value": m.value,
+        "comparator": condition.comparator,
+        "threshold": condition.threshold,
+        "passes": passes,
+        "evidence": m.evidence(),
+    }
+    if reason or m.reason:
+        entry["reason"] = reason or m.reason
+    return entry
 
 
 def _scope(gate: Gate, emap: EvidenceMap, reference: EvidenceMap | None) -> tuple[EvidenceMap | None, str | None]:
@@ -451,6 +539,9 @@ def build_report(
 ) -> dict[str, Any]:
     """The report of spec §5.3 for `emap.scene`; `reference` is the map named by a real map's `synthetic:`."""
     by_gate = {e.gate: e for e in exceptions}
+    generated = generated or git_state(ctx.repo_root)
+    if ctx.head is None:
+        ctx = replace(ctx, head=generated.get("commit"))
     fixed = {g.id for g in gates if g.threshold_key is None}
     for checked in (m for m in (emap, reference) if m is not None):
         for gate_id in sorted(set(checked.threshold_keys) & fixed):
@@ -473,7 +564,7 @@ def build_report(
     return {
         "schema": SCHEMA,
         "scene": emap.scene,
-        "generated": generated or git_state(ctx.repo_root),
+        "generated": generated,
         "status": status,
         "counts": counts,
         "gates": results,
@@ -487,8 +578,12 @@ def docs_copy(report: dict[str, Any]) -> dict[str, Any]:
     for result in copied["gates"]:
         for part in ("default", "exception"):
             block = result.get(part)
-            if block and isinstance(block.get("evidence"), dict):
-                block["evidence"].pop("path", None)
+            if not block:
+                continue
+            evidences = [block.get("evidence")] + [c.get("evidence") for c in block.get("conditions") or []]
+            for evidence in (e for e in evidences if isinstance(e, dict)):
+                evidence.pop("path", None)
+                evidence.pop("attested_path", None)
     return copied
 
 
@@ -536,6 +631,8 @@ def to_markdown(report: dict[str, Any]) -> str:
             notes.append(f"from {result['reference']}")
         if result.get("split_declared"):
             notes.append("split declared")
+        if result.get("note"):
+            notes.append(str(result["note"]))
         lines.append(
             f"| {result['id']} | {result['status']} | {'yes' if result['binding'] else 'logged'} | "
             f"{_fmt(block['value'])} | {condition} | {_fmt(result.get('split'))} | {where} | "
@@ -548,19 +645,10 @@ def to_markdown(report: dict[str, Any]) -> str:
 
 
 def git_state(repo_root: Path) -> dict[str, Any]:
-    """`{commit, when, dirty}`; dirty means tracked files differ from HEAD (untracked files do not count)."""
-    from world2.kaggle.artifacts import git_commit
-
-    try:
-        porcelain = subprocess.check_output(
-            ["git", "-C", str(repo_root), "status", "--porcelain", "--untracked-files=no"],
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
-        dirty: bool | None = bool(porcelain.strip())
-    except (OSError, subprocess.CalledProcessError):
-        dirty = None  # unknown: not a git checkout
-    return {"commit": git_commit(), "when": datetime.now(UTC).isoformat(timespec="seconds"), "dirty": dirty}
+    """`{commit, when, dirty}` of `repo_root` (`check_record.git_head`, the HEAD `M0.check_green` compares with);
+    dirty means tracked files differ from HEAD (untracked files do not count; None: not a git checkout)."""
+    commit, dirty = check_record.git_head(repo_root)
+    return {"commit": commit, "when": datetime.now(UTC).isoformat(timespec="seconds"), "dirty": dirty}
 
 
 # --- the command -------------------------------------------------------------------------------------------
@@ -580,11 +668,14 @@ def _verify(report_path: Path, evidence_root: Path, repo_root: Path, echo: Calla
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         echo(f"configuration error: cannot read {report_path}: {exc}")
         return CONFIG_ERROR
+    if not isinstance(report, dict) or report.get("schema") != SCHEMA or not isinstance(report.get("gates"), list):
+        echo(f"configuration error: {report_path} is not a {SCHEMA} report; nothing to verify")
+        return CONFIG_ERROR
     problems = verify_hashes(report, evidence_root, repo_root)
     for problem in problems:
         echo(f"{problem['id']} ({problem['part']}): {problem['problem']}: {problem['path']}")
     if problems:
-        echo(f"verify: {len(problems)} evidence file(s) changed or missing")
+        echo(f"verify: {len(problems)} evidence file(s) changed, missing or not verifiable")
         return 1
     echo("verify: every evidence file is unchanged")
     return 0
@@ -628,6 +719,7 @@ def run_acceptance(
                     f"which is kind {reference.kind}, not synthetic"
                 )
         attested = load_attestations(attestations)
+        check_attestations(attested, ids, evidence_map.parent)
         generated = git_state(repo_root)
         if require_clean and generated["dirty"] is not False:
             state = "dirty" if generated["dirty"] else "of unknown state (not a git checkout)"

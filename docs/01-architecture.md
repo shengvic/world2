@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-17
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -54,7 +54,7 @@ photos/video ─► capture: frames, pycolmap (CPU SIFT) ─► cameras.json + s
 ## 4. Backend protocols (CPU-testable by design, ADR-004)
 
 Every GPU-only dependency sits behind a small protocol with a synthetic stand-in, so the whole
-pipeline runs in `pytest` on a laptop CPU in under two minutes with no downloads.
+pipeline runs in `pytest` on a laptop CPU with no downloads.
 
 | Protocol | Real backend (Kaggle) | Stand-in (tests, `e2e-cpu`) |
 |---|---|---|

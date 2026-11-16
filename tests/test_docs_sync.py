@@ -232,7 +232,8 @@ def test_report_cli_acceptance_option(tmp_path: Path) -> None:
 
 
 def test_repository_docs_are_in_sync() -> None:
-    """`make docs-check` as a test, so `make test` in CI covers it."""
+    """`make docs-check` as a test. CI (`.github/workflows/ci.yml`) runs `make test`, so this test, on a pull
+    request or a push to main only; CI has no `make docs-check` step of its own."""
     messages: list[str] = []
     assert ds.sync_docs(ROOT, check=True, echo=messages.append) == 0, "\n".join(messages)
 
@@ -336,3 +337,40 @@ def test_docs_sync_cli_check(tmp_path: Path) -> None:
     result = CliRunner().invoke(app, ["docs-sync", "--repo-root", str(repo)])
     assert result.exit_code == 0, result.output
     assert CliRunner().invoke(app, ["docs-sync", "--check", "--repo-root", str(repo)]).exit_code == 0
+
+
+def test_page_with_markers_and_no_report_is_an_error(tmp_path: Path) -> None:
+    """A11: deleting a report must not leave its page's generated block unchecked."""
+    repo = _copy_repo(tmp_path)
+    (repo / "docs" / "results" / "simroom.acceptance.json").unlink()
+    messages: list[str] = []
+    assert ds.sync_docs(repo, check=True, echo=messages.append) == ds.CONFIG_ERROR
+    assert any("simroom.md" in m and "simroom.acceptance.json" in m for m in messages), messages
+
+
+def test_page_without_markers_needs_no_report(tmp_path: Path) -> None:
+    repo = _copy_repo(tmp_path)
+    (repo / "docs" / "results" / "notes.md").write_text("# Notes\n\nNo generated block here.\n", encoding="utf-8")
+    messages: list[str] = []
+    assert ds.sync_docs(repo, check=True, echo=messages.append) == 0, messages
+
+
+@pytest.mark.parametrize("gates", [["not a gate"], [{"id": "M1.psnr"}], "not a list of gates"])
+def test_malformed_report_names_its_file(tmp_path: Path, gates: Any) -> None:
+    repo = _copy_repo(tmp_path)
+    acc = repo / "docs" / "results" / "simroom.acceptance.json"
+    report = json.loads(acc.read_text(encoding="utf-8"))
+    report["gates"] = gates
+    acc.write_text(json.dumps(report), encoding="utf-8")
+    messages: list[str] = []
+    assert ds.sync_docs(repo, check=True, echo=messages.append) == ds.CONFIG_ERROR
+    assert any("simroom.acceptance.json" in m for m in messages), messages
+
+
+def test_gate_block_renders_the_register_note() -> None:
+    report = _report()
+    report["gates"][0]["note"] = "proxy: two settles end in the same MuJoCo state hash; no rollout replay"
+    row = _row(ds.gate_block(report), "M1.psnr")
+    assert row.endswith("| proxy: two settles end in the same MuJoCo state hash; no rollout replay |")
+    report["gates"][3]["note"] = "a note"
+    assert "not in the evidence map of simroom; a note" in _row(ds.gate_block(report), "M3.depth_alignment")

@@ -1,14 +1,19 @@
 """The check record: evidence of M0.check_green, "`make check` green locally and on CI (3.11 + 3.13)".
 
-`make check-record` runs `make check` and, only when it passes, `world2 check-record`, which writes
-`out/validation/check-record.json`: the commit, whether the tree was dirty, the local result and the CI
-run of that commit read with `gh` (workflow `ci.yml`). `all_green` is
+`make check-record` runs `make check` and, only when it passes, `world2 check-record --local-green`, which
+writes `out/validation/check-record.json`: the commit, whether the tree was dirty, the local result (given
+explicitly: `--local-green` / `--local-red`; without either it is null) and the CI run of that commit read
+with `gh` (workflow `ci.yml`). `all_green` is
 
 - `true` only when the tree is clean, the local check passed, and the CI run of the commit concluded
   `success` with a 3.11 and a 3.13 job both `success`;
-- `false` when CI failed (the run, or a required job, did not succeed, or a required job is missing);
+- `false` when CI failed (the run, or a required job, did not succeed, or a required job is missing) or
+  the local check is recorded as failed;
 - `null` (the gate stays pending) when `gh` is missing or fails, shows no run for the commit, the run
-  has not finished, or the tree is dirty (the record would not describe the commit).
+  has not finished, no local result was given, or the tree is dirty (the record would not describe the
+  commit).
+
+Acceptance also requires the record's commit to be git HEAD at report time (`commit_key` in the register).
 """
 
 from __future__ import annotations
@@ -73,7 +78,7 @@ def read_ci(commit: str, gh: Gh) -> tuple[dict[str, Any] | None, str | None]:
     return ci, None
 
 
-def judge(dirty: bool | None, local_green: bool, ci: dict[str, Any] | None) -> tuple[bool | None, str]:
+def judge(dirty: bool | None, local_green: bool | None, ci: dict[str, Any] | None) -> tuple[bool | None, str]:
     """(all_green, reason)."""
     if ci is None:
         return None, "no CI result"
@@ -87,8 +92,10 @@ def judge(dirty: bool | None, local_green: bool, ci: dict[str, Any] | None) -> t
             return False, f"CI run {ci['run_id']} has no Python {python} job"
         if job["conclusion"] != "success":
             return False, f"CI job {job['name']} concluded {job['conclusion']}"
-    if not local_green:
+    if local_green is False:
         return False, "the local make check did not pass"
+    if local_green is None:
+        return None, "no local make check result was given (run it through make check-record)"
     if dirty is not False:
         return None, "the working tree is dirty (or not a git checkout): the record does not describe the commit"
     return True, f"local check and CI run {ci['run_id']} green on Python {' and '.join(PYTHONS)}"
@@ -100,10 +107,10 @@ def build_check_record(
     gh: Gh = run_gh,
     when: str | None = None,
     python: str | None = None,
-    local_green: bool = True,
+    local_green: bool | None = None,
 ) -> dict[str, Any]:
-    """The record of spec S1 task 3; `local_green` is true because `make check-record` runs only after
-    `make check` passed."""
+    """The record of spec S1 task 3; `local_green` is the local `make check` result as given by the caller
+    (`make check-record` passes true after `make check` passed); None means none was given."""
     ci, ci_reason = read_ci(commit, gh)
     all_green, reason = judge(dirty, local_green, ci)
     return {
@@ -118,12 +125,12 @@ def build_check_record(
     }
 
 
-def write_check_record(out: Path, repo_root: Path) -> dict[str, Any]:
+def write_check_record(out: Path, repo_root: Path, local_green: bool | None = None) -> dict[str, Any]:
     """Build the record for the repository's HEAD and write it to `out` (atomically)."""
     from world2.common.io import save_json
 
     commit, dirty = git_head(repo_root)
-    record = build_check_record(commit, dirty, gh=run_gh)
+    record = build_check_record(commit, dirty, gh=run_gh, local_green=local_green)
     out.parent.mkdir(parents=True, exist_ok=True)
     save_json(out, record)
     return record

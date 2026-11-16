@@ -1,7 +1,7 @@
 # 05 — Product requirements (PRD)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release plan v1.0 / v1.1 / v2.0 proposed 2026-11-14 (ADR-022). Gates quoted from `docs/03-eval-plan.md` are accepted and unchanged. Every number tagged `[estimate]` is a first proposal the owner has not confirmed (§11). The owner's answers of 2026-11-14 to §11 Q3, Q4, Q5 and Q9 are accepted decisions (ADR-023 … ADR-026), and so are the answers of 2026-11-16 on the paid GPU and on who records the step-4 clip (ADR-027, ADR-028; Q16 and the rest of Q4)
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-17
 - **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`, `docs/03-eval-plan.md` (gates, audited numbers), `docs/04-roadmap-and-risks.md` (milestones, risks), `docs/specs/S1-audited-baseline.md` … `S8-single-image-worlds.md`, `memory/DECISIONS.md` (ADR-016, ADR-021, ADR-022, ADR-023 … ADR-028)
 
 ## How to read this
@@ -151,12 +151,12 @@ scoreboard is generated from them.
 
 | Capability | Audited evidence | State |
 |---|---|---|
-| Acceptance reports | room 22 pass · 0 fail · 3 pending · 2 exception; garden 17 pass · 0 fail · 6 pending · 1 exception · 3 not in scope (no refiner); simroom 3 pass · 0 fail · 1 pending · 1 exception | **`pending` on every scene**; no gate fails. Waits on the owner: `M1.ply_opens` (attestation, room and garden), `M3.silhouette_alignment` (decision, every scene), the push that lets CI run for `M0.check_green` (`make check-record`). Waits on a GPU run: garden `M1.resume_steps`, `M1.resume_psnr`, `M3.throughput` |
+| Acceptance reports (2026-11-17) | room 21 pass · 1 fail · 3 pending · 2 exception; garden 17 pass · 0 fail · 6 pending · 1 exception · 3 not in scope (no refiner); simroom 3 pass · 0 fail · 1 pending · 1 exception | room **`fail`**: `M6.report_regenerated` (the clean eval kernel the room page is built from has no `refiner_probe` block, which the room evidence map declares); garden and simroom **`pending`**. Waits on the owner: `M1.ply_opens` (attestation, room and garden), `M3.silhouette_alignment` (decision, every scene), the push that lets CI run for `M0.check_green` (`make check-record`). Waits on a GPU run: garden `M1.resume_steps`, `M1.resume_psnr`, `M3.throughput` |
 | Reconstruction quality | room 31.87 dB / 0.937, garden 25.08 dB / 0.802 (gate 24 / 0.80) | met |
 | Camera poses from COLMAP | 52/52 views, 0.98 mm / 0.017° median on the textured reference | met |
 | Reconstruction resume | 0.1535 dB on independent prefixes (gate 0.1); 0.0108 / 0.0746 dB on a shared prefix | room `exception` (ADR-023, shared-prefix: 0.0746 dB; default 0.1535 dB fails as written, reported beside it); garden `pending` (no garden run) |
 | Scene program | SimRoom recovery 7/8 = 87.5 % (gate 80 %); mask IoU 0.53 room, 0.58 garden (gate 0.5) | met |
-| Object names | room 24 names, ≈ 21 right; garden 28 names, ≈ 15 right | gate (≥ 6 names) met; precision uneven |
+| Object names | room 23 names (name_objects v7, step-2 run, size prior on); the spot check ≈ 21 right was made on the 24 names of v3; garden 28 names, ≈ 15 right | gate (≥ 6 names) met; precision uneven |
 | Rollouts | byte-identical per seed; 1,000 × 64 frames in 1.587 GPU-h (gate 4) | met |
 | Depth alignment | default smoothing: 8/20 views pass at 0.03 m spacing, worst 2.36 cm; committed dense profile (`eps2d=0.05`): 20/20, worst 1.745 cm, run v1 of `world2-synthetic-dense-alignment-simroom` at 70f0b10 with no override | `exception` (ADR-024, dense-profile) on the reference scene simroom; the default result fails and stays beside it |
 | Latent predictor | 35.01 % better than copy-last at h=4 (gate 30 %); pose 6.52 cm (gate 30 cm) | met (room, rollout split) |
@@ -178,7 +178,7 @@ on 2026-11-14 (ADR-022, proposed). A spec carries the number of its step.
 
 | Step | Release | Outcome | Spec | State | Exit (short form; the spec is binding) | Needs | GPU-h `[estimate]` |
 |---|---|---|---|---|---|---|---|
-| 1 | v1.0 | Audited baseline | `docs/specs/S1-audited-baseline.md` | evidence collected, not closed; exceptions decided 2026-11-14 | acceptance report generated; the two failing gates shown as exceptions under ADR-023 and ADR-024, the second after one passing run from the committed dense profile; README and results pages regenerated; work committed, CI green | owner: go-ahead to commit | 0–0.5 |
+| 1 | v1.0 | Audited baseline | `docs/specs/S1-audited-baseline.md` | built 2026-11-16, not accepted (S1-A10 CI, S1-A11 pending and failing gates open); exceptions decided 2026-11-14 | acceptance report generated; the two failing gates shown as exceptions under ADR-023 and ADR-024, the second after one passing run from the committed dense profile; README and results pages regenerated; work committed, CI green | owner: attestation, silhouette decision, the push for CI; room M6 (`refiner_probe` in the eval report) | 0–0.5 |
 | 2 | v1.0 | Scene reliability | `docs/specs/S2-blocked-motion.md` | naming and re-localisation audited; blocked motion open | detection meets its thresholds on untouched episodes, **or** the head is retired by ADR after a bounded attempt | step 1 | ≤ 4 |
 | 3 | v1.0 | Object-edit demo | `docs/specs/S3-object-edit.md` | not started | move / remove / add from an edit file; one command; locality, physics and critic measured | step 1 | ≤ 2 |
 | 4 | v1.0 | Own-place capture | `docs/specs/S4-phone-capture.md` | capture path exists, never run on a real capture; source and privacy decided 2026-11-14 (ADR-025); the owner records the clip (ADR-027) | one team capture passes M1–M4 with only a new scene YAML; real-photo re-localisation measured | the owner's clip, recorded to the guide (S4 §5) | ≤ 6 |

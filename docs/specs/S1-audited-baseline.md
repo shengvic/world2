@@ -1,7 +1,7 @@
 # S1 — Audited baseline (roadmap step 1)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0 (ADR-022); built on `codex/new-approach` (build tasks 1–6, §7.1), not accepted: acceptance is the owner's. The two gate decisions in §6 were accepted by the owner on 2026-11-14 (ADR-023, ADR-024). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-17
 - **Related:** `docs/05-prd.md` (FR-A3, FR-B2, FR-D1 … FR-D4), `docs/03-eval-plan.md` §2 (gates), `docs/runbooks/validation-first.md` (evidence), `memory/DECISIONS.md` (ADR-016, ADR-019, ADR-023, ADR-024), `src/world2/eval/acceptance.py`, `src/world2/eval/report.py`
 
 ## 1. Intent
@@ -101,8 +101,15 @@ Proposed IDs (the builder completes the list from `docs/03` §2):
   reference. `scope: repo` gates (`M0.*`) read CI and local check results.
 - A gate whose `requires_stage` the scene does not declare (the refiner on garden) is listed under
   `not_in_scope` with the reason. It has no status and does not affect the exit code.
-- Gates that need a person (`M1.ply_opens`) read an attestation entry: who, when, which file hash.
-  Without the entry the gate is `pending`.
+- Gates that need a person (`M1.ply_opens`) read an attestation entry: who, when, the evidence source
+  checked and its SHA-256. The report records the file and both hashes, and `--verify` re-hashes the file.
+  Without the entry, or with an entry that names no file and hash, the gate is `pending`; an entry for a
+  gate not in the register or a scene without an evidence map is a configuration error (exit 3).
+- A gate may carry a `note` (shown in the report's Note column; it never changes the status: `M3.determinism`
+  says it is a proxy, two settles, not a rollout replay), a `commit_key` (`M0.check_green`: the record counts
+  only for the commit that is git HEAD at report time; a record of another commit is `pending`, naming both)
+  and a `stages_key` (`M6.report_regenerated`: every stage the evidence map declares and `report.STAGES`
+  knows must be in the eval report's `sources`; a missing one fails the gate).
 
 ### 5.2 Evidence and exceptions
 
@@ -130,8 +137,17 @@ Proposed IDs (the builder completes the list from `docs/03` §2):
 ```
 
 - Source and key names in the example are for the builder to settle (§10). For the dense-profile
-  entry the evidence must record that the run read the committed profile file and took no
-  command-line override; without that record the gate is `pending` (ADR-024).
+  entry the evidence must record that the run read the committed profile file, took no
+  command-line override, ran on `cuda` and scored the profile's `n_views` views (one per-view list
+  entry each); without that record the gate is `pending` (ADR-024).
+- An exception may list `conditions`: each a key of the evidence, a comparator and a threshold. The
+  shared-prefix entry states every condition of ADR-023 (shared-prefix hash verified, both restarts
+  restored exactly, the same final step count past the step-2,000 prefix, the same evaluation cameras
+  and configs). A condition the evidence does not show leaves the gate `pending`, never `exception`.
+- `world2 acceptance --verify` re-hashes every file the report names (evidence, the attested file, the
+  exception's profile and condition evidence). A file that is not a `world2.acceptance/1` report is a
+  configuration error (exit 3); a judged verdict whose evidence names no path (the path-free docs copy)
+  is "not verifiable" and fails the check.
 
 - The command refuses to run (error, no report written) when an exception cites an ADR that is
   missing from `memory/DECISIONS.md` or not marked `accepted`, or when the register is malformed.
@@ -298,14 +314,15 @@ step. Evidence is a test in `tests/`, a committed file or a command. The reports
 | S1-A7 | met | `make docs-check`; `test_docs_sync.py::test_repository_docs_are_in_sync`, `::test_check_fails_on_one_edited_scoreboard_number_and_sync_restores_it` |
 | S1-A8 | met | README Status row of the generated scoreboard; `test_docs_sync.py::test_repository_counts_equal_the_reports` |
 | S1-A9 | met | `docs/03` §2 "Accepted exceptions" gives status, exception value and default value for ADR-023 and ADR-024; PRD §5 updated from the reports (this commit) |
-| S1-A10 | open (CI half) | Local half met: `make check` (425 tests pass, lint, mypy and `docs-check` clean) and `make e2e-cpu` green on the commit that adds this note. CI waits on the owner's go-ahead to push. CI (`.github/workflows/ci.yml`) does not run `make docs-check`; that is open too |
-| S1-A11 | open | Room: 3 binding gates `pending` — `M0.check_green` (`make check-record` after CI runs on the commit), `M1.ply_opens` (owner attestation in `configs/attestations.yaml`), `M3.silhouette_alignment` (owner decision: an attestation or an ADR). SimRoom: 1 — `M3.silhouette_alignment`. No gate is `fail` |
+| S1-A10 | open (CI half) | Local half met: `make check` (425 tests pass, lint, mypy and `docs-check` clean) and `make e2e-cpu` green on the commit that adds this note. CI waits on the owner's go-ahead to push. CI (`.github/workflows/ci.yml`) runs on a push to `main` and on a pull request, on Python 3.11 and 3.13: `make lint`, `make typecheck`, `make test` and `make e2e-cpu`. It has no `make docs-check` step; `make test` runs `test_docs_sync.py::test_repository_docs_are_in_sync`, which is the same check |
+| S1-A11 | open | Room: 3 binding gates `pending` — `M0.check_green` (`make check-record` after CI runs on the commit), `M1.ply_opens` (owner attestation in `configs/attestations.yaml`), `M3.silhouette_alignment` (owner decision: an attestation or an ADR). SimRoom: 1 — `M3.silhouette_alignment`. Since 2026-11-17 room has one `fail`: `M6.report_regenerated`, because the clean eval kernel (`world2-eval-mipnerf360-room-clean` v2) that the room page is built from has no `refiner_probe` block, which the room evidence map declares |
 | S1-A12 | met | Profile committed in 70f0b10; kernel `shengruan/world2-synthetic-dense-alignment-simroom` v1 (`world2-src` v58, Tesla T4, no override) passes 20/20 views, worst 1.745 cm; `M3.depth_alignment` shows `exception` (ADR-024, `dense-profile`) with the default 2.362 cm beside it, and `M1.resume_psnr` shows `exception` (ADR-023, `shared-prefix`) with 0.1535 dB beside it. `test_dense_alignment.py::test_committed_profile_parses_and_has_the_twenty_recorded_views`, `::test_matching_profile_hash_and_no_override_is_an_exception`; `test_acceptance_report.py::test_room_resume_psnr_is_an_exception_that_keeps_the_default` |
 
 Two behaviours worth knowing when reading the reports: a dense-alignment run in which any view has
 no finite median leaves `worst_view_median_m` undefined, and the gate then reads `pending`, not
-`fail`; and `M0.check_green` is recorded with `make check-record`, which runs `make check` and
-writes `out/validation/check-record.json`.
+`fail`; and `M0.check_green` is recorded with `make check-record`, which runs `make check` and,
+only when it passes, writes `out/validation/check-record.json` with `--local-green` for the commit at
+HEAD; the gate then counts only while that commit is HEAD.
 
 ## 8. Build order
 

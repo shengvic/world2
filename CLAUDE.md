@@ -11,14 +11,17 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 ## Current phase
 - **Audited baseline (S1 built, 2026-11-16; not accepted):** the gate register `configs/gates.yaml`
   and `world2 acceptance` give one report per scene, `docs/results/<scene>.acceptance.json`; the README
-  scoreboard and the results-page gate blocks are generated from them (`make docs-check`). Every scene
-  reads `pending`, none `fail`: room 22 pass · 3 pending · 2 exception; garden 17 pass · 6 pending ·
+  scoreboard and the results-page gate blocks are generated from them (`make docs-check`). Since the
+  2026-11-17 fix wave room reads `fail`: 21 pass · 1 fail · 3 pending · 2 exception (`M6.report_regenerated`:
+  the clean eval kernel `world2-eval-mipnerf360-room-clean` v2, which the room page is now built from, has no
+  `refiner_probe` block); garden and simroom read `pending`: garden 17 pass · 6 pending ·
   1 exception · 3 not in scope (no refiner); simroom 3 pass · 1 pending · 1 exception. Exceptions:
   `M1.resume_psnr` (ADR-023, shared-prefix, 0.0746 dB vs default 0.1535 dB) and `M3.depth_alignment`
   (ADR-024, dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). Open: `M1.ply_opens`
   (owner attestation), `M3.silhouette_alignment` (owner decision), `M0.check_green` (`make check-record`
-  after a push lets CI run), garden `M1.resume_*` and `M3.throughput` (no garden run). Room closed-loop
-  blocked motion fails (AUROC 0.237, recall 0/5; logged, not binding; subject of S2); garden M4 gates
+  after a push lets CI run), garden `M1.resume_*` and `M3.throughput` (no garden run). Room blocked motion
+  fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013; subject
+  of S2), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass; garden M4 gates
   are split `legacy`. Latest checks: 425 CPU tests pass in `make check`, and full CPU e2e passes.
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2–S5 are being built in
   `.worktrees/` (nothing pushed or merged).

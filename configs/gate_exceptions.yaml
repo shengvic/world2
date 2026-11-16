@@ -10,28 +10,65 @@
 #     evidence: {source: <name>, key: <key>}   # symbolic source, resolved by the per-scene evidence map
 #     comparator: "<="              # >=  >  <=  <  (numeric threshold) or == (boolean threshold)
 #     threshold: 0.1
+#     conditions:                   # optional: every further condition the ADR states, each read from evidence
+#       - text: <the ADR's words>   # shown in the report
+#         evidence: {source: <name>, key: <key>}   # as above; reduce is_sha256 reads one plain key and is
+#                                                  # true when it holds a 64-digit lowercase hex digest
+#         comparator: "=="
+#         threshold: true
 #
-# Status: the exception's measurement passes -> exception; it fails -> fail; it is missing -> pending.
+# Status: the exception's measurement passes -> exception; it fails -> fail; it is missing -> pending. A
+# condition that is not shown in its evidence (missing, or not met) leaves the gate pending, never exception.
 # Entries are added by the S1 tasks that settle their evidence.
 
 # ADR-023 (accepted 2026-11-14): the resume gate is measured on the shared-prefix protocol: one run
 # continued to the end and two restarts from a byte-identical copy of its step-2,000 checkpoint
 # (world2-validation-diagnose-room-1111, audited in out/validation/gpu-diagnostic-audit.json). The
 # largest of the pairwise |PSNR| differences (full vs resume-a, full vs resume-b, resume-a vs resume-b)
-# is held to the gate's own 0.1 dB. The exact state restoration the ADR also requires is recorded in
-# the same file (restore_state_reports) and is not read by this entry.
+# is held to the gate's own 0.1 dB; the three pairs are named, so a missing pair is pending. The other
+# conditions of the ADR are read from the same file: the byte-identical prefix (its verified SHA-256),
+# exact restoration of optimizer, schedule, strategy and RNG state for each restart, the same final step
+# count past the 2,000-step kill (`steps_all`, one count for all three runs) and the same evaluation.
 - gate: M1.resume_psnr
   adr: ADR-023
   protocol: shared-prefix
-  evidence: {source: gpu_diagnostic_audit, key: paired_psnr_differences_db.*, reduce: max}
+  evidence:
+    source: gpu_diagnostic_audit
+    keys:
+      - paired_psnr_differences_db.full_vs_resume-a
+      - paired_psnr_differences_db.full_vs_resume-b
+      - paired_psnr_differences_db.resume-a_vs_resume-b
+    reduce: max
   comparator: "<="
   threshold: 0.1
+  conditions:
+    - text: "restart twice from a byte-identical copy of its step-2,000 checkpoint"
+      evidence: {source: gpu_diagnostic_audit, key: shared_prefix_sha256_verified, reduce: is_sha256}
+      comparator: "=="
+      threshold: true
+    - text: "exact restoration of optimizer, schedule, strategy and RNG state (restart A)"
+      evidence: {source: gpu_diagnostic_audit, key: restore_state_reports.resume-a.exact}
+      comparator: "=="
+      threshold: true
+    - text: "exact restoration of optimizer, schedule, strategy and RNG state (restart B)"
+      evidence: {source: gpu_diagnostic_audit, key: restore_state_reports.resume-b.exact}
+      comparator: "=="
+      threshold: true
+    - text: "the same final step count, past the step-2,000 restart"
+      evidence: {source: gpu_diagnostic_audit, key: steps_all}
+      comparator: ">"
+      threshold: 2000
+    - text: "the same evaluation cameras and configuration for the three runs"
+      evidence: {source: gpu_diagnostic_audit, key: same_eval_cameras_and_configs}
+      comparator: "=="
+      threshold: true
 
 # ADR-024 (accepted 2026-11-14): the depth gate is measured with the committed dense profile
 # configs/validation/synthetic-dense.yaml (0.03 m spacing, renderer_eps2d 0.05, the 20 recorded
 # views), run by the stage synthetic_dense_alignment from that file with no override. The run counts
 # only when its metrics.json records the committed file's SHA-256 as profile.sha256 and an empty
-# overrides list (spec S1 §5.2); the default-smoothing result of the same run stays beside it.
+# overrides list (spec S1 §5.2), device cuda, and the profile's n_views with a per-view value for each
+# view (A8); the default-smoothing result of the same run stays beside it.
 # Until that run exists the gate is pending.
 - gate: M3.depth_alignment
   adr: ADR-024

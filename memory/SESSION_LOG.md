@@ -1288,12 +1288,38 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   exception, evidence map, attestation, legacy split).
 - Checks: `make check` 425 passed, 1 deselected, Ruff, mypy and `docs-check` clean; `make e2e-cpu`
   green. No code, config, gate threshold, ADR status or result changed.
-- Next: S2–S5 are built in `.worktrees/`: `s4/phone-capture` has build tasks 1–4 done, the last
+- Next: S2–S5 are being built in `.worktrees/`: `s4/phone-capture` has build tasks 1–4 done, the last
   two wait on the owner's capture drive and room clip; `s3/object-edit`, `s5/browser-viewer` and
   `s2/blocked-motion` have plans committed and first build tasks in progress. Nothing is pushed or
   merged.
 - Open: owner acceptance of S1; the go-ahead to push, so CI runs and `make check-record` can
-  record `M0.check_green` (S1-A10, S1-A11); CI does not run `make docs-check`; the `M1.ply_opens`
+  record `M0.check_green` (S1-A10, S1-A11); CI (push to `main`, pull request; Python 3.11 and 3.13)
+  runs `make lint`, `make typecheck`, `make test` and `make e2e-cpu`, and covers docs-check only through
+  `make test` (`test_docs_sync.py`), with no step of its own; the `M1.ply_opens`
   attestation; a decision on `M3.silhouette_alignment`; garden resume and throughput runs; room
   closed-loop blocked motion fails (logged, not binding; S2); Q1, Q2, Q6–Q8, Q10–Q15; whether
   `.claude/`, `AGENTS.md` and `skills-lock.json` are tracked.
+
+## 2026-11-17 — S1 final-review fix wave (A1–A16) and the room page from the clean chain
+
+- Done: the fix wave of the two whole-branch reviews of S1 (brief
+  `.superpowers/sdd/2026-11-16-s1-audited-baseline/final-fix-brief.md`), each behaviour change test-first.
+  Attestations name a file and its SHA-256 (else `pending`) and unknown gate or scene is exit 3; the
+  ADR-023 resume exception checks every protocol condition on its evidence; the dense exception needs the
+  profile's view count and `device: cuda`; `--verify` re-hashes every named file and fails on what it cannot
+  verify; `M0.check_green` counts only for the commit at HEAD and `world2 check-record` takes the local result
+  explicitly (`--local-green`); `M3.determinism` carries its proxy note; `M6.report_regenerated` requires every
+  declared stage in `sources`; `docs-check` fails on a page with markers and no report; the doc/register test
+  compares thresholds; `M5.lpips` split provenance reads `unknown` when the evidence names none.
+- Room page: `docs/results/mipnerf360_room.json` is now the byte copy of the clean CPU eval kernel
+  `world2-eval-mipnerf360-room-clean` v2 (name_objects v7, jepa_train -clean-20261109, jepa_plan_eval
+  -clean-1111); `world2 report` gained `--eval-kernel`, `--eval-version`, `--evidence-map` (status line names the
+  kernel; a section lists gate evidence read from other files; the critic row is labelled as this
+  evaluation's own figure).
+- Audited state after regeneration: room `fail` (21 pass · 1 fail · 3 pending · 2 exception;
+  `M6.report_regenerated` fails: no `refiner_probe` block in the clean eval report; `M2.named_objects` 23;
+  `M5.lpips` split `unknown`); garden and simroom unchanged (`pending`).
+- Checks: `make check` 488 passed, 1 deselected; Ruff, mypy, docs-check clean.
+- Open: room M6 (a clean eval run that mounts `refiner_probe`, or an owner ruling); everything open on
+  2026-11-16 stays open (S1-A10, S1-A11); docs/03 §2 prose for `M2.named_objects` ("24 named") and
+  `M6.report_regenerated` ("passed 2026-11-09") is gate wording and was left unchanged.
