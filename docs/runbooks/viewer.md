@@ -15,7 +15,7 @@ make viewer-install                  # npm ci in viewer/
 (cd viewer && npx playwright install chromium)
 make viewer-check                    # biome, tsc, node tests
 make viewer-build                    # viewer/dist
-make viewer-e2e                      # Playwright smoke on SwiftShader (synthetic bundle)
+make viewer-e2e                      # Playwright smoke + edit round trip on SwiftShader (synthetic bundle)
 ```
 
 The edit schema the viewer validates against is generated from the Python `EditFile` model and
@@ -50,6 +50,12 @@ Edited world (the after world of a `world2 edit` output, with its own drive clip
 Add `--data-only` to leave the built viewer out, `--no-media` to leave out `media/`. A bundle
 carries the place: it is not hosted, not committed, not shared and not uploaded (ADR-025, ADR-026).
 `out/` is outside git.
+
+Round trip (S5-A8, `viewer/e2e/roundtrip.spec.ts`, part of `make viewer-e2e`): the spec drags SimRoom's bin
+(object 6) on the page, types a yaw, downloads the edit file, runs `world2 edit` on it (CPU, reduced sizes, 180 s
+limit) and checks `program_after.json` against the previewed pose (1 mm, 0.1 degree), then runs
+`world2 viewer export --edit` and checks the one `edit-<name>-drive-after` track. A failing command's stdout and
+stderr are in the failure message (for example `drive_no_route`).
 
 Room smoke (S5-A9): `make viewer-e2e-room BUNDLE=out/viewer/mipnerf360_room`.
 

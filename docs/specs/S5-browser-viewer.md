@@ -357,6 +357,8 @@ make viewer-e2e       # browser smoke test on a SimRoom bundle
       valid file; no request goes to another origin.
 - [ ] **S5-A8** Round trip: an edit file exported from the viewer, run through `world2 edit`,
       puts the object where the viewer showed it (within 1 mm and 0.1°).
+      Checked by `viewer/e2e/roundtrip.spec.ts` in `make viewer-e2e` on SimRoom's bin (object 6), not the
+      box (object 7): no typed pose of the box gives a complete edit (0 of 81 on the scan grid; the bin 76 of 81).
 - [ ] **S5-A9** Room bundle: for five frames of one rollout with the robot's camera, box corners
       drawn by the viewer are within 2 px of their projection through `cameras.json`.
 - [ ] **S5-A10** Room bundle on the reference device: median ≥ 30 frames/s at 1280 × 720, first
