@@ -1,7 +1,7 @@
 # S3 — Object-edit demo (roadmap step 3)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); not started. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-17
 - **Related:** `docs/05-prd.md` (FR-E1 … FR-E7), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
 
 ## 1. Intent
@@ -209,7 +209,7 @@ artifacts/edit/<scene>/<edit name>/
 
 Masks are the rendered proxy geometry of the edited objects, before and after, joined and dilated, so
 Gaussians that stick out of the proxy box and move with the object lower the number. That is the intended
-sensitivity. `residue_ratio` is always an object; when no Gaussian of the object lies inside its shrunk box
+sensitivity. `residue_ratio` is always an object; when no Gaussian lies inside the object's shrunk box
 before the edit, its `max` is `null` and its `measurable` is `false`, and the residue is reported as not
 measured, never as a pass.
 

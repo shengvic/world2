@@ -4,7 +4,7 @@
   `plan-review-3.md` (with its addendum) and the scoped re-check; accepted for the build. Not built. The review,
   check and notes files named here are in the git-ignored workspace `.superpowers/sdd/2026-11-16-s3-object-edit/`
   of the main checkout.
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-17
 - **Related:** `docs/specs/S3-object-edit.md` (binding), `plan-review-2.md` (binding rulings, wins over review 1),
   `plan-review-1.md` (binding where review 2 does not replace it), `plan-v2-check-codex.md`, `plan-v3-notes.md`
   (where each finding is applied, flagged deviations, symbol probe), `docs/05-prd.md` (FR-E1 … FR-E7),
@@ -928,7 +928,7 @@ paragraph for `edit_splats` [review 3 addendum].
 - Modify `docs/specs/S3-object-edit.md`: amendment (d), one sentence in §5.5: "Masks are the rendered proxy geometry
   of the edited objects, before and after, joined and dilated, so Gaussians that stick out of the proxy box and move
   with the object lower the number." Amendment (h), one sentence in §5.5 [review 3, m13]: "`residue_ratio` is
-  always an object; when no Gaussian of the object lies inside its shrunk box before the edit, its `max` is `null`
+  always an object; when no Gaussian lies inside the object's shrunk box before the edit, its `max` is `null`
   and its `measurable` is `false`, and the residue is reported as not measured, never as a pass."
 - Modify `docs/01-architecture.md` [review 3, m15]: the "Edits" subsection gains its paragraph for this task's
   interfaces (`render/edit_clips.py`, `eval/edit_metrics.py`: locality, hole fraction, residue, order check, and
