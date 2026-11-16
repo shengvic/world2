@@ -24,13 +24,17 @@ Acceptance is measured gate by gate against `configs/gates.yaml` and recorded in
 [`mipnerf360_room`](docs/results/mipnerf360_room.acceptance.json),
 [`mipnerf360_garden`](docs/results/mipnerf360_garden.acceptance.json)). The last row of the
 [scoreboard](#scoreboard-acceptance-gates) gives each scene's counts and status as those reports state them; a gate is
-`pending` while its evidence is missing, so no scene is accepted yet. The milestone run of 2026-11-09 is kept below as
-history. See `memory/SESSION_LOG.md` for the day-by-day log and `docs/04-roadmap-and-risks.md` for what comes next.
+`pending` while its evidence is missing, so no scene is accepted yet. No gate fails. Two gates read `exception`
+under protocols the owner accepted, with the default result kept beside them: `M1.resume_psnr` (shared-prefix,
+ADR-023) and `M3.depth_alignment` (dense profile, ADR-024; `docs/03-eval-plan.md` §2). What is still pending waits on
+the owner (the `M1.ply_opens` attestation, a decision on `M3.silhouette_alignment`, the push that lets CI record
+`M0.check_green`) or, on garden, on runs not yet made (resume, throughput). The milestone run of 2026-11-09 is kept
+below as history. See `memory/SESSION_LOG.md` for the day-by-day log and `docs/04-roadmap-and-risks.md` for what comes next.
 
 ## Quick start (CPU, no downloads)
 ```bash
 make install          # uv sync
-make check            # ruff + mypy + pytest on the synthetic SimRoom
+make check            # ruff + mypy + pytest on the synthetic SimRoom + docs-check (generated blocks current)
 make synth            # out/simroom: GT scene program, cameras.json, renders
 make e2e-cpu          # out/e2e: capture → recon → proxy → sim → render → jepa with CPU stand-ins
 ```

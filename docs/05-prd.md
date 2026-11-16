@@ -143,27 +143,32 @@ Out of every release: the second non-goals table in §2; real-robot execution (p
 granted (ADR-025). No release is a public release, and no licence is chosen, until an ADR changes
 that (ADR-026). Re-training the predictor after an edit is not scheduled.
 
-## 5. Where the product stands (2026-11-13)
+## 5. Where the product stands (2026-11-16)
+
+The acceptance reports `docs/results/<scene>.acceptance.json` (S1, generated 2026-11-16 from the gate
+register `configs/gates.yaml`) are the audited state; the counts below are theirs, and the README
+scoreboard is generated from them.
 
 | Capability | Audited evidence | State |
 |---|---|---|
+| Acceptance reports | room 22 pass · 0 fail · 3 pending · 2 exception; garden 17 pass · 0 fail · 6 pending · 1 exception · 3 not in scope (no refiner); simroom 3 pass · 0 fail · 1 pending · 1 exception | **`pending` on every scene**; no gate fails. Waits on the owner: `M1.ply_opens` (attestation, room and garden), `M3.silhouette_alignment` (decision, every scene), the push that lets CI run for `M0.check_green` (`make check-record`). Waits on a GPU run: garden `M1.resume_steps`, `M1.resume_psnr`, `M3.throughput` |
 | Reconstruction quality | room 31.87 dB / 0.937, garden 25.08 dB / 0.802 (gate 24 / 0.80) | met |
 | Camera poses from COLMAP | 52/52 views, 0.98 mm / 0.017° median on the textured reference | met |
-| Reconstruction resume | 0.1535 dB on independent prefixes (gate 0.1); 0.0108 / 0.0746 dB on a shared prefix | **fails as written**; exception accepted 2026-11-14 on the shared-prefix protocol (ADR-023) |
+| Reconstruction resume | 0.1535 dB on independent prefixes (gate 0.1); 0.0108 / 0.0746 dB on a shared prefix | room `exception` (ADR-023, shared-prefix: 0.0746 dB; default 0.1535 dB fails as written, reported beside it); garden `pending` (no garden run) |
 | Scene program | SimRoom recovery 7/8 = 87.5 % (gate 80 %); mask IoU 0.53 room, 0.58 garden (gate 0.5) | met |
 | Object names | room 24 names, ≈ 21 right; garden 28 names, ≈ 15 right | gate (≥ 6 names) met; precision uneven |
 | Rollouts | byte-identical per seed; 1,000 × 64 frames in 1.587 GPU-h (gate 4) | met |
-| Depth alignment | default smoothing fails 12/20 views at 0.03 m spacing; 20/20 with opt-in `eps2d=0.05` | **fails on defaults**; exception accepted 2026-11-14 on the committed dense profile (ADR-024), `pending` until one run from the committed file passes |
+| Depth alignment | default smoothing: 8/20 views pass at 0.03 m spacing, worst 2.36 cm; committed dense profile (`eps2d=0.05`): 20/20, worst 1.745 cm, run v1 of `world2-synthetic-dense-alignment-simroom` at 70f0b10 with no override | `exception` (ADR-024, dense-profile) on the reference scene simroom; the default result fails and stays beside it |
 | Latent predictor | 35.01 % better than copy-last at h=4 (gate 30 %); pose 6.52 cm (gate 30 cm) | met (room, rollout split) |
-| Planning | room 20/20 vs executed A* 16/20; garden 20/20 vs 19/20 without re-localisation | met; garden on legacy weights |
+| Planning | room 20/20 vs executed A* 16/20; garden 20/20 vs 19/20 without re-localisation | met; garden M4 gates read split `legacy` in its report |
 | Critic | AUROC 0.8578 on 30 unseen rollouts (gate 0.8); wrong-action 0.5844 | met; weak on wrong actions |
-| Blocked-motion detection | closed-loop AUROC 0.237, recall 0/5 (0.96 offline) | **fails closed-loop** |
+| Blocked-motion detection | closed-loop AUROC 0.237, recall 0/5 (`docs/runbooks/scene-reliability.md`); the register's logged gate `M4.blocked_auroc` reads the offline 0.9614 on room (pass) and is `pending` on garden (no blocked head) | **fails closed-loop** (outside the register; logged, not binding, ADR-013); subject of S2 |
 | Refiner (optional) | LPIPS 0.364 vs 0.792 on 30 held-out clips | met on room; not run on garden |
 | Shared capture registry | 22 captures registered, `verify --full` clean (ADR-020) | done |
 | Edit, own capture, viewer | — | not built (v1.0) |
 | 360 footage input | `.insv` is refused at capture; an equirectangular `.mp4` would be read as a flat video | not built (v1.1) |
 | Few-view and single-image input | `capture/vggt.py` is a stub that raises `NotImplementedError` (ADR-006); no completion step, no provenance field | not built (v2.0) |
-| Repository | 190 CPU tests pass; lint red from a stray `.claude/` folder; all work since 2026-11-09 uncommitted | **needs closure** |
+| Repository | `make check` green locally: Ruff, mypy, 425 CPU tests (one GPU test deselected) and `docs-check`; `make e2e-cpu` green; S1 work committed on `codex/new-approach` | local half done; CI waits on the owner's go-ahead to push, and CI does not run `docs-check` yet |
 
 ## 6. Roadmap
 
@@ -409,6 +414,14 @@ They hold in every release unless a release is named.
 4. one command edits a scene and one command exports it to a browser viewer that meets FR-G4;
 5. `README.md`, the results pages and `docs/03` agree with each other and with the reports.
 
+*State against the acceptance reports (2026-11-16; annotation only, nothing here is ticked):*
+item 2 is not met: every report reads `pending` (room 3, garden 6, simroom 1 pending gates), with
+no `fail`. Item 3 holds for the published scenes: room's learned-model gates read split `rollout`
+and garden's read `legacy`. Item 5 holds for the generated parts: the README scoreboard and the
+results-page gate blocks are generated from the reports and `make docs-check` passes. Items 1 and 4
+wait on steps 2–5. For step 1, condition 5 (CI green on 3.11 and 3.13) waits on the owner's
+go-ahead to push.
+
 **v1.1 is done when**
 
 1. v1.0 is done;
@@ -469,11 +482,11 @@ Leading metrics move with each run. Lagging metrics show whether the product exi
 | Critic AUROC, unseen rollouts | 0.8578 | ≥ 0.8 | gate | critic holdout |
 | Critic AUROC, wrong actions | 0.5844 | — | tracked; ≥ 0.70 `[estimate]` | critic holdout |
 | Blocked-motion recall, closed loop | 0/5 | — | per S2, or retired (v1.0) | S2 probe report |
-| Depth alignment, SimRoom views passing | 20/20 opt-in; 8/20 default | 20/20 | 20/20 on the committed dense profile, with the default-profile count beside it (v1.0, ADR-024). 20/20 on defaults is retrospective item RT-1 | render alignment report |
+| Depth alignment, SimRoom views passing | 20/20 committed dense profile (run v1, `exception`, ADR-024); 8/20 default | 20/20 | 20/20 on the committed dense profile, with the default-profile count beside it (v1.0, ADR-024). 20/20 on defaults is retrospective item RT-1 | render alignment report |
 | Edit locality (PSNR outside footprint) | not measured | — | ≥ 40 dB `[estimate]` (v1.0) | S3 `metrics.json` |
 | Real-photo re-localisation error | not measured | — | ≤ 10 cm / 5° median `[estimate]` (v1.0) | S4 report |
 | Viewer frame rate / first frame | not measured | — | ≥ 30 fps / ≤ 10 s `[estimate]` (v1.0) | S5 smoke test |
-| CPU checks | 190 tests pass; lint red | green | green, under 2 minutes | `make check`, CI |
+| CPU checks | 425 tests pass, lint and `docs-check` clean (2026-11-16, locally; ≈ 2 minutes for the tests alone); CI not yet run | green | green, under 2 minutes | `make check`, CI |
 | Scale error, own-place scenes | not measured | — | ≤ 10 % `[estimate]` (v1.1) | S4 scale check |
 | Planning success in an edited world | not measured | — | reported (v1.1) | S3 `metrics.json` |
 | Panorama frames registered | not measured | — | ≥ 90 % `[estimate]` (v1.1) | S6 capture manifest |
@@ -528,11 +541,11 @@ that references to them still resolve; the last column then holds the answer.
 |---|---|---|---|
 | Q1 | Are the scene builder and the researcher the right primary personas? | — | Yes |
 | Q2 | Are the `[estimate]` targets in §7 and §9 acceptable? | each step's exit | Used as written, then confirmed by ADR at the step exit |
-| Q3 | For the two failing gates: fix, or accept the exceptions proposed in S1 §6? | — (answered) | **Answered 2026-11-14.** Both exceptions accepted: resume on the shared-prefix protocol (ADR-023), depth on the committed dense profile (ADR-024). Per-asset smoothing is later work: retrospective item RT-1 (§6) |
+| Q3 | For the two failing gates: fix, or accept the exceptions proposed in S1 §6? | — (answered) | **Answered 2026-11-14.** Both exceptions accepted: resume on the shared-prefix protocol (ADR-023), depth on the committed dense profile (ADR-024). Per-asset smoothing is later work: retrospective item RT-1 (§6). *Since 2026-11-16 both read `exception` in the acceptance reports, with the default result beside each (`docs/03` §2).* |
 | Q4 | Which capture for step 4: a fresh phone clip recorded to the guide, or one of the flat 3840 × 2176 clips already registered (for example `VID_20260819_110911_00_004`, 159 s) `[verify]`? 360 support is now planned as v1.1 (S6); see Q11. | — (answered) | **Answered 2026-11-14 (ADR-025) and 2026-11-16 (ADR-027).** First choice: a fresh phone clip recorded to the guide. Second option: a registered Insta360 flat clip. The owner records the clip and chooses the room, with nothing sensitive in view |
 | Q5 | May the capture be uploaded to a private Kaggle dataset? May any own-place world be hosted publicly? | — (answered) | **Answered 2026-11-14 (ADR-025).** Private upload: yes. No image of the place in git. The room is chosen with nothing sensitive in view while the free hosted GPU is used. Public hosting of an own-place world: not granted. The stricter, paid path first planned to follow step 4 is no longer scheduled: a place that fails the test waits for production under a paid contract (ADR-027, NFR-10) |
 | Q6 | Is there a date or a demo that any release must meet? | — | No deadline |
-| Q7 | Garden: retrain on a clean split (≈ 2–3 GPU-h `[estimate]`) or keep it labelled legacy? | — | Keep labelled |
+| Q7 | Garden: retrain on a clean split (≈ 2–3 GPU-h `[estimate]`) or keep it labelled legacy? | — | Keep labelled. *Open; as of 2026-11-16 the garden acceptance report labels its four binding M4 gates split `legacy`.* |
 | Q8 | Which device is the viewer's reference device? | step 5 | The owner's laptop |
 | Q9 | Is v1.0 a public release? If so a licence and a sanitising pass are needed. | — (answered) | **Answered 2026-11-14 (ADR-026).** No. No licence is chosen and the repository stays private. Later releases inherit this until an ADR changes it |
 | Q10 | Is the release plan right (v1.0 steps 1–5, v1.1 step 6, v2.0 steps 7–8), and is the v1.1 P0 set right (360 input, second own-place scene, scale check, planning in an edited world)? | — | As written |

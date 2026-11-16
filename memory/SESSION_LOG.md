@@ -1269,3 +1269,31 @@ Newest first. Each entry: date, what changed, what's next, open threads.
 - Open: Q1, Q2, Q6–Q8 and Q10–Q15; the reading of "a GPU need of the product" (previous entry);
   whether `.claude/`, `AGENTS.md` and `skills-lock.json` are tracked; the go-ahead to commit.
   All work since the 9 Nov commit is uncommitted on `codex/new-approach`. No Git commit/push.
+
+## 2026-11-16 — S1 closure: accepted exceptions, audited state, build-state note
+
+- Done: S1 build task 6 (docs only). The S1 work is committed on `codex/new-approach` (register,
+  evidence maps, acceptance reports, `docs-sync`, `check-record`, the dense-profile stage and its
+  kernel run v1, regenerated reports at b85e592); this entry closes it in the docs.
+- Audited state (`docs/results/<scene>.acceptance.json`): every scene `pending`, none `fail`.
+  Room 22 pass · 3 pending · 2 exception; garden 17 pass · 6 pending · 1 exception · 3 not in
+  scope; simroom 3 pass · 1 pending · 1 exception. `M1.resume_psnr` is `exception` (ADR-023,
+  0.0746 dB vs default 0.1535 dB); `M3.depth_alignment` is `exception` (ADR-024, dense-profile
+  run v1: 20/20, 1.745 cm vs default 8/20, 2.362 cm).
+- Updated: `docs/03` (header now states the audited state; "Accepted exceptions" gives status,
+  exception value and default value, "still owed" removed), PRD §5, §8 (annotation), §9, §11 Q3
+  and Q7, spec S1 (§7.1 build state, S1-A1…A12; not marked accepted), `docs/04`, `docs/01` (eval
+  contracts), both runbooks, `CLAUDE.md` (current phase, dev commands, register invariant),
+  README status (outside the markers), glossary (gate register, acceptance report, gate
+  exception, evidence map, attestation, legacy split).
+- Checks: `make check` 425 passed, 1 deselected, Ruff, mypy and `docs-check` clean; `make e2e-cpu`
+  green. No code, config, gate threshold, ADR status or result changed.
+- Next: S2–S5 are built in `.worktrees/`: `s4/phone-capture` has build tasks 1–4 done, the last
+  two wait on the owner's capture drive and room clip; `s3/object-edit`, `s5/browser-viewer` and
+  `s2/blocked-motion` have plans committed and first build tasks in progress. Nothing is pushed or
+  merged.
+- Open: owner acceptance of S1; the go-ahead to push, so CI runs and `make check-record` can
+  record `M0.check_green` (S1-A10, S1-A11); CI does not run `make docs-check`; the `M1.ply_opens`
+  attestation; a decision on `M3.silhouette_alignment`; garden resume and throughput runs; room
+  closed-loop blocked motion fails (logged, not binding; S2); Q1, Q2, Q6–Q8, Q10–Q15; whether
+  `.claude/`, `AGENTS.md` and `skills-lock.json` are tracked.

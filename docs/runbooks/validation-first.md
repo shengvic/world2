@@ -14,9 +14,10 @@ make check
 make e2e-cpu
 ```
 
-The user installed the locked dependencies. `make check` now passes Ruff, mypy
-and 153 CPU tests (one GPU test deselected); the full CPU pipeline completes.
-Latest logs: `out/validation/smoothing-full-check.log` and `out/validation/e2e-smoothing.log`.
+The user installed the locked dependencies. `make check` now passes Ruff, mypy,
+425 CPU tests and `docs-check` (2026-11-16, S1 closure); the full CPU pipeline completes.
+On 2026-11-12 it was 153 tests (one GPU test deselected); those logs are
+`out/validation/smoothing-full-check.log` and `out/validation/e2e-smoothing.log`.
 The tiny e2e planner is a smoke diagnostic, not a model-quality gate.
 For a dependency-light subset only:
 
@@ -52,8 +53,11 @@ gate whose evidence file changed or is missing and exits 1 on any mismatch, else
 has no evidence `path`. `make e2e-cpu` writes `out/e2e/validation/synthetic-acceptance.json` (proxy
 program against the ground truth, no cameras) and then runs the report with
 `configs/evidence/simroom.e2e.yaml` (only `M2.simroom_recovery` is in scope); `make` fails unless it
-passes. `configs/evidence/simroom.yaml` is the full SimRoom map; `M3.depth_alignment` stays pending
-there until the run of the dense profile (below) is pulled.
+passes. `configs/evidence/simroom.yaml` is the full SimRoom map. Since the dense-profile run v1 was pulled
+(2026-11-16, below), `M3.depth_alignment` reads `exception` there and in the room and garden reports
+(which take it from the reference scene); `M3.silhouette_alignment` stays `pending` until the owner
+gives an attestation or an ADR. A run in which any view has no finite median leaves
+`worst_view_median_m` undefined, and the gate then reads `pending`, not `fail`.
 
 ## Dense depth profile (M3.depth_alignment, ADR-024)
 
@@ -88,6 +92,12 @@ uv run world2 acceptance --scene simroom     # then the room and garden reports,
 
 If the run does not give 20 of 20 the gate stays `pending` or `fail`; the profile is not edited to
 make it pass (spec S1 §9), and the owner is told.
+
+Result (2026-11-16): kernel `shengruan/world2-synthetic-dense-alignment-simroom` v1, `world2-src` v58
+at commit 70f0b10, Tesla T4, `overrides` empty. Dense profile: 20 of 20 views, worst median
+0.017452 m; default smoothing: 8 of 20, worst 0.023625 m. Pulled to
+`out/kaggle/synthetic_dense_alignment/simroom/`; its `metrics.json` SHA-256 and the profile SHA-256
+are recorded in the reports, where `M3.depth_alignment` reads `exception` (ADR-024, `dense-profile`).
 
 ## Synthetic acceptance
 
