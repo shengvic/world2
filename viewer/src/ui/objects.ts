@@ -6,7 +6,8 @@ import { labelText } from "../scene/overlays";
 
 export const NOT_DRAWN = "not drawn at this detail level";
 
-const NOT_MOVABLE: Record<NonNullable<ObjectEntry["not_movable_reason"]>, string> = {
+/** The reason a row and the edit panel give for an object that cannot be moved (ruling 7). */
+export const NOT_MOVABLE: Record<NonNullable<ObjectEntry["not_movable_reason"]>, string> = {
   articulated: "not movable: articulated",
   no_gaussians: "not movable: no Gaussians",
 };

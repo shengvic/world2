@@ -4,9 +4,12 @@
 // shows keyboard focus, and replays: the first rollout is loaded at frame 0 and play advances the frame counter.
 // The bench test opens ?test=1&bench=1&bench_s=2 (bench_s counts only with test=1): the record has every key, is set
 // on window.__world2Bench, shows in #bench-result and downloads as bench-<hash[:12]>.json, which parses.
+// The edit test (S5-R6, A7 part) drags SimRoom's box, types a pose, and exports: the downloaded file validates
+// against the generated schema and is bound to the bundle's program.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
+import validateEdits from "../src/generated/edits.validate.js";
 
 interface BundleView {
   scene: string;
@@ -191,4 +194,61 @@ test("bench_s is ignored without test=1: the run is the full 10 s", async ({ pag
   await page.waitForTimeout(4000);
   await expect(page.locator("#bench-result")).toBeHidden();
   expect(await page.evaluate(() => window.__world2Bench)).toBeUndefined();
+});
+
+test("an object moved on the page exports a world2.edits/1 file that validates", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const bundle = (await (await page.request.get("bundle.json")).json()) as { scene: string; program_sha: string };
+
+  await page.goto("index.html?test=1");
+  await page.waitForFunction(() => window.__world2 !== undefined);
+  await page.evaluate(() => window.__world2?.ready);
+  await expect(page.locator("#edit-notice")).toHaveText("Preview only — not simulated. Apply with `world2 edit`.");
+  await expect(page.locator("#edit-export")).toBeDisabled();
+
+  // select the box (object 7) from the list, then drag it on the canvas: one pending move
+  await page.locator('#objects button[data-object-id="7"]').click();
+  await expect(page.locator("#edit-move")).toBeEnabled();
+  const centre = await page.evaluate(() => {
+    const cs = window.__world2?.boxCornersPx().corners.filter((c) => c.id === 7) ?? [];
+    return [cs.reduce((s, c) => s + c.px[0], 0) / cs.length, cs.reduce((s, c) => s + c.px[1], 0) / cs.length];
+  });
+  const box = await page.locator("#canvas").boundingBox();
+  if (box === null) throw new Error("the canvas is not laid out");
+  const [cx, cy] = [box.x + (centre[0] as number), box.y + (centre[1] as number)];
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 20, cy + 5, { steps: 4 });
+  await page.mouse.move(cx + 40, cy + 10, { steps: 4 });
+  await page.mouse.up();
+  const dragged = (await page.evaluate(() => window.__world2?.state().pending)) as { id: number; pos: number[] }[];
+  expect(dragged.map((m) => m.id)).toEqual([7]);
+  expect(dragged[0]?.pos).not.toEqual([-0.5, 1.5]);
+
+  // typed values replace the dragged move
+  await page.locator("#edit-x").fill("0.3");
+  await page.locator("#edit-y").fill("1.2");
+  await page.locator("#edit-yaw").fill("37.5");
+  await page.locator("#edit-move").click();
+  expect(await page.evaluate(() => window.__world2?.state().pending)).toEqual([
+    { id: 7, pos: [0.3, 1.2], yaw_deg: 37.5 },
+  ]);
+  await expect(page.locator("#edit-pending li")).toHaveCount(1);
+
+  const download = page.waitForEvent("download");
+  await page.locator("#edit-export").click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^viewer-\d{8}-\d{4}\.json$/);
+  const doc = JSON.parse(readFileSync(await file.path(), "utf-8")) as Record<string, unknown>;
+  expect(validateEdits(doc), JSON.stringify(validateEdits.errors)).toBe(true);
+  expect(Object.keys(doc).sort()).toEqual(["base_program_sha", "name", "ops", "scene", "schema"]);
+  expect(doc.base_program_sha).toBe(bundle.program_sha);
+  expect(doc.scene).toBe(bundle.scene);
+  expect(`${doc.name as string}.json`).toBe(file.suggestedFilename());
+  expect(doc.ops).toEqual([{ op: "move", id: 7, by: null, to: { pos: [0.3, 1.2], yaw_deg: 37.5, quat: null } }]);
+  expect(errors).toEqual([]);
 });

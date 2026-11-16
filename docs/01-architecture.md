@@ -542,6 +542,11 @@ shows it in WebGL: the Gaussian splat, the scene program's objects, and the roll
 - **Viewer** (`viewer/`): TypeScript, one canvas; replay of rollouts, preview-only edits with undo
   (a notice says they are not simulated), and the test hook `window.__world2`, which exists only with
   `?test=1`.
+- **Edit and export** (`viewer/src/edit/`): `state.ts` keeps the pending moves (last move per object, undo,
+  a draft in local storage keyed by scene and program hash), `ui.ts` binds the panel and the drag and turn
+  gestures, `export.ts` writes `world2.edits/1` (§6.6) in the exact form `EditFile.save` writes and validates
+  it first with the ajv validator compiled from `viewer/src/generated/edits.schema.json`. That schema is
+  generated from the Python `EditFile` model (`world2 viewer schema`), committed, and kept equal by a CPU test.
 - **Corners check** (`world2 viewer corners`): projects the program's object corners into a rollout's
   frames and compares them with the recorded track, so an export that disagrees with the renderer is
   caught on the CPU.

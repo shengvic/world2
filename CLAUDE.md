@@ -112,7 +112,7 @@ uv run world2 edit --scene … --edits configs/edits/<scene>/<name>.json   # obj
 uv run world2 report --json <pulled report.json> --scene … --out docs/results/<scene>.md   # results page
 SLI_DATA_ROOT=<data root> python -m world2.capture.sli_sources scan|verify|record|report   # shared capture registry (ADR-020)
 make viewer-install viewer-check viewer-build viewer-e2e   # browser viewer (Node >= 22.12; not in make check)
-uv run world2 viewer export|serve|corners|bench-record|results   # bundle, loopback server, checks, bench page
+uv run world2 viewer export|serve|corners|bench-record|results|schema   # bundle, server, checks, bench page, edit schema
 ```
 
 ## Invariants the code relies on

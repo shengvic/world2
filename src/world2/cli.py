@@ -672,6 +672,19 @@ def viewer_results(
     typer.echo(str(out))
 
 
+# ---- S5 browser viewer: the edit-file schema the viewer validates its export against (S5-R6) ------------
+@viewer_app.command("schema")
+def viewer_schema(
+    out: Annotated[Path, typer.Option("--out", help="schema file to write")] = Path(
+        "viewer/src/generated/edits.schema.json"
+    ),
+) -> None:
+    """Write the JSON schema of world2.edits/1, generated from the EditFile model (committed in viewer/)."""
+    from world2.viewer.schema import write_schema
+
+    typer.echo(str(write_schema(out)))
+
+
 @app.command("edit")
 def edit(
     scene: Annotated[str, typer.Option("--scene", "-s", help="scene name")],

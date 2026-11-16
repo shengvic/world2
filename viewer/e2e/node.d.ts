@@ -12,6 +12,8 @@ declare module "node:path" {
 
 declare module "node:fs" {
   export function readFileSync(path: string, encoding: "utf-8"): string;
+  /** tests/edit.test.ts writes its goldens with it, under UPDATE_GOLDEN=1 only. */
+  export function writeFileSync(path: string, data: string): void;
 }
 
 declare module "node:child_process" {

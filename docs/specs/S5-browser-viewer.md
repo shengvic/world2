@@ -268,8 +268,14 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
 - "Export edit file" downloads `edits.json`:
   `schema: world2.edits/1`, `base_program_sha` from the bundle, one `move` per object with
   `to: {pos: [x, y], yaw_deg}`.
-- The JSON schema is generated from the Python `EditFile` model and copied into the viewer at
-  build time. The viewer validates against it before download.
+- The JSON schema has one owner, the Python `EditFile` model:
+  `uv run world2 viewer schema --out viewer/src/generated/edits.schema.json` writes it (`$id`
+  `world2.edits/1`). That copy is committed, and a CPU test asserts it equals the generated one.
+  At build time `viewer/scripts/gen-validator.mjs` compiles it into a standalone ajv validator
+  (git-ignored, so the page needs no `unsafe-eval`). The viewer validates against it before
+  download; the Python loader stays the final judge for the model validators JSON schema cannot
+  express. The file is written in the form `EditFile.save` writes, so it carries pydantic's
+  defaults `"by": null` and `"quat": null`; the name is `viewer-<yyyymmdd>-<hhmm>` in local time.
 - Nothing is written anywhere else. An unsaved draft may be kept in the browser's local storage;
   the page must work when that is unavailable.
 

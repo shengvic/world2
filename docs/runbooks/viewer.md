@@ -18,6 +18,13 @@ make viewer-build                    # viewer/dist
 make viewer-e2e                      # Playwright smoke on SwiftShader (synthetic bundle)
 ```
 
+The edit schema the viewer validates against is generated from the Python `EditFile` model and
+committed; regenerate it after a change to `world2.proxy.edit` (a CPU test fails until you do):
+
+```sh
+uv run world2 viewer schema --out viewer/src/generated/edits.schema.json
+```
+
 ## 2. Export a bundle
 
 SimRoom (synthetic, no real data):

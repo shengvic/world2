@@ -1,7 +1,8 @@
 // The viewer's entry point (S5-R3): load the bundle this page is served from, draw its splat with box, name and
 // room overlays, orbit and fly cameras, a floor grid, an object list and a header that identifies the scene; and
-// replay a rollout (S5-R4) with a control strip, its keys and the robot camera. Every string from the bundle is
-// inserted as text (textContent), never as markup.
+// replay a rollout (S5-R4) with a control strip, its keys and the robot camera; and preview object moves and export
+// them as a `world2.edits/1` file (S5-R6). Every string from the bundle is inserted as text (textContent), never as
+// markup.
 import { WebGLRenderer } from "three";
 import {
   BenchRun,
@@ -16,6 +17,8 @@ import {
 import { BundleLoadError, loadBundle, loadTrack } from "./bundle/load";
 import type { LoadedBundle, Track } from "./bundle/types";
 import type { FlyInput } from "./camera/fly";
+import { EditState, type EditStorage } from "./edit/state";
+import { EditPanel } from "./edit/ui";
 import { SparkBackend } from "./render/spark";
 import { Playback, TimelineView } from "./replay/timeline";
 import { makeLabel } from "./scene/overlays";
@@ -39,6 +42,18 @@ function showError(e: unknown): void {
   const error = el<HTMLParagraphElement>("error");
   error.textContent = e instanceof BundleLoadError ? e.message : `unexpected error: ${String(e)}`;
   error.hidden = false;
+}
+
+/** Save `text` as a download named `filename` (a Blob URL, revoked after a while). */
+function downloadText(filename: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 function viewSize(canvas: HTMLCanvasElement): [number, number] {
@@ -68,6 +83,7 @@ async function main(): Promise<void> {
   let loaded: LoadedBundle | null = null;
   let track: Track | null = null;
   let playback: Playback | null = null;
+  let edits: EditState | null = null;
   /** Seeks waiting for their frame to be drawn (resolved after the next render). */
   let drawn: (() => void)[] = [];
   let resolveReady: () => void = () => undefined;
@@ -82,7 +98,7 @@ async function main(): Promise<void> {
       frame: world.frame,
       rollout: track?.name ?? null,
       camera: world.mode,
-      pending: [],
+      pending: edits?.pending ?? [],
       gaussians: world.backend.gaussianCount(),
     }),
     seek: (k) => {
@@ -131,11 +147,44 @@ async function main(): Promise<void> {
     : null;
   renderHeader(el("header"), bundle, world.backend.gaussianCount());
 
+  // edits (S5-R6): pending moves over the program poses, a draft in localStorage, the panel
+  const editState = new EditState({
+    scene: bundle.scene,
+    programSha: bundle.program_sha,
+    editEnabled: bundle.edit_enabled,
+    editDisabledReason: bundle.edit_disabled_reason,
+    objects: bundle.objects,
+    poses: new Map(loaded.program.objects.map((o) => [o.id, o.pose])),
+    storage: (): EditStorage => window.localStorage,
+  });
+  edits = editState;
+  const editPanel = new EditPanel(
+    {
+      notice: el("edit-notice"),
+      disabled: el("edit-disabled"),
+      target: el("edit-target"),
+      fields: el("edit-fields"),
+      x: el("edit-x"),
+      y: el("edit-y"),
+      yaw: el("edit-yaw"),
+      move: el("edit-move"),
+      undo: el("edit-undo"),
+      exportButton: el("edit-export"),
+      pending: el("edit-pending"),
+      status: el("edit-status"),
+    },
+    editState,
+    world,
+    new Map(bundle.objects.map((o) => [o.id, o.name])),
+    downloadText,
+  );
+
   // object list ↔ boxes
   const objects = new ObjectList(el("objects"), bundle.objects, (id) => select(world.selected === id ? null : id));
   function select(id: number | null): void {
     world.select(id);
     objects.setSelected(world.selected);
+    editPanel.selectionChanged();
   }
 
   // names, as text, one per box
@@ -210,27 +259,32 @@ async function main(): Promise<void> {
   if (firstRollout !== undefined) await openRollout(firstRollout.name);
   else showMode();
 
-  // pointer: drag turns (orbit) or looks (fly); a click selects the box under it
-  let drag: { id: number; x: number; y: number; moved: number } | null = null;
+  // pointer: drag turns (orbit) or looks (fly); a click selects the box under it; on the selected movable box a
+  // drag moves it, and on its handle's tip it turns it (the edit panel takes those gestures)
+  let drag: { id: number; x: number; y: number; moved: number; edit: boolean } | null = null;
+  const local = (e: PointerEvent): [number, number] => {
+    const r = canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
   canvas.addEventListener("pointerdown", (e) => {
     canvas.setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0, edit: editPanel.pointerDown(...local(e)) };
   });
   canvas.addEventListener("pointermove", (e) => {
     if (drag === null || drag.id !== e.pointerId) return;
     const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
     drag = { ...drag, x: e.clientX, y: e.clientY, moved: drag.moved + Math.abs(dx) + Math.abs(dy) };
-    world.drag(dx, dy);
+    if (drag.edit) editPanel.pointerMove(...local(e));
+    else world.drag(dx, dy);
   });
   canvas.addEventListener("pointerup", (e) => {
     if (drag === null || drag.id !== e.pointerId) return;
-    if (drag.moved < CLICK_PX) {
-      const r = canvas.getBoundingClientRect();
-      select(world.pick(e.clientX - r.left, e.clientY - r.top));
-    }
+    if (drag.edit) editPanel.pointerUp();
+    else if (drag.moved < CLICK_PX) select(world.pick(...local(e)));
     drag = null;
   });
   canvas.addEventListener("pointercancel", () => {
+    if (drag?.edit === true) editPanel.pointerCancel();
     drag = null;
   });
   canvas.addEventListener(
@@ -255,7 +309,7 @@ async function main(): Promise<void> {
       return;
     }
     const k = e.key.toLowerCase();
-    if (!KEYS.has(k) || e.target instanceof HTMLInputElement || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!KEYS.has(k) || field || e.altKey || e.ctrlKey || e.metaKey) return;
     held.add(k);
   });
   window.addEventListener("keyup", (e) => held.delete(e.key.toLowerCase()));

@@ -1,7 +1,20 @@
 // The viewer's world (S5-R3), without the page: the three.js scene, the z-up world root, the splat pieces through
 // the render backend, the box and room overlays, the floor grid, the free cameras and, with a rollout track, the
-// replay (S5-R4): tracked poses at a time τ, the robot marker and the robot camera. main.ts wires it to the DOM.
-import { GridHelper, Group, Matrix4, PerspectiveCamera, Ray, Scene, Vector3 } from "three";
+// replay (S5-R4): tracked poses at a time τ, the robot marker and the robot camera; and the edit preview (S5-R6):
+// previewed poses, a floor hit for dragging and a yaw handle on the selected box. main.ts wires it to the DOM.
+import {
+  BufferGeometry,
+  Float32BufferAttribute,
+  GridHelper,
+  Group,
+  Line,
+  LineBasicMaterial,
+  Matrix4,
+  PerspectiveCamera,
+  Ray,
+  Scene,
+  Vector3,
+} from "three";
 import type { LoadedBundle, Pose, Track, Vec3 } from "../bundle/types";
 import { FlyControl } from "../camera/fly";
 import { applyFreeCamera, type FreeControl } from "../camera/free";
@@ -24,6 +37,7 @@ import {
   makeBoxOverlay,
   makeRoomOutline,
   rayHitsBox,
+  SELECTED_COLOUR,
   setBoxSelected,
   setPose,
 } from "./overlays";
@@ -81,6 +95,11 @@ export class World {
   private floor: [number, number][] = [];
   private programPoses = new Map<number, Pose>();
   private pieceIds = new Set<number>();
+  /** Edit preview poses (S5-R6): they win over the replayed and the program pose. */
+  private preview = new Map<number, Pose>();
+  /** The yaw handle: a line from the top centre of the box it is attached to along the object's +x. */
+  readonly handle: Line<BufferGeometry, LineBasicMaterial>;
+  private handleOn: number | null = null;
 
   constructor(opts: WorldOptions) {
     this.width = opts.width;
@@ -97,6 +116,11 @@ export class World {
     this.robotMarker = makeRobotMarker();
     this.robotMarker.visible = false;
     this.root.add(this.robotMarker);
+    const hg = new BufferGeometry();
+    hg.setAttribute("position", new Float32BufferAttribute([0, 0, 0, 1, 0, 0], 3));
+    this.handle = new Line(hg, new LineBasicMaterial({ color: SELECTED_COLOUR.clone() }));
+    this.handle.name = "yaw handle";
+    this.handle.visible = false;
     this.backend = opts.backend(this.scene, this.root);
     this.orbit = OrbitControl.framing([]);
     this.applyCamera();
@@ -168,6 +192,22 @@ export class World {
     this.applyPoses();
   }
 
+  /** Show these edit preview poses (the rest go back to the replayed or the program pose). */
+  setPreview(poses: ReadonlyMap<number, Pose>): void {
+    this.preview = new Map(poses);
+    this.applyPoses();
+  }
+
+  /** The pose an object is drawn at now: edit preview, else replayed, else program. */
+  shownPose(id: number): Pose | null {
+    const preview = this.preview.get(id);
+    if (preview !== undefined) return preview;
+    const sample = this.sample;
+    const j = this.track?.objectIds.indexOf(id) ?? -1;
+    const tracked = sample !== null && j >= 0 ? sample.objects[j] : undefined;
+    return tracked ?? this.programPoses.get(id) ?? null;
+  }
+
   private applyPoses(): void {
     const tracked = new Map<number, Pose>();
     const sample = this.sample;
@@ -178,12 +218,12 @@ export class World {
       });
     }
     for (const box of this.boxes.values()) {
-      const pose = tracked.get(box.id) ?? this.programPoses.get(box.id);
+      const pose = this.preview.get(box.id) ?? tracked.get(box.id) ?? this.programPoses.get(box.id);
       if (pose !== undefined) setPose(box.poseNode, faultPose(pose, this.fault));
     }
     for (const id of this.pieceIds) {
       if (id === -1) continue;
-      const pose = tracked.get(id) ?? this.programPoses.get(id);
+      const pose = this.preview.get(id) ?? tracked.get(id) ?? this.programPoses.get(id);
       if (pose !== undefined) this.backend.setPieceMatrix(id, poseMatrix(pose));
     }
     if (sample !== null) {
@@ -282,14 +322,58 @@ export class World {
     if (this.selected !== null) setBoxSelected(this.boxes.get(this.selected) as BoxOverlay, true);
   }
 
-  /** The object whose box is first under pixel (u, v), or null. */
-  pick(u: number, v: number): number | null {
+  /** The ray through pixel (u, v), in the z-up world. */
+  private rayAt(u: number, v: number): Ray {
     this.scene.updateMatrixWorld();
     const ndc = new Vector3((2 * u) / this.width - 1, 1 - (2 * v) / this.height, 0.5);
     const toWorld = new Matrix4().copy(this.root.matrixWorld).invert();
     const origin = this.camera.getWorldPosition(new Vector3()).applyMatrix4(toWorld);
     const through = ndc.unproject(this.camera).applyMatrix4(toWorld);
-    const ray = new Ray(origin, through.sub(origin).normalize());
+    return new Ray(origin, through.sub(origin).normalize());
+  }
+
+  /** Where the ray through pixel (u, v) meets the horizontal plane at height z (world x, y), or null. */
+  floorHit(u: number, v: number, z: number): [number, number] | null {
+    const ray = this.rayAt(u, v);
+    const dz = ray.direction.z;
+    if (Math.abs(dz) < 1e-9) return null;
+    const s = (z - ray.origin.z) / dz;
+    if (s <= 0) return null;
+    return [ray.origin.x + s * ray.direction.x, ray.origin.y + s * ray.direction.y];
+  }
+
+  /** Attach the yaw handle to object `id`'s box (null: hide it). */
+  showHandle(id: number | null): void {
+    this.handle.removeFromParent();
+    const box = id === null ? undefined : this.boxes.get(id);
+    this.handleOn = box === undefined ? null : box.id;
+    this.handle.visible = box !== undefined;
+    if (box === undefined) return;
+    const [sx, sy, sz] = box.size;
+    const top = sz / 2;
+    const reach = Math.max(sx, sy) / 2 + 0.25;
+    const pos = this.handle.geometry.getAttribute("position") as Float32BufferAttribute;
+    pos.setXYZ(0, 0, 0, top);
+    pos.setXYZ(1, reach, 0, top);
+    pos.needsUpdate = true;
+    this.handle.geometry.computeBoundingSphere();
+    box.poseNode.add(this.handle);
+  }
+
+  /** The canvas pixel of the yaw handle's tip, or null when it is hidden or behind the camera. */
+  handleTipPx(): [number, number] | null {
+    if (this.handleOn === null || this.fit !== null) return null;
+    const box = this.boxes.get(this.handleOn);
+    if (box === undefined) return null;
+    this.scene.updateMatrixWorld();
+    const pos = this.handle.geometry.getAttribute("position");
+    const tip = new Vector3(pos.getX(1), pos.getY(1), pos.getZ(1)).applyMatrix4(box.poseNode.matrix);
+    return this.toPixel(tip);
+  }
+
+  /** The object whose box is first under pixel (u, v), or null. */
+  pick(u: number, v: number): number | null {
+    const ray = this.rayAt(u, v);
     let best: number | null = null;
     let bestD = Infinity;
     for (const box of this.boxes.values()) {
