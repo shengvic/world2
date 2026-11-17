@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, TypeVar
 
 import typer
 
@@ -38,6 +39,7 @@ def stage(
         str,
         typer.Argument(
             help="capture|recon|proxy|name_objects|rollouts|jepa_features|jepa_train|jepa_plan_eval|eval|smoke|refiner_probe|refiner_train|refiner_eval|fetch_data"
+            "|edit (see `world2 edit`)"
         ),
     ],
     scene: Scene = "simroom",
@@ -138,8 +140,80 @@ def e2e_cpu(
         if stop_after == st:
             break
     else:
+        _run_e2e_edit(ws, scene, out)
         _write_synthetic_acceptance(ws, scene, out)
     typer.echo(f"report: {ws.artifacts / 'eval' / scene / 'report.md'}")
+
+
+def _run_e2e_edit(ws: Workspace, scene: str, out: Path) -> None:
+    """The e2e edit step (S3 Task 4): move, remove and add on the proxy world; locality is printed, not asserted."""
+    from world2 import stages
+    from world2.common.io import load_json
+    from world2.eval.edit_e2e import build_e2e_edits
+    from world2.eval.edit_plan import plan_edit
+    from world2.proxy.program import SceneProgram
+
+    program = SceneProgram.load(ws.artifacts / "proxy" / scene / "scene_program.json")
+    edits = build_e2e_edits(program, scene)
+    path = (out / "edits" / f"{edits.name}.json").resolve()
+    edits.save(path)
+    # gap #23: the critic branch runs on the real e2e upstreams (rollouts, jepa_features, jepa_train)
+    # SimRoom proxy objects hold 12-152 Gaussians, below the room default of 500 (fallback object list, no scan)
+    critic = ["critic_enabled=true", "critic_pairs=3", "critic_max_tries=9", "critic_min_gaussians=50"]
+    cfg = stages.load_stage_config("edit", scene, [f"edits={path}", *critic])
+    stages.run("edit", scene, cfg, ws, TimeBudget.unlimited())
+    d = ws.artifacts / "edit" / scene / edits.name
+    m = load_json(d / "metrics.json")
+    loc = m["locality_psnr_db"]
+    loc_s = "n/a" if loc is None else f"{loc['min']:.2f} dB ({'pass' if loc['pass'] else 'fail'}, not asserted)"
+    settle = m["settle"] or {"max_penetration_m": float("nan"), "gate_applies": False, "pass": None}
+    det = m["determinism"]
+    drive = m["drive"] or {}
+    typer.echo(
+        f"[e2e] edit: locality min {loc_s}, source_unchanged={m['source_unchanged']}, "
+        f"determinism={None if det is None else det['pass']}, settle max_penetration="
+        f"{settle['max_penetration_m']:.4f} m (gate_applies={settle['gate_applies']}, pass={settle['pass']}), "
+        f"drive site={drive.get('site_id')} ({drive.get('site_kind')}), skipped={drive.get('sites_skipped')}, "
+        f"crosses_edit_site={drive.get('crosses_edit_site')}, complete={m['complete']}"
+    )
+    missing = [
+        p for p in stages.edit_required(m["site"] is not None, bool(cfg.get("compare", True))) if not (d / p).exists()
+    ]
+    failures = [f"missing:{p}" for p in missing]
+    if m["complete"] is not True:
+        failures.append(f"incomplete: {m['incomplete_reason']}")
+    if m["source_unchanged"] is not True:
+        failures.append("source changed")
+    if det is None or det["pass"] is not True:
+        failures.append("determinism")
+    if drive.get("crosses_edit_site") is not True:
+        failures.append("drive does not cross the edit site")
+    # ruling 16b: the box site has no waypoint, the bin site no route, the crate site is driven
+    box, binn = (int(getattr(op, "id", -1)) for op in edits.ops[:2])
+    want = [{"id": box, "kind": "move", "reason": "unreachable"}, {"id": binn, "kind": "remove", "reason": "no_route"}]
+    if drive.get("site_kind") != "add" or drive.get("sites_skipped") != want:
+        got = f"{drive.get('site_kind')}, {drive.get('sites_skipped')}"
+        failures.append(f"drive site and skipped sites: got {got}; expected add, {want}")
+    if settle["gate_applies"] and settle["pass"] is not True:
+        failures.append("settle gate")
+    # R2-fix: the dry plan is the stage's own planning path, so the two agree
+    plan = plan_edit(program, edits, cfg)
+    got_plan = (plan["orbit"]["kept"], plan["drive"]["site"]["id"], plan["drive"]["sites_skipped"])
+    got_stage = (m["clips"]["orbit_kept"], drive.get("site_id"), drive.get("sites_skipped"))
+    if got_plan != got_stage:
+        failures.append(f"dry plan {got_plan} differs from the stage {got_stage}")
+    c = m.get("critic")
+    if not isinstance(c, dict) or c.get("objects_source") not in ("ranked_file", "scan", "fallback"):
+        failures.append(f"critic summary or objects_source missing: {c}")
+    else:
+        typer.echo(
+            f"[e2e] edit critic: objects_source={c['objects_source']}, objects={c.get('objects')}, "
+            f"valid pairs={c.get('n_pairs_valid')}, auroc overall={(c.get('auroc') or {}).get('overall')} "
+            "(not asserted)"
+        )
+    if failures:
+        typer.echo(f"[e2e] edit FAILED: {failures}", err=True)
+        raise typer.Exit(1)
 
 
 def _write_synthetic_acceptance(ws: Workspace, scene: str, out: Path) -> None:
@@ -223,6 +297,23 @@ def check_record(
     typer.echo(f"check record: all_green {verdict} — {record['reason']} -> {out}")
 
 
+_T = TypeVar("_T")
+
+
+def _key_values(items: list[str], option: str, cast: Callable[[str], _T]) -> dict[str, _T]:
+    """``key=value`` options as a dict; a malformed item raises ``ValueError`` naming the option."""
+    out: dict[str, _T] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep or not key or not value:
+            raise ValueError(f"{option} {item!r}: expected <key>=<value>")
+        try:
+            out[key] = cast(value)
+        except ValueError as e:
+            raise ValueError(f"{option} {item!r}: {value!r} does not parse") from e
+    return out
+
+
 @app.command()
 def report(
     artifacts: Annotated[
@@ -250,12 +341,45 @@ def report(
     evidence_root: Annotated[
         Path, typer.Option("--evidence-root", help="root of the map's `evidence` paths, as shown")
     ] = Path("out"),
+    add_artifacts: Annotated[
+        Path | None,
+        typer.Option(
+            "--add-artifacts",
+            help="with --json: add the stages found under this root (<stage>/<scene>/metrics.json), e.g. edit",
+        ),
+    ] = None,
+    add_kernel: Annotated[
+        list[str] | None,
+        typer.Option("--add-kernel", help="<stage>=<user/slug> or <stage>.<upstream>=<user/slug> (repeatable)"),
+    ] = None,
+    add_version: Annotated[
+        list[str] | None,
+        typer.Option("--add-version", help="<stage>=<N> or <stage>.<upstream>=<N> (repeatable)"),
+    ] = None,
 ) -> None:
-    """Collect stage metrics into one markdown/json report (or re-render a pulled ``report.json``)."""
-    from world2.common.io import load_json, save_json
-    from world2.eval.report import collect, to_markdown
+    """Collect stage metrics into one markdown/json report (or re-render a pulled ``report.json``).
 
+    ``--add-artifacts`` merges stages the eval kernel does not mount (the ``edit`` stage) into ``--json``;
+    every check runs before anything is written, and a refused merge exits 2."""
+    from world2.common.io import load_json, save_json
+    from world2.eval.report import ReportMergeError, collect, to_markdown
+    from world2.eval.report import add_artifacts as merge_artifacts
+
+    if add_artifacts is None and (add_kernel or add_version):
+        typer.echo("--add-kernel / --add-version need --add-artifacts", err=True)
+        raise typer.Exit(2)
+    if add_artifacts is not None and from_json is None:
+        typer.echo("--add-artifacts needs --json (the report to add the stages to)", err=True)
+        raise typer.Exit(2)
     rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene)
+    if add_artifacts is not None:
+        try:
+            kernels = _key_values(add_kernel or [], "--add-kernel", str)
+            versions = _key_values(add_version or [], "--add-version", int)
+            rep = merge_artifacts(rep, add_artifacts, scene, kernels, versions)
+        except (ReportMergeError, ValueError) as e:
+            typer.echo(f"report: {e}; nothing written", err=True)
+            raise typer.Exit(2) from e
     acc = dict(load_json(acceptance)) if acceptance else None
     files: dict[str, str] | None = None
     page_file: str | None = None
@@ -499,9 +623,227 @@ def kaggle_render_all(user: User = None, source: str = "dataset") -> None:
         "refiner_eval",
         "name_objects",
         "eval",
+        "edit",
     ]
     for p in render_all(scenes, stages_, user, source):
         typer.echo(str(p))
+
+
+@app.command("edit")
+def edit(
+    scene: Annotated[str, typer.Option("--scene", "-s", help="scene name")],
+    edits: Annotated[Path | None, typer.Option("--edits", help="edit file (configs/edits/<scene>/<name>.json)")] = None,
+    scan: Annotated[bool, typer.Option("--scan", help="scan mode: a trial remove per object -> scan.json")] = False,
+    workspace: Workspace_ = None,
+    override: Overrides = None,
+    timeout: Timeout = None,
+) -> None:
+    """Object edits on the proxy world: one edit file (--edits) or the scan of every object (--scan).
+
+    Exit 0 when the run is complete, 1 when the stage failed or is incomplete, 2 on bad input.
+    """
+    from world2 import stages
+    from world2.common.io import load_json
+    from world2.kaggle.artifacts import find_input
+    from world2.proxy.edit import EditFile, apply_edits
+    from world2.proxy.program import SceneProgram
+
+    if (edits is None) == (not scan):
+        typer.echo("world2 edit: give exactly one of --edits and --scan")
+        raise typer.Exit(2)
+    ws = Workspace(workspace) if workspace else Workspace.default()
+    # validation before anything is written (F6): no artifacts/edit/ on bad input
+    prox = find_input("proxy", scene, ws)
+    if prox is None:
+        typer.echo(f"world2 edit: no proxy artifact for scene {scene!r} under {ws.artifacts}")
+        raise typer.Exit(2)
+    try:
+        program = SceneProgram.load(prox / "scene_program.json")
+        name = None
+        if edits is not None:
+            edits = edits.resolve()
+            f = EditFile.load(edits)
+            apply_edits(program, f)
+            name = f.name
+    except (OSError, ValueError) as e:
+        typer.echo(f"world2 edit: {e}")
+        raise typer.Exit(2) from None
+    extra = [f"edits={edits}", "scan=false"] if edits is not None else ["scan=true"]  # last: wins
+    try:
+        cfg = stages.load_stage_config("edit", scene, [*(override or []), *extra])
+        index = stages.run("edit", scene, cfg, ws, TimeBudget.from_timeout(timeout))
+    except Exception as e:  # the stage raised: the runner wrote a failed manifest
+        typer.echo(f"world2 edit: the edit stage failed: {e!r}")
+        raise typer.Exit(1) from None
+    out = ws.stage_dir("edit", scene, create=False)
+    if name is not None:
+        m = load_json(out / name / "metrics.json")
+        typer.echo(f"edit dir: {out / name}")
+        typer.echo(f"renderer {m['renderer']}")
+        typer.echo(f"device {m['device']}")
+        for key in ("source_unchanged", "locality_psnr_min_db", "settle_penetration_m", "determinism"):
+            typer.echo(f"{key} {m['gates'][key]}")
+        typer.echo(f"not_measured {m['gates']['not_measured']}")
+        complete, reasons = m["complete"], m["incomplete_reason"]
+    else:
+        s = load_json(out / "scan.json")
+        typer.echo(f"scan: {out / 'scan.json'}")
+        typer.echo(f"renderer {s['renderer']}")
+        typer.echo(f"device {s['device']}")
+        for key in ("n_evaluable", "n_pass", "pass_rate", "demo_ready", "ranked"):
+            typer.echo(f"{key} {s[key]}")
+        complete, reasons = s["complete"], s["incomplete_reason"]
+    typer.echo(f"complete {complete}" + ("" if complete else f" ({', '.join(reasons)})"))
+    if complete is not True or index.get("complete") is not True:
+        raise typer.Exit(1)
+
+
+@app.command("edit-pick")
+def edit_pick(
+    scan: Annotated[Path, typer.Option("--scan", help="scan.json of a scan run")],
+    program: Annotated[Path, typer.Option("--program", help="scene_program.json the scan was run on")],
+    scene: Annotated[str, typer.Option("--scene", "-s", help="scene name")],
+    out: Annotated[Path, typer.Option("--out", help="edit file to write (configs/edits/<scene>/demo.json)")],
+    overrides: Overrides = None,
+) -> None:
+    """Write the demo edit file from a scan: the first ranked pair (move one, remove another) whose file passes
+    the dry plan (``world2 edit-plan``); pairs rejected before it are printed with the reason.
+
+    Beside it goes ``<out stem>.ranked.json``: the scan's ranked list for the critic (``-o critic_ranked=…``)."""
+    from world2 import stages
+    from world2.common.io import load_json, save_json, sha256_file
+    from world2.eval.edit_pick import NotDemoReadyError, pick_demo, ranked_path, ranked_record
+    from world2.proxy.program import SceneProgram
+
+    try:
+        s = load_json(scan)
+        prog = SceneProgram.load(program)
+        cfg = stages.load_stage_config("edit", scene, overrides)
+    except (OSError, ValueError) as e:
+        typer.echo(f"world2 edit-pick: {e}")
+        raise typer.Exit(2) from None
+    if prog.name != scene:
+        typer.echo(f"world2 edit-pick: the program is scene {prog.name!r}, not {scene!r}")
+        raise typer.Exit(2)
+    try:
+        pick = pick_demo(s, prog, out.stem, cfg, log=typer.echo)
+    except NotDemoReadyError as e:
+        typer.echo(str(e))
+        raise typer.Exit(1) from None
+    pick.edits.save(out)
+    side = ranked_path(out)
+    save_json(side, ranked_record(s, sha256_file(scan), prog, scene))
+    plan = pick.plan
+    typer.echo(f"wrote {out}: move {pick.move} to {pick.target}, remove {pick.remove}; ranked list in {side.name}")
+    typer.echo(f"placement of {pick.move}: possible {pick.placement['possible']} {pick.placement['objects']}")
+    if plan["orbit"] is not None:
+        o, d = plan["orbit"], plan["drive"]
+        typer.echo(f"dry plan: orbit {o['kept']} kept, {o['dropped']} dropped (minimum {o['minimum']}); "
+                   f"drive {d['reason']} at site {d['site']}; {pick.dry_plans} dry plan(s), "
+                   f"{len(pick.rejected)} pair(s) rejected")  # fmt: skip
+    n_pass = int(s.get("n_pass", 0))
+    if n_pass < 2:
+        typer.echo(f"only {n_pass} object(s) pass the locality threshold: the owner may veto before R2")
+
+
+@app.command("edit-plan")
+def edit_plan(
+    program: Annotated[Path, typer.Option("--program", help="scene_program.json the edit applies to")],
+    edits: Annotated[Path, typer.Option("--edits", help="world2.edits/1 file")],
+    scene: Annotated[str, typer.Option("--scene", "-s", help="scene name")],
+    out: Annotated[Path, typer.Option("--out", help="world2.edit-plan/1 record to write")],
+    critic: Annotated[bool, typer.Option("--critic", help="also plan the critic pairs (S3 §5.6)")] = False,
+    ranked: Annotated[
+        Path | None, typer.Option("--ranked", help="ranked sidecar (<edit stem>.ranked.json) for the critic objects")
+    ] = None,
+    rollouts_manifest: Annotated[
+        Path | None,
+        typer.Option(
+            "--rollouts-manifest", help="manifest.json of the rollouts run the edit will mount (critic config)"
+        ),
+    ] = None,
+    overrides: Overrides = None,
+) -> None:
+    """The CPU dry plan of an edit (no render, no splat): orbit, drive and with --critic the pair plans.
+
+    With --critic the rollouts config comes from --rollouts-manifest as the stage reads it, else from the local
+    config (a warning is printed). Exit 0 when every part passes, 1 when one fails (the record is still written),
+    2 on bad input."""
+    from world2 import stages
+    from world2.common.io import save_json
+    from world2.eval import edit_plan as eplan
+    from world2.proxy.edit import EditError, EditFile
+    from world2.proxy.program import SceneProgram
+
+    try:
+        prog = SceneProgram.load(program)
+        f = EditFile.load(edits)
+        cfg = stages.load_stage_config("edit", scene, overrides)
+        if prog.name != scene:
+            raise ValueError(f"the program is scene {prog.name!r}, not {scene!r}")
+        rec: dict[str, Any] = {"schema": eplan.EDIT_PLAN_SCHEMA, "scene": scene, "program_sha": prog.sha()}
+        rec.update(eplan.plan_edit(prog, f, cfg))
+        if critic:
+            if rollouts_manifest is not None:
+                ro_src, ro_cfg = "manifest", eplan.rollouts_config_from_manifest(rollouts_manifest)
+            else:
+                ro_src, ro_cfg = "local", stages.load_stage_config("rollouts", scene)
+                typer.echo("warning: --critic used the local rollouts config (no --rollouts-manifest); the count "
+                           "may not predict a run made from different rollouts")  # fmt: skip
+            pcfg, rcfg = eplan.critic_plan_config(prog, cfg, ro_cfg, ranked)
+            rec["critic"] = {
+                **eplan.plan_critic(prog, pcfg, rcfg),
+                "rollouts_config_source": ro_src,
+                "rollouts_config_sha256": eplan.rollouts_config_sha256(ro_cfg),
+            }
+    except (OSError, ValueError, EditError) as e:
+        typer.echo(f"world2 edit-plan: {e}")
+        raise typer.Exit(2) from None
+    parts = [rec["pass"], *([rec["critic"]["pass"]] if critic else [])]
+    rec["pass"] = all(parts)
+    save_json(out, rec)
+    o, d = rec["orbit"], rec["drive"]
+    typer.echo(f"wrote {out}: pass {rec['pass']}")
+    if o is not None:
+        typer.echo(f"orbit: {o['kept']} kept, {o['dropped']} dropped, minimum {o['minimum']}, pass {o['pass']}")
+        typer.echo(f"drive: {d['reason']} site {d['site']} skipped {len(d['sites_skipped'])}")
+    if critic:
+        c = rec["critic"]
+        typer.echo(f"critic: {c['n_valid']} valid of {len(c['tries'])} tries (minimum {c['min_valid']}), "
+                   f"objects {c['objects']} ({c['objects_source']})")  # fmt: skip
+        for cls, row in c["per_class"].items():
+            typer.echo(f"  {cls}: {row['valid']} valid of {row['tries']}; {row['reasons']}")
+    if not rec["pass"]:
+        raise typer.Exit(1)
+
+
+@app.command("edit-critic-recompute")
+def edit_critic_recompute(
+    critic_dir: Annotated[Path, typer.Option("--dir", help="critic/ folder of a pulled edit run")],
+    predictor: Annotated[Path, typer.Option("--predictor", help="predictor.pt the pairs were scored with")],
+    out: Annotated[Path, typer.Option("--out", help="new folder for recomputed.json (not inside --dir)")],
+) -> None:
+    """Re-score the saved pair latents on CPU and compare with the remote energies (S3-A11)."""
+    from world2.common.io import save_json
+    from world2.eval.edit_critic import recompute
+
+    d, o = critic_dir.resolve(), out.resolve()
+    if o.exists() or o == d or d in o.parents:
+        typer.echo(f"world2 edit-critic-recompute: --out {out} exists or is inside --dir")
+        raise typer.Exit(2)
+    try:
+        summary, bad = recompute(d, predictor)
+    except (OSError, KeyError, ValueError) as e:
+        typer.echo(f"world2 edit-critic-recompute: {e}")
+        raise typer.Exit(2) from None
+    if bad:
+        typer.echo(f"{len(bad)} energy mismatch(es):")
+        for line in bad:
+            typer.echo(f"  {line}")
+        raise typer.Exit(1)
+    o.mkdir(parents=True)
+    save_json(o / "recomputed.json", summary)
+    typer.echo(f"wrote {o / 'recomputed.json'}: auroc {summary['auroc']['overall']}")
 
 
 if __name__ == "__main__":

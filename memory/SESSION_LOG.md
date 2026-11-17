@@ -1343,6 +1343,48 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   `M0.check_green`), the `M1.ply_opens` attestation, a decision on `M3.silhouette_alignment`; garden resume and
   throughput runs; re-review Minor 2 (`outside_evidence` table) and Minor 3 (ADR-023 conditions) are owner items.
 
+## 2026-11-18 — S3 object edit: built, final review and fix wave, not merged
+
+- Done: S3 is built on branch `s3/object-edit` (33 commits on S1's head 01e54fe, which is merged in; nothing
+  pushed, not merged). Plan `docs/superpowers/plans/2026-11-16-s3-object-edit.md`, Tasks 1–9 plus the R2 fix,
+  M1 (merge of S1's head) and 6b, each with a task review: edit files and ops (`move`, `remove`, `add` of a box,
+  `set`; ADR-029, ADR-031), splat edit and residue, placement and settle, the `edit` stage with its merged index,
+  scan and `edit-pick` with a CPU dry plan, the critic on impossible edits, the four `S3.*` gates in the register
+  (logged, `binding: false`), the Edits section of the results page and `world2 report --add-artifacts`.
+  Room GPU runs on the free T4, 0.989 allocated GPU-h of the 2.0 h ceiling: R1 scan (`-s3scan-v1`, 0.595; 39 of
+  67 objects, all with at least 1,000 Gaussians), R2 demo (`-s3demo-v1`, 0.156; ended `partial`, clip planning
+  failed on the real room and was fixed on CPU), R2b demo (`-s3demo-v2`, 0.238; complete). Pulls are under the
+  main checkout's `out/s3/`.
+- Room demo (move 26, remove 18): source unchanged, determinism and settle (0.000106 m) pass; locality fails,
+  minimum 37.81 dB at view 8 against 40 dB `[estimate]` (median 66.86 dB; 3 of 24 views below 40); residue 0.894
+  for object 26 against the 0.1 warn level (reported, not gated). Critic, 23 valid pairs of 62 tried on 7 of 8
+  objects: AUROC 0.573 (95 % interval 0.454–0.684), embedded 0.469, floating 0.484, ghost 0.816; over the 21
+  distinct pairs 0.569 (0.433–0.692). The result is negative: the interval includes 0.5. ADR-030 (proposed)
+  records it and sets no threshold; 0.70 stays `[estimate]`.
+- Final review (whole branch): 0 Critical, 2 Important, 9 Minor. One fix wave (edeb66c, 7b02077, 2afb2ed): the
+  register reads the demo edit by name, `edits.demo.gates.*`, never the index's top-level copy (I1, spec
+  amendment (s)); absolute local paths removed from the runbook and the plan (I2); `add` mass must be positive;
+  `edit_splats` checks the program's base; an unreachable seed check removed from `pair_valid`; citations and
+  long lines. The scoped re-review approved all ten fixes. One Minor (`bootstrap_auroc` `paired` argument in the
+  shared `jepa/critic.py`) is deferred to integration.
+- Audited state after regeneration (reports made from a clean tree at 2afb2ed, commit 19ea842): room `pending`
+  (22 pass · 0 fail · 3 pending · 2 exception; five logged gates, `S3.locality_psnr` reads fail (logged));
+  garden `pending` (17 pass · 6 pending · 1 exception · 7 not in scope); simroom `pending` (3 pass · 1 pending ·
+  1 exception · 27 not in scope). The room report's four S3 rows name `edits.demo.gates.*`; values, statuses and
+  the evidence hash are unchanged. This commit also corrects the Edit index row of `memory/GLOSSARY.md`.
+- Checks: `make check` 705 passed, 1 deselected (124 s on an idle machine, 580 s on the closing run under
+  load); Ruff, mypy, docs-check clean. `make e2e-cpu` passes on 19ea842 (SimRoom acceptance: 1 pass, 31 not in
+  scope).
+- Next: owner review of S3; S2 closes after its evaluation kernel; then the integration of S1–S5 (INT-1: timed
+  `make check` on the merged branch, where S3 alone already reads about 124 s against the 120 s mark; INT-2: the
+  stable tie sort of the CPU renderer against S2's goldens).
+- Open: the locality failure on the room must be addressed before any ADR makes the S3 gates binding; ADR-029,
+  ADR-030 and ADR-031 are proposed, not accepted; spec amendments (m)–(p) await the owner (S3 §9), and (j), (k),
+  (q), (r), (s) are controller amendments open to veto; the critic does not see embedded or floating edits on
+  the room; the scan covered 39 of 67 objects and R1's locality ranks predate the camera fix; mesh `add` is
+  deferred; the deferred minors are in the workspace ledger. S3 counts GPU in allocated hours, S2 in session
+  wall hours; the owner confirms the unit.
+
 ## 2026-11-18 — S2 blocked motion: built, evaluated (exit `open`), final review and fix wave, not merged
 
 - Done: S2 is built on branch `s2/blocked-motion` (32 commits on S1's head 01e54fe, this one included; S1's closure is

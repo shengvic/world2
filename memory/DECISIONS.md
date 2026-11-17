@@ -823,6 +823,125 @@ validation runs fit the T4 (ADR-027, Evidence).
   because NFR-1 keeps every GPU stage on one free T4 session.
 - Docs only.
 
+## ADR-029 — Edit file format `world2.edits/1` (proposed, 2026-11-16)
+
+**Context.** S3 (object edit) needs a file that says which objects of a scene program move, go,
+are copied or are added, and that can be replayed exactly. S3 §5.1–§5.3 sketched it; the S3 build
+plan (rulings 5–10, 24) fixed the open points. The file goes in git, so it must carry no image and
+no path.
+
+**Decision.**
+- **Schema.** `world2.edits/1`: `{schema, name, scene, base_program_sha, ops[]}`, at least one op.
+  `name` matches `^[a-z0-9][a-z0-9_-]{0,63}$`. Ops: `move` (exactly one of `to` and `by`), `remove`,
+  `duplicate` (exactly one of `to` and `by`, optional `name`, default `<source name>_<new id>`) and
+  `add`. Validation is strict: unknown keys are errors, and every apply-time error names its op
+  index and kind (`op <i> <kind>: …`). Files live at `configs/edits/<scene>/<name>.json`
+  (amendment (a)).
+- **Hash binding.** `base_program_sha` must equal `SceneProgram.sha()` of the input, and `scene`
+  its name; otherwise the edit is refused, because it was written against a different world.
+- **Poses.** `to` (of `move` and `duplicate`) takes `pos` (2 numbers keep the height, 3 set it;
+  `add` needs 3) and either `yaw_deg` or a wxyz `quat` (norm within 1 %), and keeps the old
+  orientation when neither is given. `by` takes `dpos` (2 or 3 numbers) and `dyaw_deg`, applied
+  as a z rotation on the left of the old quaternion. Moving an articulated object is an error.
+- **New IDs (amendment (b)).** New ID = `max(IDs in the input program, meta.edit.max_id of the
+  input, IDs assigned earlier in the file) + 1`. `max_id` counts IDs that were created and then
+  removed in the same file, so no ID is given out twice along a lineage.
+- **`meta.edit`.** `{name, edits_sha, base_program_sha, max_id, ops[{index, kind, id, new_id}],
+  created{"<id>": {from, root}}, transient[]}`. `created` holds surviving new objects only; `root`
+  is the input-program ID the copy descends from (null for an `add` and for copies of added
+  objects). Lineage is computed by one replay pass before any object is built. The scene program
+  stays at version 1; only `meta` grows.
+- **`add` (amendment (c)).** Path-free primitives only; today that is `box`. A mesh needs file
+  paths, which an edit file never carries, so a mesh `add` is an error. Added and duplicated
+  objects get `source: "edit"` and confidence 1.0.
+- **Placement (amendment (i)).** Each named object is reported with: overlaps by 15-axis SAT on
+  oriented boxes (walls as boxes; overlap tolerance 0.005 m `[estimate]`); inside the floor
+  polygon and below the ceiling, tested on all 8 corners; support, measured from the lowest of the
+  8 corners, within 0.02 m of the floor or of the top face of a level object whose top overlaps the
+  footprint. A tilted object is never a supporter. A tilted edited object is supported only by
+  the floor; resting on another object it is unsupported with `support_reason:
+  "tilted_object_needs_floor"`. `possible` is no overlap above tolerance, inside, below the
+  ceiling and supported.
+- **Later in the same version.** The `set` op (S3-R10) joins `world2.edits/1` in S3 Task 8 under
+  ADR-031; it adds an op kind and changes nothing above.
+
+**Consequences.**
+- `src/world2/proxy/edit.py` holds `EditFile`, `apply_edits`, `lineage`, `edited_ids` and
+  `placement_report`; tests in `tests/test_edit_program.py`.
+- S3 §5.1–§5.4, `docs/01` §6.6 and the glossary row "Edit file" describe this format.
+- Thresholds stay `[estimate]`; the S3 gates are not changed by this ADR.
+
+## ADR-031 — `set` op in `world2.edits/1` (proposed, 2026-11-17)
+
+**Context.** ADR-029 announced a fifth op of `world2.edits/1`, `set` (S3-R10, P1): change named fields
+of one object without moving it. S3 Task 8 builds it.
+
+**Decision.**
+- **Op.** `{op: "set", id, name?, cls?, mobility?, mass?, color?}`. At least one field is given
+  (`op <i> set: nothing to set`); `mobility` is `static` or `dynamic`; `mass` > 0; `color` is 3 numbers
+  in [0, 1]; unknown keys are errors. Setting the `mobility` of an articulated object is an error.
+  The format version stays `world2.edits/1` (an op kind is added, nothing else changes).
+- **Program.** `apply_edits` writes the named fields only. A `cls` set also records
+  `cls_source: "manual"` and clears `cls_confidence`, because the class is now decided by hand
+  (ADR-015). `meta.edit.ops` gets `{index, kind: "set", id, new_id: null, fields: [names]}`.
+- **Splat.** A `set` changes no Gaussian. `color` changes the program field only: `proxy` mode ignores
+  `obj.color` and the photographic splat is never recoloured. The op report has `appearance: null`.
+- **Stage.** A set-only file has no edit site, so it takes the no-site branch of S3 §5.4 (g): no clip,
+  `site: null`, `clips: null`, `locality_psnr_db: null`, `clips_skipped_reason: "no_edit_site"`,
+  complete, `world2 edit` exits 0.
+
+**Consequences.**
+- `src/world2/proxy/edit.py` (`SetOp`), `src/world2/render/edit.py` (docstring only) and the tests in
+  `tests/test_edit_program.py`, `tests/test_edit_splats.py` and `tests/test_edit_stage.py`.
+- `docs/01` §6.6, S3 §5.1 and the glossary row "Edit file" describe it. No gate or threshold changes.
+
+## ADR-030 — S3 critic threshold (proposed, 2026-11-17)
+
+**Context.** S3-R7 measures whether the JEPA critic gives an impossible edit (object embedded in
+another, floating, or a ghost with no collision) a higher energy than its possible twin. S3-R8 says
+the threshold for that AUROC is set by ADR after the first measurement; until then the spec carries
+0.70 `[estimate]`. The first room measurement is in.
+
+**Measurement (room, 2026-11-17).** Edit kernel `shengruan/world2-edit-mipnerf360-room-s3demo-v2`
+version 1 (code at `4d0edb8b`); predictor from `shengruan/world2-jepa-train-mipnerf360-room-clean-20261109`
+version 1 (the clean rollout-split predictor, unchanged). The numbers below are the local recompute
+from the kernel's pair records, `out/s3/r3-recompute-20261117b/recomputed.json` (sha256
+`ed362dd7cbb1094870b842fc3f6004e36c2f214e19dd53b39b5b562271a211e0`); the valid-pair rows equal the
+kernel's own summary. Intervals are 95 % bootstrap intervals (1,000 resamples of pairs, seed 0).
+
+| Pairs | Class | n pairs | AUROC | 95 % interval |
+|---|---|---|---|---|
+| valid | overall | 23 | 0.573 | 0.454 – 0.684 |
+| valid | embedded | 8 | 0.469 | 0.281 – 0.656 |
+| valid | floating | 8 | 0.484 | 0.328 – 0.641 |
+| valid | ghost | 7 | 0.816 | 0.571 – 1.000 |
+| distinct | overall | 21 | 0.569 | 0.433 – 0.692 |
+| distinct | embedded | 7 | 0.429 | 0.224 – 0.612 |
+| distinct | floating | 8 | 0.484 | 0.328 – 0.641 |
+| distinct | ghost | 6 | 0.806 | 0.500 – 1.000 |
+
+62 pairs were tried (embedded 15, floating 13, ghost 34) on 8 configured objects of the room's 67;
+23 were valid (from 7 of the 8 objects; object 20 gave none), 21 of them distinct. S3-A11 (AUROC over
+at least 20 pairs, overall and per class, with intervals) is met as a measurement.
+
+**Decision (proposed).**
+- No threshold is set in code, and none is accepted here. 0.70 stays `[estimate]` in S3 and the
+  critic AUROC stays a reported number: it is not a gate in `configs/gates.yaml`.
+- The result is negative and is recorded as such. The overall AUROC is below 0.70 and its interval
+  includes 0.5, so on this set the critic does not separate impossible edits from possible ones.
+  Only the ghost class is above chance over valid pairs, and over distinct pairs its interval
+  reaches 0.5.
+- Accepting a threshold is the owner's decision. The controller's recommendation: accept none yet.
+  With about 20 pairs the interval is about ± 0.12 wide, so no threshold between 0.5 and 0.7 can be
+  told apart from the result. A threshold needs a larger pair set (more objects than the 7 that gave
+  valid pairs) and, for embedded and floating, a critic that sees the violation at all.
+
+**Consequences.**
+- S3-R8 stays open (P1) until the owner accepts or replaces this ADR. No gate, threshold or code
+  changes with it.
+- The plausibility claim of the product (PRD: the critic scores edits) has no supporting result on
+  the room for embedded and floating edits. This is an input to the owner's choice of what follows S3.
+
 ## ADR-035 — Blocked motion (S2): the head is neither kept nor retired; step 2 stays open (proposed, 2026-11-18)
 
 **Context.** S2 asks whether the predictor's blocked-step head earns its place in closed-loop planning

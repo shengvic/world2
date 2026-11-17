@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 
 import cv2
@@ -109,8 +110,14 @@ def occupancy_from_program(
     include_dynamic: bool = True,
     margin: float = 0.5,
     blocked: OccupancyGrid | None = None,
+    *,
+    z_band: tuple[float, float] | None = None,
+    always: Collection[int] = (),
 ) -> OccupancyGrid:
-    """Walls + object footprints (+ ``blocked``: extra cells on the same frame, e.g. ``coverage_grid``)."""
+    """Walls + object footprints (+ ``blocked``: extra cells on the same frame, e.g. ``coverage_grid``).
+
+    ``z_band``: count an object only when its world z range (its 8 box corners) meets ``[lo, hi]``, or
+    when its id is in ``always``; ``None`` counts every object. Walls and ``blocked`` are never filtered."""
     origin, rows, cols = grid_frame(program, resolution, margin)
     occ = np.ones((rows, cols), dtype=np.uint8)  # outside the floor polygon is occupied
 
@@ -130,8 +137,12 @@ def occupancy_from_program(
     for o in program.objects:
         if o.mobility != "static" and not include_dynamic:
             continue
-        corners = box_corners(np.asarray(o.bbox_size()), np.asarray(o.pose.pos), np.asarray(o.pose.quat))[:4, :2]
-        cv2.fillPoly(occ, [to_px(corners)], 1)
+        box = box_corners(np.asarray(o.bbox_size()), np.asarray(o.pose.pos), np.asarray(o.pose.quat))
+        if z_band is not None and o.id not in always:
+            zs = box[:, 2]
+            if float(zs.max()) < z_band[0] or float(zs.min()) > z_band[1]:
+                continue
+        cv2.fillPoly(occ, [to_px(box[:4, :2])], 1)
     if blocked is not None:
         if blocked.occupied.shape != occ.shape or not np.allclose(blocked.origin, origin):
             raise ValueError("blocked grid must share the program's grid frame (see grid_frame)")

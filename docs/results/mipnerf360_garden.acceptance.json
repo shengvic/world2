@@ -611,15 +611,11 @@
     }
   ],
   "generated": {
-    "commit": "20078fcbba15203a83f5e5cd823c530789639ae4",
+    "commit": "2afb2ed8061962404d10d2b52c1d0cdd0feaf9ad",
     "dirty": false,
-    "when": "2026-11-17T22:44:30+00:00"
+    "when": "2026-11-17T17:51:41+00:00"
   },
   "not_in_scope": [
-    {
-      "id": "M4.blocked_motion",
-      "reason": "scene declares no blocked_motion stage"
-    },
     {
       "id": "M5.probe_memory",
       "reason": "scene declares no refiner_probe stage"
@@ -631,6 +627,22 @@
     {
       "id": "M5.lpips",
       "reason": "scene declares no refiner_eval stage"
+    },
+    {
+      "id": "S3.source_unchanged",
+      "reason": "scene declares no edit stage"
+    },
+    {
+      "id": "S3.locality_psnr",
+      "reason": "scene declares no edit stage"
+    },
+    {
+      "id": "S3.settle_penetration",
+      "reason": "scene declares no edit stage"
+    },
+    {
+      "id": "S3.determinism",
+      "reason": "scene declares no edit stage"
     }
   ],
   "scene": "mipnerf360_garden",

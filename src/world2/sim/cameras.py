@@ -38,13 +38,16 @@ def dolly_path(
     return cams
 
 
+FOLLOW_UP_M = 1.2  # m: the follow camera's eye above the robot base
+
+
 def follow_camera(
     robot_pos: np.ndarray,
     yaw: float,
     w: int,
     h: int,
     back: float = 1.8,
-    up: float = 1.2,
+    up: float = FOLLOW_UP_M,
     fov_x_deg: float = 70.0,
     name: str = "follow",
 ) -> Camera:

@@ -270,6 +270,16 @@ def test_load_register_reads_entries(tmp_path: Path) -> None:
     assert gates[1].learned_model is True
 
 
+def test_register_accepts_s3_ids(tmp_path: Path) -> None:
+    """S3 gates use milestone S3; the id prefix must match the milestone, and only M or S ids load."""
+    s3 = {**ENTRY, "id": "S3.x", "milestone": "S3", "binding": False}
+    assert [g.id for g in load_register(_write_yaml(tmp_path / "s3.yaml", [s3]))] == ["S3.x"]
+    with pytest.raises(GateRegisterError, match=r"S3\.x"):
+        load_register(_write_yaml(tmp_path / "wrong.yaml", [{**s3, "milestone": "M3"}]))
+    with pytest.raises(GateRegisterError, match=re.escape("id must look like 'M1.psnr' or 'S3.locality_psnr'")):
+        load_register(_write_yaml(tmp_path / "x3.yaml", [{**s3, "id": "X3.x", "milestone": "X3"}]))
+
+
 # --- subset: every measured string is one the gate accepts (M6.report_regenerated) -------------------
 
 STATUSES_OK = ("done", "partial")
@@ -652,7 +662,7 @@ def _doc_gate_ids() -> list[str]:
         cell = row.strip("|").split("|")[column].strip()
         for part in cell.split("<br>"):
             gate_id = part.strip().strip("`")
-            assert re.fullmatch(r"M\d\.[a-z0-9_]+", gate_id), f"malformed gate ID {part!r} in docs/03 §2"
+            assert re.fullmatch(r"[MS]\d\.[a-z0-9_]+", gate_id), f"malformed gate ID {part!r} in docs/03 §2"
             ids.append(gate_id)
     return ids
 
@@ -669,7 +679,15 @@ def test_docs03_table_and_committed_register_list_the_same_gates() -> None:
 def test_committed_register_and_exceptions_load() -> None:
     register = load_register(ROOT / "configs" / "gates.yaml")
     by_id = {g.id: g for g in register}
-    assert {g.id for g in register if not g.binding} == {"M4.blocked_auroc", "M4.blocked_motion"}
+    assert by_id["M4.blocked_auroc"].binding is False
+    milestone_gates = [g for g in register if g.id.startswith("M")]
+    assert {g.id for g in milestone_gates if not g.binding} == {"M4.blocked_auroc", "M4.blocked_motion"}
+    s3_gates = [g for g in register if g.id.startswith("S3.")]
+    assert sorted(g.id for g in s3_gates) == [
+        "S3.determinism", "S3.locality_psnr", "S3.settle_penetration", "S3.source_unchanged",
+    ]  # fmt: skip
+    assert not any(g.binding for g in s3_gates)
+    assert {g.id for g in register} == {g.id for g in milestone_gates} | {g.id for g in s3_gates}
     assert by_id["M1.psnr"].threshold == 24.0
     exceptions = load_exceptions(ROOT / "configs" / "gate_exceptions.yaml", register)
     check_exceptions(exceptions, accepted_adrs(ROOT / "memory" / "DECISIONS.md"))
@@ -916,5 +934,5 @@ def test_docs03_thresholds_match_the_register() -> None:
     assert sorted(not_comparable) == [
         "M0.check_green", "M0.smoke_ok", "M1.ply_opens", "M1.resume_steps", "M2.mjcf_settles",
         "M3.determinism", "M3.silhouette_alignment", "M4.blocked_motion", "M5.lpips",
-        "M6.report_regenerated",
+        "M6.report_regenerated", "S3.determinism", "S3.source_unchanged",
     ]  # fmt: skip

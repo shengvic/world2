@@ -5,6 +5,21 @@
   },
   "scene": "mipnerf360_room",
   "sources": {
+    "edit": {
+      "added_by": "report --add-artifacts",
+      "commit": "4d0edb8b4f5ae4d5ca9b7c11f187a6166b2b6435",
+      "finished": "2026-11-17T11:48:38.429779+00:00",
+      "kernel": "shengruan/world2-edit-mipnerf360-room-s3demo-v2",
+      "path": "edit/mipnerf360_room/metrics.json",
+      "status": "done",
+      "upstream": {
+        "jepa_train": {
+          "kernel": "shengruan/world2-jepa-train-mipnerf360-room-clean-20261109",
+          "version": 1
+        }
+      },
+      "version": 1
+    },
     "jepa_features": {
       "commit": "544f108aeeaac178481e64ed1721da821e337875",
       "finished": "2026-11-08T04:58:15.267869+00:00",
@@ -87,6 +102,446 @@
     }
   },
   "stages": {
+    "edit": {
+      "complete": true,
+      "device": "cuda",
+      "edit_names": "demo",
+      "edits": {
+        "demo": {
+          "complete": true,
+          "gates": {
+            "determinism": true,
+            "locality_psnr_min_db": 37.81033544027565,
+            "not_measured": [],
+            "settle_penetration_m": 0.00010625617982805283,
+            "source_unchanged": true
+          },
+          "metrics": {
+            "clips": {
+              "drive_frames": 64,
+              "fps": 12,
+              "h": 192,
+              "orbit_dropped": 0,
+              "orbit_kept": 24,
+              "orbit_min_eye_dist_m": 1.0620422215319634,
+              "orbit_minimum": 12,
+              "orbit_occluded": 1,
+              "orbit_views": 24,
+              "w": 256
+            },
+            "clips_skipped_reason": null,
+            "complete": true,
+            "critic": {
+              "a11_met": true,
+              "a11_status": "met",
+              "auroc": {
+                "embedded": {
+                  "auroc": 0.46875,
+                  "hi": 0.65625,
+                  "lo": 0.28125,
+                  "n_neg": 8,
+                  "n_pos": 8
+                },
+                "floating": {
+                  "auroc": 0.484375,
+                  "hi": 0.640625,
+                  "lo": 0.328125,
+                  "n_neg": 8,
+                  "n_pos": 8
+                },
+                "ghost": {
+                  "auroc": 0.8163265306122449,
+                  "hi": 1.0,
+                  "lo": 0.5714285714285714,
+                  "n_neg": 7,
+                  "n_pos": 7
+                },
+                "overall": {
+                  "auroc": 0.5727788279773157,
+                  "hi": 0.6843100189035917,
+                  "lo": 0.45368620037807184,
+                  "n_neg": 23,
+                  "n_pos": 23
+                }
+              },
+              "n_pairs_valid": 23,
+              "n_tries": 62,
+              "not_placeable": [],
+              "objects": [
+                50,
+                48,
+                18,
+                6,
+                39,
+                20,
+                44,
+                60
+              ],
+              "objects_source": "config",
+              "rollouts_config_sha256": "17bdaf1c20a04db65f3839051078c4382a6c1d19043ee370d17351f1f5be3bb5",
+              "threshold": null,
+              "threshold_status": "P1: set by ADR after this measurement",
+              "tries_per_class": {
+                "embedded": 15,
+                "floating": 13,
+                "ghost": 34
+              },
+              "valid_per_class": {
+                "embedded": 8,
+                "floating": 8,
+                "ghost": 7
+              }
+            },
+            "determinism": {
+              "pass": true,
+              "sha_1": "9c025c5932d2fff7c4f141e93178d1ad70c96a3631213be90bae49c90413012f",
+              "sha_2": "9c025c5932d2fff7c4f141e93178d1ad70c96a3631213be90bae49c90413012f"
+            },
+            "device": "cuda",
+            "drive": {
+              "camera_free": true,
+              "candidate": 0,
+              "crosses_edit_site": true,
+              "crossing_frames": [
+                31,
+                32,
+                33,
+                34,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40,
+                41,
+                42,
+                43,
+                44,
+                45,
+                46,
+                47,
+                48,
+                49,
+                50,
+                51,
+                52,
+                53,
+                54,
+                55,
+                56,
+                57,
+                58
+              ],
+              "goal": [
+                0.19252592646659483,
+                -0.9697585877437667
+              ],
+              "route_found": true,
+              "routes": {
+                "after": [
+                  [
+                    -2.507474073533405,
+                    -0.9697585877437667
+                  ],
+                  [
+                    -2.507474073533405,
+                    -0.8697585877437666
+                  ],
+                  [
+                    -2.0074740735334053,
+                    -0.7697585877437665
+                  ],
+                  [
+                    -1.9074740735334048,
+                    -0.7697585877437665
+                  ],
+                  [
+                    -1.8074740735334052,
+                    -0.7697585877437665
+                  ],
+                  [
+                    -1.3074740735334052,
+                    -0.9697585877437667
+                  ],
+                  [
+                    -1.3074740735334052,
+                    -0.7697585877437665
+                  ],
+                  [
+                    -1.2074740735334046,
+                    -0.5697585877437663
+                  ],
+                  [
+                    -0.9074740735334048,
+                    -0.4697585877437662
+                  ],
+                  [
+                    -0.30747407353340517,
+                    -0.4697585877437662
+                  ],
+                  [
+                    0.19252592646659483,
+                    -0.9697585877437667
+                  ]
+                ],
+                "before": [
+                  [
+                    -2.507474073533405,
+                    -0.9697585877437667
+                  ],
+                  [
+                    -2.507474073533405,
+                    -0.8697585877437666
+                  ],
+                  [
+                    -1.607474073533405,
+                    -0.3697585877437666
+                  ],
+                  [
+                    -1.3074740735334052,
+                    -0.2697585877437665
+                  ],
+                  [
+                    -0.5074740735334045,
+                    -0.2697585877437665
+                  ],
+                  [
+                    0.19252592646659483,
+                    -0.9697585877437667
+                  ]
+                ]
+              },
+              "site_id": 18,
+              "site_kind": "remove",
+              "sites_skipped": [
+                {
+                  "id": 26,
+                  "kind": "move",
+                  "reason": "no_route"
+                }
+              ],
+              "start": [
+                -2.507474073533405,
+                -0.9697585877437667
+              ],
+              "waypoint": [
+                -1.3074740735334052,
+                -0.9697585877437667
+              ]
+            },
+            "edit": {
+              "base_program_sha": "16d3e45fafde87d2e72e66bded4ac99923b51a4d5d8df78fd8eab18a9fce7abc",
+              "edits_sha": "557fecfc8136d4acbf3aa543b2a5530a917bb7a1077ed8668c10f5ef12affcb9",
+              "name": "demo",
+              "program_after_sha": "ea126d47567484a3d47e5ce82a5c958d04dc653f7d9281c5bf44e5d4cc0642a9"
+            },
+            "gates": {
+              "determinism": true,
+              "locality_psnr_min_db": 37.81033544027565,
+              "not_measured": [],
+              "settle_penetration_m": 0.00010625617982805283,
+              "source_unchanged": true
+            },
+            "hole_fraction": 0.00011959934220361788,
+            "incomplete_reason": [],
+            "inputs": {
+              "jepa_features": {
+                "commit": "544f108aeeaac178481e64ed1721da821e337875",
+                "finished": "2026-11-08T04:58:15.267869+00:00",
+                "manifest_sha256": "aac859a39b87deb54e7d1c4573d74462fcfdb09a46ed4d5139fae3df0632d09e",
+                "status": "done"
+              },
+              "jepa_train": {
+                "commit": "9b7b60364150440fb60ba530627e389aab4ab7c2+worktree.754ab8c5d3ed0519",
+                "finished": "2026-11-10T02:38:36.001101+00:00",
+                "manifest_sha256": "ed56a4d6f3d37a25d208427a28bf3267edb7fe28bd0cd193cb97ebc8e7270780",
+                "status": "done"
+              },
+              "proxy": {
+                "commit": "48c3ef843618ed0fd52daa3e5d7c6ab87d268a6d",
+                "finished": "2026-11-04T16:05:18.912564+00:00",
+                "manifest_sha256": "e553ae20cca53fa44224bf16017979008b111f9aac5645d7565ad28efcb9eb2d",
+                "status": "done"
+              },
+              "rollouts": {
+                "commit": "4fb12bb966c7f59004a0a6204fe00586242f37a8",
+                "finished": "2026-11-08T04:49:43.854863+00:00",
+                "manifest_sha256": "fd2f9e2c803a72a7722480597d43dd33020b23819cc0a2532c5431bd636300d4",
+                "status": "done"
+              }
+            },
+            "locality_psnr_db": {
+              "median": 66.85589741665027,
+              "min": 37.81033544027565,
+              "pass": false,
+              "per_view": [
+                39.889822513516265,
+                46.71581361460007,
+                39.16478139017249,
+                67.41805022085609,
+                66.29374461244444,
+                59.676539789821234,
+                44.4556900141664,
+                54.266938413945766,
+                37.81033544027565,
+                80.30351481871722,
+                93.86099452133338,
+                87.88607610004341,
+                79.67038982586475,
+                75.86871399032364,
+                69.16957128299417,
+                75.16695023033802,
+                74.50485165291573,
+                86.4330037449464,
+                70.97651296110422,
+                65.56699186270083,
+                65.59132141660595,
+                79.96665029148343,
+                53.465605541896096,
+                63.30093647410419
+              ],
+              "threshold_db": 40.0,
+              "worst_view": 8
+            },
+            "ops": [
+              {
+                "appearance": "splat",
+                "id": 26,
+                "index": 0,
+                "kind": "move",
+                "n_gaussians": 3124,
+                "new_id": null,
+                "sh_rotated": null,
+                "transient": false,
+                "view_dependent": true
+              },
+              {
+                "appearance": null,
+                "id": 18,
+                "index": 1,
+                "kind": "remove",
+                "n_gaussians": 4508,
+                "new_id": null,
+                "sh_rotated": null,
+                "transient": false,
+                "view_dependent": true
+              }
+            ],
+            "order_check_psnr_db": 100.0,
+            "placement": {
+              "objects": {
+                "26": {
+                  "below_ceiling": true,
+                  "gap_m": 0.0,
+                  "inside_floor": true,
+                  "max_overlap_m": 0.0,
+                  "overlaps": [],
+                  "possible": true,
+                  "support_reason": null,
+                  "supported_by": "floor"
+                }
+              },
+              "possible": true,
+              "tolerances": {
+                "ceiling_m": 0.005,
+                "overlap_m": 0.005,
+                "support_m": 0.02
+              }
+            },
+            "planning": null,
+            "renderer": "gsplat",
+            "residue_ratio": {
+              "max": 0.8938173134354176,
+              "measurable": true,
+              "per_id": {
+                "18": 0.19638731822588468,
+                "26": 0.8938173134354176
+              },
+              "threshold": 0.1,
+              "warn": true
+            },
+            "schema": "world2.edit-metrics/1",
+            "settle": {
+              "gate_applies": true,
+              "max_displacement_m": 0.3844263630647226,
+              "max_penetration_m": 0.00010625617982805283,
+              "moved": {
+                "11": 0.3844263630647226,
+                "12": 0.018740296331113772,
+                "23": 5.369724500336927e-06,
+                "25": 1.3312697751597424e-05,
+                "52": 0.19804384249667198,
+                "53": 1.331269773427594e-05,
+                "60": 0.0010279317423448283,
+                "66": 1.3312697793381396e-05
+              },
+              "pass": true
+            },
+            "site": {
+              "centre": [
+                -0.06435208995837007,
+                -0.3930455994280558,
+                0.04796512395143509
+              ],
+              "eye_height": 0.9849462765455246,
+              "primary_op": {
+                "id": 26,
+                "kind": "move",
+                "pos": [
+                  0.6350525523459141,
+                  -0.3320028750480155,
+                  0.025711116790771486
+                ]
+              },
+              "radius": 1.2
+            },
+            "source_unchanged": true,
+            "transient": []
+          },
+          "path": "demo/metrics.json",
+          "source_unchanged": true
+        }
+      },
+      "gates": {
+        "determinism": true,
+        "locality_psnr_min_db": 37.81033544027565,
+        "not_measured": [],
+        "settle_penetration_m": 0.00010625617982805283,
+        "source_unchanged": true
+      },
+      "inputs": {
+        "jepa_features": {
+          "commit": "544f108aeeaac178481e64ed1721da821e337875",
+          "finished": "2026-11-08T04:58:15.267869+00:00",
+          "manifest_sha256": "aac859a39b87deb54e7d1c4573d74462fcfdb09a46ed4d5139fae3df0632d09e",
+          "status": "done"
+        },
+        "jepa_train": {
+          "commit": "9b7b60364150440fb60ba530627e389aab4ab7c2+worktree.754ab8c5d3ed0519",
+          "finished": "2026-11-10T02:38:36.001101+00:00",
+          "manifest_sha256": "ed56a4d6f3d37a25d208427a28bf3267edb7fe28bd0cd193cb97ebc8e7270780",
+          "status": "done"
+        },
+        "proxy": {
+          "commit": "48c3ef843618ed0fd52daa3e5d7c6ab87d268a6d",
+          "finished": "2026-11-04T16:05:18.912564+00:00",
+          "manifest_sha256": "e553ae20cca53fa44224bf16017979008b111f9aac5645d7565ad28efcb9eb2d",
+          "status": "done"
+        },
+        "rollouts": {
+          "commit": "4fb12bb966c7f59004a0a6204fe00586242f37a8",
+          "finished": "2026-11-08T04:49:43.854863+00:00",
+          "manifest_sha256": "fd2f9e2c803a72a7722480597d43dd33020b23819cc0a2532c5431bd636300d4",
+          "status": "done"
+        }
+      },
+      "last_edit": "demo",
+      "missing_edits": [],
+      "n_edits": 1,
+      "renderer": "gsplat",
+      "schema": "world2.edit-index/1",
+      "seconds": 354.38908886909485
+    },
     "jepa_features": {
       "complete": true,
       "finite": true,

@@ -2,7 +2,7 @@
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
 - **Last updated:** 2026-11-18
-- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
 
@@ -49,7 +49,7 @@ photos/video ─► capture: frames, pycolmap (CPU SIFT) ─► cameras.json + s
 | `world2.jepa` | encoders, feature extraction, windows dataset, predictor, trainer, CEM planner, critic | `encoder.VideoEncoder`, `predictor.ActionConditionedPredictor`, `planner.cem_plan`, `critic.*` |
 | `world2.eval` | metrics per stage, the report, the gate register and the acceptance report (S1) | `report.*`, `gates.load_register` / `evaluate_gate`, `acceptance_report.run_acceptance`, `docs_sync.sync_docs`, `check_record.build_check_record`, `dense_alignment.run_dense_alignment` |
 | `world2.kaggle` | kernel bootstrap, stage runner, artifact discovery, push/status/output/promote CLI | `stages.run` (entry point `python -m world2.kaggle.stage`), `artifacts.find_input`, `cli.push` |
-| `world2.cli` | typer app `world2 …` | `ingest, colmap, recon, proxy, compile-mjcf, rollouts, render, jepa-features, jepa-train, plan, eval, synth-room, e2e-cpu, acceptance, check-record, docs-sync, report, kaggle` |
+| `world2.cli` | typer app `world2 …` | `ingest, colmap, recon, proxy, compile-mjcf, rollouts, render, jepa-features, jepa-train, plan, eval, synth-room, e2e-cpu, acceptance, check-record, docs-sync, report, kaggle, edit, edit-pick, edit-plan, edit-critic-recompute` |
 
 ## 4. Backend protocols (CPU-testable by design, ADR-004)
 
@@ -255,6 +255,180 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   error (writes nothing). `world2 docs-sync` renders the README scoreboard and the results-page gate
   blocks from the docs copies; `world2 check-record` writes `out/validation/check-record.json`
   (evidence of `M0.check_green`).
+  The four S3 gates (`S3.source_unchanged`, `S3.locality_psnr`, `S3.settle_penetration`, `S3.determinism`;
+  S3 (r)) are logged (`binding: false`) and read the edit-stage index at `edits.demo.gates` (source
+  `edit_metrics`; the gates of the edit named `demo`, not the top-level `gates` copy of the last edit run);
+  their `requires_stage: edit` puts them out of scope on a scene whose evidence map lists no `edit` stage, and an
+  index without a `demo` edit or a `null` value reads as `pending`, never `pass`.
+
+### 6.6 edits (S3, ADR-029)
+- Edit file `configs/edits/<scene>/<name>.json`, schema `world2.edits/1`:
+  `{schema, name, scene, base_program_sha, ops[]}`. `ops` are applied in order: `move` (`to` absolute pose
+  or `by` `{dpos, dyaw_deg}`, exactly one), `remove`, `duplicate` (`to` or `by`, optional `name`), `add`
+  (path-free primitive `box` only) and `set` (S3-R10, ADR-031: `id` plus at least one of `name`, `cls`,
+  `mobility` static or dynamic, `mass` > 0, `color` 3 numbers in [0, 1]). A `set` changes program fields
+  only and touches no Gaussian: `color` never recolours the splat (`proxy` mode ignores `obj.color`, and the
+  photographic splat is never recoloured), and a `cls` set is recorded as `cls_source: "manual"`. A file of
+  `set` ops alone has no edit site, so it writes no clip (S3 §5.4 (g)). Strict validation: unknown keys, a
+  wrong `base_program_sha`, an unknown or removed ID, a move of an articulated object, a `set` of an
+  articulated object's `mobility`, an empty `set` and a mesh `add` are errors that name the op index.
+- `world2.proxy.edit.apply_edits(program, edits)` returns a new `SceneProgram` (version 1; only `meta` grows).
+  New IDs are `max(input IDs, meta.edit.max_id, IDs assigned earlier in the file) + 1`, so a removed ID is
+  never reused. Created objects carry `source: "edit"`.
+- `meta.edit {name, edits_sha, base_program_sha, max_id, ops[{index, kind, id, new_id}] (a `set` op adds
+  `fields`, the names it set),
+  created{"<id>": {from, root}}, transient[]}`: `created` lists surviving new objects with their source and
+  root input ID; `transient` lists IDs created and removed in the same file.
+- `placement_report(program, ids)` per object: overlaps (15-axis box SAT, objects and walls), inside the
+  floor polygon (the four footprint corners only, so the answer assumes a convex floor: on a concave floor a
+  box whose corners are all inside can still cross a notch), below the ceiling, support (floor or a level
+  object's top within 0.02 m; a tilted object is never a supporter, and a tilted edited object needs the floor)
+  and `possible`.
+- `world2.render.edit.edit_splats(splats, before, after) -> (splats_after, report)` works on net per-object
+  geometry: it reads `after.meta.edit` (`created`, `transient`) and never replays ops. Rows keep their input
+  order. A moved object's rows are rewritten in place by index under `T = after.pose · before.pose⁻¹` (a move
+  undone later leaves them bit-identical); a removed object's rows are dropped; created survivors only are
+  appended in ascending new-ID order (transient IDs are never materialised): with a `root`, the root's input
+  rows under root-before → survivor-after (`appearance: "splat"`); without one, sampled from the box in
+  `"proxy"` mode at the splat's `meta.spacing` (`appearance: "proxy"`). Untouched and background rows are taken
+  by index and stay bit-identical; SH coefficients are not rotated (`sh_rotated: false`). Zero Gaussians for a
+  moved, removed or root ID is an `EditError`. The report has one entry per op (`n_gaussians`, `appearance`,
+  `view_dependent`, `sh_rotated`, `transient`) plus `n_before`, `n_after`, `transient`. Callers save the result
+  with `save_pt`, which is authoritative (it keeps `object_ids`); a `.ply` export carries no object IDs.
+- `world2.render.edit_clips` fixes the cameras of edit clips and renders view stacks. `edit_site` gives the
+  centre, orbit radius (`max(1.2, 1.5 × largest half-diagonal + half the largest move)` m) and eye height
+  (`top + 0.8` m, capped at `ceiling_height − 0.2`); `orbit_cameras` rings it from azimuth 0 on the eye-height
+  grids `edit_camera_grids` (S3 (m): a box counts when its z range meets eye height ± `CAMERA_CLEARANCE`, site
+  objects always count) and drops an eye with no free cell on its walk toward the centre or not free in both
+  grids; `orbit_diagnostics` adds kept, minimum, the nearest kept eye and occluded views to `clips`;
+  `drive_sites`/`primary_site` (the sites in op order),
+  `site_waypoint` (the absent world's free cell in the target region nearest the site), `drive_candidates` (24
+  nominal routes through the site) with `snap_endpoint`/`drive_endpoints` (endpoints snapped to cells free in
+  both robot grids, within half the distance; ruling 16a), `drive_camera` (one fixed camera beside the route,
+  8 tries) and `crosses` (frames inside the inflated footprint) serve the drive clip. `proxy_masks` renders the
+  proxy geometry of the edited IDs (moved, removed, created and duplicate roots) through `render(..., colors=...)`
+  and classifies it with `seg_from_channels`, so masks come from shapes, not labels. `renderer_kind`/`renderer_device`
+  name the renderer.
+- `world2.eval.edit_metrics`: `locality_psnr` is the PSNR outside the dilated (3 % of the diagonal) before ∪
+  after proxy mask, per view, capped at 100 dB, `None` for a view with no pixel left; it passes at min ≥ 40 dB
+  `[estimate]`. `hole_fraction` is the share of the before mask whose after alpha is below 0.5 (`None` for an
+  add only). `residue_ratio` is the opacity mass strictly inside each old box shrunk by 10 %, after ÷ before,
+  `{per_id, max, measurable, warn, threshold}`, with `null` ratios when nothing was inside. `order_check_psnr_db`
+  compares a render with one where an object's rows are moved last: the renderer's order dependence among depth
+  ties, a diagnostic. `CpuSplatRenderer` sorts by camera depth with a stable sort, so tied Gaussians composite in
+  row order and an edit cannot reorder untouched ones.
+- The `edit` stage (`configs/edit.yaml`, `edits=<path>`) reads the proxy program and `splats.pt` through
+  `find_input`, hashes both before and after the run (`source_unchanged`) and writes, under
+  `artifacts/edit/<scene>/<edits.name>/`: `edits.json`, `program_before.json`, `program_after.json`,
+  `splats_after.pt` (authoritative, keeps `object_ids`), `splats_after.ply` (no object IDs), `scene.xml`,
+  `orbit/{before,after}/` (`rgb.mp4`, `seg.npz`, `alpha.npz`, `cameras.json`, a static `rollout.npz`),
+  `drive/{before,after}/` (`rgb.mp4`, `seg.npz`, `cameras.json`, `rollout.npz`, one shared fixed camera),
+  `compare.mp4` (before | after) and `metrics.json` (`world2.edit-metrics/1`), which is written last, so its
+  presence means every other output was already on disk (with the critic on it is also written once before the
+  critic, `critic: null` and `critic_pending` in `incomplete_reason`, then again after it). The orbit centre
+  comes from the moved, removed and
+  created IDs, never from duplicate sources. The drive camera stands at the orbit radius beside the route,
+  tried at ±90°, ±112.5°, ±67.5° and ±135° from the route direction, and its eye (as `cameras.json` gives it
+  back) must be free in both camera grids at its eye height (site objects always counted); this re-check of the
+  saved eye is what makes a stored camera
+  usable. For each site (ruling 16a) the absent world (`after` for a move or remove, `before` for an add or
+  duplicate) drives `start → waypoint → goal` and the other world replans `start → goal`. The drive is the first
+  (site, candidate) pair, sites in op order, that passes routes, camera and the executed crossing (ruling 16b);
+  `drive` records the chosen pair's `site_id`, `site_kind`, `waypoint`, endpoints and both routes, and
+  `sites_skipped` lists each site passed over as `{id, kind, reason}` with the furthest step it reached
+  (`unreachable`, `no_route`, `no_camera`, `missed`). With no pair the stage reason is the furthest step of any
+  site. A file without an edit site (`primary_site` is `None`) writes no clip and needs only the program, splat
+  and placement outputs (`clips_skipped_reason: "no_edit_site"`). Missing outputs and run-time reasons
+  (`orbit_too_few_views`, `drive_site_unreachable`, `drive_no_route`, `drive_no_camera`, `drive_missed_site`,
+  `time_budget`) make the edit `complete: false`; its `gates` block holds
+  `source_unchanged`, `locality_psnr_min_db`, `settle_penetration_m`, `determinism` and the sorted
+  `not_measured`. The stage `metrics.json` is an index (`world2.edit-index/1`) merged across runs: one entry
+  per edit name (`complete`, `source_unchanged`, `gates`, `path`), `n_edits`, `edit_names`, `last_edit`, the
+  upstream `inputs` and the last edit's `gates`, with `gates_of` naming the edit they copy. `last_run`
+  (`edit:<name>` or `scan`) names the run that the top-level `complete`, `renderer`, `device` and `inputs`
+  describe; a scan leaves `gates` and `gates_of` as they were. The register reads `edits.demo.gates`, never
+  the top-level copy.
+- `world2 edit --scene S (--edits PATH | --scan)` runs the stage locally (Kaggle: `configs/kaggle/edit.yaml`,
+  `upstream: [proxy]`, `-o renderer=gsplat` passed explicitly; with the critic on the push names
+  `--upstream proxy,rollouts,jepa_features,jepa_train`, as the room `-s3demo-v2` kernel does). Before `stages.run`
+  it finds the proxy program with `find_input`, loads the edit file and applies it dry; a flag misuse, a missing
+  proxy or a bad file exits 2 and leaves `artifacts/edit/` uncreated. A raise or `complete: false` exits 1;
+  otherwise 0. It prints the edit directory, `renderer`/`device`, the four gate values and `not_measured`.
+  **Scan mode** (`scan=true`) visits
+  every object ID in ascending order: it stops with `time_budget` when the budget says stop or the time left is
+  below the longest object time so far; an object with no Gaussians is skipped (`no_gaussians`, never passed to
+  `edit_splats`); every other object gets a trial `remove`, `scan_views` orbit views at `scan_w × scan_h`,
+  `locality_psnr` and `residue_ratio`, and a placement search for a move target over at most `scan_candidates`
+  (64: rings 0.5, 0.75, 1.0, 1.25 m × 16 angles) that stops at the first placement-clean candidate. An object is
+  evaluable with at least one Gaussian and one non-`None` view (`no_views` otherwise). It writes
+  `artifacts/edit/<scene>/scan.json` (rows with `locality_min_db`, `residue`, `evaluable`, `reason`,
+  `move_target`, `candidates_searched`; `ranked` by locality desc then residue asc with null last; `n_evaluable`,
+  `n_pass` at 40 dB, `pass_rate` (`null` and `scan_no_evaluable` when nothing is evaluable), `demo_ready` (two
+  evaluable objects and a move target for the top one), `missing`/`zero_gaussians`, `skipped`,
+  `order_check_psnr_db` for the top object, `complete`, `renderer`, `device`) and no per-edit directory. The
+  index keeps one status per mode: the scan summary goes under `scan`, `edits` is carried byte-unchanged (`{}`
+  when fresh), and the returned top-level `complete` is the scan's own, so a failed scan is `partial` even after
+  a complete demo. `world2 edit-pick --scan … --program … --scene … --out configs/edits/<scene>/demo.json`
+  (`world2.eval.edit_pick`) writes the demo file against the program's own hash: it walks pairs of ranked
+  objects (move rank `i` to its `move_target`, remove rank `j`, `i ≠ j`) in `(i + j, i)` order and takes the
+  first whose whole file passes the dry plan, cheap checks first, at most `MAX_DRY_PLANS` full plans (S3 (o)); it
+  prints each rejected pair, exits 1 and writes nothing when the scan is not demo-ready or no pair passes, and
+  prints the pass count when fewer than two objects pass 40 dB (the owner may veto).
+- Edit planning (S3 (m)–(p), `world2.eval.edit_plan`) is one path without a renderer: apply, settle, orbit
+  cameras, the drive plan and, for the critic, the pair programs and their drive plans. `stage_edit`,
+  `_edit_critic`, `eval/edit_e2e.py`, `edit-pick` and `edit-plan` all call it. For the builtin robot the drive
+  planning grid (`drive_grids`) leaves out boxes whose bottom is above `builtin_body_top` + `BODY_CLEARANCE_M`,
+  the rollout gets the planner's grid and MuJoCo still simulates every box; another robot model keeps
+  `robot_grid`. Critic follow clips plan on that body grid OR the camera grid at `FOLLOW_UP_M`, which the follow
+  camera reads. The grid functions' defaults (used by the rollout stage) are unchanged.
+  `world2 edit-plan --program … --edits … --scene … --out J [--critic --ranked R] [-o k=v …]` writes
+  `world2.edit-plan/1` (hashes, `orbit`, `drive`, with `--critic` objects, `not_placeable`, per-class tries,
+  valid and reasons, `n_valid`, `min_valid` and the render-only checks `not_included`); exit 0 pass, 1 a part
+  fails, 2 bad input.
+- Critic pairs (S3 §5.6, `world2.eval.edit_critic`; `critic_enabled: true`, off by default) run in the edit
+  stage on the unedited program and write `<edits.name>/critic/<index:02d>/`: `possible/` and `impossible/`
+  (each `rollout.npz`, `cameras.json`, `rgb.mp4`, `latents.npz`) and `pair.json`, written last (`pair_id`,
+  `index`, `slot`, `object_id`, `seed`, `cls`, `valid`, `reason`, `e_possible`, `e_impossible`, `s`,
+  `window_frames`, `crossing_frames`, per-side `sim_program_sha`, `render_program_sha` and `clip_sha256`, plus
+  `predictor_sha256` and `encoder_config_sha256`). `critic/energies.json` holds one row per try. A rerun reuses
+  a record only when `pair_id`, the predictor and encoder-config SHAs and every clip file's SHA on disk match;
+  any other pair, including one whose latents were written before a crash, is rendered, encoded and scored
+  again. The edit's `metrics.json` `critic` holds counts per class, `a11_met` (at least 20 *distinct* valid pairs)
+  and `bootstrap_auroc` (`world2.jepa.critic`, impossible positive) overall and per class, with `threshold: null`.
+  `n_pairs_valid`, `valid_per_class` and `auroc` cover every valid pair; `n_pairs_distinct`, `distinct_per_class`
+  and `auroc_distinct` cover the distinct ones (two valid rows with equal `clip_sha256` are one pair; the first in
+  row order is kept; a row without `clip_sha256` is distinct). The recompute reads the pair records in ascending
+  `index`, the run's row order, so the seeded bootstrap interval reproduces the run's.
+  `world2 edit-critic-recompute --dir … --predictor … --out NEW` re-scores the saved latents on CPU, exits 1 on
+  any energy off by more than 1e-4, and writes `NEW/recomputed.json`.
+  A rerun of the stage with the critic on keeps `<edits.name>/critic/` (every other entry of the edit folder is
+  removed) and checks the three upstreams and `critic_ranked` before writing anything. The pair objects come from
+  `critic_ranked` (config key, default `null`, repo-relative): the sidecar `<edit stem>.ranked.json` that
+  `world2 edit-pick` writes beside the edit file (`schema: world2.edit-ranked/1`, `scene`, `scan_sha256`,
+  `program_sha`, the full `ranked` list; rejected on another schema or program); else the stage folder's
+  `scan.json`; else every object with `critic_min_gaussians` Gaussians. `critic` records `objects_source`
+  (`ranked_file`, `scan` or `fallback`), `objects` and, for `ranked_file`, `scan_sha256`. Only placeable IDs
+  are kept (the first 8 in ranked order; S3 (p)), the others listed in `not_placeable`; `critic_objects_ids`
+  (default `null`) names them explicitly (`objects_source: "config"`). Try `k` of slot `s` takes object
+  `(s + k) mod len(objects)`.
+- **On the results page (S3-R11).** `world2.eval.report.STAGES` ends with `edit`; `collect` embeds each edit's own
+  `metrics.json` at `stages.edit.edits.<name>.metrics` (a missing file gives `null` and the name in
+  `stages.edit.missing_edits`), and `to_markdown` prints `## Edits` just before `## All metrics per stage`: one row
+  per edit (ops, locality minimum with the file's own pass/fail, hole fraction, residue maximum, placement,
+  settle penetration, determinism, source unchanged, the gates not measured, critic AUROC overall), `n/m` for a
+  null value, a line per edit whose critic has `n_pairs_distinct`, and a line per upstream named in
+  `sources.edit.upstream` with the first 12 hex of its `inputs.<upstream>.manifest_sha256`. All metrics prints only
+  the edit index's own scalars. A report without an `edit` stage renders as before. The eval kernel does not mount
+  the edit kernel, so `world2 report --json <report.json> --add-artifacts <root> --scene … --out …
+  [--add-kernel <key>=<user/slug>] [--add-version <key>=<N>]` adds the stages found under `<root>`
+  (`<stage>/<scene>/metrics.json`) to the report: `<key>` is an added stage or `<stage>.<upstream>` (written to
+  `sources.<stage>.upstream.<upstream>`). The added source has the keys `collect` gives one, with `path` relative to
+  `<root>` and `status`, `commit` and `finished` from the stage's manifest (`null` when absent). An added stage is
+  marked in the JSON (`sources.<stage>.added_by: "report --add-artifacts"`) and on the page (named as added in the
+  status line, `<stage> (added)` in Sources). A root with no stage, a stage already in the report, a key naming no
+  added stage, a value that does not parse, or `--add-artifacts` without `--json` exits 2 before anything is
+  written. The room evidence map declares `edit`, so `M6.report_regenerated` reads the
+  page's `sources.edit` once the page is rebuilt this way.
 
 ### 6.5.1 blocked_motion (S2)
 The stage `blocked_motion` (`world2.stages.stage_blocked_motion`, config `configs/blocked_motion.yaml`, kernel

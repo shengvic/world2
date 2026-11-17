@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, overload
 
 import numpy as np
 
@@ -117,16 +117,44 @@ CameraFn = Callable[[World, int], Camera]
 CAMERA_CLEARANCE = 0.15  # m: cameras keep this distance from walls and object footprints
 
 
-def camera_grid(program: SceneProgram, blocked: OccupancyGrid | None = None) -> OccupancyGrid:
+def camera_grid(
+    program: SceneProgram,
+    blocked: OccupancyGrid | None = None,
+    *,
+    eye_z: float | None = None,
+    always: Collection[int] = (),
+) -> OccupancyGrid:
     """Floor cells a camera may stand above: inside the room and off every object footprint
     (inflated by ``CAMERA_CLEARANCE``). Real rooms put furniture and walls where a naive follow /
     orbit eye would be (seen on mipnerf360_room: follow camera behind a wall, orbit through a
-    curtain box), so every camera eye is pulled toward its target until it is on a free cell."""
-    return occupancy_from_program(program, resolution=0.1, inflate=CAMERA_CLEARANCE, blocked=blocked)
+    curtain box), so every camera eye is pulled toward its target until it is on a free cell.
+
+    ``eye_z`` (opt-in, the edit stage): only boxes whose z range meets ``eye_z ± CAMERA_CLEARANCE``
+    count, plus the ids in ``always``; ``None`` counts every footprint (today's grid)."""
+    band = None if eye_z is None else (eye_z - CAMERA_CLEARANCE, eye_z + CAMERA_CLEARANCE)
+    return occupancy_from_program(
+        program, resolution=0.1, inflate=CAMERA_CLEARANCE, blocked=blocked, z_band=band, always=always
+    )
 
 
-def free_eye(grid: OccupancyGrid, eye: np.ndarray, towards: np.ndarray, step: float = 0.1) -> np.ndarray:
-    """Move ``eye`` horizontally toward ``towards`` until its cell is free (height unchanged)."""
+@overload
+def free_eye(
+    grid: OccupancyGrid, eye: np.ndarray, towards: np.ndarray, step: float = ..., *, fallback: Literal[True] = ...
+) -> np.ndarray: ...
+
+
+@overload
+def free_eye(
+    grid: OccupancyGrid, eye: np.ndarray, towards: np.ndarray, step: float = ..., *, fallback: bool
+) -> np.ndarray | None: ...
+
+
+def free_eye(
+    grid: OccupancyGrid, eye: np.ndarray, towards: np.ndarray, step: float = 0.1, *, fallback: bool = True
+) -> np.ndarray | None:
+    """Move ``eye`` horizontally toward ``towards`` until its cell is free (height unchanged).
+
+    With no free cell on the way the eye lands on ``towards`` (``fallback``) or ``None`` is returned."""
     e = np.asarray(eye, dtype=np.float64).copy()
     t = np.asarray(towards, dtype=np.float64)[:2]
     d = t - e[:2]
@@ -139,14 +167,23 @@ def free_eye(grid: OccupancyGrid, eye: np.ndarray, towards: np.ndarray, step: fl
         e[:2] += u * step
         travelled += step
     if not grid.is_free(e[:2]):
+        if not fallback:
+            return None
         e[:2] = t
     return e
 
 
 def camera_fn_for(
-    cfg: RolloutConfig, program: SceneProgram, rng: np.random.Generator, blocked: OccupancyGrid | None = None
+    cfg: RolloutConfig,
+    program: SceneProgram,
+    rng: np.random.Generator,
+    blocked: OccupancyGrid | None = None,
+    *,
+    follow_grid: OccupancyGrid | None = None,
 ) -> CameraFn:
-    """``blocked``: extra floor cells cameras avoid (``coverage_grid``: regions the capture never saw)."""
+    """``blocked``: extra floor cells cameras avoid (``coverage_grid``: regions the capture never saw).
+    ``follow_grid``: the grid the follow camera reads instead of ``camera_grid`` (the edit stage's
+    eye-height grid); other camera modes ignore it."""
     xmin, xmax, ymin, ymax = program.bounds()
     grid = camera_grid(program, blocked)
     free = grid.free_cells()
@@ -199,14 +236,16 @@ def camera_fn_for(
 
         return _first
 
+    fgrid = grid if follow_grid is None else follow_grid
+
     def _follow(world: World, k: int) -> Camera:
         pos, yaw = world.robot_pose()
         name = f"follow_{k:05d}"
         cam = follow_camera(pos, yaw, cfg.image_w, cfg.image_h, name=name, fov_x_deg=cfg.fov_x_deg)
-        if grid.is_free(cam.position[:2]):
+        if fgrid.is_free(cam.position[:2]):
             return cam
         # pull the eye toward the robot (whose cell is free at the camera clearance) and keep the view
-        eye = free_eye(grid, cam.position, pos)
+        eye = free_eye(fgrid, cam.position, pos)
         target = np.array([pos[0] + 0.5 * np.cos(yaw), pos[1] + 0.5 * np.sin(yaw), pos[2] + 0.4])
         return Camera.look_at(name, eye, target, cfg.image_w, cfg.image_h, cfg.fov_x_deg)
 
@@ -264,12 +303,18 @@ def random_free_point(grid: OccupancyGrid, rng: np.random.Generator) -> np.ndarr
     return grid.cell_to_world((int(rc[0]), int(rc[1])))
 
 
-def robot_grid(program: SceneProgram, blocked: OccupancyGrid | None = None) -> OccupancyGrid:
+def robot_grid(
+    program: SceneProgram, blocked: OccupancyGrid | None = None, *, clearance: float | None = None
+) -> OccupancyGrid:
     """Occupancy at the robot's clearance (its radius + 5 cm) over walls, object footprints and
-    ``blocked`` cells (``coverage_grid``): where the base may stand."""
+    ``blocked`` cells (``coverage_grid``): where the base may stand.
+
+    ``clearance`` (opt-in, the edit stage): only boxes whose bottom is at or under it count (a box
+    floating above the robot's body does not block the base); ``None`` counts every footprint."""
     robot = program.robots[0] if program.robots else None
     radius = robot.radius if robot else 0.3
-    return occupancy_from_program(program, resolution=0.1, inflate=radius + 0.05, blocked=blocked)
+    band = None if clearance is None else (-np.inf, clearance)
+    return occupancy_from_program(program, resolution=0.1, inflate=radius + 0.05, blocked=blocked, z_band=band)
 
 
 def _random_push(

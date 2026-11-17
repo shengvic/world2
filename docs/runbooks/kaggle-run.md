@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources)
+- **Last updated:** 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -149,11 +149,83 @@ kernel and key, so a figure in the page is never mistaken for the one a gate rea
 `--eval-kernel shengruan/world2-eval-mipnerf360-room-clean --eval-version 3 --evidence-map
 configs/evidence/mipnerf360_room.yaml`.
 
+A stage the eval kernel did not mount is added to a committed page with `--add-artifacts <root>` (the pulled
+output of that stage's own kernel), `--add-kernel <stage>=<owner/slug>` and `--add-version <stage>=<N>`
+(`<stage>.<upstream>=…` names an upstream of the added stage). The source is marked `added_by` in the JSON and
+"added" on the page; a stage already in the report, or a root with no stage, exits 2 and writes nothing. The
+room page's `edit` stage (S3) was added this way on 2026-11-17, with `--json docs/results/mipnerf360_room.json`:
+`--add-artifacts out/s3/r2b-demo-20261117/artifacts --add-kernel
+edit=shengruan/world2-edit-mipnerf360-room-s3demo-v2 --add-version edit=1 --add-kernel
+edit.jepa_train=shengruan/world2-jepa-train-mipnerf360-room-clean-20261109 --add-version edit.jepa_train=1`.
+A later run of the same command needs a `--json` without the `edit` stage (the eval kernel's `report.json`).
+
 The kernel log lists `eval: <stage> ← <kernel> (<status>, commit …)` per stage; `n_stages` in its metrics must equal the
 number of upstream kernels, otherwise a mount is missing (check `kernel_sources` in the rendered `kernel-metadata.json`).
 `make report SCENE=<scene>` still collects from a local `out/kaggle/<stage>/<scene>/` layout when every stage was pulled.
 
 Commit the regenerated page, update `docs/03-eval-plan.md` if a gate changed, and add a `memory/SESSION_LOG.md` entry.
+
+## 4a. Object edits (S3): the room scan (R1) and the demo with the critic (R2)
+
+`world2 edit` runs the `edit` stage locally (`uv run world2 edit --scene … --edits configs/edits/<scene>/<name>.json`
+or `--scan`); on Kaggle it is a GPU kernel with `upstream: [proxy]` (`configs/kaggle/edit.yaml`). Pass
+`-o renderer=gsplat` on every push. A suffix that starts with `-` is written with `=`; `<N>` is the `world2-src`
+version `make kaggle-src` prints, never typed from memory.
+
+R1, the scan (`scan.json`), then the demo file picked from it:
+
+```bash
+# pulls go to the main checkout's out/, also when run from a worktree
+OUT="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/out"
+make kaggle-src
+uv run world2 kaggle push --stage edit --scene mipnerf360_room --suffix=-s3scan-v1 --pin world2-src=<N> \
+  --timeout 1200 -o scan=true -o renderer=gsplat          # record "Kernel version <V>" from this output
+uv run world2 kaggle status --stage edit --scene mipnerf360_room --suffix=-s3scan-v1 --poll 60   # completion only
+uv run world2 kaggle output --stage edit --scene mipnerf360_room --suffix=-s3scan-v1 \
+  --dest $OUT/s3/r1-scan-<date>
+uv run world2 edit-pick --scan $OUT/s3/r1-scan-<date>/artifacts/edit/mipnerf360_room/scan.json \
+  --program $OUT/s5/room-inputs/proxy-v2/artifacts/proxy/mipnerf360_room/scene_program.json \
+  --scene mipnerf360_room --out configs/edits/mipnerf360_room/demo.json
+```
+
+`edit-pick` takes the first pair of ranked objects, in `(i + j, i)` order, whose file passes the dry plan, and prints
+the pairs it rejected. It exits 1 and writes nothing when fewer than two objects are evaluable or no pair passes: R2
+is then not pushed. When fewer than two objects pass 40 dB it prints the count; the owner may veto before R2.
+
+**Required before any `edit` push: the CPU dry plan.** It runs the stage's own planning (orbit, drive and, with
+`--critic`, the pair plans) with no render and no GPU, and exits 0 only when every part passes:
+
+```bash
+uv run world2 edit-plan --program $OUT/s5/room-inputs/proxy-v2/artifacts/proxy/mipnerf360_room/scene_program.json \
+  --edits configs/edits/mipnerf360_room/demo.json --scene mipnerf360_room --out <scratch>/room-plan.json \
+  --critic --ranked configs/edits/mipnerf360_room/demo.ranked.json \
+  --rollouts-manifest <pulled rollouts kernel>/artifacts/rollouts/mipnerf360_room/manifest.json   # + the push's -o
+```
+
+Exit 1 (a part fails; the JSON says which) or 2 (bad input) means the push does not go. With the critic on, the
+dry plan must pass `--rollouts-manifest` with the `manifest.json` pulled from the rollouts kernel the push will
+mount (the `--upstream-suffix rollouts=…` below), and the record's `critic.rollouts_config_source` must read
+`manifest`; a plan made from the local config (`local`, with a warning) does not clear the push.
+
+R2, the demo edit with the critic (commit `demo.json` and its `demo.ranked.json` sidecar first so
+`world2-src` carries them):
+
+```bash
+make kaggle-src     # world2-src now holds configs/edits/mipnerf360_room/demo{,.ranked}.json
+uv run world2 kaggle push --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 --pin world2-src=<N+1> \
+  --timeout 2160 \
+  --upstream proxy,rollouts,jepa_features,jepa_train \
+  --upstream-suffix rollouts=-v6,jepa_features=-v6,jepa_train=-clean-20261109 \
+  -o edits=configs/edits/mipnerf360_room/demo.json -o critic_enabled=true -o renderer=gsplat \
+  -o critic_ranked=configs/edits/mipnerf360_room/demo.ranked.json
+  # record "Kernel version <V>" from this output
+uv run world2 kaggle status --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 --poll 60   # completion only
+uv run world2 kaggle output --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 \
+  --dest $OUT/s3/r2-demo-<date>
+```
+
+Both runs must report `renderer == "gsplat"` in their metrics. The Makefile targets forward no `-o` overrides, so
+these use `world2 kaggle push` directly.
 
 ## 5. Troubleshooting
 

@@ -115,9 +115,9 @@
     }
   ],
   "generated": {
-    "commit": "20078fcbba15203a83f5e5cd823c530789639ae4",
+    "commit": "2afb2ed8061962404d10d2b52c1d0cdd0feaf9ad",
     "dirty": false,
-    "when": "2026-11-17T22:44:30+00:00"
+    "when": "2026-11-17T17:51:41+00:00"
   },
   "not_in_scope": [
     {
@@ -197,10 +197,6 @@
       "reason": "scope scene: measured in real-scene reports"
     },
     {
-      "id": "M4.blocked_motion",
-      "reason": "scope scene: measured in real-scene reports"
-    },
-    {
       "id": "M5.probe_memory",
       "reason": "scope scene: measured in real-scene reports"
     },
@@ -214,6 +210,22 @@
     },
     {
       "id": "M6.report_regenerated",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "S3.source_unchanged",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "S3.locality_psnr",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "S3.settle_penetration",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "S3.determinism",
       "reason": "scope scene: measured in real-scene reports"
     }
   ],

@@ -40,13 +40,16 @@ Not in scope for this scene:
 - `M4.planning`: scope scene: measured in real-scene reports
 - `M4.critic_auroc`: scope scene: measured in real-scene reports
 - `M4.blocked_auroc`: scope scene: measured in real-scene reports
-- `M4.blocked_motion`: scope scene: measured in real-scene reports
 - `M5.probe_memory`: scope scene: measured in real-scene reports
 - `M5.probe_step_time`: scope scene: measured in real-scene reports
 - `M5.lpips`: scope scene: measured in real-scene reports
 - `M6.report_regenerated`: scope scene: measured in real-scene reports
+- `S3.source_unchanged`: scope scene: measured in real-scene reports
+- `S3.locality_psnr`: scope scene: measured in real-scene reports
+- `S3.settle_penetration`: scope scene: measured in real-scene reports
+- `S3.determinism`: scope scene: measured in real-scene reports
 
-Status **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 24 not in scope (binding gates; 0 logged).
+Status **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 27 not in scope (binding gates; 0 logged).
 
-Report generated at commit `20078fcbba15` on 2026-11-17.
+Report generated at commit `2afb2ed80619` on 2026-11-17.
 <!-- acceptance:end -->

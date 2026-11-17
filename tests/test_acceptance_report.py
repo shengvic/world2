@@ -1007,6 +1007,28 @@ def test_report_regenerated_fails_when_a_declared_stage_is_not_in_the_report(tmp
     assert gate["status"] == "pass" and "missing_stages" not in gate["default"]["evidence"]
 
 
+def test_report_regenerated_reads_the_edit_stage_added_with_add_artifacts(tmp_path: Path) -> None:
+    """S3 Task 9 (addendum 10): a map that declares `edit` fails M6 on a report without `sources.edit`, and
+    passes once `add_artifacts` merged an edit stage whose manifest reads `done`. Fixture numbers, not run data."""
+    from world2.eval.report import add_artifacts
+
+    stages = ["recon", "proxy", "edit", "eval"]
+    base = {"scene": "room", "generated": {}, "stages": {"recon": {}, "proxy": {}},
+            "sources": {"recon": {"status": "done"}, "proxy": {"status": "done"}}}  # fmt: skip
+    gate = _m6_report(tmp_path / "before", stages, {"recon": "done", "proxy": "done"})
+    assert gate["status"] == "fail"
+    assert gate["default"]["evidence"]["missing_stages"] == ["edit"]
+    assert "declared stage(s) not in the report's sources: edit" in gate["default"]["reason"]
+    root = tmp_path / "artifacts"
+    _write(root / "edit" / "room" / "metrics.json", {"complete": True, "edits": {}, "n_edits": 0})
+    _write(root / "edit" / "room" / "manifest.json", {"stage": "edit", "status": "done", "commit": "abc"})
+    merged = add_artifacts(base, root, "room", {}, {})
+    sources = {k: str(v["status"]) for k, v in merged["sources"].items()}
+    assert sources == {"recon": "done", "proxy": "done", "edit": "done"}
+    gate = _m6_report(tmp_path / "after", stages, sources)
+    assert gate["status"] == "pass" and "missing_stages" not in gate["default"]["evidence"]
+
+
 def test_register_note_is_in_the_markdown(setup: dict[str, Path]) -> None:
     """A9: the register note is rendered in the Note column."""
     register = [dict(g) for g in REGISTER]
@@ -1045,3 +1067,88 @@ def test_verify_rechecks_the_attested_file(setup: dict[str, Path]) -> None:
     result = _invoke(setup, "room", "--verify")
     assert result.exit_code == 1
     assert "M1.ply_opens (default attested file): changed" in result.output
+
+
+# --- S3 gates: logged, never binding (S3 §5.5; Task 7) ----------------------------------------------
+
+S3_IDS = {"S3.source_unchanged", "S3.locality_psnr", "S3.settle_penetration", "S3.determinism"}
+
+
+def _gates(**changes: Any) -> dict[str, Any]:
+    """Shaped like the `gates` block of one edit; fixture numbers, not the evidence of a run."""
+    gates: dict[str, Any] = {
+        "source_unchanged": True,
+        "locality_psnr_min_db": 45.0,
+        "settle_penetration_m": 0.001,
+        "determinism": True,
+        "not_measured": [],
+    }
+    return {**gates, **changes}
+
+
+def _edit_gates(**changes: Any) -> dict[str, Any]:
+    """Shaped like an edit-stage `metrics.json` (the stage index) whose `demo` edit holds the given gates."""
+    gates = _gates(**changes)
+    return {"edits": {"demo": {"gates": gates}}, "gates": gates, "gates_of": "demo", "last_run": "edit:demo"}
+
+
+def _room_edit_report(
+    tmp_path: Path, index: dict[str, Any] | None = None, **changes: Any
+) -> tuple[int, dict[str, Any]]:
+    """`world2 acceptance` on the committed room map over an evidence root holding only an edit index."""
+    emap = ar.load_evidence_map(ROOT / "configs" / "evidence" / "mipnerf360_room.yaml")
+    evidence = tmp_path / "out"
+    _write(evidence / emap.sources["edit_metrics"].path, _edit_gates(**changes) if index is None else index)
+    out = tmp_path / "acceptance"
+    result = CliRunner().invoke(app, [
+        "acceptance", "--scene", "mipnerf360_room", "--evidence-root", str(evidence), "--out", str(out), "--no-docs",
+    ])  # fmt: skip
+    return result.exit_code, json.loads((out / "mipnerf360_room.json").read_text())
+
+
+def test_s3_locality_below_threshold_is_logged_not_binding(tmp_path: Path) -> None:
+    code_low, low = _room_edit_report(tmp_path / "low", locality_psnr_min_db=35.0)
+    code_high, high = _room_edit_report(tmp_path / "high", locality_psnr_min_db=45.0)
+    locality = _by_id(low)["S3.locality_psnr"]
+    assert locality["status"] == "fail" and locality["binding"] is False
+    assert locality["default"]["value"] == 35.0
+    assert _by_id(high)["S3.locality_psnr"]["status"] == "pass"
+    assert "S3.locality_psnr | fail | logged" in ar.to_markdown(low)
+    assert code_low == code_high and low["status"] == high["status"] and low["counts"] == high["counts"]
+    assert all(_by_id(low)[gate_id]["binding"] is False for gate_id in S3_IDS)
+
+
+def test_s3_null_settle_is_pending(tmp_path: Path) -> None:
+    _, report = _room_edit_report(tmp_path, settle_penetration_m=None)
+    settle = _by_id(report)["S3.settle_penetration"]
+    assert settle["status"] == "pending" and settle["default"]["passes"] is None
+
+
+def test_s3_gates_read_the_demo_edit_by_name(tmp_path: Path) -> None:
+    """Final review I1: the four S3 gates read `edits.demo.gates`, never the top-level block (which copies the
+    last edit run) nor another edit; an index without a `demo` edit leaves them pending, never pass."""
+    other = _gates(source_unchanged=False, locality_psnr_min_db=30.0, settle_penetration_m=0.5, determinism=False)
+    demo = _gates(locality_psnr_min_db=41.5)
+    index = {"edits": {"demo": {"gates": demo}, "other": {"gates": other}}, "gates": other, "gates_of": "other",
+             "last_run": "scan"}  # fmt: skip
+    _, report = _room_edit_report(tmp_path / "demo", index)
+    gates = _by_id(report)
+    assert {gate_id: gates[gate_id]["status"] for gate_id in S3_IDS} == dict.fromkeys(S3_IDS, "pass")
+    assert gates["S3.locality_psnr"]["default"]["value"] == 41.5
+    del index["edits"]["demo"]
+    _, report = _room_edit_report(tmp_path / "no_demo", index)
+    gates = _by_id(report)
+    assert {gate_id: gates[gate_id]["status"] for gate_id in S3_IDS} == dict.fromkeys(S3_IDS, "pending")
+    assert all(gates[gate_id]["default"]["passes"] is None for gate_id in S3_IDS)
+    assert "edits.demo.gates" in gates["S3.locality_psnr"]["default"]["reason"]
+
+
+@pytest.mark.parametrize("evidence_map", ["mipnerf360_garden.yaml", "simroom.e2e.yaml"])
+def test_s3_gates_not_in_scope_without_edit_stage(evidence_map: str) -> None:
+    gates = load_register(ROOT / "configs" / "gates.yaml")
+    emap = ar.load_evidence_map(ROOT / "configs" / "evidence" / evidence_map, {g.id for g in gates})
+    assert "edit" not in emap.stages
+    context = ar.Context(evidence_root=Path("/nonexistent"), repo_root=ROOT, attestations=[], attestations_path="a")
+    report = ar.build_report(gates, [], emap, context, generated=CLEAN)
+    assert {n["id"] for n in report["not_in_scope"]} >= S3_IDS
+    assert not S3_IDS & {g["id"] for g in report["gates"]}

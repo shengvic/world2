@@ -48,37 +48,45 @@ class SceneAssets:
         robot: RobotSpec | None = None,
         spacing: float = 0.1,
         textured: bool = True,
+        *,
+        proxy: bool = True,
     ) -> SceneAssets:
         """``splats`` = reconstructed Gaussians with object ids (world frame at the program's poses).
-        Without them the program's own box appearance is used (synthetic scenes)."""
+        Without them the program's own box appearance is used (synthetic scenes). ``proxy=False`` skips the
+        proxy Gaussians (no ``proxy`` render mode then; the critic pair clips render ``rgb`` only)."""
         gs = (
             splats
             if splats is not None
             else program_to_gaussians(program, spacing=spacing, mode="object", textured=textured)
         )
-        proxy = program_to_gaussians(program, spacing=spacing, mode="proxy", textured=False)
+        proxy_gs = (
+            program_to_gaussians(program, spacing=spacing, mode="proxy", textured=False)
+            if proxy
+            else gs.subset(torch.zeros(len(gs), dtype=torch.bool))
+        )
         dyn_ids = [o.id for o in program.dynamic_objects()]
         is_dyn = torch.zeros(len(gs), dtype=torch.bool)
-        is_dyn_p = torch.zeros(len(proxy), dtype=torch.bool)
+        is_dyn_p = torch.zeros(len(proxy_gs), dtype=torch.bool)
         dynamic: dict[int, GaussianSet] = {}
         proxy_dynamic: dict[int, GaussianSet] = {}
         for oid in dyn_ids:
             o = program.object_by_id(oid)
             T_inv = invert(pose_to_matrix(np.asarray(o.pose.pos), np.asarray(o.pose.quat)))
             sel = gs.object_ids == oid
-            selp = proxy.object_ids == oid
+            selp = proxy_gs.object_ids == oid
             is_dyn |= sel
             is_dyn_p |= selp
             if int(sel.sum()) > 0:
                 dynamic[oid] = gs.subset(sel).transformed(T_inv)
-            proxy_dynamic[oid] = proxy.subset(selp).transformed(T_inv)
+            if proxy:
+                proxy_dynamic[oid] = proxy_gs.subset(selp).transformed(T_inv)
         robot = robot if robot is not None else (program.robots[0] if program.robots else None)
         rob = robp = None
         if robot is not None and robot.model.startswith("builtin:"):
             rob = robot_gaussians(robot, spacing=min(spacing, 0.08))
-            robp = robot_gaussians(robot, spacing=min(spacing, 0.08), mode="proxy")
+            robp = robot_gaussians(robot, spacing=min(spacing, 0.08), mode="proxy") if proxy else None
         ids = [o.id for o in program.objects] + ([ROBOT_ID] if rob is not None else [])
-        return cls(program, gs.subset(~is_dyn), dynamic, proxy.subset(~is_dyn_p), proxy_dynamic, rob, robp, ids)
+        return cls(program, gs.subset(~is_dyn), dynamic, proxy_gs.subset(~is_dyn_p), proxy_dynamic, rob, robp, ids)
 
     def _assemble(
         self,
@@ -148,6 +156,8 @@ def compose(
             seg = renderer.render(gs, cam, colors=assets._onehot(gs))
             frame.seg = seg_from_channels(seg.rgb, [-1, *assets.channel_ids], seg.alpha)
     if "proxy" in modes:
+        if len(assets.proxy_background) == 0 and not assets.proxy_dynamic:
+            raise ValueError("compose: these assets were built with proxy=False")
         gp = assets._assemble(True, obj_poses, robot_pose)
         frame.proxy = renderer.render(gp, cam, background=np.array([0.19, 0.2, 0.23])).rgb
     return frame

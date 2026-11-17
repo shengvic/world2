@@ -12,11 +12,13 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **Audited baseline (S1 built, 2026-11-16; not accepted):** the gate register `configs/gates.yaml`
   and `world2 acceptance` give one report per scene, `docs/results/<scene>.acceptance.json`; the README
   scoreboard and the results-page gate blocks are generated from them (`make docs-check`). Since the
-  S1 closure (2026-11-17; reports of 2026-11-16 UTC, made from a clean tree) all three scenes read `pending`:
+  S1 closure (2026-11-17; reports regenerated 2026-11-17 UTC with the S3 gates, from a clean tree) all three scenes
+  read `pending`:
   room 22 pass · 0 fail · 3 pending · 2 exception (its page is built from the clean eval kernel
   `shengruan/world2-eval-mipnerf360-room-clean` v3, which mounts `refiner_probe`; `M6.report_regenerated`
-  passes); garden 17 pass · 6 pending · 1 exception · 3 not in scope (no refiner); simroom 3 pass ·
-  1 pending · 1 exception. Exceptions:
+  passes; 5 logged gates: `M4.blocked_auroc` and the four S3 gates, `S3.locality_psnr` fails); garden 17 pass ·
+  6 pending · 1 exception · 7 not in scope (no refiner, no edit stage); simroom 3 pass · 1 pending · 1 exception ·
+  27 not in scope. Exceptions:
   `M1.resume_psnr` (ADR-023, shared-prefix, 0.0746 dB vs default 0.1535 dB) and `M3.depth_alignment`
   (ADR-024, dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). Open: `M1.ply_opens`
   (owner attestation), `M3.silhouette_alignment` (owner decision), `M0.check_green` (`make check-record`
@@ -36,6 +38,13 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   `M4.blocked_motion` reads `pending` (not binding); on this branch garden reads 4 not in scope. ADR-035 is
   proposed. GPU: 2.2444 session wall hours of the 4.0 h ceiling (4.4889 allocated hours on two T4s; the unit
   awaits the owner).
+- **S3 object edit (built and reviewed 2026-11-18, branch `s3/object-edit`; not merged, not accepted):** plan
+  `docs/superpowers/plans/2026-11-16-s3-object-edit.md`, Tasks 1–9, final review, one fix wave, re-review
+  approved. The four S3 gates are in the register, logged (not binding until an ADR), and read the demo edit
+  by name (`edits.demo.gates.*`). Room demo `-s3demo-v2` (move 26, remove 18): locality 37.81 dB fails 40 dB
+  `[estimate]`; the critic on impossible edits is negative (AUROC 0.573, interval 0.454–0.684, 23 valid
+  pairs; `docs/03` §4.7). ADR-029, ADR-030 and ADR-031 are proposed; spec amendments (m)–(p) await the owner.
+  GPU: 0.989 allocated T4 hours of the 2.0 h ceiling.
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
   (≈ 21 T4 GPU-h; `docs/04`), then the clean rollout-split room retraining (predictor 35.01 %, pose
   6.52 cm, planning 20/20 vs executed A* 16/20, critic 0.8578 on 30 unseen rollouts), the throughput
@@ -125,6 +134,7 @@ make docs-sync / make docs-check   # rewrite / check the generated blocks (resul
 make check-record # make check, then this commit's CI run -> out/validation/check-record.json (M0.check_green)
 make kaggle-src kaggle-smoke kaggle-push STAGE=… SCENE=… kaggle-status kaggle-output kaggle-promote
 uv run world2 kaggle push --stage … --scene … --suffix -vN --upstream-suffix stage=-vN,… --pin world2-src=N -o key=value
+uv run world2 edit --scene … --edits configs/edits/<scene>/<name>.json   # object edit (or --scan; S3)
 uv run world2 report --json <pulled report.json> --scene … --out docs/results/<scene>.md   # results page
 SLI_DATA_ROOT=<data root> python -m world2.capture.sli_sources scan|verify|record|report   # shared capture registry (ADR-020)
 ```
