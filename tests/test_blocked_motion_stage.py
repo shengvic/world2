@@ -161,18 +161,68 @@ def _tiny_root(root: Path) -> Path:
     return root
 
 
-def _freeze_args(d: Path) -> list[str]:
-    """``freeze`` arguments for the tuning pull ``d``: a push timeout 100 s above the run's budget (bootstrap 100 s)
-    and a remaining time whose cap is 20 goals."""
+# ``freeze`` plans with ``cap = 20 * floor((R - bootstrap - margin - setup) / per_goal / 20)`` where ``R`` is the
+# integer ``--remaining-s`` (``freeze`` applies ``int()``) and ``per_goal = s_goal_arm * n_arms`` is measured.
+# With ``F = bootstrap + margin + setup`` the ratio is ``x = (R - F) / per_goal`` and ``cap == 20`` iff
+# ``20 <= x < 40``; ``cap < 20`` iff ``x < 20``. ``R`` is an integer, so rounding it moves ``x`` by up to
+# ``1 / per_goal`` goals; the targets below sit away from both edges so that no positive timing flips them:
+#   fits:      R = ceil(F + 25 * per_goal)      -> x in [25, 25 + 1/per_goal): cap >= 20 always, and cap == 20
+#                                                  whenever 1/per_goal < 15, i.e. per_goal >= EXACT_CAP_PER_GOAL
+#   too short: R = ceil(F + 15 * per_goal) - 1  -> R - F < 15 * per_goal, so x < 15 and cap == 0 for any per_goal
+# (the pure test ``test_freeze_remaining_times_do_not_depend_on_the_timings`` runs both over a spread of timings).
+EXACT_CAP_PER_GOAL = 0.1  # s per goal over all arms; below it one second of ``R`` is worth more than 10 goals
+BOOTSTRAP_S = 100  # _freeze_args: push timeout = the run's budget + 100 s
+MARGIN_S = 300  # configs/kaggle/blocked_motion.yaml margin_s
+
+
+def _fits_remaining(fixed_s: float, per_goal_s: float) -> int:
+    """The ``--remaining-s`` whose cap is 20 goals (exactly 20 once ``per_goal_s >= EXACT_CAP_PER_GOAL``)."""
+    return math.ceil(fixed_s + 25 * per_goal_s)
+
+
+def _too_short_remaining(fixed_s: float, per_goal_s: float) -> int:
+    """The ``--remaining-s`` whose cap is under 20 goals, for any positive ``per_goal_s``."""
+    return math.ceil(fixed_s + 15 * per_goal_s) - 1
+
+
+def _measured_plan_inputs(d: Path) -> tuple[float, float]:
+    """``(fixed_s, per_goal_s)`` of the tuning pull ``d``: bootstrap + margin + setup, and the slowest arm's mean
+    seconds per goal times the number of arms; both measured, so they change with the machine."""
     from world2.eval.blocked_motion import load_trace
 
     ev = json.loads((d / "eval_result.json").read_text())
     arms = ["head", "nohead"] + (["posterior"] if ev["retire_candidate"] == "posterior" else [])
     tr = load_trace(d / "trace.npz")["arms"]
     s_max = max(sum(r["seconds"] for r in tr[a]["per_goal"]) / len(tr[a]["per_goal"]) for a in arms)
-    push = ev["timing"]["budget_timeout_s"] + 100
-    remaining = math.ceil(100 + 300 + ev["timing"]["setup_s"] + 30 * s_max * len(arms))
+    return BOOTSTRAP_S + MARGIN_S + float(ev["timing"]["setup_s"]), s_max * len(arms)
+
+
+def _freeze_args(d: Path, remaining: int | None = None) -> list[str]:
+    """``freeze`` arguments for the tuning pull ``d``: a push timeout 100 s above the run's budget (bootstrap 100 s)
+    and, unless ``remaining`` is given, a remaining time whose cap is 20 goals (see ``_fits_remaining``)."""
+    ev = json.loads((d / "eval_result.json").read_text())
+    push = ev["timing"]["budget_timeout_s"] + BOOTSTRAP_S
+    if remaining is None:
+        remaining = _fits_remaining(*_measured_plan_inputs(d))
     return ["--pull", str(d), f"--remaining-s={remaining}", f"--push-timeout-s={push}", f"--profile={PROFILE}"]
+
+
+def test_freeze_remaining_times_do_not_depend_on_the_timings() -> None:
+    from world2.eval.blocked_motion import plan_n_goals
+
+    kw = {"ppg": 100.0, "rpg": 100.0, "gpos": 100.0, "grev": 100.0, "bootstrap_s": float(BOOTSTRAP_S)}
+    for s_goal in (0.01, 0.03, 0.07, 0.1, 0.37, 1.0, 2.5, 13.0, 100.0):
+        for setup in (0.0, 0.4, 7.9, 600.0):
+            for n_arms in (2, 3):
+                per_goal = s_goal * n_arms
+                fixed = BOOTSTRAP_S + MARGIN_S + setup
+                plan = dict(s_goal_arm=s_goal, n_arms=n_arms, margin_s=float(MARGIN_S), setup_s=setup, **kw)
+                fits = plan_n_goals(remaining_s=float(int(_fits_remaining(fixed, per_goal))), **plan)
+                short = plan_n_goals(remaining_s=float(int(_too_short_remaining(fixed, per_goal))), **plan)
+                assert fits["n_goals"] == 20 and fits["cap"] >= 20, (s_goal, setup, n_arms, fits)
+                if per_goal >= EXACT_CAP_PER_GOAL:
+                    assert fits["cap"] == 20, (s_goal, setup, n_arms, fits)
+                assert short["n_goals"] == 0 and short["cap"] < 20, (s_goal, setup, n_arms, short)
 
 
 @pytest.fixture(scope="module")
@@ -841,7 +891,11 @@ def test_freeze_writes_a_frozen_profile(frozen: Path, main_run: tuple[dict[str, 
     v = prof.values
     ev = json.loads((main_run[1] / "eval_result.json").read_text())
     assert v["frozen"] is True and v["scene"] == SCENE
-    assert v["n_goals"] == v["plan"]["n_goals"] == 20 and v["plan"]["cap"] == 20
+    assert v["n_goals"] == v["plan"]["n_goals"] == 20
+    # cap is exactly 20 unless the measured run is so fast that one second of --remaining-s is worth over 10 goals
+    assert v["plan"]["cap"] == 20 or (
+        v["plan"]["cap"] > 20 and _measured_plan_inputs(main_run[1])[1] < EXACT_CAP_PER_GOAL
+    )
     assert v["tuning"] == {"seed": 0, "n_goals": 2} and v["tuning_episodes_sha256"] == ev["tuning_episodes_sha256"]
     assert v["identity"] == ev["identity"] and v["retire_candidate"] == ev["retire_candidate"]
     assert v["backoff_speed"] == ev["fix_d"]["backoff_speed_used"]
@@ -866,8 +920,8 @@ def test_freeze_refusals(frozen: Path, main_run: tuple[dict[str, Any], Path], tm
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(paths, "repo_root", lambda: root)
         args = _freeze_args(d)
-        too_short = [a if not a.startswith("--remaining-s") else "--remaining-s=500" for a in args]
-        assert main(["freeze", *too_short, *LAUNCH]) == 2  # cap < 20: n_goals 0
+        too_short = _freeze_args(d, _too_short_remaining(*_measured_plan_inputs(d)))
+        assert main(["freeze", *too_short, *LAUNCH]) == 2  # cap < 20: n_goals 0, for any measured timing
         neg = [a if not a.startswith("--push-timeout-s") else "--push-timeout-s=10" for a in args]
         assert main(["freeze", *neg, *LAUNCH]) == 2  # bootstrap_s negative
         bad = tmp_path / "pull"
