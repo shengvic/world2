@@ -404,6 +404,22 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   are kept (the first 8 in ranked order; S3 (p)), the others listed in `not_placeable`; `critic_objects_ids`
   (default `null`) names them explicitly (`objects_source: "config"`). Try `k` of slot `s` takes object
   `(s + k) mod len(objects)`.
+- **On the results page (S3-R11).** `world2.eval.report.STAGES` ends with `edit`; `collect` embeds each edit's own
+  `metrics.json` at `stages.edit.edits.<name>.metrics` (a missing file gives `null` and the name in
+  `stages.edit.missing_edits`), and `to_markdown` prints `## Edits` just before `## All metrics per stage`: one row
+  per edit (ops, locality minimum with the file's own pass/fail, hole fraction, residue maximum, placement,
+  settle penetration, determinism, source unchanged, the gates not measured, critic AUROC overall), `n/m` for a
+  null value, a line per edit whose critic has `n_pairs_distinct`, and a line per upstream named in
+  `sources.edit.upstream` with the first 12 hex of its `inputs.<upstream>.manifest_sha256`. All metrics prints only
+  the edit index's own scalars. A report without an `edit` stage renders as before. The eval kernel does not mount
+  the edit kernel, so `world2 report --json <report.json> --add-artifacts <root> --scene … --out …
+  [--add-kernel <key>=<user/slug>] [--add-version <key>=<N>]` adds the stages found under `<root>`
+  (`<stage>/<scene>/metrics.json`) to the report: `<key>` is an added stage or `<stage>.<upstream>` (written to
+  `sources.<stage>.upstream.<upstream>`). The added source has the keys `collect` gives one, with `path` relative to
+  `<root>` and `status`, `commit` and `finished` from the stage's manifest (`null` when absent). A stage already in
+  the report, a key naming no added stage, a value that does not parse, or `--add-artifacts` without `--json`
+  exits 2 before anything is written. The room evidence map declares `edit`, so `M6.report_regenerated` reads the
+  page's `sources.edit` once the page is rebuilt this way.
 
 ## 7. One-call compositor (ADR-002)
 

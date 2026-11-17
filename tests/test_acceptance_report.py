@@ -1007,6 +1007,28 @@ def test_report_regenerated_fails_when_a_declared_stage_is_not_in_the_report(tmp
     assert gate["status"] == "pass" and "missing_stages" not in gate["default"]["evidence"]
 
 
+def test_report_regenerated_reads_the_edit_stage_added_with_add_artifacts(tmp_path: Path) -> None:
+    """S3 Task 9 (addendum 10): a map that declares `edit` fails M6 on a report without `sources.edit`, and
+    passes once `add_artifacts` merged an edit stage whose manifest reads `done`. Fixture numbers, not run data."""
+    from world2.eval.report import add_artifacts
+
+    stages = ["recon", "proxy", "edit", "eval"]
+    base = {"scene": "room", "generated": {}, "stages": {"recon": {}, "proxy": {}},
+            "sources": {"recon": {"status": "done"}, "proxy": {"status": "done"}}}  # fmt: skip
+    gate = _m6_report(tmp_path / "before", stages, {"recon": "done", "proxy": "done"})
+    assert gate["status"] == "fail"
+    assert gate["default"]["evidence"]["missing_stages"] == ["edit"]
+    assert "declared stage(s) not in the report's sources: edit" in gate["default"]["reason"]
+    root = tmp_path / "artifacts"
+    _write(root / "edit" / "room" / "metrics.json", {"complete": True, "edits": {}, "n_edits": 0})
+    _write(root / "edit" / "room" / "manifest.json", {"stage": "edit", "status": "done", "commit": "abc"})
+    merged = add_artifacts(base, root, "room", {}, {})
+    sources = {k: str(v["status"]) for k, v in merged["sources"].items()}
+    assert sources == {"recon": "done", "proxy": "done", "edit": "done"}
+    gate = _m6_report(tmp_path / "after", stages, sources)
+    assert gate["status"] == "pass" and "missing_stages" not in gate["default"]["evidence"]
+
+
 def test_register_note_is_in_the_markdown(setup: dict[str, Path]) -> None:
     """A9: the register note is rendered in the Note column."""
     register = [dict(g) for g in REGISTER]

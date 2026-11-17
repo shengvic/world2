@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeVar
 
 import typer
 
@@ -296,6 +297,23 @@ def check_record(
     typer.echo(f"check record: all_green {verdict} — {record['reason']} -> {out}")
 
 
+_T = TypeVar("_T")
+
+
+def _key_values(items: list[str], option: str, cast: Callable[[str], _T]) -> dict[str, _T]:
+    """``key=value`` options as a dict; a malformed item raises ``ValueError`` naming the option."""
+    out: dict[str, _T] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep or not key or not value:
+            raise ValueError(f"{option} {item!r}: expected <key>=<value>")
+        try:
+            out[key] = cast(value)
+        except ValueError as e:
+            raise ValueError(f"{option} {item!r}: {value!r} does not parse") from e
+    return out
+
+
 @app.command()
 def report(
     artifacts: Annotated[
@@ -323,12 +341,45 @@ def report(
     evidence_root: Annotated[
         Path, typer.Option("--evidence-root", help="root of the map's `evidence` paths, as shown")
     ] = Path("out"),
+    add_artifacts: Annotated[
+        Path | None,
+        typer.Option(
+            "--add-artifacts",
+            help="with --json: add the stages found under this root (<stage>/<scene>/metrics.json), e.g. edit",
+        ),
+    ] = None,
+    add_kernel: Annotated[
+        list[str] | None,
+        typer.Option("--add-kernel", help="<stage>=<user/slug> or <stage>.<upstream>=<user/slug> (repeatable)"),
+    ] = None,
+    add_version: Annotated[
+        list[str] | None,
+        typer.Option("--add-version", help="<stage>=<N> or <stage>.<upstream>=<N> (repeatable)"),
+    ] = None,
 ) -> None:
-    """Collect stage metrics into one markdown/json report (or re-render a pulled ``report.json``)."""
-    from world2.common.io import load_json, save_json
-    from world2.eval.report import collect, to_markdown
+    """Collect stage metrics into one markdown/json report (or re-render a pulled ``report.json``).
 
+    ``--add-artifacts`` merges stages the eval kernel does not mount (the ``edit`` stage) into ``--json``;
+    every check runs before anything is written, and a refused merge exits 2."""
+    from world2.common.io import load_json, save_json
+    from world2.eval.report import ReportMergeError, collect, to_markdown
+    from world2.eval.report import add_artifacts as merge_artifacts
+
+    if add_artifacts is None and (add_kernel or add_version):
+        typer.echo("--add-kernel / --add-version need --add-artifacts", err=True)
+        raise typer.Exit(2)
+    if add_artifacts is not None and from_json is None:
+        typer.echo("--add-artifacts needs --json (the report to add the stages to)", err=True)
+        raise typer.Exit(2)
     rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene)
+    if add_artifacts is not None:
+        try:
+            kernels = _key_values(add_kernel or [], "--add-kernel", str)
+            versions = _key_values(add_version or [], "--add-version", int)
+            rep = merge_artifacts(rep, add_artifacts, scene, kernels, versions)
+        except (ReportMergeError, ValueError) as e:
+            typer.echo(f"report: {e}; nothing written", err=True)
+            raise typer.Exit(2) from e
     acc = dict(load_json(acceptance)) if acceptance else None
     files: dict[str, str] | None = None
     page_file: str | None = None
