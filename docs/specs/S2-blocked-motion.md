@@ -43,8 +43,8 @@ What the audit found on room, 20 goals, 278 executed steps:
 - 3 of the 5 misses are reverse actions (35 of 37 without re-localisation). Reverse is about 3.5 %
   of training frames (`reverse_prob: 0.1`). Measured since: 1.25 % on the 1,000-rollout throughput run
   (S2 plan, finding F7) `[verify]`; the room's v6 rollouts give 1.23 % (`docs/results/mipnerf360_room.json`,
-  `stages.rollouts.actions.reverse_frac` 0.012333; `docs/03` gives 3.5 % for v5). The scripted back-off (`backoff_speed: -0.5`, taken
-  after 3 blocked steps) issues exactly this kind of action.
+  `stages.rollouts.actions.reverse_frac` 0.012333; `docs/03` gives 3.5 % for v5). The scripted back-off
+  (`backoff_speed: -0.5`, taken after 3 blocked steps) issues exactly this kind of action.
 - Planning still succeeds on 20/20 goals, and garden reaches 20/20 with no head at all.
 
 **Outcome (2026-11-18).** Two runs of the stage `blocked_motion` on the room: tuning (20 goals, four arms) and
@@ -138,13 +138,13 @@ Amended 2026-11-17 by plan D13: the evaluation `n_goals` is not fixed at 20. Fro
 (evaluation arms only) `freeze` measures the probe positives per goal `ppg`, the reverse positives per goal `rpg`,
 and the shares of goals with any positive `gpos` and with any reverse positive `grev`, and sets
 `need = max(200/ppg, 30/rpg, 10/gpos, 5/grev)` and `n_goals = 20·⌈1.25·need/20⌉`, capped at
-`cap = 20·⌊(remaining_s − bootstrap_s − margin_s − setup_s) / (s_goal_arm · n_arms) / 20⌋`, where `remaining_s`
-is the eval launch's push timeout, `bootstrap_s` = the tuning run's push timeout minus its `budget_timeout_s`,
-`margin_s` is the stage's Kaggle margin (`configs/kaggle/blocked_motion.yaml`), `setup_s` comes from the tuning
-run's timing and `s_goal_arm` is its slowest evaluation arm's mean seconds per goal. A cap under 20 gives `n_goals` 0 and `freeze` refuses. `need` is written as `null` when a
-denominator is 0. Every input and result is kept in the `plan` block of the profile
-`configs/validation/blocked-motion-eval.yaml`. The
-existing executed-action metrics stay in the report, labelled "selection-biased; diagnostic only".
+`cap = 20·⌊(remaining_s − bootstrap_s − margin_s − setup_s) / (s_goal_arm · n_arms) / 20⌋`, where
+`remaining_s` is the eval launch's push timeout, `bootstrap_s` = the tuning run's push timeout minus its
+`budget_timeout_s`, `margin_s` is the stage's Kaggle margin (`configs/kaggle/blocked_motion.yaml`), `setup_s` comes
+from the tuning run's timing and `s_goal_arm` is its slowest evaluation arm's mean seconds per goal. A cap under 20
+gives `n_goals` 0 and `freeze` refuses. `need` is written as `null` when a denominator is 0. Every input and result
+is kept in the `plan` block of the profile `configs/validation/blocked-motion-eval.yaml`. The existing
+executed-action metrics stay in the report, labelled "selection-biased; diagnostic only".
 
 ### 6.2 Data hygiene
 
@@ -199,8 +199,8 @@ mechanism:
 | `costonly` | head + grid | none |
 | `posterior` (fix B) | grid only | moved-or-stayed check on the observed frame |
 
-Reported per arm: success of 20, final position error, drift, blocked moves per episode, steps,
-seconds per episode, and executed A* on the same goals.
+Reported per arm: success of `n_goals` (20 on tuning, the profile's value on evaluation), final position error,
+drift, blocked moves per episode, steps, seconds per episode, and executed A* on the same goals.
 
 Each arm is two settings: `cem.blocked_weight` (the planner cost) and the protocol key
 `blocked_correction` (`head` | `none` | `posterior`, the dead-reckoning correction), top-level in
@@ -208,22 +208,25 @@ Each arm is two settings: `cem.blocked_weight` (the planner cost) and the protoc
 `world2.eval.blocked_motion` holds the arms (`ARMS`; `head` 2.0/`head`, `nohead` 0/`none`, `posterior`
 0/`posterior`, `costonly` 2.0/`none`), `build_arm` (unknown keys raise), `check_pairing` (equal goals,
 starts, goal poses and initial yaw, else it raises) and `default_policy_arm` (which arm the committed
-config runs). In `jepa_plan_eval` the key applies to the headline and every ablation. `plan_protocol` takes the correction only
-from its `correction` argument and the back-off speed only from the stage config; a protocol holding
+config runs). In `jepa_plan_eval` the key applies to the headline and every ablation. `plan_protocol` takes the
+correction only from its `correction` argument and the back-off speed only from the stage config; a protocol holding
 `blocked_correction` or `backoff_speed` with another value raises before any episode runs. Under
 `blocked_correction: posterior` the top-level `posterior_margin` (default `null`) is required: a protocol
 without one raises, and a protocol holding another `posterior_margin` raises like the other keys.
 
 The arms run in the stage `blocked_motion` (`stages.stage_blocked_motion`, config `configs/blocked_motion.yaml`,
 kernel `configs/kaggle/blocked_motion.yaml`: T4, upstream proxy, rollouts, jepa_features and jepa_train). Its key
-`mode` is `tune` (tuning episodes) or `eval`; `eval` is not built yet and raises. The planner keys equal those of
-`configs/jepa_plan_eval.yaml` (a test keeps them equal). Fix D runs first and sets the back-off speed of every
-arm; fix B calibrates the `posterior` margin on the predictor's validation rollouts (without a margin that arm is
-skipped `no_margin`); then the arms run in priority order (`head`, `nohead`, `posterior`, `costonly`) on one
-episode list. Outputs under `artifacts/blocked_motion/<scene>/`, written in this order: `trace.npz` (numbers only),
-`grid.npz`, `tuning_episodes.json` (the canonical episode list), `eval_result.json` (schema
-`world2.blocked-eval-result/1`: per-arm policy, completeness and summary, pairing, probe, the D13 inputs, fix B,
-fix D, upstream identity, `tuning_episodes_sha256`, `config_sha256` taken before fix D, retire candidate), then
+`mode` is `tune` (tuning episodes) or `eval` (evaluation episodes): in `eval` every setting comes from the frozen
+profile (§6.2), a launch that overrides any key of the committed stage config but `mode` and `budget_s` raises, and
+an evaluation episode that repeats a tuning `(start, goal)` is refused (`check_disjoint`). The planner keys equal
+those of `configs/jepa_plan_eval.yaml` (a test keeps them equal). In `tune`, fix D runs first and sets the back-off
+speed of every arm, and fix B calibrates the `posterior` margin on the predictor's validation rollouts (without a
+margin that arm is skipped `no_margin`); in `eval` both are the profile's values and neither is re-run. Then the
+arms run in priority order (`head`, `nohead`, `posterior`, `costonly`) on one episode list. Outputs under
+`artifacts/blocked_motion/<scene>/`, written in this order: `trace.npz` (numbers only), `grid.npz`,
+`tuning_episodes.json` (the canonical episode list), `eval_result.json` (schema `world2.blocked-eval-result/1`:
+per-arm policy, completeness and summary, pairing, probe, the D13 inputs, fix B, fix D, upstream identity,
+`tuning_episodes_sha256`, `config_sha256` taken before fix D, retire candidate), then
 `artifact_hashes.json`, the SHA-256 of every other output file except `metrics.json` and `manifest.json`. Hashed
 outputs hold no timestamps: `trace.npz` is written with a fixed member date. Budget rule: the stop check runs
 before each arm and each episode, and stops on the runner's time budget or on `budget_s` (seconds from the
@@ -305,18 +308,28 @@ Amended 2026-11-17 (Task 9, plan D11/D12), awaiting the owner. `python -m world2
 applies the rule above to a pulled, hash-checked evaluation output, after recomputing the arm table and the
 probe from `trace.npz` (integers and statuses exactly, floats to 1e-9):
 
-- The probe is `measured` only when the support minima of the frozen profile (`support_minima`: probe
-  positives and goals, reverse positives and goals) are met, overall and for the reverse class; otherwise it is
-  `pending`, and the probe metrics are not read.
-- **Keep** needs the probe and its reverse class measured, besides the conditions above.
+- The pooled probe (`probe.status`) is `measured` only when the probe support minima of the frozen profile
+  (`support_minima`: probe positives and goals with a positive) are met and each of its point metrics (AUROC,
+  average precision, recall, precision) is defined; otherwise it is `pending`, with the shortfall named.
+- The reverse class (`probe.by_class.reverse.status`) is `measured` only when the reverse support minima
+  (reverse positives and goals with one) are met and each of its point metrics is defined; otherwise it is
+  `pending`, with the shortfall named.
+- **Keep** needs both statuses `measured`, besides the conditions above; the probe metrics are read only then.
 - **Retire** needs, besides the condition above for the profile's `retire_candidate`, the paired condition:
   the candidate's success is not lower than `head`'s and its drift not higher by more than 0.02 m. The record
   also carries the paired differences candidate − `head` with goal-cluster bootstrap intervals (2000
   replicates, seed 0); the intervals raise flags and never change the exit.
 - A pending probe that is not retired leaves the step open, and an input that is missing, mismatched or not
   verified leaves it open as well.
-- `closed` is `true` when the head is kept or retired, `false` when the step stays open with the probe
-  measured, and `null` when it stays open because the probe is pending or an input is missing.
+- `closed` is `true` when the head is kept or retired, `false` when the step stays open with both statuses
+  `measured`, and `null` when it stays open because either status is `pending` or an input is missing.
+
+Corrected 2026-11-18 (S2 final review I1): the first two bullets state the rule as built. The earlier wording named
+only the support minima; the rule did not change, and the code that applied it (`reliability.probe_metrics`,
+`decide`) was committed before the evaluation run. On the evaluation pull the reverse class meets its support but
+its precision is undefined (the head flagged no reverse step), so it reads `pending` and the exit is `open` with
+`closed: null`. Whether an undefined precision at met support should read `measured` is an open question of
+ADR-035, left to the owner.
 
 The output path is `out/s2/<kernel slug>-v<N>-decision/blocked-decision.json`, replacing
 `out/reliability/<scene>/blocked-decision.json`; the file holds no absolute path. `print-retire-patch` prints
