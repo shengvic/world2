@@ -188,7 +188,8 @@ Rules:
   (`rollout.npz`, `cameras.json`, `meta.json`) in name order. A track holds `t`, `object_ids`,
   `obj_pose`, `robot_base`, `action`, `blocked`, the per-frame cameras (`Camera.to_dict`), the
   events and the meta, copied without resampling; every float is the float64 value of the
-  recorded float32.
+  recorded float32. A track holding a NaN or an infinity is refused, naming the rollout and the
+  field, and its file is not written.
 - **Consistency.** A rollout attaches only when its `meta.program_sha` equals one accepted hash of
   the proxy program: `current` (`SceneProgram.sha()`) or a named legacy form whose object
   defaults hold. Today the one legacy form is `pre-adr015` (the hash without `cls_source` /
@@ -346,9 +347,12 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
   `docs/results/viewer.md` with the device, browser and bundle hash. The page is generated, never
   typed: `world2 viewer bench-record --bench FILE --bundle DIR --out docs/results/viewer.json` merges
   the record with the machine model, the OS and the bundle sizes (all listed files, data only without
-  media, the viewer's files) and replaces the entry with the same bundle hash and browser;
-  `world2 viewer results` renders the JSON, and a CPU test keeps the committed page equal to that
-  rendering.
+  media, the viewer's files) and the date it ran (`recorded`), and replaces the entry with the same
+  bundle hash and browser; `world2 viewer results` renders the JSON, its `Last updated` being the newest
+  `recorded` date, and a CPU test keeps the committed page equal to that rendering. A bench record,
+  bundle or results JSON that is missing, not JSON or lacks a field (a figure that is not a finite
+  number, a `browser` that is not an object) is refused by file and field (exit 2), and nothing is
+  written.
 - The automated smoke test runs on software rendering and checks behaviour only, not speed.
 
 ### 5.6 Checks

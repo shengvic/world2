@@ -76,6 +76,20 @@ def rollout_to_track(ro: Rollout) -> dict[str, Any]:
 
 
 def write_track(path: Path, track: dict[str, Any]) -> None:
-    """Compact, key-sorted JSON (byte-stable for the same rollout)."""
+    """Compact, key-sorted JSON (byte-stable for the same rollout); a NaN or infinity is refused, naming the field."""
+    try:
+        text = json.dumps(track, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except ValueError as e:
+        bad = [k for k in sorted(track) if not _finite_json(track[k])]
+        field = bad[0] if bad else "a field"
+        raise BundleError(f"rollout {path.stem}: {field} holds a non-finite value") from e
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(track, sort_keys=True, separators=(",", ":"), allow_nan=False))
+    path.write_text(text)
+
+
+def _finite_json(value: object) -> bool:
+    try:
+        json.dumps(value, allow_nan=False)
+    except ValueError:
+        return False
+    return True

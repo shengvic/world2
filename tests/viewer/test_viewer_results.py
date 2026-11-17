@@ -177,3 +177,117 @@ def test_results_page_matches_json() -> None:
     doc = load_json(results / "viewer.json")
     assert doc["schema"] == "world2.viewer-results/1"
     assert (results / "viewer.md").read_text(encoding="utf-8") == render_results(doc)
+
+
+# ---- refusals by name, not tracebacks (S5 final review A-I3; deferred 153, 154) ------------------------------------
+def _cli(*args: str) -> Any:
+    return CliRunner().invoke(app, ["viewer", *args])
+
+
+def test_a_bench_file_that_is_not_json_is_refused_by_name(tmp_path: Path) -> None:
+    b = _bundle(tmp_path)
+    bench = tmp_path / "bench-broken.json"
+    bench.write_text('{"schema": "world2.viewer-bench/1", ', encoding="utf-8")
+    out = tmp_path / "v.json"
+    r = _cli("bench-record", "--bench", str(bench), "--bundle", str(b), "--out", str(out))
+    assert r.exit_code == 2, r.output
+    assert "refused:" in r.output and "bench-broken.json" in r.output and "not valid JSON" in r.output
+    assert not out.exists()
+
+
+def test_a_browser_field_that_is_not_an_object_is_refused(tmp_path: Path) -> None:
+    b = _bundle(tmp_path)
+    bench = _write(tmp_path / "bench.json", _bench(b, browser="Chrome 140"))
+    with pytest.raises(BenchError, match=r"bench\.json: browser is not an object"):
+        bench_record(bench, b, tmp_path / "v.json", device=DEVICE)
+    bench = _write(tmp_path / "bench.json", _bench(b, browser={"brands": []}))
+    with pytest.raises(BenchError, match=r"bench\.json: browser\.userAgent"):
+        bench_record(bench, b, tmp_path / "v.json", device=DEVICE)
+
+
+def test_a_figure_that_is_not_a_finite_number_is_refused(tmp_path: Path) -> None:
+    b = _bundle(tmp_path)
+    for bad in ("58.5", None, True):
+        bench = _write(tmp_path / "bench.json", _bench(b, median_fps=bad))
+        with pytest.raises(BenchError, match=r"bench\.json: median_fps is not a number"):
+            bench_record(bench, b, tmp_path / "v.json", device=DEVICE)
+
+
+@pytest.mark.parametrize("field", ["files", "scene"])
+def test_a_bundle_json_without_its_files_or_scene_is_refused(tmp_path: Path, field: str) -> None:
+    b = _bundle(tmp_path)
+    meta = load_json(b / "bundle.json")
+    del meta[field]
+    (b / "bundle.json").write_text(json.dumps(meta), encoding="utf-8")
+    bench = _write(tmp_path / "bench.json", _bench(b))
+    r = _cli("bench-record", "--bench", str(bench), "--bundle", str(b), "--out", str(tmp_path / "v.json"))
+    assert r.exit_code == 2, r.output
+    assert "refused:" in r.output and f"bundle/bundle.json: {field}" in r.output
+
+
+def test_a_bundle_json_that_is_not_json_is_refused(tmp_path: Path) -> None:
+    b = _bundle(tmp_path)
+    (b / "bundle.json").write_text("{", encoding="utf-8")
+    bench = _write(tmp_path / "bench.json", _bench(b))
+    with pytest.raises(BenchError, match=r"bundle/bundle\.json is not valid JSON"):
+        bench_record(bench, b, tmp_path / "v.json", device=DEVICE)
+
+
+def test_a_results_json_that_is_not_json_is_refused_and_left_alone(tmp_path: Path) -> None:
+    b = _bundle(tmp_path)
+    bench = _write(tmp_path / "bench.json", _bench(b))
+    out = tmp_path / "viewer.json"
+    out.write_text("[1, 2", encoding="utf-8")
+    r = _cli("bench-record", "--bench", str(bench), "--bundle", str(b), "--out", str(out))
+    assert r.exit_code == 2, r.output
+    assert "refused:" in r.output and "viewer.json is not valid JSON" in r.output
+    assert out.read_text(encoding="utf-8") == "[1, 2"
+    _write(out, {"schema": "world2.viewer-results/1", "entries": {}})
+    with pytest.raises(BenchError, match=r"viewer\.json: entries is not a list"):
+        bench_record(bench, b, out, device=DEVICE)
+
+
+def test_results_command_refuses_a_missing_or_broken_json_by_name(tmp_path: Path) -> None:
+    out = tmp_path / "v.md"
+    r = _cli("results", "--json", str(tmp_path / "absent.json"), "--out", str(out))
+    assert r.exit_code == 2, r.output
+    assert "refused:" in r.output and "absent.json does not exist" in r.output
+    broken = tmp_path / "broken.json"
+    broken.write_text("{", encoding="utf-8")
+    r = _cli("results", "--json", str(broken), "--out", str(out))
+    assert r.exit_code == 2, r.output
+    assert "refused:" in r.output and "broken.json is not valid JSON" in r.output
+    other = _write(tmp_path / "other.json", {"schema": "something/1", "entries": []})
+    r = _cli("results", "--json", str(other), "--out", str(out))
+    assert r.exit_code == 2 and "other.json is not a world2.viewer-results/1 document" in r.output
+    assert not out.exists()
+
+
+def test_results_command_refuses_an_entry_it_cannot_render(tmp_path: Path) -> None:
+    b = _bundle(tmp_path)
+    src = tmp_path / "v.json"
+    doc = bench_record(_write(tmp_path / "bench.json", _bench(b)), b, src, device=DEVICE)
+    del doc["entries"][0]["device"]
+    _write(src, doc)
+    r = _cli("results", "--json", str(src), "--out", str(tmp_path / "v.md"))
+    assert r.exit_code == 2, r.output
+    assert "refused:" in r.output and "v.json: entry 0" in r.output and "device" in r.output
+
+
+def test_the_page_date_is_the_newest_recorded_date(tmp_path: Path) -> None:
+    b = _bundle(tmp_path)
+    out = tmp_path / "v.json"
+    bench = _write(tmp_path / "bench.json", _bench(b))
+    doc = bench_record(bench, b, out, device=DEVICE, today="2027-01-05")
+    assert doc["entries"][0]["recorded"] == "2027-01-05"
+    other = _bench(b)
+    other["browser"] = {"userAgent": "UA/2"}
+    doc = bench_record(_write(bench, other), b, out, device=DEVICE, today="2027-02-01")
+    assert "- **Last updated:** 2027-02-01" in render_results(doc)
+    # the date is the bench-record date of the newest entry, not the order of the entries
+    doc["entries"].reverse()
+    assert "- **Last updated:** 2027-02-01" in render_results(doc)
+    # an entry without its recorded date cannot date the page
+    del doc["entries"][0]["recorded"]
+    with pytest.raises(BenchError, match="entry 0: recorded"):
+        render_results(doc)

@@ -4,13 +4,18 @@
 merges that record with the machine, the OS and the bundle's sizes into ``docs/results/viewer.json``;
 ``render_results`` turns that JSON into ``docs/results/viewer.md``. No figure is typed by hand, and the entries keep
 no absolute path. An entry with the same bundle hash and browser is replaced, so a second run on the same device
-updates its figures instead of adding a row.
+updates its figures instead of adding a row. Each entry carries the date ``bench-record`` ran (``recorded``); the
+page's ``Last updated`` is the newest of them. A file that cannot be read, parsed or rendered is a ``BenchError``
+naming the file and the field, which the CLI prints as ``refused: …``.
 """
 
 from __future__ import annotations
 
+import json
+import math
 import platform
 import subprocess
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +24,8 @@ from world2.common.io import load_json, save_json, sha256_file
 BENCH_SCHEMA = "world2.viewer-bench/1"
 RESULTS_SCHEMA = "world2.viewer-results/1"
 BENCH_DURATION_S = 10
-PAGE_DATE = "2026-11-17"
+# The date of the page while no bench run is recorded; with entries, the newest entry's `recorded` date is used.
+EMPTY_PAGE_DATE = "2026-11-17"
 # S5-A10 thresholds, all [estimate] until the owner confirms them (spec §6).
 MIN_MEDIAN_FPS = 30
 MAX_FIRST_FRAME_S = 10
@@ -35,6 +41,7 @@ BENCH_KEYS = (
     "window",
     "device_pixel_ratio",
 )
+NUMBER_KEYS = ("median_fps", "p1_low_fps", "first_frame_s", "gaussians")
 
 
 class BenchError(ValueError):
@@ -54,6 +61,20 @@ def device_info() -> dict[str, str]:
     return {"machine": machine, "os": platform.platform()}
 
 
+def _load(path: Path, what: str) -> Any:
+    """``load_json`` with a refusal naming ``what`` (the file as the user knows it) instead of a traceback."""
+    if not path.is_file():
+        raise BenchError(f"{what} does not exist")
+    try:
+        return load_json(path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise BenchError(f"{what} is not valid JSON ({e})") from e
+
+
+def _is_number(x: object) -> bool:
+    return isinstance(x, int | float) and not isinstance(x, bool) and math.isfinite(x)
+
+
 def _size(root: Path, rels: list[str]) -> int:
     total = 0
     for rel in rels:
@@ -65,9 +86,7 @@ def _size(root: Path, rels: list[str]) -> int:
 
 
 def _read_bench(bench: Path) -> dict[str, Any]:
-    if not bench.is_file():
-        raise BenchError(f"{bench.name} does not exist")
-    rec = load_json(bench)
+    rec = _load(bench, bench.name)
     if not isinstance(rec, dict) or rec.get("schema") != BENCH_SCHEMA:
         raise BenchError(f"{bench.name} is not a {BENCH_SCHEMA} record")
     if rec.get("duration_s") != BENCH_DURATION_S:
@@ -78,13 +97,60 @@ def _read_bench(bench: Path) -> dict[str, Any]:
     missing = [k for k in BENCH_KEYS if k not in rec]
     if missing:
         raise BenchError(f"{bench.name} lacks {', '.join(missing)}")
+    for k in NUMBER_KEYS:
+        if not _is_number(rec[k]):
+            raise BenchError(f"{bench.name}: {k} is not a number ({rec[k]!r})")
+    browser = rec["browser"]
+    if not isinstance(browser, dict):
+        raise BenchError(f"{bench.name}: browser is not an object ({browser!r})")
+    if not isinstance(browser.get("userAgent"), str):
+        raise BenchError(f"{bench.name}: browser.userAgent is missing or not text")
+    brands = browser.get("brands")
+    if brands is not None and not (
+        isinstance(brands, list)
+        and all(isinstance(x, dict) and isinstance(x.get("brand"), str) and "version" in x for x in brands)
+    ):
+        raise BenchError(f"{bench.name}: browser.brands is not a list of {{brand, version}} objects")
     return rec
 
 
+def _read_bundle_meta(bundle: Path) -> dict[str, Any]:
+    what = f"{bundle.name}/bundle.json"
+    meta = _load(bundle / "bundle.json", what)
+    if not isinstance(meta, dict):
+        raise BenchError(f"{what} is not an object")
+    if not isinstance(meta.get("files"), dict):
+        raise BenchError(f"{what}: files is missing or not an object")
+    if not isinstance(meta.get("scene"), str):
+        raise BenchError(f"{what}: scene is missing or not text")
+    viewer = meta.get("viewer")
+    if viewer is not None and not (isinstance(viewer, dict) and isinstance(viewer.get("files") or {}, dict)):
+        raise BenchError(f"{what}: viewer.files is not an object")
+    return meta
+
+
+def read_results(path: Path | str) -> dict[str, Any]:
+    """A ``world2.viewer-results/1`` document, or a ``BenchError`` naming the file."""
+    path = Path(path)
+    doc = _load(path, path.name)
+    if not isinstance(doc, dict) or doc.get("schema") != RESULTS_SCHEMA:
+        raise BenchError(f"{path.name} is not a {RESULTS_SCHEMA} document")
+    if not isinstance(doc.get("entries"), list):
+        raise BenchError(f"{path.name}: entries is not a list")
+    return doc
+
+
 def bench_record(
-    bench: Path | str, bundle: Path | str, out: Path | str, device: dict[str, str] | None = None
+    bench: Path | str,
+    bundle: Path | str,
+    out: Path | str,
+    device: dict[str, str] | None = None,
+    today: str | None = None,
 ) -> dict[str, Any]:
-    """Merge one bench record into the results JSON at ``out`` (created when missing); returns the document."""
+    """Merge one bench record into the results JSON at ``out`` (created when missing); returns the document.
+
+    The entry records ``today`` (default: the local date, ``YYYY-MM-DD``) as the date it was recorded.
+    """
     bench, bundle, out = Path(bench), Path(bundle), Path(out)
     rec = _read_bench(bench)
     meta_path = bundle / "bundle.json"
@@ -93,7 +159,7 @@ def bench_record(
     digest = sha256_file(meta_path)
     if rec["bundle_hash"] != digest:
         raise BenchError(f"bundle_hash {rec['bundle_hash']} is not this bundle's bundle.json ({digest}); wrong bundle?")
-    meta = load_json(meta_path)
+    meta = _read_bundle_meta(bundle)
     data = sorted(meta["files"])
     viewer = sorted((meta.get("viewer") or {}).get("files") or {})
     entry = {
@@ -106,13 +172,15 @@ def bench_record(
             "bytes_viewer": _size(bundle, viewer),
         },
         "device": device if device is not None else device_info(),
+        "recorded": today if today is not None else date.today().isoformat(),
     }
-    doc: dict[str, Any] = load_json(out) if out.is_file() else {"schema": RESULTS_SCHEMA, "entries": []}
-    if doc.get("schema") != RESULTS_SCHEMA:
-        raise BenchError(f"{out.name} is not a {RESULTS_SCHEMA} document")
-    kept = [
-        e for e in doc["entries"] if not (e["bundle"]["hash"] == digest and e["bench"]["browser"] == rec["browser"])
-    ]
+    doc: dict[str, Any] = read_results(out) if out.exists() else {"schema": RESULTS_SCHEMA, "entries": []}
+    try:
+        kept = [
+            e for e in doc["entries"] if not (e["bundle"]["hash"] == digest and e["bench"]["browser"] == rec["browser"])
+        ]
+    except (KeyError, TypeError) as e:
+        raise BenchError(f"{out.name}: an entry lacks bundle.hash or bench.browser ({e!r})") from e
     doc["entries"] = [*kept, entry]
     save_json(out, doc)
     return doc
@@ -131,13 +199,30 @@ def _browser(b: dict[str, Any]) -> str:
     return "; ".join(brands) if brands else str(b["userAgent"])
 
 
-def render_results(doc: dict[str, Any]) -> str:
-    """The results page for a ``world2.viewer-results/1`` document; a function of ``doc`` alone."""
+def _page_date(entries: list[Any], name: str) -> str:
+    """The newest ``recorded`` date of the entries, or ``EMPTY_PAGE_DATE`` when there are none."""
+    dates: list[str] = []
+    for i, e in enumerate(entries):
+        d = e.get("recorded") if isinstance(e, dict) else None
+        try:
+            dates.append(date.fromisoformat(d if isinstance(d, str) else "").isoformat())
+        except (TypeError, ValueError) as err:
+            raise BenchError(f"{name}: entry {i}: recorded is missing or not a YYYY-MM-DD date ({d!r})") from err
+    return max(dates, default=EMPTY_PAGE_DATE)
+
+
+def render_results(doc: dict[str, Any], name: str = "results JSON") -> str:
+    """The results page for a ``world2.viewer-results/1`` document; a function of ``doc`` alone.
+
+    An entry that cannot be rendered is a ``BenchError`` naming ``name``, the entry and the field.
+    """
+    entries = doc["entries"]
+    page_date = _page_date(entries, name)
     lines = [
         "# Viewer results",
         "",
         "- **Status:** generated by `uv run world2 viewer results` from `viewer.json`; do not edit by hand",
-        f"- **Last updated:** {PAGE_DATE}",
+        f"- **Last updated:** {page_date}",
         "- **Related:** `docs/specs/S5-browser-viewer.md` (S5-A10), `docs/runbooks/viewer.md`, "
         "`docs/05-prd.md` (FR-G4)",
         "",
@@ -157,7 +242,6 @@ def render_results(doc: dict[str, Any]) -> str:
         "## Measured",
         "",
     ]
-    entries = doc["entries"]
     if not entries:
         lines.append("Not measured. No bench run has been recorded yet (`world2 viewer bench-record`).")
     else:
@@ -166,23 +250,30 @@ def render_results(doc: dict[str, Any]) -> str:
             "| First frame s | Bundle MB (all / data / viewer) | Bundle hash |",
             "|---|---|---|---|---|---|---|---|---|---|---|",
         ]
-        for e in entries:
-            b, g, d = e["bench"], e["bundle"], e["device"]
-            cells = [
-                d["machine"],
-                d["os"],
-                _browser(b["browser"]),
-                b["webgl_renderer"],
-                g["scene"],
-                f"{int(b['gaussians']):,}",
-                f"{float(b['median_fps']):.1f}",
-                f"{float(b['p1_low_fps']):.1f}",
-                f"{float(b['first_frame_s']):.2f}",
-                f"{_mb(g['bytes_all'])} / {_mb(g['bytes_data_only'])} / {_mb(g['bytes_viewer'])}",
-                f"`{str(g['hash'])[:12]}`",
-            ]
+        for i, e in enumerate(entries):
+            try:
+                cells = _row(e)
+            except (KeyError, TypeError, ValueError) as err:
+                raise BenchError(f"{name}: entry {i} cannot be rendered (missing or malformed {err!r})") from err
             lines.append("| " + " | ".join(_cell(c) for c in cells) + " |")
     return "\n".join(lines) + "\n"
+
+
+def _row(e: dict[str, Any]) -> list[str]:
+    b, g, d = e["bench"], e["bundle"], e["device"]
+    return [
+        d["machine"],
+        d["os"],
+        _browser(b["browser"]),
+        b["webgl_renderer"],
+        g["scene"],
+        f"{int(b['gaussians']):,}",
+        f"{float(b['median_fps']):.1f}",
+        f"{float(b['p1_low_fps']):.1f}",
+        f"{float(b['first_frame_s']):.2f}",
+        f"{_mb(g['bytes_all'])} / {_mb(g['bytes_data_only'])} / {_mb(g['bytes_viewer'])}",
+        f"`{str(g['hash'])[:12]}`",
+    ]
 
 
 def write_text(path: Path | str, text: str) -> None:

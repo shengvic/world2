@@ -102,9 +102,10 @@ uv run world2 viewer bench-record --bench ~/Downloads/bench-<hash>.json --bundle
 uv run world2 viewer results
 ```
 
-`bench-record` refuses a `duration_s` other than 10 and a bundle hash that does not match the bundle.
-It merges the machine model, the OS and the sizes into `docs/results/viewer.json`; `results` renders
-`docs/results/viewer.md`. Never edit either by hand; a test keeps the page equal to its JSON.
+`bench-record` refuses a `duration_s` other than 10, a bundle hash that does not match the bundle, and a
+file that is not JSON or lacks a field, naming the file and the field (exit 2, nothing written).
+It merges the machine model, the OS, the sizes and today's date (`recorded`) into
+`docs/results/viewer.json`; `results` renders `docs/results/viewer.md`, dated by the newest `recorded`. Never edit either by hand; a test keeps the page equal to its JSON.
 Thresholds (>= 30 fps, first frame <= 10 s, bundle <= 100 MB) are `[estimate]`; the reference device
 is provisional until the owner confirms it (PRD §11 Q8).
 

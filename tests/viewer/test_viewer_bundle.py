@@ -518,3 +518,13 @@ def test_viewer_block_hashes_dist(viewer_ws: Workspace, tmp_path: Path) -> None:
     out2 = _export(viewer_ws, tmp_path / "bundle2", data_only=False, viewer_dist=dist2)
     assert sha256_file(out2 / "bundle.json") != sha256_file(out / "bundle.json")
     assert _bundle(out2).files == b.files
+
+
+def test_a_non_finite_rollout_value_is_refused_by_rollout_and_field(tmp_path: Path) -> None:
+    """S5 final review A-I3 (deferred 67): NaN in a track is a `refused:` BundleError, not a bare ValueError."""
+    from world2.viewer.tracks import write_track
+
+    path = tmp_path / "tracks" / "r00007.json"
+    with pytest.raises(BundleError, match=r"rollout r00007: robot_base holds a non-finite value"):
+        write_track(path, {"t": [0.0, 1.0], "robot_base": [[0.0, float("nan")]], "blocked": [False, False]})
+    assert not path.exists()

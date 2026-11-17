@@ -691,11 +691,15 @@ def viewer_results(
     json_path: Annotated[Path, typer.Option("--json", help="results JSON")] = Path("docs/results/viewer.json"),
     out: Annotated[Path, typer.Option("--out", help="results page to write")] = Path("docs/results/viewer.md"),
 ) -> None:
-    """Render the results JSON as the results page (never edited by hand)."""
-    from world2.common.io import load_json
-    from world2.viewer.results import render_results, write_text
+    """Render the results JSON as the results page (never edited by hand). Exit 2 on a file it cannot read."""
+    from world2.viewer.results import BenchError, read_results, render_results, write_text
 
-    write_text(out, render_results(load_json(json_path)))
+    try:
+        page = render_results(read_results(json_path), name=json_path.name)
+    except BenchError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from e
+    write_text(out, page)
     typer.echo(str(out))
 
 
