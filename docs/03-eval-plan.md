@@ -244,5 +244,5 @@ The result is negative: the overall interval includes 0.5, so the unedited criti
 from possible edits on the room. Only the ghost class is above 0.5 on the point estimate, and its distinct-pair
 interval reaches 0.5, so it does not clearly exclude chance either. The valid pairs come from 7 of the room's
 67 objects (8 were configured; object 20 gave no valid pair; the 62 `demo/critic/*/pair.json` records, 23
-valid). The run's own `critic` block predates the distinct count, which is read from `recomputed.json`. No threshold is proposed as passed. The CPU e2e critic is a wiring check
-(9 tries, 0 valid pairs; not asserted).
+valid). The run's own `critic` block predates the distinct count, which is read from `recomputed.json`. No
+threshold is proposed as passed. The CPU e2e critic is a wiring check (9 tries, 0 valid pairs; not asserted).

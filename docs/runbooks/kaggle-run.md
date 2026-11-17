@@ -175,7 +175,8 @@ version `make kaggle-src` prints, never typed from memory.
 R1, the scan (`scan.json`), then the demo file picked from it:
 
 ```bash
-OUT=/Users/Sheng/2026VibeCode/Nov/World2/out
+# pulls go to the main checkout's out/, also when run from a worktree
+OUT="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/out"
 make kaggle-src
 uv run world2 kaggle push --stage edit --scene mipnerf360_room --suffix=-s3scan-v1 --pin world2-src=<N> \
   --timeout 1200 -o scan=true -o renderer=gsplat          # record "Kernel version <V>" from this output

@@ -46,7 +46,7 @@ is S8-R5 (v2.0).
     --evidence-root <dir> --out <dir>/acceptance --no-docs`, inside the S3 worktree.
     No earlier run directory is deleted.
   - Every Kaggle pull uses a new, run-specific `--dest` under the main tree's `out/s3/`
-    (`/Users/Sheng/2026VibeCode/Nov/World2/out/s3/`; files are added there, never edited or deleted) [review 3, I10].
+    (`<main checkout>/out/s3/`; files are added there, never edited or deleted) [review 3, I10].
 - **Thresholds.**
   - Gate thresholds change only by ADR.
   - S3 thresholds stay `[estimate]`, and the four `S3.*` gates stay `binding: false`.
@@ -1664,11 +1664,11 @@ paragraph for the critic pairs (`pair.json`, its binding and the resume rule) [r
 
 Runs after Tasks 1–6 are committed. It is the controller's step.
 
-Pulls go to the main tree's `out/` (`/Users/Sheng/2026VibeCode/Nov/World2/out/s3/…`; `OUT` below), where adding
+Pulls go to the main tree's `out/` (`<main checkout>/out/s3/…`; `OUT` below), where adding
 files is allowed and editing or deleting is not [review 3, I10].
 
 ```
-OUT=/Users/Sheng/2026VibeCode/Nov/World2/out
+OUT="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/out"   # the main checkout's out/
 make kaggle-src
 uv run world2 kaggle push --stage edit --scene mipnerf360_room --suffix -s3scan-v1 --pin world2-src=<N> \
   --timeout 1200 -o scan=true -o renderer=gsplat          # the ledger records "Kernel version <V>" from this output
@@ -1774,7 +1774,7 @@ uv run world2 kaggle output --stage edit --scene mipnerf360_room --suffix -s3dem
 ### Local run R3 (CPU): recompute and record (S3-A11) — not a task
 
 ```
-OUT=/Users/Sheng/2026VibeCode/Nov/World2/out
+OUT="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/out"   # the main checkout's out/
 uv run world2 kaggle output --stage jepa_train --scene mipnerf360_room --suffix -clean-20261109 \
   --dest $OUT/s3/r3-predictor-<date>
 sha256sum $OUT/s3/r3-predictor-<date>/artifacts/jepa_train/mipnerf360_room/manifest.json   # must equal R2's inputs.jepa_train.manifest_sha256
@@ -1877,11 +1877,11 @@ touches docs/03 §2.
 - The existing `test_docs03_table_and_committed_register_list_the_same_gates` passes with the new rows.
 
 **Reports step [I17; review 3, I10].** The evidence root is the main tree's `out/`
-(`/Users/Sheng/2026VibeCode/Nov/World2/out`, read-only here); R2 is pulled into its `s3/r2-demo-<date>`. From the
+(`<main checkout>/out`, read-only here); R2 is pulled into its `s3/r2-demo-<date>`. From the
 S3 worktree, all three scene reports are regenerated, because the register change can alter each of them:
 
 ```
-EVID=/Users/Sheng/2026VibeCode/Nov/World2/out
+EVID="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/out"   # the main checkout's out/
 uv run world2 acceptance --scene mipnerf360_room --evidence-root $EVID
 uv run world2 acceptance --scene mipnerf360_garden --evidence-root $EVID
 uv run world2 acceptance --scene simroom --evidence-root $EVID
@@ -2067,7 +2067,7 @@ lives in `## Edits`. If that changes any existing page, stop and report.
 `make report` (`Makefile:86–88`), from the S3 worktree, with R2 pulled under the main tree's `out/`:
 
 ```
-OUT=/Users/Sheng/2026VibeCode/Nov/World2/out
+OUT="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/out"   # the main checkout's out/
 uv run world2 report --json docs/results/mipnerf360_room.json \
   --add-artifacts $OUT/s3/r2-demo-<date>/artifacts \
   --add-kernel edit=shengruan/world2-edit-mipnerf360-room-s3demo-v1 --add-version edit=<R2 version> \
@@ -2105,6 +2105,6 @@ No threshold is set in code. Commit: `Docs: proposed S3 critic threshold ADR wit
 | S3-A7 | 1 (report), 4 (not moved) | placement tests (including tilted and ceiling); `test_impossible_edits_are_reported_not_moved` |
 | S3-A8 | 4 | `test_possible_edit_settles_and_is_deterministic` |
 | S3-A9 | 4 | `make e2e-cpu` edit step (`_run_e2e_edit`) |
-| S3-A10 | 5 + R1, R2 | `/Users/Sheng/2026VibeCode/Nov/World2/out/s3/r2-demo-<date>/artifacts/edit/mipnerf360_room/demo/metrics.json`: outputs, `complete`, `source_unchanged`, locality pass or `worst_view`, gsplat on cuda |
-| S3-A11 | 6 + R2, R3 | `/Users/Sheng/2026VibeCode/Nov/World2/out/s3/r3-recompute-<date>/recomputed.json`: `a11_met`, AUROC overall and per class with intervals |
+| S3-A10 | 5 + R1, R2 | `<main checkout>/out/s3/r2-demo-<date>/artifacts/edit/mipnerf360_room/demo/metrics.json`: outputs, `complete`, `source_unchanged`, locality pass or `worst_view`, gsplat on cuda |
+| S3-A11 | 6 + R2, R3 | `<main checkout>/out/s3/r3-recompute-<date>/recomputed.json`: `a11_met`, AUROC overall and per class with intervals |
 | S3-A12 | 1 (ADR), 7 | docs/01, docs/03, glossary, the format ADR, `make docs-check` |

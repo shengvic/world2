@@ -2,7 +2,7 @@
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
 - **Last updated:** 2026-11-17
-- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-029 for edits), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
 
@@ -280,8 +280,10 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   created{"<id>": {from, root}}, transient[]}`: `created` lists surviving new objects with their source and
   root input ID; `transient` lists IDs created and removed in the same file.
 - `placement_report(program, ids)` per object: overlaps (15-axis box SAT, objects and walls), inside the
-  floor polygon, below the ceiling, support (floor or a level object's top within 0.02 m; a tilted object
-  is never a supporter, and a tilted edited object needs the floor) and `possible`.
+  floor polygon (the four footprint corners only, so the answer assumes a convex floor: on a concave floor a
+  box whose corners are all inside can still cross a notch), below the ceiling, support (floor or a level
+  object's top within 0.02 m; a tilted object is never a supporter, and a tilted edited object needs the floor)
+  and `possible`.
 - `world2.render.edit.edit_splats(splats, before, after) -> (splats_after, report)` works on net per-object
   geometry: it reads `after.meta.edit` (`created`, `transient`) and never replays ops. Rows keep their input
   order. A moved object's rows are rewritten in place by index under `T = after.pose · before.pose⁻¹` (a move
@@ -348,10 +350,11 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   the top-level copy.
 - `world2 edit --scene S (--edits PATH | --scan)` runs the stage locally (Kaggle: `configs/kaggle/edit.yaml`,
   `upstream: [proxy]`, `-o renderer=gsplat` passed explicitly; with the critic on the push names
-  `--upstream proxy,rollouts,jepa_features,jepa_train`, as the room `-s3demo-v2` kernel does). Before `stages.run` it finds the proxy program
-  with `find_input`, loads the edit file and applies it dry; a flag misuse, a missing proxy or a bad file exits 2
-  and leaves `artifacts/edit/` uncreated. A raise or `complete: false` exits 1; otherwise 0. It prints the edit
-  directory, `renderer`/`device`, the four gate values and `not_measured`. **Scan mode** (`scan=true`) visits
+  `--upstream proxy,rollouts,jepa_features,jepa_train`, as the room `-s3demo-v2` kernel does). Before `stages.run`
+  it finds the proxy program with `find_input`, loads the edit file and applies it dry; a flag misuse, a missing
+  proxy or a bad file exits 2 and leaves `artifacts/edit/` uncreated. A raise or `complete: false` exits 1;
+  otherwise 0. It prints the edit directory, `renderer`/`device`, the four gate values and `not_measured`.
+  **Scan mode** (`scan=true`) visits
   every object ID in ascending order: it stops with `time_budget` when the budget says stop or the time left is
   below the longest object time so far; an object with no Gaussians is skipped (`no_gaussians`, never passed to
   `edit_splats`); every other object gets a trial `remove`, `scan_views` orbit views at `scan_w × scan_h`,
