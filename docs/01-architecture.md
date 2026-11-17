@@ -375,8 +375,12 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `predictor_sha256` and `encoder_config_sha256`). `critic/energies.json` holds one row per try. A rerun reuses
   a record only when `pair_id`, the predictor and encoder-config SHAs and every clip file's SHA on disk match;
   any other pair, including one whose latents were written before a crash, is rendered, encoded and scored
-  again. The edit's `metrics.json` `critic` holds counts per class, `a11_met` (at least 20 valid pairs) and
-  `bootstrap_auroc` (`world2.jepa.critic`, impossible positive) overall and per class, with `threshold: null`.
+  again. The edit's `metrics.json` `critic` holds counts per class, `a11_met` (at least 20 *distinct* valid pairs)
+  and `bootstrap_auroc` (`world2.jepa.critic`, impossible positive) overall and per class, with `threshold: null`.
+  `n_pairs_valid`, `valid_per_class` and `auroc` cover every valid pair; `n_pairs_distinct`, `distinct_per_class`
+  and `auroc_distinct` cover the distinct ones (two valid rows with equal `clip_sha256` are one pair; the first in
+  row order is kept; a row without `clip_sha256` is distinct). The recompute reads the pair records in ascending
+  `index`, the run's row order, so the seeded bootstrap interval reproduces the run's.
   `world2 edit-critic-recompute --dir … --predictor … --out NEW` re-scores the saved latents on CPU, exits 1 on
   any energy off by more than 1e-4, and writes `NEW/recomputed.json`.
   A rerun of the stage with the critic on keeps `<edits.name>/critic/` (every other entry of the edit folder is

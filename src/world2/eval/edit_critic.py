@@ -18,6 +18,7 @@ each pair) and ``objects.json`` (the pair objects and their source: ``ranked_fil
 
 from __future__ import annotations
 
+import json
 import shutil
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -341,20 +342,46 @@ def train_window(ck: dict[str, Any]) -> tuple[int, int]:
     return int(src["context"]), int(src["horizon"])
 
 
+def distinct_valid(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The valid rows without repeats, in row order. Two valid rows are one pair when both carry a
+    ``clip_sha256`` and the two are equal (canonical JSON); a row without one is distinct from every other.
+    The first occurrence is kept."""
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        if not r.get("valid"):
+            continue
+        shas = r.get("clip_sha256")
+        if shas is not None:
+            key = json.dumps(shas, sort_keys=True)
+            if key in seen:
+                continue
+            seen.add(key)
+        out.append(r)
+    return out
+
+
+def _auroc_groups(valid: list[dict[str, Any]]) -> dict[str, Any]:
+    groups = {"overall": valid, **{c: [r for r in valid if r["cls"] == c] for c in IMPOSSIBLE_CLASSES}}
+    return {k: bootstrap_auroc([r["e_possible"] for r in g], [r["e_impossible"] for r in g]) for k, g in groups.items()}
+
+
 def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Counts per class and AUROC (bootstrap interval) overall and per class; no threshold (P1)."""
+    """Counts per class and AUROC (bootstrap interval) overall and per class, over all valid pairs and over the
+    distinct ones; S3-A11 counts distinct pairs; no threshold (P1)."""
     valid = [r for r in rows if r.get("valid")]
+    distinct = distinct_valid(rows)
     out: dict[str, Any] = {
         "n_pairs_valid": len(valid),
+        "n_pairs_distinct": len(distinct),
         "n_tries": len(rows),
         "valid_per_class": {c: sum(1 for r in valid if r["cls"] == c) for c in IMPOSSIBLE_CLASSES},
+        "distinct_per_class": {c: sum(1 for r in distinct if r["cls"] == c) for c in IMPOSSIBLE_CLASSES},
         "tries_per_class": {c: sum(1 for r in rows if r["cls"] == c) for c in IMPOSSIBLE_CLASSES},
-        "a11_met": len(valid) >= A11_MIN_VALID,
+        "a11_met": len(distinct) >= A11_MIN_VALID,
     }
-    groups = {"overall": valid, **{c: [r for r in valid if r["cls"] == c] for c in IMPOSSIBLE_CLASSES}}
-    out["auroc"] = {
-        k: bootstrap_auroc([r["e_possible"] for r in g], [r["e_impossible"] for r in g]) for k, g in groups.items()
-    }
+    out["auroc"] = _auroc_groups(valid)
+    out["auroc_distinct"] = _auroc_groups(distinct)
     out["a11_status"] = "met" if out["a11_met"] else "S3-A11 not met"
     out["threshold"] = None
     out["threshold_status"] = THRESHOLD_STATUS
@@ -645,6 +672,16 @@ def run_pairs(
 # ---- local recompute (S3-A11) ----------------------------------------------------------------------------------
 
 
+def _pair_records(critic_dir: Path) -> list[Path]:
+    """The ``pair.json`` files in the run's order: ascending record ``index`` (the folder name when absent)."""
+
+    def key(p: Path) -> int:
+        idx = load_json(p).get("index")
+        return int(idx) if idx is not None else int(p.parent.name)
+
+    return sorted(critic_dir.glob("*/pair.json"), key=key)
+
+
 def recompute(critic_dir: Path, predictor_path: Path, tol: float = 1e-4) -> tuple[dict[str, Any], list[str]]:
     """Re-score every valid pair's saved latents on CPU; ``(summary, mismatches)``. The summary is
     ``summarise(rows)`` plus the run's ``objects.json`` (object source and IDs), carried through unchanged."""
@@ -655,7 +692,7 @@ def recompute(critic_dir: Path, predictor_path: Path, tol: float = 1e-4) -> tupl
     norm = ck.get("norm")
     rows: list[dict[str, Any]] = []
     bad: list[str] = []
-    for p in sorted(critic_dir.glob("*/pair.json")):
+    for p in _pair_records(critic_dir):
         rec = load_json(p)
         if rec.get("valid"):
             for side in SIDES:

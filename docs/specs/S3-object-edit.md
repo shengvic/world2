@@ -1,7 +1,7 @@
 # S3 — Object-edit demo (roadmap step 3)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); not started. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-17 (amendments (m)–(p), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks)
+- **Last updated:** 2026-11-17 (amendments (m)–(q), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs)
 - **Related:** `docs/05-prd.md` (FR-E1 … FR-E7), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
 
 ## 1. Intent
@@ -381,6 +381,16 @@ The question: does prediction energy rise when the video shows something that ca
   - **Follow clips.** When the rollout camera mode is `follow`, a pair's planning grid is the body grid of (n)
     OR the occupied cells of the camera grid at the follow eye height (`FOLLOW_UP_M`, the `up` of
     `follow_camera`), and the follow camera reads that camera grid. Any other camera mode keeps today's grids.
+- *Amended 2026-11-17 (q, Task 6b, after the room demo run; amends (j) and (k); no threshold, `critic_pairs`,
+  `critic_max_tries`, `A11_MIN_VALID` or gate wording changes):* the room run gave 23 valid pairs, of which two
+  (slots 5 and 23, object 48; slots 13 and 22, object 60) record the same `clip_sha256` and energies on both
+  sides, so 21 are distinct; and the recompute read the pair folders in lexical order (`00, 08, 09, 10, 104, …`)
+  while the run appends rows in ascending `index`, so the seeded bootstrap interval differed (0.4594-0.6862 against
+  0.4537-0.6843) at an equal point AUROC. The critic summary now adds `n_pairs_distinct`, `distinct_per_class` and
+  `auroc_distinct` (repeats by `clip_sha256`, first occurrence kept, a row without it distinct); `n_pairs_valid`,
+  `valid_per_class` and `auroc` keep their meaning; `a11_met` counts distinct pairs (a repeat does not count toward
+  the 20 of S3-A11). `recompute` processes pair records in ascending `index`. The run loop is unchanged: no
+  repeat is rejected (an owner item).
 
 ### 5.7 Compute
 

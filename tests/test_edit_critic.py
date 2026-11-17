@@ -182,6 +182,67 @@ def test_auroc_direction_pinned() -> None:
     assert s["threshold"] is None and s["threshold_status"] == ec.THRESHOLD_STATUS and s["a11_met"] is False
 
 
+def _row(i: int, cls: str, sha: str | None = None, valid: bool = True) -> dict[str, Any]:
+    clip = None if sha is None else {side: {"rgb.mp4": f"{sha}-{side}"} for side in ec.SIDES}
+    return {
+        "valid": valid,
+        "cls": cls,
+        "index": i,
+        "clip_sha256": clip,
+        "e_possible": 0.1 + 0.01 * i,
+        "e_impossible": 0.3 + 0.013 * ((i * 7) % 11),
+    }
+
+
+def _rows(n: int, repeats: int) -> list[dict[str, Any]]:
+    """``n`` valid rows over the three classes; the last ``repeats`` repeat the clips of the first ones."""
+    rows = [_row(i, ec.IMPOSSIBLE_CLASSES[i % 3], f"sha{i}") for i in range(n - repeats)]
+    rows += [_row(n - repeats + j, rows[j]["cls"], f"sha{j}") for j in range(repeats)]
+    return rows
+
+
+def test_summarise_counts_distinct_pairs() -> None:
+    rows = _rows(22, 2)
+    s = ec.summarise(rows)
+    assert (s["n_pairs_valid"], s["n_pairs_distinct"], s["a11_met"], s["a11_status"]) == (22, 20, True, "met")
+    assert sum(s["distinct_per_class"].values()) == 20 and set(s["distinct_per_class"]) == set(ec.IMPOSSIBLE_CLASSES)
+    assert s["auroc_distinct"]["overall"]["n_pos"] == 20 and s["auroc"]["overall"]["n_pos"] == 22
+    s = ec.summarise(_rows(21, 2))
+    assert (s["n_pairs_valid"], s["n_pairs_distinct"], s["a11_met"]) == (21, 19, False)
+    assert s["a11_status"] == "S3-A11 not met"
+    assert s["valid_per_class"] == {c: sum(1 for r in _rows(21, 2) if r["cls"] == c) for c in ec.IMPOSSIBLE_CLASSES}
+
+
+def test_summarise_auroc_unchanged_and_distinct_in_row_order() -> None:
+    rows = _rows(22, 2)
+    s = ec.summarise(rows)
+    assert s["auroc"]["overall"] == bootstrap_auroc([r["e_possible"] for r in rows], [r["e_impossible"] for r in rows])
+    keep = ec.distinct_valid(rows)
+    assert keep == rows[:20]
+    assert s["auroc_distinct"]["overall"] == bootstrap_auroc(
+        [r["e_possible"] for r in keep], [r["e_impossible"] for r in keep]
+    )
+
+
+def test_distinct_valid_rules() -> None:
+    a, b = _row(0, "ghost", "x"), _row(1, "ghost", "y")
+    dup = {**_row(2, "ghost", "x"), "e_possible": 9.0}
+    bare1, bare2 = _row(3, "ghost"), _row(4, "ghost")
+    bad = _row(5, "ghost", "x", valid=False)
+    assert ec.distinct_valid([a, b, dup, bare1, bare2, bad]) == [a, b, bare1, bare2]
+    assert ec.distinct_valid([dup, a]) == [dup]  # the first occurrence in row order is kept
+    assert ec.summarise([bare1, bare2])["n_pairs_distinct"] == 2
+
+
+def test_pair_records_in_run_order(tmp_path: Path) -> None:
+    for i in (104, 8, 10, 9):
+        save_json(tmp_path / f"{i:02d}" / "pair.json", {"index": i})
+    save_json(tmp_path / "11" / "pair.json", {"pair_id": "no-index"})  # no index: the folder name
+    got = [p.parent.name for p in ec._pair_records(tmp_path)]
+    assert got == ["08", "09", "10", "11", "104"]
+    assert sorted(p.parent.name for p in tmp_path.glob("*/pair.json")) != got
+
+
 @pytest.mark.slow  # the first user of the module-scoped `env` pays its baseline run (about 4 s)
 def test_pairs_balanced_and_deterministic(env: Env) -> None:
     slots = ec.pair_specs(24, 72, [2, 3, 4, 6, 7])
