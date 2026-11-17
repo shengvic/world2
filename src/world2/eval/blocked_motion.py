@@ -39,7 +39,10 @@ with ``check_profile_overrides`` (only ``LAUNCH_KEYS`` may be launched), ``verif
 hand) and refuses a frozen profile, an eval pull, an incomplete arm, a short or unlimited budget, a negative
 bootstrap and ``n_goals`` 0, and checks the pulled ``tuning_episodes.json`` by hash and the episodes redrawn from
 ``grid.npz`` against it by value (``check_redraw``, ``REDRAW_ATOL`` on the angles); ``print-push-args`` prints the
-``world2 kaggle push`` arguments of the eval launch.
+``world2 kaggle push`` arguments of the eval launch. The evaluation episodes are the evaluation seed's draw with
+``sample_episodes(exclude=episode_keys(tuning))``: a candidate pair that repeats a tuning ``(start, goal)`` is rejected
+inside the sampler (start and goal are grid-cell centres, so seeds can repeat a pair); ``freeze`` and the stage draw
+it the same way, the stage draws once and every arm runs that list, and ``check_disjoint`` stays as the raising guard.
 Exit status 2 on a refusal.
 
 The decision (S2 §6.6, S2-R7, plan D12, Task 9) and the S2 ledger, three more subcommands::
@@ -1039,13 +1042,13 @@ def plan_n_goals(
 
 def check_disjoint(tuning: Sequence[Any], evaluation: Sequence[Any]) -> None:
     """Raises ``ValueError`` when an evaluation episode's ``(start, goal_xy)`` equals a tuning one (positions,
-    never the goal index)."""
+    never the goal index). The key is ``planning_eval.episode_key``, the one ``sample_episodes(exclude=...)`` rejects
+    on: an evaluation list drawn with ``exclude=episode_keys(tuning)`` passes; this stays the guard that raises."""
 
-    def key(e: Any) -> tuple[float, ...]:
-        return (*(float(x) for x in e.start), *(float(x) for x in e.goal_xy))
+    from world2.eval.planning_eval import episode_key, episode_keys
 
-    seen = {key(e) for e in tuning if e is not None}
-    hit = [int(e.goal) for e in evaluation if e is not None and key(e) in seen]
+    seen = episode_keys(tuning)
+    hit = [int(e.goal) for e in evaluation if e is not None and episode_key(e.start, e.goal_xy) in seen]
     if hit:
         raise ValueError(f"evaluation episodes {hit} repeat a tuning (start, goal): the sets must be disjoint")
 
@@ -1113,12 +1116,13 @@ def freeze(
     it with ``frozen: true``. Raises ``ValueError`` on every refusal; the file is written only when all pass.
     The pulled ``tuning_episodes.json`` must hash to ``tuning_episodes_sha256``; the episodes redrawn from
     ``grid.npz`` must equal it by value (``check_redraw``: ``heading`` / ``yaw0`` within ``REDRAW_ATOL``, the rest
-    exactly), because the byte hash is bound to the platform that drew them; then they must be disjoint from the
-    evaluation episodes."""
+    exactly), because the byte hash is bound to the platform that drew them; then the evaluation episodes, drawn as
+    the stage draws them (the evaluation seed with ``exclude=`` the keys of the redrawn tuning episodes), must be
+    disjoint from them (``check_disjoint``)."""
     import numpy as np
 
     from world2.common.io import sha256_bytes
-    from world2.eval.planning_eval import sample_episodes
+    from world2.eval.planning_eval import episode_keys, sample_episodes
     from world2.kaggle.cli import stage_kaggle_config
     from world2.sim.occupancy import OccupancyGrid
 
@@ -1205,7 +1209,10 @@ def freeze(
         check_redraw(json.loads(eps_bytes), tuning_eps)
     except ValueError as exc:
         raise ValueError(f"{eps_file}: the pulled tuning episodes differ from the redraw from grid.npz: {exc}") from exc
-    check_disjoint(tuning_eps, sample_episodes(grid, n_goals, SEEDS["evaluation"], yaw_noise, MIN_DIST, MAX_DIST))
+    eval_eps = sample_episodes(
+        grid, n_goals, SEEDS["evaluation"], yaw_noise, MIN_DIST, MAX_DIST, exclude=episode_keys(tuning_eps)
+    )
+    check_disjoint(tuning_eps, eval_eps)
 
     speed = float(ev["fix_d"]["backoff_speed_used"])
     margin = ev["fix_b"].get("margin") if cand == "posterior" else None

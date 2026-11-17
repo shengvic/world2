@@ -1070,6 +1070,7 @@ def test_eval_tuning_disjoint_raises(upstream: Path, frozen: Path, tmp_path: Pat
     orig = pe.sample_episodes
 
     def same(grid: Any, n_goals: int, seed: int, *a: Any, **k: Any) -> Any:
+        k.pop("exclude", None)  # the fake ignores the exclusion: the draw stays the tuning draw
         if seed == 20261116:  # the evaluation draw: the tuning draw, padded to n_goals
             eps = orig(grid, 2, 0, *a, **k)
             return list(eps) + [None] * (n_goals - len(eps))
@@ -1082,3 +1083,77 @@ def test_eval_tuning_disjoint_raises(upstream: Path, frozen: Path, tmp_path: Pat
             _run(upstream, tmp_path / "ws", [], launch=["mode=eval"])
     man = json.loads((tmp_path / "ws" / "artifacts" / "blocked_motion" / SCENE / "manifest.json").read_text())
     assert man["status"] == "failed"
+
+
+def _colliding_evaluation_draw(pe: Any) -> Any:
+    """``pe.sample_episodes`` wrapper whose evaluation draw (seed 20261116) uses the rng of the tuning seed 0, so the
+    unfiltered evaluation draw starts with the tuning episodes; ``exclude`` is honoured by the real function."""
+    orig = pe.sample_episodes
+
+    def draw(grid: Any, n_goals: int, seed: int, *a: Any, **k: Any) -> Any:
+        return orig(grid, n_goals, 0 if seed == 20261116 else seed, *a, **k)
+
+    return draw
+
+
+@pytest.mark.slow
+def test_eval_mode_rejects_a_colliding_draw_inside_the_sampler(upstream: Path, frozen: Path, tmp_path: Path) -> None:
+    """The evaluation draw that would repeat the tuning episodes without the exclusion: the stage succeeds, every
+    arm is handed the one list that ``evaluation_episodes.json`` holds and no evaluation key is a tuning key.
+    The arms run the first 3 episodes of that list only (the profile asks for 20 goals; the rows of those 3 are
+    checked entry by entry), because 20 goals × 2 arms do not fit a test."""
+    import world2.common.paths as paths
+    import world2.eval.planning_eval as pe
+    from world2 import stages
+
+    handed: list[Any] = []
+    real = stages.plan_protocol
+
+    def spy(*a: Any, episodes: Any = None, **k: Any) -> Any:
+        handed.append(episodes)
+        return real(*a, episodes=episodes[:3], **k)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: frozen)
+        mp.setattr(pe, "sample_episodes", _colliding_evaluation_draw(pe))
+        mp.setattr(stages, "plan_protocol", spy)
+        metrics, d = _run(upstream, tmp_path / "ws", [], launch=["mode=eval"])
+    from world2.eval.blocked_motion import episodes_json
+
+    eps = json.loads((d / "evaluation_episodes.json").read_text())
+    tun = json.loads((d / "tuning_episodes.json").read_text())
+    assert len(eps) == 20 and len(handed) == len(metrics["arms"]) >= 2  # every arm is handed a list
+    assert all(episodes_json(h) == (d / "evaluation_episodes.json").read_bytes() for h in handed)
+    want = [(e["goal"], [float(v) for v in e["start"]], [float(v) for v in e["goal_xy"]]) for e in eps[:3] if e]
+    assert len(want) == 3
+    for name, a in metrics["arms"].items():
+        got = [(r["goal"], list(r["start_full"]), list(r["goal_full"])) for r in a["per_goal"]]
+        assert got == want, name
+
+    def keys(rows: list[Any]) -> set[tuple[float, ...]]:
+        return {(*map(float, e["start"]), *map(float, e["goal_xy"])) for e in rows if e}
+
+    assert keys(tun) and not keys(eps) & keys(tun)
+
+
+@pytest.mark.slow
+def test_freeze_accepts_a_pull_whose_unfiltered_evaluation_draw_collides(
+    main_run: tuple[dict[str, Any], Path], tmp_path: Path
+) -> None:
+    import world2.common.paths as paths
+    import world2.eval.planning_eval as pe
+    from world2.eval.blocked_motion import check_disjoint, main
+    from world2.sim.occupancy import OccupancyGrid
+
+    g = np.load(main_run[1] / "grid.npz")
+    res = float(np.asarray(g["resolution"]).reshape(-1)[0])
+    grid = OccupancyGrid(np.asarray(g["origin"], np.float64), res, np.asarray(g["occupied"], bool))
+    draw = _colliding_evaluation_draw(pe)
+    with pytest.raises(ValueError, match="disjoint"):  # the unfiltered evaluation draw repeats the tuning episodes
+        check_disjoint(draw(grid, 2, 0, 0.8, 1.0, 3.0), draw(grid, 20, 20261116, 0.8, 1.0, 3.0))
+    root = _tiny_root(tmp_path / "root")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: root)
+        mp.setattr(pe, "sample_episodes", _colliding_evaluation_draw(pe))
+        assert main(["freeze", *_freeze_args(main_run[1]), *LAUNCH]) == 0
+    assert b"frozen: true" in (root / PROFILE).read_bytes()

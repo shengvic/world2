@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +24,7 @@ from world2.common.paths import Workspace
 from world2.kaggle.artifacts import find_input, read_manifest
 
 if TYPE_CHECKING:
+    from world2.eval.planning_eval import Episode
     from world2.jepa.encoder import VideoEncoder
     from world2.jepa.planner import CemConfig
     from world2.jepa.predictor import ActionConditionedPredictor
@@ -932,6 +933,7 @@ def plan_protocol(
     context: int,
     blocked: OccupancyGrid | None = None,
     should_stop: Callable[[], bool] | None = None,
+    episodes: Sequence[Episode | None] | None = None,
 ) -> dict[str, Any]:
     """One closed-loop planning run of ``jepa_plan_eval`` under ``protocol`` (``localization``,
     ``yaw_source``, ``reloc_every``, ``backoff_after``, ``image``: the headline merged with an
@@ -945,7 +947,9 @@ def plan_protocol(
     ``posterior_margin`` and ``cfg.backoff_speed`` are the only carriers of those three settings: a ``protocol``
     that holds ``blocked_correction``, ``posterior_margin`` or ``backoff_speed`` (a ``build_arm`` result, a merged
     ablation) with another value raises ``ValueError`` before any episode runs. ``should_stop`` goes to
-    ``planning_success`` (checked before each episode; ``None`` leaves the output unchanged)."""
+    ``planning_success`` (checked before each episode; ``None`` leaves the output unchanged). ``episodes`` (default
+    ``None``) is the drawn episode list handed to ``planning_success``, which then runs exactly that list instead of
+    drawing its own (``n_goals`` and ``seed`` choose no episode); the S2 stage draws once and hands it to every arm."""
     from world2.eval.planning_eval import BLOCKED_CORRECTIONS, planning_success, probe_panel
 
     if correction not in BLOCKED_CORRECTIONS:
@@ -1000,6 +1004,7 @@ def plan_protocol(
         blocked_correction=correction,
         posterior_margin=posterior_margin,
         should_stop=should_stop,
+        episodes=episodes,
     )
 
 
@@ -1216,7 +1221,7 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     import world2.common.paths as paths
     import world2.eval.blocked_motion as bm
     from world2.common.io import sha256_bytes, sha256_file
-    from world2.eval.planning_eval import planning_grid, sample_episodes
+    from world2.eval.planning_eval import episode_keys, planning_grid, sample_episodes
     from world2.eval.reliability import probe_metrics
     from world2.jepa.train import load_predictor
     from world2.proxy.program import SceneProgram
@@ -1310,9 +1315,9 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
         blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=float(cfg.get("coverage_min_frac", 0.1)))
     grid = planning_grid(program, blocked)
     yaw_noise = float(cfg.get("yaw_noise", 0.8))
-    episodes = sample_episodes(grid, n_goals, seed, yaw_noise, bm.MIN_DIST, bm.MAX_DIST)
     eval_bytes: bytes | None = None
     if prof is None:
+        episodes = sample_episodes(grid, n_goals, seed, yaw_noise, bm.MIN_DIST, bm.MAX_DIST)
         tuning_bytes = bm.episodes_json(episodes)
     else:
         tun = prof.values["tuning"]
@@ -1323,6 +1328,11 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
                 "blocked_motion mode eval: the regenerated tuning episodes do not hash to the profile's "
                 f"tuning_episodes_sha256 ({sha256_bytes(tuning_bytes)} vs {prof.values['tuning_episodes_sha256']})"
             )
+        # the evaluation draw rejects a candidate that repeats a tuning (start, goal) inside the sampler (S2-R4);
+        # check_disjoint stays as the guard that raises
+        episodes = sample_episodes(
+            grid, n_goals, seed, yaw_noise, bm.MIN_DIST, bm.MAX_DIST, exclude=episode_keys(tuning_eps)
+        )
         bm.check_disjoint(tuning_eps, episodes)
         eval_bytes = bm.episodes_json(episodes)
     renderer, encoder = run_ctx.renderer(), _encoder(run_ctx)
@@ -1404,6 +1414,7 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
                 context=context,
                 blocked=blocked,
                 should_stop=stop,
+                episodes=episodes,
             )
             res["per_goal"] = list(planning.get("per_goal", []))
             res["complete"] = not planning.get("stopped_early", False)

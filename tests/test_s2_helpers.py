@@ -242,6 +242,123 @@ def test_sample_episodes_with_goals_draws_only_the_yaw() -> None:
     assert [e.goal for e in eps if e is not None] == [0, 2]
 
 
+def _draw(grid: Any, seed: int = 3, n: int = 6, **kw: Any) -> list[Any]:
+    from world2.eval.planning_eval import sample_episodes
+
+    return sample_episodes(grid, n, seed, 0.8, 1.0, 3.0, **kw)
+
+
+def _same_episode(a: Any, b: Any) -> bool:
+    return (
+        a.goal == b.goal
+        and np.array_equal(a.start, b.start)
+        and np.array_equal(a.goal_xy, b.goal_xy)
+        and a.yaw0 == b.yaw0
+        and a.heading == b.heading
+    )
+
+
+def test_sample_episodes_exclude_none_is_the_plain_draw() -> None:
+    grid = _simroom_grid()
+    plain, none = _draw(grid), _draw(grid, exclude=None)
+    assert len(plain) == len(none) == 6
+    assert all(_same_episode(a, b) for a, b in zip(plain, none, strict=True) if a is not None and b is not None)
+    assert [e is None for e in plain] == [e is None for e in none]
+
+
+def test_sample_episodes_exclude_rejects_the_pair_and_keeps_the_prefix() -> None:
+    from world2.eval.planning_eval import episode_key
+
+    grid = _simroom_grid()
+    plain = _draw(grid)
+    k = 2
+    assert plain[k] is not None
+    ex = {episode_key(plain[k].start, plain[k].goal_xy)}
+    got = _draw(grid, exclude=ex)
+    assert len(got) == 6 and {e.goal for e in got if e is not None} <= set(range(6))
+    assert all(e is None or episode_key(e.start, e.goal_xy) not in ex for e in got)
+    assert all(_same_episode(a, b) for a, b in zip(plain[:k], got[:k], strict=True) if a is not None)
+    assert got[k] is None or not _same_episode(plain[k], got[k])
+    again = _draw(grid, exclude=ex)
+    assert all(_same_episode(a, b) for a, b in zip(got, again, strict=True) if a is not None and b is not None)
+    assert [e is None for e in got] == [e is None for e in again]
+
+
+def test_sample_episodes_exclude_of_an_undrawn_key_changes_nothing() -> None:
+    grid = _simroom_grid()
+    plain = _draw(grid)
+    got = _draw(grid, exclude={(9.0, 9.0, 8.0, 8.0)})
+    assert all(_same_episode(a, b) for a, b in zip(plain, got, strict=True) if a is not None and b is not None)
+
+
+def test_sample_episodes_exclude_with_goals_raises() -> None:
+    grid = _simroom_grid()
+    pairs = [(e.start, e.goal_xy) for e in _draw(grid, n=2) if e is not None]
+    with pytest.raises(ValueError, match="exclude"):
+        _draw(grid, goals=pairs, exclude={(0.0, 0.0, 1.0, 1.0)})
+
+
+def test_sampler_and_check_disjoint_share_one_key() -> None:
+    """A draw with ``exclude=keys(tuning)`` passes ``check_disjoint``, where the plain draw fails it. The SimRoom grid
+    has no natural cross-seed collision within a small search, so the collision is built directly: the tuning set is
+    the plain draw of the evaluation seed itself (a plain redraw repeats every pair)."""
+    from world2.eval.blocked_motion import check_disjoint
+    from world2.eval.planning_eval import episode_keys
+
+    grid = _simroom_grid()
+    tuning = _draw(grid, seed=0)
+    ev_seed = 3
+    plain = _draw(grid, seed=ev_seed)
+    tuning_colliding = plain  # the tuning set equals the plain evaluation draw
+    with pytest.raises(ValueError, match="disjoint"):
+        check_disjoint(tuning_colliding, plain)
+    got = _draw(grid, seed=ev_seed, exclude=episode_keys(tuning_colliding))
+    check_disjoint(tuning_colliding, got)
+    assert episode_keys([None, tuning[0]]) == episode_keys([tuning[0]])
+
+
+def test_planning_success_runs_the_handed_episode_list() -> None:
+    from world2.eval.planning_eval import planning_grid, planning_success, sample_episodes
+    from world2.eval.relocalize import RelocConfig
+    from world2.jepa.planner import CemConfig
+    from world2.render.backend import CpuSplatRenderer
+
+    room, assets, enc, model = golden._tiny_world()
+    cem = CemConfig(**golden.TINY_CEM)
+    norm = {"mean": [0.0] * 64, "std": [1.0] * 64}
+
+    def run(**kw: Any) -> dict[str, Any]:
+        return planning_success(
+            room.program,
+            assets,
+            CpuSplatRenderer(),
+            enc,
+            model,
+            norm,
+            max_steps=4,
+            image=(64, 48),
+            cem=cem,
+            context=2,
+            clip_len=8,
+            localization="deadreckon",
+            yaw_source="command",
+            backoff_after=3,
+            reloc=RelocConfig(every=5),
+            **kw,
+        )
+
+    eps = sample_episodes(planning_grid(room.program), 2, 0, 0.8, 1.0, 3.0)
+    own = run(n_goals=2, seed=0)
+    handed = run(n_goals=99, seed=12345, episodes=eps)  # n_goals and seed play no part when the list is handed in
+    assert [(r["goal"], r["start_full"], r["goal_full"]) for r in handed["per_goal"]] == [
+        (e.goal, [float(v) for v in e.start], [float(v) for v in e.goal_xy]) for e in eps if e is not None
+    ]
+    as_json = lambda out: json.dumps(golden.strip_timing(out), sort_keys=True, default=str)  # noqa: E731  # NaN != NaN
+    assert as_json(own) == as_json(handed)
+    with pytest.raises(ValueError, match="episodes"):
+        run(episodes=eps, goals=[(eps[0].start, eps[0].goal_xy)])  # type: ignore[union-attr]
+
+
 def test_encode_context_pads_short_history_and_normalises() -> None:
     from world2.eval.planning_eval import encode_context
     from world2.jepa.encoder import TinyEncoder

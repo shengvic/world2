@@ -169,6 +169,16 @@ index and field; (3) the evaluation episodes are disjoint from them. The profile
 that drew the episodes (`np.arctan2` differs in the last bit between macOS and Linux): the eval stage's check is
 byte-exact and must run on the platform of the tuning run (Kaggle), while `freeze` compares values.
 
+Amended 2026-11-17 (S2 F2): the evaluation episodes are the evaluation seed's (20261116) draw in which a candidate
+pair that repeats a tuning `(start, goal)` is rejected inside the sampler (`planning_eval.sample_episodes(exclude=...)`
+with the keys of the tuning episodes; the rejected pair uses up one of the goal's 50 tries and is logged). The reason
+is that start and goal are cell centres of the occupancy grid, so two seeds can draw the same pair: on the room, episode
+1 of the plain draw of seed 20261116 repeats tuning episode 10. A plain redraw of that seed without the exclusion
+therefore gives other episodes from the first rejected pair on; the episodes of a run are the ones written to
+`evaluation_episodes.json`. The stage draws the list once and every arm runs exactly that list
+(`plan_protocol(..., episodes=...)`); `freeze` draws it the same way before its disjointness check;
+`check_disjoint` (S2-R4) remains and a breach still raises, in `freeze` and in the kernel (non-zero exit).
+
 ### 6.3 Outcome arms
 
 All arms use the same goals, starts and initial yaw (the paired check in `eval.reliability`

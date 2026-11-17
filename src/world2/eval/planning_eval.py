@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
@@ -235,6 +235,17 @@ class Episode:
     yaw0: float
 
 
+def episode_key(start: Any, goal_xy: Any) -> tuple[float, ...]:
+    """The identity of an episode's positions: the floats of ``start`` then ``goal_xy`` (never the goal index).
+    ``sample_episodes(exclude=...)`` and ``blocked_motion.check_disjoint`` both compare these keys."""
+    return (*(float(x) for x in start), *(float(x) for x in goal_xy))
+
+
+def episode_keys(episodes: Iterable[Episode | None]) -> frozenset[tuple[float, ...]]:
+    """The ``episode_key`` of every episode of ``episodes`` (``None`` entries are skipped)."""
+    return frozenset(episode_key(e.start, e.goal_xy) for e in episodes if e is not None)
+
+
 def sample_episodes(
     grid: OccupancyGrid,
     n_goals: int,
@@ -243,11 +254,23 @@ def sample_episodes(
     min_dist: float,
     max_dist: float,
     goals: Sequence[tuple[np.ndarray, np.ndarray]] | None = None,
+    *,
+    exclude: Collection[tuple[float, ...]] | None = None,
 ) -> list[Episode | None]:
     """The episodes of ``planning_success`` in its rng order: per goal up to 50 tries of two
     ``random_free_point`` draws (``min_dist``–``max_dist`` apart, A* reachable), then one yaw draw
     ``uniform(-yaw_noise, yaw_noise)``. With ``goals`` only the yaw is drawn; a pair without an A*
-    path is skipped without a draw. ``None`` marks a goal index that produced no episode."""
+    path is skipped without a draw. ``None`` marks a goal index that produced no episode.
+
+    ``exclude`` (``episode_key`` tuples; default ``None`` = the draw above, draw for draw) names ``(start, goal)``
+    pairs that must not be drawn: a candidate that passed the distance test and whose key is in ``exclude`` is
+    rejected before ``plan_path`` is called and uses up one of the goal's 50 tries, like a pair at the wrong
+    distance; each rejection is logged at ``info``. Goal indices stay ``0 … n_goals - 1`` and the draw stays
+    deterministic for (grid, seed, n_goals, exclude). Start and goal are cell centres of the grid, so two seeds
+    can draw the same pair: the S2 evaluation draw uses ``exclude`` to stay disjoint from the tuning episodes.
+    ``exclude`` together with ``goals`` raises ``ValueError`` (fixed pairs are not drawn)."""
+    if exclude is not None and goals is not None:
+        raise ValueError("exclude and goals together: fixed pairs are not drawn, so there is nothing to reject")
     rng = np.random.default_rng(seed)
     out: list[Episode | None] = []
     for g in range(len(goals) if goals is not None else n_goals):
@@ -264,6 +287,9 @@ def sample_episodes(
                 start, goal = random_free_point(grid, rng), random_free_point(grid, rng)
                 dist = float(np.linalg.norm(goal - start))
                 if min_dist <= dist <= max_dist:
+                    if exclude is not None and episode_key(start, goal) in exclude:
+                        log.info("goal %d: pair %s -> %s repeats an excluded episode, rejected", g, start, goal)
+                        continue
                     path = plan_path(grid, start, goal)
                     if path is not None:
                         break
@@ -390,11 +416,14 @@ def planning_success(
     *,
     posterior_margin: float | None = None,
     should_stop: Callable[[], bool] | None = None,
+    episodes: Sequence[Episode | None] | None = None,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
-    pairs instead). Success: the robot base comes within ``goal_radius`` of the goal within
-    ``max_steps`` planner steps (docs/03 M4). The A* baseline executes a path in a fresh world
+    pairs instead; ``episodes`` hands in the drawn list: it is run as given, ``sample_episodes`` is not called and
+    ``n_goals``, ``seed``, ``min_dist``, ``max_dist`` and ``yaw_noise`` play no part in choosing episodes;
+    ``episodes`` together with ``goals`` raises ``ValueError``). Success: the robot base comes within ``goal_radius``
+    of the goal within ``max_steps`` planner steps (docs/03 M4). The A* baseline executes a path in a fresh world
     with true-pose feedback, the same starting heading, collision grid, and maximum frame budget.
     Reachability and path length are separate from measured execution success.
     The robot starts facing the goal up to ``yaw_noise`` radians off (0 =
@@ -505,7 +534,10 @@ def planning_success(
     results: list[dict[str, Any]] = []
 
     # the only draws of the eval's rng: every episode is sampled up front in the same order
-    episodes = sample_episodes(grid, n_goals, seed, yaw_noise, min_dist, max_dist, goals=goals)
+    if episodes is not None and goals is not None:
+        raise ValueError("episodes and goals together: pass the drawn list or the fixed pairs, not both")
+    if episodes is None:
+        episodes = sample_episodes(grid, n_goals, seed, yaw_noise, min_dist, max_dist, goals=goals)
     n_episodes = len(episodes)
     stopped_early = False
     for ep in episodes:
