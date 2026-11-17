@@ -206,14 +206,19 @@ def check_record(
     out: Annotated[Path, typer.Option("--out", help="where the record goes")] = Path(
         "out/validation/check-record.json"
     ),
+    local_green: Annotated[
+        bool | None,
+        typer.Option("--local-green/--local-red", help="the local make check result; without it the record is null"),
+    ] = None,
 ) -> None:
-    """Record `make check` green locally plus this commit's CI run (read with gh): M0.check_green's evidence.
+    """Record the local `make check` result plus this commit's CI run (read with gh): M0.check_green's evidence.
 
-    Run it through `make check-record`, which runs `make check` first and calls this only when it passes."""
+    Run it through `make check-record`, which runs `make check` first and calls this with `--local-green`
+    only when it passes. Without `--local-green`/`--local-red` the local result is null, so `all_green` is."""
     from world2.common.paths import repo_root
     from world2.eval.check_record import write_check_record
 
-    record = write_check_record(out, repo_root())
+    record = write_check_record(out, repo_root(), local_green=local_green)
     verdict = {True: "true", False: "false", None: "null (pending)"}[record["all_green"]]
     typer.echo(f"check record: all_green {verdict} — {record['reason']} -> {out}")
 
@@ -234,6 +239,17 @@ def report(
         Path | None,
         typer.Option("--acceptance", help="<scene>.acceptance.json: also write the marked acceptance gate block"),
     ] = None,
+    eval_kernel: Annotated[
+        str | None, typer.Option("--eval-kernel", help="owner/slug of the eval kernel that wrote --json")
+    ] = None,
+    eval_version: Annotated[int | None, typer.Option("--eval-version", help="its version")] = None,
+    evidence_map: Annotated[
+        Path | None,
+        typer.Option("--evidence-map", help="configs/evidence/<scene>.yaml: list the gates read outside this page"),
+    ] = None,
+    evidence_root: Annotated[
+        Path, typer.Option("--evidence-root", help="root of the map's `evidence` paths, as shown")
+    ] = Path("out"),
 ) -> None:
     """Collect stage metrics into one markdown/json report (or re-render a pulled ``report.json``)."""
     from world2.common.io import load_json, save_json
@@ -241,8 +257,29 @@ def report(
 
     rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene)
     acc = dict(load_json(acceptance)) if acceptance else None
+    files: dict[str, str] | None = None
+    page_file: str | None = None
+    if evidence_map is not None:
+        from world2.eval.acceptance_report import load_evidence_map
+
+        emap = load_evidence_map(evidence_map)
+        files = {
+            name: src.path if src.base == "repo" else (evidence_root / src.path).as_posix()
+            for name, src in emap.sources.items()
+        }
+        if from_json is not None:
+            page_file = next((f for f in files.values() if Path(f).resolve() == from_json.resolve()), None)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(to_markdown(rep, title=title, acceptance=acc), encoding="utf-8")
+    page = to_markdown(
+        rep,
+        title=title,
+        acceptance=acc,
+        eval_kernel=eval_kernel,
+        eval_version=eval_version,
+        evidence_files=files,
+        page_file=page_file,
+    )
+    out.write_text(page, encoding="utf-8")
     save_json(out.with_suffix(".json"), rep)
     typer.echo(f"{len(rep['stages'])} stages → {out}")
 

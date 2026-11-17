@@ -16,17 +16,25 @@
 #                         (the report records the value read as `threshold`; missing value -> pending)
 #   binding               true = counts for the status and exit code; false = logged only
 #   learned_model         true = the value comes from a learned model; the report records its split
-#                         (rollout, or legacy for a window split; S1-R6)
+#                         (rollout, or legacy for a window split; unknown when the evidence names none; S1-R6)
+#   note                  optional text shown in the report's Note column; it never changes the status
+#   commit_key            optional dotted key of the evidence file holding the commit it was made for; the
+#                         value counts only when that commit is git HEAD at report time, else pending
+#   stages_key            optional (with subset): a dotted key of the evidence file whose children must name
+#                         every stage the scene's evidence map declares and src/world2/eval/report.py STAGES
+#                         knows; a missing stage adds `missing` to the value, so the gate fails
 #   evidence              source = a symbolic name resolved by the evidence map configs/evidence/<scene>.yaml;
 #                         key = the dotted key read (it may hold one `*` segment, which then needs `reduce`;
 #                         a numeric segment such as `attempts.0` indexes a list, out of range = missing),
 #                         or keys = [k1, k2, ...] with reduce. reduce: max (numbers) | all_equal (true when
-#                         every selected value is equal) | distinct (sorted list of distinct values).
+#                         every selected value is equal) | distinct (sorted list of distinct values) |
+#                         is_sha256 (one plain key: true when it holds a 64-digit lowercase hex digest).
 #                         A missing file, source or key is pending, never pass.
 #
 # Attestation gates (a condition a person checks, with no number in docs/03 §2) read
 # `source: attestations`, `key: <gate id>`, `== true`: an entry of configs/attestations.yaml recording
-# who, when and the hash of the file checked. Without that entry the gate is pending (spec §5.1).
+# who, when, the source checked and its SHA-256. Without that entry, or with an entry naming no file and
+# hash, the gate is pending (spec §5.1).
 #
 # Keys below are the ones the stage metrics.json files write (out/e2e/artifacts/<stage>/<scene>/) and,
 # for files only real scenes have, the keys of those files as read in S1 plan task 3: the smoke
@@ -67,7 +75,9 @@
   threshold: true
   binding: true
   # all_green: true only for a clean tree whose local `make check` and CI run (3.11 + 3.13) both passed;
-  # null (pending) when CI could not be read, has not finished, or the tree was dirty
+  # null (pending) when CI could not be read, has not finished, the tree was dirty or no local result was
+  # given; the record counts only for the commit it names, so a record of another commit is pending
+  commit_key: commit
   evidence: {source: check_record, key: all_green}
 
 # --- M1 ---------------------------------------------------------------------------------------------
@@ -201,6 +211,7 @@
   # the measure of docs/03 §2 is eval.sim_sanity (src/world2/eval/sim_sanity.py:18): two settles of the same
   # program end in the same MuJoCo state hash; tests/test_sim_rollout_render.py compares two same-seed
   # rollouts array for array on CPU
+  note: "proxy: two settles end in the same MuJoCo state hash; no rollout replay"
   evidence: {source: rollouts_metrics, key: sim_sanity.deterministic}
 
 - id: M3.penetration
@@ -329,6 +340,8 @@
   comparator: "<"
   threshold_key: lpips_proxy
   binding: true
+  # a learned model (the refiner); the report records its split from the evidence, unknown when it names none
+  learned_model: true
   evidence: {source: refiner_eval, key: lpips_refined}
 
 # --- M6 ---------------------------------------------------------------------------------------------
@@ -338,8 +351,10 @@
   scope: scene
   requires_stage: eval
   # the register reads the distinct stage statuses of the report and accepts `done` and `partial` (a budget
-  # exit, docs/02); any other status (failed, missing) fails
+  # exit, docs/02); any other status (failed, missing) fails. Every stage the scene's evidence map declares
+  # and report.STAGES knows must be in the report's sources; a declared stage absent from them fails
   comparator: "subset"
   threshold: ["done", "partial"]
   binding: true
+  stages_key: sources
   evidence: {source: eval_report, key: sources.*.status, reduce: distinct}

@@ -172,6 +172,8 @@ def _gate_row(gate: Mapping[str, Any]) -> list[str]:
         value, condition, evidence = _fmt(default.get("value")), _condition(default), _evidence(default)
         if default.get("reason"):
             notes.append(str(default["reason"]))
+    if gate.get("note"):
+        notes.append(str(gate["note"]))
     cells = [f"`{gate['id']}`", value, condition, _status(gate), _split(gate), evidence, "; ".join(notes) or "—"]
     return [cells[0]] + [_cell(c) for c in cells[1:]]
 
@@ -280,6 +282,21 @@ def load_reports(results_dir: Path) -> dict[str, dict[str, Any]]:
     return reports
 
 
+def _render(render: Callable[[Mapping[str, Any]], str], scene: str, report: Mapping[str, Any]) -> str:
+    """`render(report)`, with a malformed report reported by its file name."""
+    try:
+        return render(report)
+    except (KeyError, TypeError, AttributeError) as e:
+        raise DocsSyncError(f"{scene}{REPORT_SUFFIX}: malformed report ({type(e).__name__}: {e})") from e
+
+
+def _render_scoreboard(reports: Mapping[str, Mapping[str, Any]], order: Sequence[str]) -> str:
+    """The scoreboard, with a malformed report reported by its file name."""
+    for scene, report in reports.items():
+        _render(gate_block, scene, report)
+    return scoreboard_block(reports, order)
+
+
 def _write(path: Path, text: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
@@ -312,8 +329,15 @@ def sync_docs(repo_root: Path, check: bool = False, echo: Callable[[str], None] 
     try:
         reports = load_reports(results)
         order = [g.id for g in load_register(root / "configs" / "gates.yaml")]
-        targets = [(results / f"{s}.md", ACCEPTANCE, gate_block(r)) for s, r in reports.items()]
-        targets.append((root / "README.md", SCOREBOARD, scoreboard_block(reports, order)))
+        for page in sorted(results.glob("*.md")):
+            has_markers = any(line.strip() == _markers(ACCEPTANCE)[0] for line in page.read_text("utf-8").splitlines())
+            if has_markers and page.stem not in reports:
+                raise DocsSyncError(
+                    f"docs/results/{page.name}: holds the `{ACCEPTANCE}` markers but there is no "
+                    f"{page.stem}{REPORT_SUFFIX}"
+                )
+        targets = [(results / f"{s}.md", ACCEPTANCE, _render(gate_block, s, r)) for s, r in reports.items()]
+        targets.append((root / "README.md", SCOREBOARD, _render_scoreboard(reports, order)))
         for path, name, content in targets:
             rel = path.relative_to(root).as_posix()
             if not path.is_file():
@@ -323,7 +347,7 @@ def sync_docs(repo_root: Path, check: bool = False, echo: Callable[[str], None] 
             if new_text != text:
                 diff = _diff(extract_block(text, name, rel), content, rel)
                 stale.append((path, new_text, f"{rel}: {name} block", diff))
-    except (DocsSyncError, GateRegisterError, OSError, KeyError, TypeError) as e:
+    except (DocsSyncError, GateRegisterError, OSError, KeyError, TypeError, AttributeError) as e:
         echo(f"docs-sync: error: {e}")
         return CONFIG_ERROR
     for path, new_text, label, diff in stale:

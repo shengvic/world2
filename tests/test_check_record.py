@@ -34,8 +34,10 @@ def fake_gh(runs: list[dict[str, Any]], jobs: dict[str, Any] | None = None) -> A
     return gh
 
 
-def _record(gh: Any, dirty: bool = False) -> dict[str, Any]:
-    return cr.build_check_record(COMMIT, dirty, gh=gh, when="2026-11-16T00:00:00+00:00", python="3.13.1")
+def _record(gh: Any, dirty: bool = False, local_green: bool | None = True) -> dict[str, Any]:
+    return cr.build_check_record(
+        COMMIT, dirty, gh=gh, when="2026-11-16T00:00:00+00:00", python="3.13.1", local_green=local_green
+    )
 
 
 def test_green_ci_on_a_clean_tree_is_all_green() -> None:
@@ -105,11 +107,34 @@ def test_dirty_tree_is_never_all_green() -> None:
     assert record["all_green"] is None and "dirty" in record["reason"]
 
 
+def test_without_a_local_result_all_green_is_null() -> None:
+    """The record does not assume the local `make check` passed: no local result, no verdict (A7)."""
+    record = cr.build_check_record(COMMIT, False, gh=fake_gh([RUN]), when="2026-11-16T00:00:00+00:00")
+    assert record["local"] == {"green": None}
+    assert record["all_green"] is None and "local" in record["reason"]
+
+
+def test_a_red_local_check_is_false() -> None:
+    record = _record(fake_gh([RUN]), local_green=False)
+    assert record["local"] == {"green": False} and record["all_green"] is False
+
+
+def test_command_without_a_local_result_is_null(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cr, "run_gh", fake_gh([RUN]))
+    monkeypatch.setattr(cr, "git_head", lambda repo_root: (COMMIT, False))
+    out = tmp_path / "check-record.json"
+    result = CliRunner().invoke(app, ["check-record", "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    record = json.loads(out.read_text())
+    assert record["local"] == {"green": None} and record["all_green"] is None
+    assert "pending" in result.output
+
+
 def test_command_writes_the_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cr, "run_gh", fake_gh([RUN]))
     monkeypatch.setattr(cr, "git_head", lambda repo_root: (COMMIT, False))
     out = tmp_path / "validation" / "check-record.json"
-    result = CliRunner().invoke(app, ["check-record", "--out", str(out)])
+    result = CliRunner().invoke(app, ["check-record", "--out", str(out), "--local-green"])
     assert result.exit_code == 0, result.output
     record = json.loads(out.read_text())
     assert record["all_green"] is True and record["commit"] == COMMIT
@@ -120,7 +145,7 @@ def test_command_reports_pending_without_ci(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(cr, "run_gh", fake_gh([]))
     monkeypatch.setattr(cr, "git_head", lambda repo_root: (COMMIT, False))
     out = tmp_path / "check-record.json"
-    result = CliRunner().invoke(app, ["check-record", "--out", str(out)])
+    result = CliRunner().invoke(app, ["check-record", "--out", str(out), "--local-green"])
     assert result.exit_code == 0, result.output
     assert json.loads(out.read_text())["all_green"] is None
     assert "pending" in result.output
@@ -137,6 +162,7 @@ def test_make_target_runs_check_first_then_the_record() -> None:
     ).stdout.splitlines()
     record = [i for i, line in enumerate(lines) if "world2 check-record --out out/validation/check-record.json" in line]
     assert len(record) == 1
+    assert "--local-green" in lines[record[0]]  # the local result is passed explicitly (A7)
     assert record[0] == len(lines) - 1  # the record is written last, after every check command
     for command in ("ruff check", "mypy", "pytest"):
         assert any(command in line for line in lines[: record[0]]), command

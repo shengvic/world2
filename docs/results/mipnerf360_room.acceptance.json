@@ -1,9 +1,9 @@
 {
   "counts": {
-    "exception": 1,
+    "exception": 2,
     "fail": 0,
     "pass": 22,
-    "pending": 4
+    "pending": 3
   },
   "gates": [
     {
@@ -71,7 +71,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-recon-mipnerf360-room",
           "key": "stages.recon.psnr",
-          "sha256": "1be21e4af778f6377c8803c517383402ca1aa74e2bbc5f0eb16506d222e61e2e",
+          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
           "source": "recon_metrics"
         },
         "passes": true,
@@ -91,7 +91,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-recon-mipnerf360-room",
           "key": "stages.recon.ssim",
-          "sha256": "1be21e4af778f6377c8803c517383402ca1aa74e2bbc5f0eb16506d222e61e2e",
+          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
           "source": "recon_metrics"
         },
         "passes": true,
@@ -201,9 +201,81 @@
       "exception": {
         "adr": "ADR-023",
         "comparator": "<=",
+        "conditions": [
+          {
+            "comparator": "==",
+            "evidence": {
+              "kernel": "shengruan/world2-validation-diagnose-room-1111",
+              "key": "shared_prefix_sha256_verified",
+              "reduce": "is_sha256",
+              "sha256": "4597e03d1534eee05eb360211b782174788ec6849c974a46c497f3e5f8b77d52",
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": true,
+            "text": "restart twice from a byte-identical copy of its step-2,000 checkpoint",
+            "threshold": true,
+            "value": true
+          },
+          {
+            "comparator": "==",
+            "evidence": {
+              "kernel": "shengruan/world2-validation-diagnose-room-1111",
+              "key": "restore_state_reports.resume-a.exact",
+              "sha256": "4597e03d1534eee05eb360211b782174788ec6849c974a46c497f3e5f8b77d52",
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": true,
+            "text": "exact restoration of optimizer, schedule, strategy and RNG state (restart A)",
+            "threshold": true,
+            "value": true
+          },
+          {
+            "comparator": "==",
+            "evidence": {
+              "kernel": "shengruan/world2-validation-diagnose-room-1111",
+              "key": "restore_state_reports.resume-b.exact",
+              "sha256": "4597e03d1534eee05eb360211b782174788ec6849c974a46c497f3e5f8b77d52",
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": true,
+            "text": "exact restoration of optimizer, schedule, strategy and RNG state (restart B)",
+            "threshold": true,
+            "value": true
+          },
+          {
+            "comparator": ">",
+            "evidence": {
+              "kernel": "shengruan/world2-validation-diagnose-room-1111",
+              "key": "steps_all",
+              "sha256": "4597e03d1534eee05eb360211b782174788ec6849c974a46c497f3e5f8b77d52",
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": true,
+            "text": "the same final step count, past the step-2,000 restart",
+            "threshold": 2000.0,
+            "value": 7000
+          },
+          {
+            "comparator": "==",
+            "evidence": {
+              "kernel": "shengruan/world2-validation-diagnose-room-1111",
+              "key": "same_eval_cameras_and_configs",
+              "sha256": "4597e03d1534eee05eb360211b782174788ec6849c974a46c497f3e5f8b77d52",
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": true,
+            "text": "the same evaluation cameras and configuration for the three runs",
+            "threshold": true,
+            "value": true
+          }
+        ],
         "evidence": {
           "kernel": "shengruan/world2-validation-diagnose-room-1111",
-          "key": "paired_psnr_differences_db.*",
+          "keys": [
+            "paired_psnr_differences_db.full_vs_resume-a",
+            "paired_psnr_differences_db.full_vs_resume-b",
+            "paired_psnr_differences_db.resume-a_vs_resume-b"
+          ],
           "reduce": "max",
           "sha256": "4597e03d1534eee05eb360211b782174788ec6849c974a46c497f3e5f8b77d52",
           "source": "gpu_diagnostic_audit"
@@ -244,12 +316,12 @@
           "base": "repo",
           "kernel": "shengruan/world2-name-objects-mipnerf360-room",
           "key": "stages.name_objects.n_named",
-          "sha256": "1be21e4af778f6377c8803c517383402ca1aa74e2bbc5f0eb16506d222e61e2e",
+          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
           "source": "name_objects_metrics"
         },
         "passes": true,
         "threshold": 6.0,
-        "value": 24
+        "value": 23
       },
       "exception": null,
       "id": "M2.named_objects",
@@ -264,7 +336,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-proxy-mipnerf360-room",
           "key": "stages.proxy.mask_agreement_median",
-          "sha256": "1be21e4af778f6377c8803c517383402ca1aa74e2bbc5f0eb16506d222e61e2e",
+          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
           "source": "proxy_metrics"
         },
         "passes": true,
@@ -284,7 +356,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-proxy-mipnerf360-room",
           "key": "stages.proxy.sim_sanity.ok",
-          "sha256": "1be21e4af778f6377c8803c517383402ca1aa74e2bbc5f0eb16506d222e61e2e",
+          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
           "source": "proxy_metrics"
         },
         "passes": true,
@@ -304,7 +376,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-rollouts-mipnerf360-room-v6",
           "key": "stages.rollouts.sim_sanity.deterministic",
-          "sha256": "1be21e4af778f6377c8803c517383402ca1aa74e2bbc5f0eb16506d222e61e2e",
+          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
           "source": "rollouts_metrics"
         },
         "passes": true,
@@ -313,6 +385,7 @@
       },
       "exception": null,
       "id": "M3.determinism",
+      "note": "proxy: two settles end in the same MuJoCo state hash; no rollout replay",
       "split": null,
       "status": "pass"
     },
@@ -324,7 +397,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-proxy-mipnerf360-room",
           "key": "stages.proxy.sim_sanity.max_penetration",
-          "sha256": "1be21e4af778f6377c8803c517383402ca1aa74e2bbc5f0eb16506d222e61e2e",
+          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
           "source": "proxy_metrics"
         },
         "passes": true,
@@ -361,20 +434,35 @@
       "default": {
         "comparator": "<",
         "evidence": {
-          "key": "worst_view_median_m",
-          "sha256": null,
-          "source": "render_alignment"
+          "kernel": "shengruan/world2-synthetic-dense-alignment-simroom",
+          "key": "default.worst_view_median_m",
+          "sha256": "641e0ae7f11d47460d5bf8f11de6de5fe8807cf2d170a184d228e20507af6219",
+          "source": "synthetic_dense_alignment"
         },
-        "passes": null,
-        "reason": "source render_alignment is not in the evidence map of simroom",
+        "passes": false,
         "threshold": 0.02,
-        "value": null
+        "value": 0.02362477597948831
       },
-      "exception": null,
+      "exception": {
+        "adr": "ADR-024",
+        "comparator": "<",
+        "evidence": {
+          "kernel": "shengruan/world2-synthetic-dense-alignment-simroom",
+          "key": "dense.worst_view_median_m",
+          "sha256": "641e0ae7f11d47460d5bf8f11de6de5fe8807cf2d170a184d228e20507af6219",
+          "source": "synthetic_dense_alignment"
+        },
+        "passes": true,
+        "profile": "configs/validation/synthetic-dense.yaml",
+        "profile_sha256": "b4cd9169c36c91ff45a4c664fe011c78c2c8f55e804ef8e0a9575577a7ce609a",
+        "protocol": "dense-profile",
+        "threshold": 0.02,
+        "value": 0.017452187251176365
+      },
       "id": "M3.depth_alignment",
       "reference": "simroom",
       "split": null,
-      "status": "pending"
+      "status": "exception"
     },
     {
       "binding": true,
@@ -537,7 +625,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-refiner-eval-mipnerf360-room-v2",
           "key": "stages.refiner_eval.lpips_refined",
-          "sha256": "1be21e4af778f6377c8803c517383402ca1aa74e2bbc5f0eb16506d222e61e2e",
+          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
           "source": "refiner_eval"
         },
         "passes": true,
@@ -547,7 +635,7 @@
       },
       "exception": null,
       "id": "M5.lpips",
-      "split": null,
+      "split": "unknown",
       "status": "pass"
     },
     {
@@ -556,10 +644,10 @@
         "comparator": "subset",
         "evidence": {
           "base": "repo",
-          "kernel": "shengruan/world2-eval-mipnerf360-room-final",
+          "kernel": "shengruan/world2-eval-mipnerf360-room-clean",
           "key": "sources.*.status",
           "reduce": "distinct",
-          "sha256": "1be21e4af778f6377c8803c517383402ca1aa74e2bbc5f0eb16506d222e61e2e",
+          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
           "source": "eval_report"
         },
         "passes": true,
@@ -579,9 +667,9 @@
     }
   ],
   "generated": {
-    "commit": "b781051c8814a1fe2224d8a8246f5c3600746701",
-    "dirty": true,
-    "when": "2026-11-16T11:24:10+00:00"
+    "commit": "190e425cbf019f36940c2da41c7cad8c8253b9d7",
+    "dirty": false,
+    "when": "2026-11-16T20:05:42+00:00"
   },
   "not_in_scope": [],
   "scene": "mipnerf360_room",
