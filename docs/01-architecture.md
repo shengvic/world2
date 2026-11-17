@@ -281,7 +281,10 @@ config `configs/kaggle/blocked_motion.yaml`, T4) runs the closed-loop planning e
   `origin`, `resolution`), `tuning_episodes.json`, `evaluation_episodes.json` (eval mode), `eval_result.json`
   (schema `world2.blocked-eval-result/1`: arm table, probe by class with support and bootstrap intervals, fix B /
   fix D, `config_sha256`, timing) and `artifact_hashes.json` (sha256 of the others), plus `metrics.json` and
-  `manifest.json`. An arm cut short by the budget is `complete: false` and the manifest `partial`.
+  `manifest.json`. An arm cut short by the budget is `complete: false` and the manifest `partial`. In eval mode the
+  manifest also has a `profile` block (path, sha256, seed, `n_goals`, arms, retire candidate, posterior margin,
+  back-off speed, resolved config) beside the launched `config`; `write_manifest(extra=…)` adds such blocks from
+  `StageContext.manifest_extra` and never replaces a standard key.
 - **Local commands** (`python -m world2.eval.blocked_motion …`, CPU, no network):
   - `replay-check`: redraws the episodes of a recorded `jepa_plan_eval` run and checks them against its trace.
   - `freeze`: fills the frozen evaluation profile from a hash-checked tuning pull.

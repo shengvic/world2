@@ -165,6 +165,10 @@ profile's raw bytes, and `resolved_config_sha256`, the hash of the canonical JSO
 (the profile's config with the launched `budget_s`). Only `mode` and `budget_s` may be launched; eval mode
 regenerates the tuning episodes, checks their hash and that the evaluation episodes are disjoint from them, and
 checks the checkpoint identity, all before it writes the trace.
+Amended 2026-11-18 (S2 final review M1): beside its `config` block (the launched configuration, kept as it was),
+the eval-mode `manifest.json` has a `profile` block naming the values that ran: the profile's `path` and
+`sha256`, `seed`, `n_goals`, `arms`, `retire_candidate`, `posterior_margin`, `backoff_speed` and the resolved
+`config`. Tune mode writes no `profile` block.
 
 `freeze` (run on the developer's machine, not in the kernel) checks, in this order: (1) the pulled
 `tuning_episodes.json` hashes (sha256 of its bytes) to `tuning_episodes_sha256` of `eval_result.json`, a missing file
@@ -335,6 +339,21 @@ The output path is `out/s2/<kernel slug>-v<N>-decision/blocked-decision.json`, r
 `out/reliability/<scene>/blocked-decision.json`; the file holds no absolute path. `print-retire-patch` prints
 the `jepa_plan_eval` keys that make the candidate the default policy, and `ledger push | settle | show` keeps
 the GPU ledger against the ceiling of §6.5 (S2-A9).
+
+Amended 2026-11-18 (S2 final review [226], [227], [229], [230]; the schema stays `world2.blocked-decision/1`, and
+the recorded decision file is unchanged by these points):
+
+- `flags` names the limits whose interval lies on the wrong side: `probe_recall_min`, `probe_precision_min`,
+  `reverse_recall_min`, `paired_success_diff_min` and `paired_drift_slack_m` (the paired drift interval's upper
+  bound over 0.02 m; the limit itself keeps its key `drift_slack_m` under `limits`, which the keep test reads
+  too). Flags are informative only.
+- When an input holds a value JSON cannot carry, the decision drops the copied probe block (`probe: null`, `probe`
+  in `missing`), the exit is `open` with `closed: null`, and `rule` takes its null form: `complete_all: false`,
+  `keep`, `retire_ok`, `paired_ok` and `retire` null, `blockers` as found.
+- `ledger settle --version <n>` is refused when the push being settled named another version; a push without a
+  version gets it from the settle, which records both (`version`, `push_version`). Each `ledger show` row carries
+  its whole charged seconds (`charged_s`), and `ledger push` checks the budget on them. Rows written before this
+  amendment are read as they are.
 
 ## 7. Acceptance criteria
 

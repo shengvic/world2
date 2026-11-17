@@ -48,6 +48,7 @@ class StageContext:
         self.budget = budget
         self.out = ws.stage_dir(stage, scene)
         self.inputs: list[dict[str, Any]] = []
+        self.manifest_extra: dict[str, Any] = {}  # top-level manifest blocks beside ``config`` (write_manifest)
 
     def input(self, stage: str, required: bool = True) -> Path | None:
         d = find_input(stage, self.scene, self.ws)
@@ -1262,6 +1263,18 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     resolved_sha256 = sha256_bytes(bm.canonical_json(cfg))
     config_sha256 = resolved_sha256 if prof is None else prof.sha256
     seed, n_goals = int(cfg.get("seed", 0)), int(cfg.get("n_goals", 20))
+    if prof is not None:  # M1: the manifest's ``config`` is the launch; this block names the values that ran
+        ctx.manifest_extra["profile"] = bm.json_safe(
+            {
+                "path": prof.path,
+                "sha256": prof.sha256,
+                "seed": seed,
+                "n_goals": n_goals,
+                "arms": arms,
+                **{k: prof.values[k] for k in ("retire_candidate", "posterior_margin", "backoff_speed")},
+                "config": cfg,
+            }
+        )
     prox, ro, trained = ctx.input("proxy"), ctx.input("rollouts"), ctx.input("jepa_train")
     feats = ctx.input("jepa_features")  # the checkpoint's features (eval: their fingerprint is checked)
     assert prox is not None and ro is not None and trained is not None and feats is not None
@@ -1742,7 +1755,9 @@ def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget:
     try:
         metrics = fn(ctx)
     except Exception as e:
-        write_manifest(ctx.out, stage_name, scene, "failed", cfg, ctx.inputs, {"error": repr(e)})
+        write_manifest(
+            ctx.out, stage_name, scene, "failed", cfg, ctx.inputs, {"error": repr(e)}, extra=ctx.manifest_extra
+        )
         raise
     status = "done" if metrics.get("complete", True) else "partial"
     metrics["seconds"] = time.time() - started
@@ -1755,6 +1770,7 @@ def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget:
         cfg,
         ctx.inputs,
         {k: v for k, v in metrics.items() if isinstance(v, (int, float, str, bool))},
+        extra=ctx.manifest_extra,
     )
     log.info("stage %s/%s %s in %.1fs", stage_name, scene, status, metrics["seconds"])
     return metrics

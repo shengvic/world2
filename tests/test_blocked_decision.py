@@ -203,6 +203,22 @@ def test_decide_is_total(result: dict[str, Any]) -> None:
             json.dumps(d, allow_nan=False)
 
 
+def test_non_json_fallback_nulls_the_rule_block() -> None:
+    # [226]: an input value JSON cannot hold drops the probe and opens the exit; the rule block then carries no
+    # computed value that contradicts the exit (its null form)
+    d = bm.decide(_result(probe={**_probe(), "extra": object()}), EMPTY_TRACE, _profile(), 17)
+    assert (d["exit"], d["closed"]) == ("open", None) and d["probe"] is None and d["missing"] == ["probe"]
+    assert d["rule"] == {
+        "complete_all": False,
+        "keep": None,
+        "retire_ok": None,
+        "paired_ok": None,
+        "retire": None,
+        "blockers": [],
+    }
+    json.dumps(d, allow_nan=False)
+
+
 def _rows(success: list[int], drift: list[float]) -> list[dict[str, Any]]:
     return [{"goal": g, "success": bool(s), "drift_m": x} for g, (s, x) in enumerate(zip(success, drift, strict=True))]
 
@@ -224,6 +240,21 @@ def test_paired_differences_and_flags_never_change_the_exit() -> None:
     assert s["n_invalid"] == 0 and len(s["ci95"]) == 2 and s["ci95"][0] <= 1 <= s["ci95"][1]
     assert d["paired"]["n_boot"] == 2000 and d["paired"]["seed"] == 0 and d["paired"]["n_goals"] == 4
     assert d == bm.decide(_result(probe=p), trace, _profile(), 17)  # seeded: the same file twice
+
+
+def test_paired_drift_flag_has_its_own_name() -> None:
+    # [227]: the paired drift interval over the slack is flagged as ``paired_drift_slack_m``; the limit keeps its
+    # ``DECISION_LIMITS`` key ``drift_slack_m``
+    trace = {
+        "arms": {
+            "head": {"complete": True, "per_goal": _rows([1, 1, 1, 1], [0.10, 0.10, 0.10, 0.10])},
+            "nohead": {"complete": True, "per_goal": _rows([1, 1, 1, 1], [0.20, 0.20, 0.20, 0.20])},
+        }
+    }
+    d = bm.decide(_result(), trace, _profile(), 17)
+    assert d["paired"]["drift_diff_m"]["ci95"][0] > bm.DECISION_LIMITS["drift_slack_m"]
+    assert "paired_drift_slack_m" in d["flags"] and "drift_slack_m" not in d["flags"]
+    assert d["limits"]["drift_slack_m"] == 0.02
 
 
 # --- the decide CLI on a tiny pull (numbers from arm_summary / probe_metrics, never typed) ---
@@ -353,6 +384,24 @@ def test_cli_decide_writes_the_decision(
     text = (tmp_path / "s2" / "x-v1-decision" / "blocked-decision.json").read_text()
     assert str(tmp_path) not in text and str(repo) not in text and "/Users/" not in text
     assert text.encode() == bm.canonical_json(d)
+
+
+def test_recompute_pools_every_complete_arm_in_arm_priority_order(repo: Path, remote: dict[str, Any]) -> None:
+    # [225] (63559d3): the probe is pooled as the stage pools it — every complete arm of the trace, the profile's
+    # arms or not, in ``ARM_PRIORITY`` order — whatever order the trace lists them in
+    arms = _tiny_arms()
+    astar = [True, True, True, False]
+    extra = {"complete": True, "per_goal": [_goal_row(g, True, 0.03, astar[g], True) for g in range(4)]}
+    pooled = [r for a in ("head", "nohead") for r in arms[a]["per_goal"]] + extra["per_goal"]
+    ev = {
+        **remote,
+        "arms": [*remote["arms"], {"arm": "costonly", "complete": True, **bm.arm_summary(extra["per_goal"])}],
+        "probe": bm.json_safe(probe_metrics(pooled)),
+    }
+    assert ev["probe"] != remote["probe"]  # the profile's arms alone (the code before 63559d3) give another probe
+    trace = {"arms": {"costonly": extra, "nohead": arms["nohead"], "head": arms["head"]}}
+    problems, probe, astar_n = bm._recompute(ev, trace, bm.load_blocked_profile(repo))
+    assert problems == [] and astar_n == 3 and probe == ev["probe"]
 
 
 def test_cli_decide_hash_mismatch_writes_open_null(
@@ -533,3 +582,31 @@ def test_ledger_files_are_never_rewritten_and_show_prints_the_table(
     out = capsys.readouterr().out
     header = "| kernel | version | charged | session s | GPUs | wall h | allocated h | running total wall h |"
     assert header in out and "| k-v1 | 1 | reserve |" in out
+
+
+def test_ledger_rows_carry_charged_seconds_and_settle_reconciles_the_version(tmp_path: Path) -> None:
+    # [229]: a settle with another version than the push names is refused; a push without one gets it at settle.
+    # [230]: every row carries its whole charged seconds.
+    led = tmp_path / "ledger"
+    bm.ledger_push(led, "k-v1", 1800, 0.31, version=2, now=_clock(0))
+    _log(tmp_path / "p", "k-v1", ["[run] stage exit code 0 after 1000s"])
+    with pytest.raises(ValueError, match=r"version 3.*version 2"):
+        bm.ledger_settle(led, "k-v1", 3, tmp_path / "p", now=_clock(10))
+    assert len(list(led.iterdir())) == 1
+    row = bm.ledger_settle(led, "k-v1", 2, tmp_path / "p", now=_clock(10))
+    assert row["version"] == row["push_version"] == 2
+    bm.ledger_push(led, "k2-v1", 900, 0.1, now=_clock(20))
+    row = bm.ledger_settle(led, "k2-v1", 4, tmp_path / "none", now=_clock(30))
+    assert row["version"] == 4 and row["push_version"] is None
+    tab = bm.ledger_table(led)
+    assert [(r["version"], r["charged_s"]) for r in tab] == [(2, 1180), (4, 1080)]
+    assert all(isinstance(r["charged_s"], int) for r in tab)
+
+
+def test_ledger_push_sums_the_charged_seconds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # [230]: the budget check reads ``charged_s``, not seconds recomputed from the float hours
+    used = 14400 - 700  # 700 s remain: under the 0.2 h (720 s) floor
+    monkeypatch.setattr(bm, "ledger_table", lambda _led: [{"charged_s": used, "wall_h": 0.0}])
+    with pytest.raises(ValueError, match=r"0\.2"):
+        bm.ledger_push(tmp_path / "ledger", "k-v1", 60, 0.01, now=_clock(0))
+    assert not (tmp_path / "ledger").exists()

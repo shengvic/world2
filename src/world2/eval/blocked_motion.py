@@ -207,7 +207,9 @@ def choose_margin(d_cmd: Sequence[float], d_rot: Sequence[float], labels: Sequen
     difference (a margin equal to one leaves that step "moved") and the double just below the smallest (every step
     "stayed"); F1 is compared exactly (as a fraction), and a tie goes to the smallest margin. Returns ``margin``,
     ``precision``, ``recall``, ``f1`` at it and ``n_pos``; with no positive label ``margin`` and the scores are
-    ``None`` and ``n_pos`` is 0. Pure numpy."""
+    ``None`` and ``n_pos`` is 0. A non-finite distance raises ``ValueError`` (refused, not dropped: it is a broken
+    measurement, a NaN would count as "moved", and dropping it would shrink the calibration set unseen). Pure
+    numpy."""
     from fractions import Fraction
 
     import numpy as np
@@ -216,6 +218,8 @@ def choose_margin(d_cmd: Sequence[float], d_rot: Sequence[float], labels: Sequen
     y = np.asarray(labels, bool).reshape(-1)
     if not dc.shape == dr.shape == y.shape:
         raise ValueError(f"d_cmd, d_rot and labels must have one length, got {dc.shape}, {dr.shape}, {y.shape}")
+    if not (np.isfinite(dc).all() and np.isfinite(dr).all()):
+        raise ValueError("d_cmd and d_rot must be finite")
     n_pos = int(y.sum())
     if n_pos == 0:
         return {"margin": None, "precision": None, "recall": None, "f1": None, "n_pos": 0}
@@ -448,7 +452,8 @@ def backoff_coverage(
     frames with the ``blocked`` flag; a rollout without it counts 0), ``p90_abs_v`` (90th percentile of ``|v|`` over
     reverse frames), ``fires`` (``near_frac < min_frac``) and ``replacement_speed``: ``-round(p90_abs_v, 2)`` when
     it fires, else ``None``. Without a reverse frame ``near_frac`` and ``p90_abs_v`` are ``None`` and it does not
-    fire. Raises ``ValueError`` for no names, no action frames, a missing rollout, ``replacement`` other than
+    fire. Raises ``ValueError`` for no names, no action frames, a missing rollout, a ``blocked`` array whose
+    length differs from the action frames', ``replacement`` other than
     ``"p90"``, ``near < 0`` or ``min_frac`` outside [0, 1]."""
     import numpy as np
 
@@ -470,9 +475,11 @@ def backoff_coverage(
             raise ValueError(f"{name}: no rollout.npz under {rollouts_dir}")
         d = load_npz(f)
         v = np.asarray(d["action"], np.float64).reshape(-1, np.asarray(d["action"]).shape[-1])[:, 0]
-        b = np.asarray(d["blocked"], bool).reshape(-1)[: v.shape[0]] if "blocked" in d else np.zeros(0, bool)
+        b = np.asarray(d["blocked"], bool).reshape(-1) if "blocked" in d else np.zeros(v.shape[0], bool)
+        if b.shape[0] != v.shape[0]:
+            raise ValueError(f"{name}: blocked has {b.shape[0]} frames, action {v.shape[0]}")
         vs.append(v)
-        flags.append(np.concatenate([b, np.zeros(v.shape[0] - b.shape[0], bool)]))
+        flags.append(b)
     v_all, blocked = np.concatenate(vs), np.concatenate(flags)
     n_frames = int(v_all.shape[0])
     if n_frames == 0:
@@ -1386,7 +1393,8 @@ def paired_differences(trace: Any, cand: str | None) -> dict[str, Any]:
 
 def _flags(res: Mapping[str, Any], probe_ok: bool, paired: Mapping[str, Any]) -> list[str]:
     """The limits whose interval lies on the wrong side (lower bound under a "≥" limit, upper bound over a "≤"
-    limit). Informative only: flags never change ``exit``."""
+    limit). Informative only: flags never change ``exit``. The paired drift interval over the slack is flagged
+    ``paired_drift_slack_m`` (its limit is ``DECISION_LIMITS["drift_slack_m"]``, which the keep test reads too)."""
     lim = DECISION_LIMITS
     flags: list[str] = []
     if probe_ok:
@@ -1402,7 +1410,7 @@ def _flags(res: Mapping[str, Any], probe_ok: bool, paired: Mapping[str, Any]) ->
     if sd is not None and sd[0] < PAIRED_SUCCESS_DIFF_MIN:
         flags.append("paired_success_diff_min")
     if dd is not None and dd[1] > lim["drift_slack_m"]:
-        flags.append("drift_slack_m")
+        flags.append("paired_drift_slack_m")
     return flags
 
 
@@ -1576,8 +1584,11 @@ def decide(
     }
     try:
         return json_safe(out)  # type: ignore[no-any-return]
-    except (TypeError, ValueError):  # an input value JSON cannot hold: drop the copied probe block, keep the decision
+    except (TypeError, ValueError):  # an input value JSON cannot hold: drop the copied probe block, open the exit
         out["probe"] = None
+        # the rule block in its null form: no computed value may contradict the open exit
+        out["rule"] = {"complete_all": False, **dict.fromkeys(("keep", "retire_ok", "paired_ok", "retire"))}
+        out["rule"]["blockers"] = blockers
         out["limits"] = {**DECISION_LIMITS, "paired_success_diff_min": PAIRED_SUCCESS_DIFF_MIN}
         out["limits"].update(support_minima=dict(SUPPORT_MINIMA))
         missing.append("probe")
@@ -1822,9 +1833,10 @@ def _ledger_events(ledger: Path) -> list[tuple[str, dict[str, Any]]]:
 
 def ledger_table(ledger: Path) -> list[dict[str, Any]]:
     """One row per push in file order: what it is charged (``session`` = the parsed stage seconds + the start-up,
-    ``reserve`` = its timeout + the start-up while unsettled or without the log line), wall and allocated hours,
-    and the running total and the remaining wall hours against ``S2_CEILING_WALL_H``. Failed launches and retries
-    count like any other."""
+    ``reserve`` = its timeout + the start-up while unsettled or without the log line) in whole seconds
+    (``charged_s``), wall and allocated hours, and the running total and the remaining wall hours against
+    ``S2_CEILING_WALL_H``. Failed launches and retries count like any other. The version is the settle's (a push
+    may not know it), else the push's."""
     events = _ledger_events(ledger)
     settles = {ev["push"]: ev for _, ev in events if ev["event"] == "settle"}
     rows: list[dict[str, Any]] = []
@@ -1842,6 +1854,7 @@ def ledger_table(ledger: Path) -> list[dict[str, Any]]:
                 "kernel": ev["kernel"],
                 "version": st["version"] if st is not None else ev.get("version"),
                 "charged": "session" if session_s is not None else "reserve",
+                "charged_s": charged_s,
                 "session_s": session_s,
                 "gpus": LEDGER_GPUS,
                 "wall_h": charged_s / 3600,
@@ -1887,7 +1900,7 @@ def ledger_push(
         raise ValueError(f"timeout {timeout_s!r} must be a positive whole number of seconds")
     if not math.isfinite(estimate_h) or estimate_h <= 0:
         raise ValueError(f"estimate {estimate_h!r} h must be positive")
-    used_s = sum(round(r["wall_h"] * 3600) for r in ledger_table(ledger))
+    used_s = sum(int(r["charged_s"]) for r in ledger_table(ledger))
     remaining_s = _hs(S2_CEILING_WALL_H) - used_s
     if remaining_s < _hs(LEDGER_MIN_REMAINING_H):
         raise ValueError(
@@ -1929,7 +1942,9 @@ def _parse_log(path: Path) -> tuple[int, int] | None:
 def ledger_settle(ledger: Path, kernel: str, version: int, pull: Path, *, now: Any = None) -> dict[str, Any]:
     """Settle the latest unsettled push of ``kernel`` from its pulled log ``pull/<kernel>.log``: the stage seconds of
     ``[run] stage exit code <rc> after <N>s`` + the start-up (``charged: session``), or the full reserve
-    (``charged: reserve``) when the log or the line is absent. Refuses when the kernel has no unsettled push."""
+    (``charged: reserve``) when the log or the line is absent. Refuses when the kernel has no unsettled push, or
+    when that push named another version than ``version``; a push without a version gets it here (the settle
+    records both, ``version`` and the push's ``push_version``)."""
     from world2.common.io import sha256_file
 
     slug = _slug(kernel)
@@ -1938,12 +1953,17 @@ def ledger_settle(ledger: Path, kernel: str, version: int, pull: Path, *, now: A
     open_pushes = [n for n, ev in events if ev["event"] == "push" and ev["kernel"] == slug and n not in settled]
     if not open_pushes:
         raise ValueError(f"{slug} has no unsettled push in the ledger")
+    push = dict(events)[open_pushes[-1]]
+    push_version = push.get("version")
+    if push_version is not None and int(push_version) != int(version):
+        raise ValueError(f"{slug}: settle names version {int(version)}, its push version {int(push_version)}")
     log = Path(pull) / f"{slug}.log"
     parsed = _parse_log(log)
     event = {
         "event": "settle",
         "kernel": slug,
         "version": int(version),
+        "push_version": push_version,
         "push": open_pushes[-1],
         "session_s": parsed[1] + _hs(LEDGER_STARTUP_H) if parsed else None,
         "exit_code": parsed[0] if parsed else None,

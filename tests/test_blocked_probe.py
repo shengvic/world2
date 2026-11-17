@@ -131,6 +131,24 @@ def test_bootstrap_over_goals() -> None:
     assert m["n_invalid"]["recall"] > 10 and m["ci95"]["recall"] is None
 
 
+def test_pool_over_different_episode_lists_is_refused() -> None:
+    """[93]: the bootstrap clusters by goal id, so a pool may only join runs over one episode list. Rows that
+    carry their episode (start, goal, start yaw) and disagree under one goal id are refused, not merged."""
+
+    def run(start: list[float]) -> list[dict[str, Any]]:
+        eps = copy.deepcopy(LITERAL)
+        for ep in eps:
+            ep.update(start_full=start, goal_full=[1.0, float(ep["goal"])], yaw0_full=0.0)
+        return eps
+
+    same = probe_metrics(run([0.0, 0.0]) + run([0.0, 0.0]), n_boot=20)
+    assert same["n_goals"] == 2 and same["n_pairs"] == 8  # one episode list, run twice: two clusters
+    with pytest.raises(ValueError, match="goal 0"):
+        probe_metrics(run([0.0, 0.0]) + run([2.0, 0.0]), n_boot=20)
+    # rows without the episode keys (``load_trace`` rows) are clustered by goal id as before
+    assert probe_metrics(LITERAL + LITERAL, n_boot=20)["n_goals"] == 2
+
+
 # ---------------------------------------------------------------- the batched probe function (D3)
 
 
@@ -617,6 +635,15 @@ def test_choose_margin_without_positives() -> None:
         bm.choose_margin([0.2, 0.1], [0.0], [False, False])
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+def test_choose_margin_refuses_non_finite_distances(bad: float) -> None:
+    """[137]: a NaN distance would count as "moved" and bias the margin; a non-finite distance is refused."""
+    with pytest.raises(ValueError, match="finite"):
+        bm.choose_margin([0.2, bad], [0.0, 0.0], [True, False])
+    with pytest.raises(ValueError, match="finite"):
+        bm.choose_margin([0.2, 0.1], [bad, 0.0], [True, False])
+
+
 def test_posterior_check_compares_the_command_with_its_rotation() -> None:
     from world2.jepa.planner import posterior_check
 
@@ -873,6 +900,14 @@ def test_backoff_coverage_rejects_bad_arguments(d_rollouts: Path, tmp_path: Path
     _write_rollout(tmp_path, "empty", [], None)
     with pytest.raises(ValueError, match="no action frames"):
         bm.backoff_coverage(tmp_path, ["empty"])
+
+
+@pytest.mark.parametrize("blocked", [[False, True], [False, True, False, False]])
+def test_backoff_coverage_refuses_a_blocked_length_mismatch(tmp_path: Path, blocked: list[bool]) -> None:
+    """[152]: a ``blocked`` array longer or shorter than the action frames raises (no truncation, no padding)."""
+    _write_rollout(tmp_path, "r", [-0.5, 0.2, -0.4], blocked)
+    with pytest.raises(ValueError, match="blocked"):
+        bm.backoff_coverage(tmp_path, ["r"])
 
 
 def test_fix_d_config_section() -> None:

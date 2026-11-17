@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import numpy as np
@@ -142,19 +143,29 @@ def _probe_point(p: np.ndarray, y: np.ndarray, threshold: float) -> dict[str, fl
     }
 
 
+EPISODE_KEYS = ("start_full", "goal_full", "yaw0_full")  # a row's episode, where the row carries it
+
+
 def _probe_pairs(traces: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Every (step, panel action) pair of every episode: goal id, probability, blocked fraction, class."""
+    """Every (step, panel action) pair of every episode: goal id, probability, blocked fraction, class. Raises
+    ``ValueError`` when two rows share a goal id but not their episode (``EPISODE_KEYS``, compared exactly where
+    a row carries them): the bootstrap clusters by goal id, so a pool must join runs over one episode list."""
     goals: list[int] = []
     probs: list[float] = []
     fracs: list[float] = []
     classes: list[str] = []
+    episode: dict[int, str] = {}
     for ep in traces:
+        g = int(ep["goal"])
+        ident = json.dumps([ep.get(k) for k in EPISODE_KEYS])
+        if episode.setdefault(g, ident) != ident:
+            raise ValueError(f"pooled rows hold different episodes under goal {g}; pool runs over one episode list")
         cls = list(ep["probe_classes"])
         for step in ep["probe_trace"]:
             p, f = step["probe_p"], step["probe_blocked_frac"]
             if len(p) != len(cls) or len(f) != len(cls):
                 raise ValueError("probe trace length differs from the panel's")
-            goals.extend([int(ep["goal"])] * len(cls))
+            goals.extend([g] * len(cls))
             probs.extend(float(x) for x in p)
             fracs.extend(float(x) for x in f)
             classes.extend(cls)
@@ -232,7 +243,8 @@ def probe_metrics(
     > 0.5): AUROC, AP, and recall / precision of ``probe_p > threshold``, each ``None`` when undefined,
     pooled and per action class (``by_class``), with 95 % percentile intervals from ``n_boot`` goal-cluster
     bootstrap replicates (``seed``; the replicates depend only on the sorted goal ids, so arms over the
-    same goals are resampled jointly). A replicate with an undefined metric is dropped and counted in
+    same goals are resampled jointly; rows that share a goal id must share their episode, see ``_probe_pairs``). A
+    replicate with an undefined metric is dropped and counted in
     ``n_invalid``; an interval with more than 5 % invalid replicates is ``None``. ``status`` is
     ``pending`` (with ``shortfall``) below ``min_pos`` positives or ``min_goals`` goals with a positive,
     or with an undefined metric, else ``measured``; each class uses ``min_rev_pos`` / ``min_rev_goals``

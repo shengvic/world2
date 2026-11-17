@@ -282,6 +282,7 @@ def test_stage_writes_every_field(main_run: tuple[dict[str, Any], Path]) -> None
     assert man["metrics"]["config_sha256"] == ev["config_sha256"] == man["metrics"]["resolved_config_sha256"]
     # tune mode: the resolved config is in the file, and both hashes are its canonical-JSON hash
     assert ev["config"] == man["config"]
+    assert "profile" not in man  # M1: the profile block is written in mode eval only
     assert ev["resolved_config_sha256"] == ev["config_sha256"] == hashlib.sha256(canonical(ev["config"])).hexdigest()
     t = ev["timing"]
     assert set(t) == TIMING_KEYS and t["budget_timeout_s"] == 3600 and t["margin_s"] == 300
@@ -1084,6 +1085,19 @@ def test_eval_mode_runs_from_the_profile(eval_run: tuple[dict[str, Any], Path], 
     assert man["status"] == "done" and man["metrics"]["config_sha256"] == prof.sha256
     assert man["metrics"]["profile_path"] == PROFILE and man["metrics"]["profile_sha256"] == prof.sha256
     assert man["metrics"]["resolved_config_sha256"] == ev["resolved_config_sha256"]
+    # M1: the manifest names the values that ran (the profile's), beside the launched ``config`` it keeps
+    assert man["config"]["mode"] == "eval"
+    assert man["profile"] == {
+        "path": PROFILE,
+        "sha256": prof.sha256,
+        "seed": 20261116,
+        "n_goals": prof.values["n_goals"],
+        "arms": prof.values["arms"],
+        "retire_candidate": prof.values["retire_candidate"],
+        "posterior_margin": prof.values["posterior_margin"],
+        "backoff_speed": prof.values["backoff_speed"],
+        "config": ev["config"],
+    }
 
 
 @pytest.mark.slow
