@@ -115,9 +115,9 @@
     }
   ],
   "generated": {
-    "commit": "190e425cbf019f36940c2da41c7cad8c8253b9d7",
+    "commit": "92803046b92ae41a84f32a2bff4c1208fa5e698c",
     "dirty": false,
-    "when": "2026-11-16T20:05:43+00:00"
+    "when": "2026-11-17T19:36:13+00:00"
   },
   "not_in_scope": [
     {
@@ -194,6 +194,10 @@
     },
     {
       "id": "M4.blocked_auroc",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M4.blocked_motion",
       "reason": "scope scene: measured in real-scene reports"
     },
     {
