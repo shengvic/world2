@@ -1,9 +1,14 @@
 """SimRoom runs of the closed-loop planning eval for the S2 golden tests (``test_s2_helpers``).
 
-The goldens in ``tests/goldens/s2_golden_simroom*.json`` were recorded with ``python tests/s2_golden.py``
-from the code before the S2 helper refactor (base ``1d4d1d7``); the tests run the same functions on
-the current code and compare. Timing keys (``seconds``, at any depth) are dropped before recording
-and comparing. Re-record only when a change of the planning output is intended.
+The goldens in ``tests/goldens/s2_golden_simroom*.json`` are the output of the code before the S2 helper
+refactor (base ``1d4d1d7``) with S3's stable tie order applied to that base (one line in
+``src/world2/render/backend.py``: ``order = idx[torch.argsort(z[idx], stable=True)]``, S3 commit ``e0aa1ed``).
+They were recorded by this file's recorder, ``python tests/s2_golden.py <empty scratch dir>``, run from a
+``git archive`` export of that base with ``world2`` imported from the export (``PYTHONPATH=<export>/src``).
+Recording from the current tree instead adds the three per-goal keys S2 added (``start_full``,
+``goal_full``, ``yaw0_full``), which the tests refuse. The tests run the same functions on the current
+code and compare. Timing keys (``seconds``, at any depth) are dropped before recording and comparing.
+Re-record only when a change of the planning output is intended.
 
 The values are compared only on the platform the goldens were recorded on (``s2_golden_env.json`` names
 it: ``system`` and ``machine``); on any other platform the value tests skip and only the structure is
@@ -31,7 +36,7 @@ GOLDEN_PLAIN = DATA / "s2_golden_simroom.json"
 GOLDEN_WEIGHTED = DATA / "s2_golden_simroom_weighted.json"
 GOLDEN_STAGE = DATA / "s2_golden_simroom_stage.json"
 ENV_FILE = DATA / "s2_golden_env.json"  # the platform and versions the goldens were recorded with
-BASE = "1d4d1d7"
+BASE = "1d4d1d7"  # recorded from this base plus S3's stable tie order (e0aa1ed's backend.py line); see the docstring
 TIMING_KEYS = frozenset({"seconds"})
 # the production planner weights of configs/jepa_plan_eval.yaml:11–16
 PRODUCTION_WEIGHTS: dict[str, Any] = {
@@ -195,7 +200,9 @@ def compare_values(golden: Any, new: Any) -> None:
     except AssertionError as e:
         raise AssertionError(
             f"{e}\ngolden recorded with {env_label(rec)}; current {env_label(cur)}. If the change is intended, "
-            f"re-record from base {BASE}: python tests/s2_golden.py <empty scratch dir>"
+            f"re-record from an export of base {BASE} with S3's stable tie order (e0aa1ed) applied, world2 imported "
+            "from the export: python tests/s2_golden.py <empty scratch dir> (not from the current tree; see the "
+            "docstring of tests/s2_golden.py)"
         ) from e
 
 
