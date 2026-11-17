@@ -671,7 +671,7 @@
         "comparator": "==",
         "evidence": {
           "kernel": "shengruan/world2-edit-mipnerf360-room-s3demo-v2",
-          "key": "gates.source_unchanged",
+          "key": "edits.demo.gates.source_unchanged",
           "sha256": "3992236015babdc4e2ee08f6dd5255f48f03089a471b76b97f151d6e94068df3",
           "source": "edit_metrics"
         },
@@ -690,7 +690,7 @@
         "comparator": ">=",
         "evidence": {
           "kernel": "shengruan/world2-edit-mipnerf360-room-s3demo-v2",
-          "key": "gates.locality_psnr_min_db",
+          "key": "edits.demo.gates.locality_psnr_min_db",
           "sha256": "3992236015babdc4e2ee08f6dd5255f48f03089a471b76b97f151d6e94068df3",
           "source": "edit_metrics"
         },
@@ -709,7 +709,7 @@
         "comparator": "<=",
         "evidence": {
           "kernel": "shengruan/world2-edit-mipnerf360-room-s3demo-v2",
-          "key": "gates.settle_penetration_m",
+          "key": "edits.demo.gates.settle_penetration_m",
           "sha256": "3992236015babdc4e2ee08f6dd5255f48f03089a471b76b97f151d6e94068df3",
           "source": "edit_metrics"
         },
@@ -728,7 +728,7 @@
         "comparator": "==",
         "evidence": {
           "kernel": "shengruan/world2-edit-mipnerf360-room-s3demo-v2",
-          "key": "gates.determinism",
+          "key": "edits.demo.gates.determinism",
           "sha256": "3992236015babdc4e2ee08f6dd5255f48f03089a471b76b97f151d6e94068df3",
           "source": "edit_metrics"
         },
@@ -743,9 +743,9 @@
     }
   ],
   "generated": {
-    "commit": "9e753953342d56d22d5b4c86a6c42b0f19767fb6",
+    "commit": "2afb2ed8061962404d10d2b52c1d0cdd0feaf9ad",
     "dirty": false,
-    "when": "2026-11-17T15:52:12+00:00"
+    "when": "2026-11-17T17:51:40+00:00"
   },
   "not_in_scope": [],
   "scene": "mipnerf360_room",
