@@ -25,13 +25,17 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   after a push lets CI run), garden `M1.resume_*` and `M3.throughput` (no garden run). Room blocked motion
   fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013; subject
   of S2), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass; garden M4 gates
-  are split `legacy`. Latest checks: 489 CPU tests pass in `make check`, and full CPU e2e passes.
+  are split `legacy`. Latest checks (branch `s3/object-edit`, 2026-11-18): 705 CPU tests pass in `make check`,
+  and full CPU e2e passes.
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2–S5 are being built in
   `.worktrees/` (nothing pushed or merged).
-- **S3 object edit (in progress, branch `s3/object-edit`, not merged):** plan
-  `docs/superpowers/plans/2026-11-16-s3-object-edit.md`. The four S3 gates are in the register, logged (not
-  binding until an ADR); room demo `-s3demo-v2`: locality 37.81 dB fails 40 dB `[estimate]`, the critic on
-  impossible edits is negative (`docs/03` §4.7).
+- **S3 object edit (built and reviewed 2026-11-18, branch `s3/object-edit`; not merged, not accepted):** plan
+  `docs/superpowers/plans/2026-11-16-s3-object-edit.md`, Tasks 1–9, final review, one fix wave, re-review
+  approved. The four S3 gates are in the register, logged (not binding until an ADR), and read the demo edit
+  by name (`edits.demo.gates.*`). Room demo `-s3demo-v2` (move 26, remove 18): locality 37.81 dB fails 40 dB
+  `[estimate]`; the critic on impossible edits is negative (AUROC 0.573, interval 0.454–0.684, 23 valid
+  pairs; `docs/03` §4.7). ADR-029, ADR-030 and ADR-031 are proposed; spec amendments (m)–(p) await the owner.
+  GPU: 0.989 allocated T4 hours of the 2.0 h ceiling.
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
   (≈ 21 T4 GPU-h; `docs/04`), then the clean rollout-split room retraining (predictor 35.01 %, pose
   6.52 cm, planning 20/20 vs executed A* 16/20, critic 0.8578 on 30 unseen rollouts), the throughput
