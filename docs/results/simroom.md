@@ -44,8 +44,12 @@ Not in scope for this scene:
 - `M5.probe_step_time`: scope scene: measured in real-scene reports
 - `M5.lpips`: scope scene: measured in real-scene reports
 - `M6.report_regenerated`: scope scene: measured in real-scene reports
+- `S3.source_unchanged`: scope scene: measured in real-scene reports
+- `S3.locality_psnr`: scope scene: measured in real-scene reports
+- `S3.settle_penetration`: scope scene: measured in real-scene reports
+- `S3.determinism`: scope scene: measured in real-scene reports
 
-Status **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 23 not in scope (binding gates; 0 logged).
+Status **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 27 not in scope (binding gates; 0 logged).
 
-Report generated at commit `190e425cbf01` on 2026-11-16.
+Report generated at commit `21c1e931cdad` on 2026-11-17.
 <!-- acceptance:end -->

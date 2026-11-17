@@ -12,11 +12,13 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **Audited baseline (S1 built, 2026-11-16; not accepted):** the gate register `configs/gates.yaml`
   and `world2 acceptance` give one report per scene, `docs/results/<scene>.acceptance.json`; the README
   scoreboard and the results-page gate blocks are generated from them (`make docs-check`). Since the
-  S1 closure (2026-11-17; reports of 2026-11-16 UTC, made from a clean tree) all three scenes read `pending`:
+  S1 closure (2026-11-17; reports regenerated 2026-11-17 UTC with the S3 gates, from a clean tree) all three scenes
+  read `pending`:
   room 22 pass · 0 fail · 3 pending · 2 exception (its page is built from the clean eval kernel
   `shengruan/world2-eval-mipnerf360-room-clean` v3, which mounts `refiner_probe`; `M6.report_regenerated`
-  passes); garden 17 pass · 6 pending · 1 exception · 3 not in scope (no refiner); simroom 3 pass ·
-  1 pending · 1 exception. Exceptions:
+  passes; 5 logged gates: `M4.blocked_auroc` and the four S3 gates, `S3.locality_psnr` fails); garden 17 pass ·
+  6 pending · 1 exception · 7 not in scope (no refiner, no edit stage); simroom 3 pass · 1 pending · 1 exception ·
+  27 not in scope. Exceptions:
   `M1.resume_psnr` (ADR-023, shared-prefix, 0.0746 dB vs default 0.1535 dB) and `M3.depth_alignment`
   (ADR-024, dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). Open: `M1.ply_opens`
   (owner attestation), `M3.silhouette_alignment` (owner decision), `M0.check_green` (`make check-record`

@@ -664,12 +664,88 @@
       "id": "M6.report_regenerated",
       "split": null,
       "status": "pass"
+    },
+    {
+      "binding": false,
+      "default": {
+        "comparator": "==",
+        "evidence": {
+          "kernel": "shengruan/world2-edit-mipnerf360-room-s3demo-v2",
+          "key": "gates.source_unchanged",
+          "sha256": "3992236015babdc4e2ee08f6dd5255f48f03089a471b76b97f151d6e94068df3",
+          "source": "edit_metrics"
+        },
+        "passes": true,
+        "threshold": true,
+        "value": true
+      },
+      "exception": null,
+      "id": "S3.source_unchanged",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": false,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "kernel": "shengruan/world2-edit-mipnerf360-room-s3demo-v2",
+          "key": "gates.locality_psnr_min_db",
+          "sha256": "3992236015babdc4e2ee08f6dd5255f48f03089a471b76b97f151d6e94068df3",
+          "source": "edit_metrics"
+        },
+        "passes": false,
+        "threshold": 40.0,
+        "value": 37.81033544027565
+      },
+      "exception": null,
+      "id": "S3.locality_psnr",
+      "split": null,
+      "status": "fail"
+    },
+    {
+      "binding": false,
+      "default": {
+        "comparator": "<=",
+        "evidence": {
+          "kernel": "shengruan/world2-edit-mipnerf360-room-s3demo-v2",
+          "key": "gates.settle_penetration_m",
+          "sha256": "3992236015babdc4e2ee08f6dd5255f48f03089a471b76b97f151d6e94068df3",
+          "source": "edit_metrics"
+        },
+        "passes": true,
+        "threshold": 0.02,
+        "value": 0.00010625617982805283
+      },
+      "exception": null,
+      "id": "S3.settle_penetration",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": false,
+      "default": {
+        "comparator": "==",
+        "evidence": {
+          "kernel": "shengruan/world2-edit-mipnerf360-room-s3demo-v2",
+          "key": "gates.determinism",
+          "sha256": "3992236015babdc4e2ee08f6dd5255f48f03089a471b76b97f151d6e94068df3",
+          "source": "edit_metrics"
+        },
+        "passes": true,
+        "threshold": true,
+        "value": true
+      },
+      "exception": null,
+      "id": "S3.determinism",
+      "split": null,
+      "status": "pass"
     }
   ],
   "generated": {
-    "commit": "190e425cbf019f36940c2da41c7cad8c8253b9d7",
+    "commit": "21c1e931cdadd305efcdc2b39bbb6b1a04b372f0",
     "dirty": false,
-    "when": "2026-11-16T20:05:42+00:00"
+    "when": "2026-11-17T14:52:33+00:00"
   },
   "not_in_scope": [],
   "scene": "mipnerf360_room",

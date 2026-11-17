@@ -42,10 +42,14 @@ Not in scope for this scene:
 - `M5.probe_memory`: scene declares no refiner_probe stage
 - `M5.probe_step_time`: scene declares no refiner_probe stage
 - `M5.lpips`: scene declares no refiner_eval stage
+- `S3.source_unchanged`: scene declares no edit stage
+- `S3.locality_psnr`: scene declares no edit stage
+- `S3.settle_penetration`: scene declares no edit stage
+- `S3.determinism`: scene declares no edit stage
 
-Status **pending** · 17 pass · 0 fail · 6 pending · 1 exception · 3 not in scope (binding gates; 1 logged).
+Status **pending** · 17 pass · 0 fail · 6 pending · 1 exception · 7 not in scope (binding gates; 1 logged).
 
-Report generated at commit `190e425cbf01` on 2026-11-16.
+Report generated at commit `21c1e931cdad` on 2026-11-17.
 <!-- acceptance:end -->
 
 ## Sources
