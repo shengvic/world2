@@ -1580,7 +1580,8 @@ def _recompute(
         problems.extend(f"mismatch:{p[1:]}" for p in _diff({k: remote[a].get(k) for k in local}, local, f".arms.{a}"))
     pv = profile.values
     minima = pv.get("support_minima") or SUPPORT_MINIMA
-    pooled_arms = [a for a in (pv.get("arms") or []) if a in t_arms and t_arms[a]["complete"]]
+    # pooled as the stage pools them (``stages.py``: every complete arm of the run, in ``ARM_PRIORITY`` order)
+    pooled_arms = sorted((a for a in t_arms if a in ARMS and t_arms[a]["complete"]), key=ARM_PRIORITY.__getitem__)
     rows = [r for a in pooled_arms for r in t_arms[a]["per_goal"]]
     probe: dict[str, Any] | None = None
     try:
