@@ -286,7 +286,8 @@ config `configs/kaggle/blocked_motion.yaml`, T4) runs the closed-loop planning e
   back-off speed, resolved config) beside the launched `config`; `write_manifest(extra=…)` adds such blocks from
   `StageContext.manifest_extra` and never replaces a standard key.
 - **Local commands** (`python -m world2.eval.blocked_motion …`, CPU, no network):
-  - `replay-check`: redraws the episodes of a recorded `jepa_plan_eval` run and checks them against its trace.
+  - `replay-check`: redraws the episodes of a recorded `jepa_plan_eval` run and checks them against its trace
+    (`--seed` defaults to the run's manifest seed).
   - `freeze`: fills the frozen evaluation profile from a hash-checked tuning pull.
   - `print-push-args --src-version <n>`: prints the `world2 kaggle push` arguments of the eval launch.
   - `decide --pull <eval pull> --dest <dir>`: checks the pull against `artifact_hashes.json`, recomputes the arm

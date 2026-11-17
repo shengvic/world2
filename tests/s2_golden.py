@@ -206,17 +206,21 @@ def _json_type(v: Any) -> str:
     return "null" if v is None else type(v).__name__
 
 
-def assert_structure(golden: Any, new: Any, path: str = "") -> None:
+def assert_structure(golden: Any, new: Any, path: str = "", *, trace: bool = False) -> None:
     """Every dict key of ``golden`` is in ``new`` and each value has the same JSON type (float, int, str, bool,
-    null, dict, list); lists are walked pairwise over the shorter length (lengths are not compared: a trace can
-    be shorter on another platform); ``new`` may hold extra dict keys."""
+    null, dict, list); ``new`` may hold extra dict keys. Lists must have the golden's length (an empty list cannot
+    pass vacuously), except the value of a dict key ending in ``_trace`` (``trace``): a per-step closed-loop trace
+    runs other step counts on another platform, so it is walked pairwise over the shorter length; its items are
+    compared strictly again."""
     tg, tn = _json_type(golden), _json_type(new)
     assert tg == tn, f"{path}: {tn} != {tg}"
     if isinstance(golden, dict):
         for k, v in golden.items():
             assert k in new, f"{path}/{k}: missing"
-            assert_structure(v, new[k], f"{path}/{k}")
+            assert_structure(v, new[k], f"{path}/{k}", trace=k.endswith("_trace"))
     elif isinstance(golden, list):
+        if not trace:
+            assert len(new) == len(golden), f"{path}: length {len(new)} != {len(golden)}"
         for i, (a, b) in enumerate(zip(golden, new, strict=False)):
             assert_structure(a, b, f"{path}[{i}]")
 

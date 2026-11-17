@@ -179,6 +179,36 @@ def test_probe_first_step_equals_evaluate_sequence() -> None:
             assert abs(float(h1.blocked[0]) - float(h3.blocked[0])) < 1e-6  # horizon 1 = first step of horizon 3
 
 
+def test_probe_first_step_pads_short_past_actions_with_zeros_in_front() -> None:
+    """[95] with C = 4 the model gets C - 1 = 3 past actions per panel row: one given action lands last, after
+    two zero rows; ``None`` gives three zero rows; a longer history keeps its last three; the panel action is
+    the C-th."""
+    model = _model()
+    seen: list[torch.Tensor] = []
+    real = model.rollout_heads
+
+    def spy(z: torch.Tensor, acts: torch.Tensor) -> Any:
+        seen.append(acts.detach().clone())
+        return real(z, acts)
+
+    model.rollout_heads = spy  # type: ignore[method-assign]
+    z_ctx = torch.zeros(4, 16, 64)
+    panel = np.asarray([[0.5, 0.25], [-0.5, 1.0]])
+    zero = [0.0, 0.0]
+    cases = (
+        (np.asarray([[0.75, -0.25]]), [zero, zero, [0.75, -0.25]]),
+        (None, [zero, zero, zero]),
+        (np.asarray([[1.0, 1.0], [0.5, 0.5], [0.25, 0.25], [-1.0, 0.5]]), [[0.5, 0.5], [0.25, 0.25], [-1.0, 0.5]]),
+    )
+    for past, want in cases:
+        probe_first_step(model, z_ctx, panel, past)
+        acts = seen.pop()
+        assert acts.shape == (2, 4, 2)
+        for k in range(2):
+            assert acts[k, :3].tolist() == want
+            assert acts[k, 3].tolist() == panel[k].tolist()
+
+
 def test_probe_first_step_needs_a_blocked_head() -> None:
     torch.manual_seed(0)
     model = ActionConditionedPredictor(PredictorConfig(d_model=32, n_layers=1, n_heads=4, blocked_head=False))
@@ -474,12 +504,16 @@ def test_head_arm_probe_on_equals_probe_off() -> None:
 
 @pytest.mark.slow
 def test_correction_switch_turns_the_head_correction_off() -> None:
-    """With the threshold at 0 the head holds every dead-reckoning step under ``head``; ``none`` holds none."""
+    """With the threshold at 0 the head holds every dead-reckoning step under ``head``; ``none`` holds none, both
+    with the head in the cost (``costonly``) and without it (``nohead``, the evaluated retire candidate)."""
     head = _run_arm("head", None, blocked_threshold=0.0)
     costonly = _run_arm("costonly", None, blocked_threshold=0.0)
+    nohead = _run_arm("nohead", None, blocked_threshold=0.0)
     assert head["total_est_blocked"] == len(head["per_goal"][0]["action_trace"]) > 0
-    assert costonly["total_est_blocked"] == 0
-    assert head["per_goal"][0]["blocked_pred_trace"] and costonly["per_goal"][0]["blocked_pred_trace"]
+    assert costonly["total_est_blocked"] == 0 and nohead["total_est_blocked"] == 0
+    assert nohead["cem"]["blocked_weight"] == 0.0 and costonly["cem"]["blocked_weight"] == 2.0
+    for run in (head, costonly, nohead):
+        assert run["per_goal"][0]["blocked_pred_trace"]
 
 
 def test_posterior_correction_needs_a_margin() -> None:
@@ -744,6 +778,9 @@ def test_calibration_subsample_keeps_every_blocked_step(tmp_path: Path) -> None:
     assert full["n_steps"] == 12 and full["n_pos"] == 2
     big = bm.calibrate_posterior(model, TinyEncoder(), tmp_path, ["r0", "r1"], None, 2, 2, 100, 0, clip_len=4)
     assert big["steps"] == full["steps"]  # more others asked than exist: every step
+    with pytest.raises(ValueError, match="subsample"):  # [136] a negative count is refused, not clamped to 0
+        bm.calibrate_posterior(model, TinyEncoder(), tmp_path, ["r0", "r1"], None, 2, 2, -1, 0, clip_len=4)
+    assert bm._pick_steps([True, False, False], 0, 0) == [0]  # 0 others: the blocked steps only
     for k, (name, s) in enumerate(a["steps"]):
         j = full["steps"].index([name, s])
         assert (a["d_cmd"][k], a["d_rot"][k], a["labels"][k]) == (full["d_cmd"][j], full["d_rot"][j], full["labels"][j])

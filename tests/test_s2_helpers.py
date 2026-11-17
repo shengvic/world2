@@ -178,19 +178,32 @@ def test_compare_values_runs_on_the_same_platform_with_other_versions(
 
 def test_assert_structure_checks_keys_and_leaf_types() -> None:
     gold = {"a": 1, "b": [0.5, {"c": None, "d": "x"}, True], "e": 2.0}
-    golden.assert_structure(gold, {"a": 7, "b": [0.25], "e": 3.5, "extra": 1})  # shorter list, extra key: fine
-    golden.assert_structure(gold, {"a": 7, "b": [0.25, {"c": None, "d": "y"}, False, 9], "e": 0.0})
+    golden.assert_structure(gold, {"a": 7, "b": [0.25, {"c": None, "d": "y"}, False], "e": 3.5, "extra": 1})
     with pytest.raises(AssertionError, match="/b\\[1\\]/d: missing"):
-        golden.assert_structure(gold, {"a": 1, "b": [0.5, {"c": None}], "e": 2.0})
+        golden.assert_structure(gold, {"a": 1, "b": [0.5, {"c": None}, True], "e": 2.0})
     for bad, where in (
         ({"a": 1.0}, "/a"),
         ({"e": 2}, "/e"),
-        ({"b": [0.5, {"c": 0.0, "d": "x"}]}, "/b[1]/c"),
-        ({"b": [False]}, "/b[0]"),
+        ({"b": [0.5, {"c": 0.0, "d": "x"}, True]}, "/b[1]/c"),
+        ({"b": [False, {"c": None, "d": "x"}, True]}, "/b[0]"),
         ({"b": {"0": 0.5}}, "/b"),
     ):
         with pytest.raises(AssertionError, match=re.escape(where) + ":"):
             golden.assert_structure(gold, {**gold, **bad})
+
+
+def test_assert_structure_compares_list_lengths() -> None:
+    """[80] a list of another length fails (an empty list cannot pass vacuously); only a per-step trace (a key
+    ending in ``_trace``) may differ in length, because the closed loop runs other step counts on other
+    platforms."""
+    gold = {"per_goal": [{"x": 1.0, "action_trace": [[0.5, 0.5], [0.5, 0.5]], "reloc_trace": [1.0]}]}
+    for bad, where in (({"per_goal": []}, "/per_goal"), ({"per_goal": gold["per_goal"] * 2}, "/per_goal")):
+        with pytest.raises(AssertionError, match=re.escape(where) + ": length"):
+            golden.assert_structure(gold, bad)
+    short_step = {"per_goal": [{"x": 2.0, "action_trace": [[0.1, 0.2]], "reloc_trace": []}]}
+    golden.assert_structure(gold, short_step)  # traces: other step counts are fine
+    with pytest.raises(AssertionError, match=re.escape("/per_goal[0]/action_trace[0]") + ": length"):
+        golden.assert_structure(gold, {"per_goal": [{"x": 2.0, "action_trace": [[0.1]], "reloc_trace": []}]})
 
 
 @pytest.mark.slow
@@ -453,6 +466,48 @@ def test_replay_check_reproduces_and_rejects(tmp_path: Path, capsys: pytest.Capt
     assert "goal 1" in capsys.readouterr().out
 
 
+def test_replay_check_seed_defaults_to_the_manifest(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """[65] without ``--seed`` the replay uses the run's own seed (``manifest.json`` ``config.seed``), never 0."""
+    from world2.eval.blocked_motion import main
+
+    trace, proxy, sha = _replay_fixture(tmp_path)
+    base = ["replay-check", "--trace", str(trace), "--n-goals", "2", "--proxy", str(proxy), "--sha256", sha]
+    assert main(base) == 0  # no seed in the manifest: the stage's default, 0
+    assert "(seed 0," in capsys.readouterr().out
+    man = trace.parent / "manifest.json"
+    man.write_text(json.dumps({"config": {**json.loads(man.read_text())["config"], "seed": 1}}))
+    assert main(base) == 1  # the run says seed 1: its draw is not the golden's
+    assert "(seed 1," in capsys.readouterr().out
+    assert main([*base, "--seed", "0"]) == 0  # an explicit seed still wins
+
+
+def test_replay_check_counts_goals_over_every_block(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """[66] the "N / M" line counts a goal as matching only when no block (ablations included) disagrees on it,
+    and a replayed goal missing from the trace is one goal that does not match, not a goal off the matching ones."""
+    from world2.eval.blocked_motion import main
+
+    trace, proxy, _sha = _replay_fixture(tmp_path)
+    base = ["replay-check", "--trace", str(trace), "--seed", "0", "--n-goals", "2", "--proxy", str(proxy)]
+    data = json.loads(trace.read_text())
+
+    def run(d: dict[str, Any]) -> tuple[int, str]:
+        trace.write_text(json.dumps(d))
+        rc = main([*base, "--sha256", hashlib.sha256(trace.read_bytes()).hexdigest()])
+        return rc, capsys.readouterr().out
+
+    abl = copy.deepcopy(data)
+    abl["planning_noreloc"] = copy.deepcopy(data["planning"])
+    abl["planning_noreloc"]["per_goal"][0]["yaw_off"] += 0.001
+    rc, out = run(abl)
+    assert rc == 1 and "planning_noreloc goal 0" in out and "1 / 2 goals match" in out
+    missing = copy.deepcopy(data)
+    missing["planning"]["per_goal"] = [g for g in data["planning"]["per_goal"] if g["goal"] != 1]
+    rc, out = run(missing)
+    assert rc == 1 and "planning goal 1: replayed, but not in the trace" in out and "1 / 2 goals match" in out
+    rc, out = run(data)
+    assert rc == 0 and "2 / 2 goals match" in out
+
+
 @pytest.mark.slow
 def test_cached_head_arm_equals_the_weighted_golden() -> None:
     """The head arm with the next-encoding cache on (the closed loop's only path) reproduces the weighted golden
@@ -480,3 +535,17 @@ def test_cached_head_arm_equals_the_weighted_golden() -> None:
     out = golden.strip_timing(out)
     golden.compare_values(json.loads(golden.GOLDEN_WEIGHTED.read_text()), out)
     assert enc.calls == sum(1 + len(r["action_trace"]) for r in out["per_goal"])
+
+
+def test_planning_distances_have_one_source() -> None:
+    """[65] the episode distance band lives in ``planning_eval`` only: ``planning_success`` defaults to it and
+    ``blocked_motion`` holds no copy."""
+    import inspect
+
+    from world2.eval import blocked_motion as bm
+    from world2.eval import planning_eval as pe
+
+    assert (pe.MIN_DIST, pe.MAX_DIST) == (1.0, 3.0)
+    params = inspect.signature(pe.planning_success).parameters
+    assert params["min_dist"].default == pe.MIN_DIST and params["max_dist"].default == pe.MAX_DIST
+    assert not hasattr(bm, "MIN_DIST") and not hasattr(bm, "MAX_DIST")

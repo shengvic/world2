@@ -212,11 +212,13 @@ Each arm is two settings: `cem.blocked_weight` (the planner cost) and the protoc
 `world2.eval.blocked_motion` holds the arms (`ARMS`; `head` 2.0/`head`, `nohead` 0/`none`, `posterior`
 0/`posterior`, `costonly` 2.0/`none`), `build_arm` (unknown keys raise), `check_pairing` (equal goals,
 starts, goal poses and initial yaw, else it raises) and `default_policy_arm` (which arm the committed
-config runs). In `jepa_plan_eval` the key applies to the headline and every ablation. `plan_protocol` takes the
-correction only from its `correction` argument and the back-off speed only from the stage config; a protocol holding
-`blocked_correction` or `backoff_speed` with another value raises before any episode runs. Under
-`blocked_correction: posterior` the top-level `posterior_margin` (default `null`) is required: a protocol
-without one raises, and a protocol holding another `posterior_margin` raises like the other keys.
+config runs, from the stage's own policy settings: `stages.stage_policy`, whose defaults `STAGE_POLICY_DEFAULTS` are
+the one copy of `blocked_correction` `head`, `backoff_speed` -0.5 and `yaw_noise` 0.8). In `jepa_plan_eval` the key
+applies to the headline and every ablation. `plan_protocol` takes the correction only from its `correction` argument
+and the back-off speed only from the stage config; a protocol holding `blocked_correction` or `backoff_speed` with
+another value raises before any episode runs. Under `blocked_correction: posterior` the top-level `posterior_margin`
+(default `null`) is required: a protocol without one raises, and a protocol holding another `posterior_margin` raises
+like the other keys.
 
 The arms run in the stage `blocked_motion` (`stages.stage_blocked_motion`, config `configs/blocked_motion.yaml`,
 kernel `configs/kaggle/blocked_motion.yaml`: T4, upstream proxy, rollouts, jepa_features and jepa_train). Its key

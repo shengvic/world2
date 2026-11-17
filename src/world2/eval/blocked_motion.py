@@ -6,12 +6,12 @@
 on replaying exactly the audited episodes::
 
     python -m world2.eval.blocked_motion replay-check --trace <metrics.json> --sha256 <hex> \\
-        --seed 0 --n-goals 20 --proxy <proxy artifact dir>
+        --n-goals 20 --proxy <proxy artifact dir>
 
 The planning grid needs the scene program and the splats the run planned on (``--proxy``: the proxy
-artifact directory with ``scene_program.json`` and ``splats.pt``); ``yaw_noise``, ``coverage_mask``
-and ``coverage_min_frac`` come from the run's ``manifest.json`` next to the trace (the stage
-defaults otherwise). Exit status: 0 all goals match, 1 a goal differs, 2 the trace's sha256 differs.
+artifact directory with ``scene_program.json`` and ``splats.pt``); ``seed`` (unless ``--seed`` is given),
+``yaw_noise``, ``coverage_mask`` and ``coverage_min_frac`` come from the run's ``manifest.json`` next to the trace
+(the stage defaults otherwise). Exit status: 0 all goals match, 1 a goal differs, 2 the trace's sha256 differs.
 
 The experiment arms (S2 plan D6) are overrides of the headline protocol and its ``cem`` block: ``ARMS``,
 ``build_arm`` (strict about keys), ``check_pairing`` (the arms ran the same episodes) and
@@ -72,8 +72,8 @@ if TYPE_CHECKING:
     from world2.jepa.planner import CemConfig
 
 # the stage defaults ``jepa_plan_eval`` falls back to (stages.plan_protocol / planning_success)
-DEFAULTS: dict[str, Any] = {"yaw_noise": 0.8, "coverage_mask": True, "coverage_min_frac": 0.1}
-MIN_DIST, MAX_DIST = 1.0, 3.0  # planning_success defaults; the stage does not set them
+# the stage's coverage-mask defaults (``yaw_noise`` and the other policy defaults: ``stages.STAGE_POLICY_DEFAULTS``)
+DEFAULTS: dict[str, Any] = {"coverage_mask": True, "coverage_min_frac": 0.1}
 
 # S2 plan D6: each arm sets the head's planner weight and what corrects a blocked dead-reckoning step
 ARMS: dict[str, dict[str, Any]] = {
@@ -109,7 +109,9 @@ def build_arm(protocol: dict[str, Any], cem: dict[str, Any], arm: str) -> tuple[
     (``head`` when neither sets it). The inputs are not changed."""
     from world2.eval.planning_eval import BLOCKED_CORRECTIONS
     from world2.jepa.planner import CemConfig
+    from world2.stages import STAGE_POLICY_DEFAULTS
 
+    head = STAGE_POLICY_DEFAULTS["blocked_correction"]
     if arm not in ARMS:
         raise KeyError(f"unknown arm {arm!r}; arms: {sorted(ARMS)}")
     over = ARMS[arm]
@@ -117,10 +119,10 @@ def build_arm(protocol: dict[str, Any], cem: dict[str, Any], arm: str) -> tuple[
         bad = sorted(set(keys) - ARM_KEYS)
         if bad:
             raise KeyError(f"{where}: unknown keys {bad}; allowed: {sorted(ARM_KEYS)}")
-        corr = keys.get("blocked_correction", "head")
+        corr = keys.get("blocked_correction", head)
         if corr not in BLOCKED_CORRECTIONS:
             raise ValueError(f"{where}: blocked_correction must be one of {BLOCKED_CORRECTIONS}, got {corr!r}")
-    out = {"blocked_correction": "head", **protocol, **{k: v for k, v in over.items() if k != "blocked_weight"}}
+    out = {"blocked_correction": head, **protocol, **{k: v for k, v in over.items() if k != "blocked_weight"}}
     out.pop("blocked_weight", None)
     fields = {f.name for f in dataclasses.fields(CemConfig)}
     cem_kw = {k: v for k, v in cem.items() if k in fields}
@@ -167,18 +169,19 @@ def default_policy_arm(stage_cfg: dict[str, Any], profile: Mapping[str, Any]) ->
     from ``stage_cfg``. The arms run the stage's protocol with the ``backoff_speed`` / ``posterior_margin`` of
     ``profile`` where it sets them (the experiment's values; the stage's own otherwise). Raises ``ValueError``
     when no arm matches (S2 plan D6, finding 2)."""
+    from world2 import stages
     from world2.jepa.planner import CemConfig
-    from world2.stages import headline_protocol
 
     fields = {f.name for f in dataclasses.fields(CemConfig)}
     cem_cfg = dict(stage_cfg.get("cem", {}) or {})
+    policy = stages.stage_policy(stage_cfg)  # the stage's own defaults, one copy (S2 final review [111])
     stage_proto = {
-        **headline_protocol(stage_cfg),
-        "blocked_correction": str(stage_cfg.get("blocked_correction", "head")),
-        "backoff_speed": float(stage_cfg.get("backoff_speed", -0.5)),
+        **stages.headline_protocol(stage_cfg),
+        "blocked_correction": policy["blocked_correction"],
+        "backoff_speed": policy["backoff_speed"],
     }
-    if stage_cfg.get("posterior_margin") is not None:
-        stage_proto["posterior_margin"] = float(stage_cfg["posterior_margin"])
+    if policy["posterior_margin"] is not None:
+        stage_proto["posterior_margin"] = policy["posterior_margin"]
     if stage_proto["blocked_correction"] == "posterior" and "posterior_margin" not in stage_proto:
         raise ValueError("blocked_correction is 'posterior' but the stage config sets no posterior_margin")
     want = _policy(stage_proto, CemConfig(**{k: v for k, v in cem_cfg.items() if k in fields}))
@@ -245,14 +248,17 @@ def choose_margin(d_cmd: Sequence[float], d_rot: Sequence[float], labels: Sequen
 
 def _pick_steps(labels: Sequence[bool], subsample: int | None, seed: int) -> list[int]:
     """Indices into ``labels``: all of them for ``subsample`` None, else every positive plus ``subsample`` others
-    drawn without replacement with ``seed`` (all of them when fewer exist), in their original order."""
+    drawn without replacement with ``seed`` (all of them when fewer exist), in their original order. A negative
+    ``subsample`` raises ``ValueError``."""
     import numpy as np
 
     if subsample is None:
         return list(range(len(labels)))
+    if int(subsample) < 0:  # refused, not clamped to 0 (final review [136])
+        raise ValueError(f"subsample must be None or >= 0, got {subsample}")
     pos = [i for i, b in enumerate(labels) if b]
     neg = [i for i, b in enumerate(labels) if not b]
-    k = min(max(0, int(subsample)), len(neg))
+    k = min(int(subsample), len(neg))
     drawn: list[int] = np.random.default_rng(seed).choice(len(neg), size=k, replace=False).tolist() if k else []
     return sorted(pos + [neg[j] for j in drawn])
 
@@ -1117,6 +1123,10 @@ def _launch(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+# the files of a tuning pull ``freeze`` reads; each must exist (``artifact_hashes.json`` first: it hashes the rest)
+FREEZE_INPUTS = ("artifact_hashes.json", "eval_result.json", "trace.npz", "grid.npz", "tuning_episodes.json")
+
+
 def freeze(
     pull: Path, remaining_s: int, push_timeout_s: float, rel: str, launch: dict[str, Any], repo_root: Path
 ) -> BlockedProfile:
@@ -1130,14 +1140,18 @@ def freeze(
     import numpy as np
 
     from world2.common.io import sha256_bytes
-    from world2.eval.planning_eval import episode_keys, sample_episodes
+    from world2.eval.planning_eval import MAX_DIST, MIN_DIST, episode_keys, sample_episodes
     from world2.kaggle.cli import stage_kaggle_config
     from world2.sim.occupancy import OccupancyGrid
+    from world2.stages import stage_policy
 
     prof = load_blocked_profile(repo_root, rel)
     if prof.values["frozen"]:
         raise ValueError(f"{rel} is already frozen; a frozen profile is never overwritten")
     d = _resolve_pull(Path(pull))
+    for name in FREEZE_INPUTS:  # a missing file is a refusal with a reason, not a traceback (final review [197])
+        if not (d / name).is_file():
+            raise ValueError(f"{d}: {name} is missing")
     _verify_hashes(d)
     ev = json.loads((d / "eval_result.json").read_text())
     if ev.get("mode") != "tune":
@@ -1158,6 +1172,9 @@ def freeze(
     bad = [a for a in arms if not (ev_complete.get(a) and trace.get(a, {}).get("complete"))]
     if bad:
         raise ValueError(f"{d}: evaluation arms {bad} are incomplete on tuning")
+    empty = [a for a in arms if not trace[a]["per_goal"]]
+    if empty:  # no mean time per goal to plan with (final review [198])
+        raise ValueError(f"{d}: evaluation arms {empty} are complete but hold no goals")
     rows = [r for a in arms for r in trace[a]["per_goal"]]
     tune_n = int(ev["n_goals"])
     sup = support_inputs(rows, tune_n)
@@ -1206,7 +1223,7 @@ def freeze(
     g = np.load(d / "grid.npz")
     res = float(np.asarray(g["resolution"], np.float64).reshape(-1)[0])  # a 0-d array is saved with shape (1,)
     grid = OccupancyGrid(np.asarray(g["origin"], np.float64), res, np.asarray(g["occupied"], bool))
-    yaw_noise = float(cfg.get("yaw_noise", DEFAULTS["yaw_noise"]))
+    yaw_noise = stage_policy(cfg)["yaw_noise"]
     tuning_eps = sample_episodes(grid, tune_n, SEEDS["tuning"], yaw_noise, MIN_DIST, MAX_DIST)
     eps_file = d / "tuning_episodes.json"
     eps_bytes = eps_file.read_bytes() if eps_file.is_file() else None
@@ -1988,15 +2005,18 @@ def ledger_markdown(rows: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _run_config(trace: Path) -> dict[str, Any]:
+    from world2.stages import STAGE_POLICY_DEFAULTS
+
     man = trace.parent / "manifest.json"
     cfg = json.loads(man.read_text()).get("config", {}) if man.exists() else {}
-    return {k: (cfg.get(k) if cfg.get(k) is not None else v) for k, v in DEFAULTS.items()}
+    defaults = {"yaw_noise": STAGE_POLICY_DEFAULTS["yaw_noise"], **DEFAULTS}
+    return {k: (cfg.get(k) if cfg.get(k) is not None else v) for k, v in defaults.items()}
 
 
 def replay_episodes(proxy: Path, seed: int, n_goals: int, cfg: dict[str, Any]) -> list[Any]:
     """The episodes ``jepa_plan_eval`` draws on the proxy at ``proxy`` (the stage's grid: coverage
     mask from the splats when ``coverage_mask``)."""
-    from world2.eval.planning_eval import planning_grid, sample_episodes
+    from world2.eval.planning_eval import MAX_DIST, MIN_DIST, planning_grid, sample_episodes
     from world2.proxy.program import SceneProgram
 
     program = SceneProgram.load(proxy / "scene_program.json")
@@ -2039,20 +2059,37 @@ def compare(metrics: dict[str, Any], episodes: list[Any]) -> list[str]:
     return problems
 
 
-def replay_check(trace: Path, sha256: str, seed: int, n_goals: int, proxy: Path) -> int:
+def _run_seed(trace: Path) -> int:
+    """The run's own seed: ``config.seed`` of the ``manifest.json`` next to the trace, else the stage's 0."""
+    man = trace.parent / "manifest.json"
+    seed = json.loads(man.read_text()).get("config", {}).get("seed") if man.exists() else None
+    return 0 if seed is None else int(seed)
+
+
+def replay_check(trace: Path, sha256: str, seed: int | None, n_goals: int, proxy: Path) -> int:
+    """Exit status 0 / 1 / 2 (module docstring). ``seed`` ``None`` replays with the run's own seed (``_run_seed``).
+    The "N / M" line counts the goals any block recorded or the replay draws; a goal matches when no block
+    disagrees on it (S2 final review [65], [66])."""
+    import re
+
     digest = hashlib.sha256(trace.read_bytes()).hexdigest()
     if digest != sha256.lower():
         print(f"sha256 mismatch: {trace} is {digest}, expected {sha256}")
         return 2
     metrics = json.loads(trace.read_text())
     cfg = _run_config(trace)
+    if seed is None:
+        seed = _run_seed(trace)
     episodes = replay_episodes(proxy, seed, n_goals, cfg)
     problems = compare(metrics, episodes)
-    n_rec = len(metrics.get("planning", {}).get("per_goal", []))
-    n_ok = n_rec - len({p.split(":")[0] for p in problems if p.startswith("planning goal ")})
+    goals = {e.goal for e in episodes if e is not None}
+    for k, block in metrics.items():
+        if (k == "planning" or k.startswith("planning_")) and isinstance(block, dict):
+            goals |= {int(g["goal"]) for g in block.get("per_goal", [])}
+    bad = {int(m.group(1)) for p in problems if (m := re.match(r"^\S+ goal (-?\d+):", p))}
     for p in problems:
         print(p)
-    print(f"replay-check: {max(n_ok, 0)} / {n_rec} goals match (seed {seed}, n_goals {n_goals}, {cfg})")
+    print(f"replay-check: {len(goals - bad)} / {len(goals)} goals match (seed {seed}, n_goals {n_goals}, {cfg})")
     for e in episodes[:1]:
         if e is not None:
             print(
@@ -2069,7 +2106,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     rc = sub.add_parser("replay-check", help="re-draw a recorded plan-eval run's episodes and compare")
     rc.add_argument("--trace", type=Path, required=True, help="the run's jepa_plan_eval metrics.json")
     rc.add_argument("--sha256", required=True, help="expected sha256 of the trace file")
-    rc.add_argument("--seed", type=int, default=0)
+    rc.add_argument("--seed", type=int, default=None, help="default: the run's manifest config.seed, else 0")
     rc.add_argument("--n-goals", type=int, default=20)
     rc.add_argument(
         "--proxy",

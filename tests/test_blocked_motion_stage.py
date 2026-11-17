@@ -167,12 +167,20 @@ def _tiny_root(root: Path) -> Path:
 # ``20 <= x < 40``; ``cap < 20`` iff ``x < 20``. ``R`` is an integer, so rounding it moves ``x`` by up to
 # ``1 / per_goal`` goals; the targets below sit away from both edges so that no positive timing flips them:
 #   fits:      R = ceil(F + 25 * per_goal)      -> x in [25, 25 + 1/per_goal): cap >= 20 always, and cap == 20
-#                                                  whenever 1/per_goal < 15, i.e. per_goal >= EXACT_CAP_PER_GOAL
+#                                                  whenever 1/per_goal <= 15, i.e. per_goal >= EXACT_CAP_PER_GOAL
 #   too short: R = ceil(F + 15 * per_goal) - 1  -> R - F < 15 * per_goal, so x < 15 and cap == 0 for any per_goal
 # (the pure test ``test_freeze_remaining_times_do_not_depend_on_the_timings`` runs both over a spread of timings).
-EXACT_CAP_PER_GOAL = 0.1  # s per goal over all arms; below it one second of ``R`` is worth more than 10 goals
+EXACT_CAP_PER_GOAL = 1 / 15  # s per goal over all arms; below it one second of ``R`` is worth more than 15 goals
 BOOTSTRAP_S = 100  # _freeze_args: push timeout = the run's budget + 100 s
-MARGIN_S = 300  # configs/kaggle/blocked_motion.yaml margin_s
+
+
+def _kaggle_margin_s() -> int:
+    from world2.kaggle.cli import stage_kaggle_config
+
+    return int(stage_kaggle_config("blocked_motion")["margin_s"])
+
+
+MARGIN_S = _kaggle_margin_s()  # the margin ``freeze`` reads: configs/kaggle/blocked_motion.yaml ``margin_s``
 
 
 def _fits_remaining(fixed_s: float, per_goal_s: float) -> int:
@@ -223,6 +231,16 @@ def test_freeze_remaining_times_do_not_depend_on_the_timings() -> None:
                 if per_goal >= EXACT_CAP_PER_GOAL:
                     assert fits["cap"] == 20, (s_goal, setup, n_arms, fits)
                 assert short["n_goals"] == 0 and short["cap"] < 20, (s_goal, setup, n_arms, short)
+    # want < cap: the support asks for 10 goals (need = max(200/400, 30/60, 10/1, 5/1) = 10, want 20) and the
+    # remaining time holds at least 100, so the plan takes the 20 it wants and is not capped
+    many = {"ppg": 400.0, "rpg": 60.0, "gpos": 1.0, "grev": 1.0, "bootstrap_s": float(BOOTSTRAP_S)}
+    for s_goal in (0.01, 1.0, 13.0):
+        roomy = math.ceil(BOOTSTRAP_S + MARGIN_S + 7.9 + 100 * s_goal * 2)
+        out = plan_n_goals(
+            remaining_s=float(roomy), s_goal_arm=s_goal, n_arms=2, margin_s=float(MARGIN_S), setup_s=7.9, **many
+        )
+        assert out["n_goals"] == 20 and out["need"] == 10.0 and not out["capped"], (s_goal, out)
+        assert out["cap"] >= 100, (s_goal, out)
 
 
 @pytest.fixture(scope="module")
@@ -351,7 +369,7 @@ def test_tuning_episodes_file_is_the_canonical_list(main_run: tuple[dict[str, An
     ev = json.loads((d / "eval_result.json").read_text())
     raw = (d / "tuning_episodes.json").read_bytes()
     assert ev["tuning_episodes_sha256"] == hashlib.sha256(raw).hexdigest()
-    eps = replay_episodes(d.parents[1] / "proxy" / SCENE, 0, 2, dict(DEFAULTS))
+    eps = replay_episodes(d.parents[1] / "proxy" / SCENE, 0, 2, {**DEFAULTS, "yaw_noise": 0.8})
     assert episodes_json(eps) == raw == episodes_json(eps)
 
 
@@ -793,6 +811,41 @@ def test_default_policy_arm_reads_the_profile_values() -> None:
         default_policy_arm(cfg, v)
 
 
+def test_stage_policy_is_the_one_source_of_the_policy_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[111] + [199] ``stages.stage_policy`` fills the stage's policy defaults once; ``default_policy_arm``,
+    ``freeze`` and the run config read it, and no other copy of the literals is left."""
+    import re
+
+    from world2 import stages
+    from world2.eval import blocked_motion as bm
+
+    assert stages.STAGE_POLICY_DEFAULTS == {"blocked_correction": "head", "backoff_speed": -0.5, "yaw_noise": 0.8}
+    assert stages.stage_policy({}) == {
+        "blocked_correction": "head",
+        "posterior_margin": None,
+        "backoff_speed": -0.5,
+        "yaw_noise": 0.8,
+    }
+    cfg = {"blocked_correction": "none", "posterior_margin": 0.05, "backoff_speed": -0.25, "yaw_noise": 0.4}
+    assert stages.stage_policy(cfg) == cfg
+    seen: list[Any] = []
+    real = stages.stage_policy
+
+    def spy(c: Any) -> dict[str, Any]:
+        seen.append(c)
+        return real(c)
+
+    monkeypatch.setattr(stages, "stage_policy", spy)
+    v = bm.blank_profile("mipnerf360_room")
+    no_policy = {"cem": {"blocked_weight": 2.0}}  # no policy key: every policy value comes from the defaults
+    assert bm.default_policy_arm(no_policy, v) == "head" and seen == [no_policy]
+    src = Path(__file__).parents[1] / "src" / "world2"
+    literal = re.compile(r"""get\(\s*["'](yaw_noise|backoff_speed|blocked_correction)["']\s*,\s*[-"'0-9]""")
+    for f in (src / "stages.py", src / "eval" / "blocked_motion.py"):
+        assert not literal.findall(f.read_text()), f
+    assert "yaw_noise" not in bm.DEFAULTS
+
+
 def test_unfrozen_profile_raises_before_any_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import world2.common.paths as paths
 
@@ -893,7 +946,7 @@ def test_freeze_writes_a_frozen_profile(frozen: Path, main_run: tuple[dict[str, 
     ev = json.loads((main_run[1] / "eval_result.json").read_text())
     assert v["frozen"] is True and v["scene"] == SCENE
     assert v["n_goals"] == v["plan"]["n_goals"] == 20
-    # cap is exactly 20 unless the measured run is so fast that one second of --remaining-s is worth over 10 goals
+    # cap is exactly 20 unless the measured run is so fast that one second of --remaining-s is worth over 15 goals
     assert v["plan"]["cap"] == 20 or (
         v["plan"]["cap"] > 20 and _measured_plan_inputs(main_run[1])[1] < EXACT_CAP_PER_GOAL
     )
@@ -906,44 +959,74 @@ def test_freeze_writes_a_frozen_profile(frozen: Path, main_run: tuple[dict[str, 
     assert str(frozen) not in (frozen / PROFILE).read_text()  # no absolute path
 
 
-@pytest.mark.slow
-def test_freeze_refusals(frozen: Path, main_run: tuple[dict[str, Any], Path], tmp_path: Path) -> None:
-    import world2.common.paths as paths
+def _refused(capsys: pytest.CaptureFixture[str], args: list[str], reason: str) -> None:
+    """``freeze`` with ``args`` exits 2 on the uniform refusal path and names ``reason``."""
     from world2.eval.blocked_motion import main
+
+    assert main(["freeze", *args, *LAUNCH]) == 2
+    out = capsys.readouterr().out
+    assert out.startswith("freeze: refused: ") and reason in out, out
+
+
+def _drop_file(src: Path, dst: Path, name: str) -> None:
+    """Copy the pull ``src`` to ``dst`` without ``name``, and without its entry in ``artifact_hashes.json``."""
+    shutil.copytree(src, dst)
+    (dst / name).unlink()
+    hashes = json.loads((dst / "artifact_hashes.json").read_text())
+    del hashes[name]
+    (dst / "artifact_hashes.json").write_text(json.dumps(hashes))
+
+
+@pytest.mark.slow
+def test_freeze_refusals(
+    frozen: Path, main_run: tuple[dict[str, Any], Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import world2.common.paths as paths
 
     d = main_run[1]
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(paths, "repo_root", lambda: frozen)
         before = (frozen / PROFILE).read_bytes()
-        assert main(["freeze", *_freeze_args(d), *LAUNCH]) == 2  # a frozen profile is never overwritten
+        _refused(capsys, _freeze_args(d), "is already frozen")  # a frozen profile is never overwritten
         assert (frozen / PROFILE).read_bytes() == before
     root = _tiny_root(tmp_path / "root")
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(paths, "repo_root", lambda: root)
         args = _freeze_args(d)
         too_short = _freeze_args(d, _too_short_remaining(*_measured_plan_inputs(d)))
-        assert main(["freeze", *too_short, *LAUNCH]) == 2  # cap < 20: n_goals 0, for any measured timing
+        _refused(capsys, too_short, "n_goals is 0")  # cap < 20, for any measured timing
         neg = [a if not a.startswith("--push-timeout-s") else "--push-timeout-s=10" for a in args]
-        assert main(["freeze", *neg, *LAUNCH]) == 2  # bootstrap_s negative
+        _refused(capsys, neg, "bootstrap_s = push_timeout_s - budget_timeout_s")  # negative
         bad = tmp_path / "pull"
         shutil.copytree(d, bad)
         (bad / "tuning_episodes.json").write_bytes(b"[]")
-        assert main(["freeze", "--pull", str(bad), *args[2:], *LAUNCH]) == 2  # artifact hash mismatch
+        _refused(capsys, ["--pull", str(bad), *args[2:]], "does not match artifact_hashes.json")
+        for name in ("tuning_episodes.json", "grid.npz", "trace.npz"):  # [197] missing, and not in the hashes
+            gone = tmp_path / f"no-{name}"
+            _drop_file(d, gone, name)
+            _refused(capsys, ["--pull", str(gone), *args[2:]], f"{name} is missing")
+        nohash = tmp_path / "no-hashes"
+        shutil.copytree(d, nohash)
+        (nohash / "artifact_hashes.json").unlink()
+        _refused(capsys, ["--pull", str(nohash), *args[2:]], "artifact_hashes.json is missing")
         assert b"frozen: false" in (root / PROFILE).read_bytes()
 
 
 @pytest.mark.slow
 def test_freeze_refuses_short_budget_and_eval_pulls(
-    main_run: tuple[dict[str, Any], Path], eval_run: tuple[dict[str, Any], Path], tmp_path: Path
+    main_run: tuple[dict[str, Any], Path],
+    eval_run: tuple[dict[str, Any], Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     import world2.common.paths as paths
-    from world2.eval.blocked_motion import main
+    from world2.eval import blocked_motion as bm
 
     root = _tiny_root(tmp_path / "root")
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(paths, "repo_root", lambda: root)
         args = _freeze_args(main_run[1])
-        assert main(["freeze", "--pull", str(eval_run[1]), *args[2:], *LAUNCH]) == 2  # mode eval
+        _refused(capsys, ["--pull", str(eval_run[1]), *args[2:]], "mode is 'eval'")
         short = tmp_path / "short"
         shutil.copytree(main_run[1], short)
         ev = json.loads((short / "eval_result.json").read_text())
@@ -952,12 +1035,12 @@ def test_freeze_refuses_short_budget_and_eval_pulls(
         hashes = json.loads((short / "artifact_hashes.json").read_text())
         hashes["eval_result.json"] = _sha(short / "eval_result.json")
         (short / "artifact_hashes.json").write_text(json.dumps(hashes))
-        assert main(["freeze", "--pull", str(short), *args[2:], *LAUNCH]) == 2  # budget_timeout_s <= 600
+        _refused(capsys, ["--pull", str(short), *args[2:]], "timing.budget_timeout_s 600 must be set")
         ev["timing"]["budget_timeout_s"] = None
         (short / "eval_result.json").write_text(json.dumps(ev))
         hashes["eval_result.json"] = _sha(short / "eval_result.json")
         (short / "artifact_hashes.json").write_text(json.dumps(hashes))
-        assert main(["freeze", "--pull", str(short), *args[2:], *LAUNCH]) == 2  # unlimited budget
+        _refused(capsys, ["--pull", str(short), *args[2:]], "timing.budget_timeout_s None must be set")
         inc = tmp_path / "incomplete"
         shutil.copytree(main_run[1], inc)
         ev = json.loads((inc / "eval_result.json").read_text())
@@ -968,7 +1051,17 @@ def test_freeze_refuses_short_budget_and_eval_pulls(
         hashes = json.loads((inc / "artifact_hashes.json").read_text())
         hashes["eval_result.json"] = _sha(inc / "eval_result.json")
         (inc / "artifact_hashes.json").write_text(json.dumps(hashes))
-        assert main(["freeze", "--pull", str(inc), *args[2:], *LAUNCH]) == 2  # an evaluation arm incomplete
+        _refused(capsys, ["--pull", str(inc), *args[2:]], "are incomplete on tuning")
+        real = bm.load_trace
+
+        def no_goals(path: Path) -> dict[str, Any]:  # [198] every arm complete, none holds a goal
+            t = real(path)
+            for arm in t["arms"].values():
+                arm["per_goal"] = []
+            return t
+
+        mp.setattr(bm, "load_trace", no_goals)
+        _refused(capsys, args, "are complete but hold no goals")
     assert b"frozen: false" in (root / PROFILE).read_bytes()
 
 
@@ -1017,10 +1110,9 @@ def test_freeze_accepts_a_pull_whose_angles_differ_in_the_last_bit(
 
 @pytest.mark.slow
 def test_freeze_refuses_a_real_episode_difference_and_a_file_hash_mismatch(
-    main_run: tuple[dict[str, Any], Path], tmp_path: Path
+    main_run: tuple[dict[str, Any], Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import world2.common.paths as paths
-    from world2.eval.blocked_motion import main
 
     def moved(rows: list[Any]) -> None:
         r = next(x for x in rows if x is not None)
@@ -1032,10 +1124,10 @@ def test_freeze_refuses_a_real_episode_difference_and_a_file_hash_mismatch(
         mp.setattr(paths, "repo_root", lambda: root)
         diff = tmp_path / "diff"
         _rewrite_tuning_episodes(main_run[1], diff, moved, update_eval_hash=True)
-        assert main(["freeze", *_freeze_args(diff), *LAUNCH]) == 2
+        _refused(capsys, _freeze_args(diff), "differ from the redraw")
         stale = tmp_path / "stale"
         _rewrite_tuning_episodes(main_run[1], stale, _one_ulp, update_eval_hash=False)
-        assert main(["freeze", *_freeze_args(stale), *LAUNCH]) == 2  # file hash is not tuning_episodes_sha256
+        _refused(capsys, _freeze_args(stale), "is not tuning_episodes_sha256")
     assert (root / PROFILE).read_bytes() == before
 
 

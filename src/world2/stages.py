@@ -915,6 +915,26 @@ def headline_protocol(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# the stage's policy defaults where its config sets no value (S2 final review [111], [199]): one copy, read by
+# ``plan_protocol``, ``stage_jepa_plan_eval``, ``stage_blocked_motion`` and ``blocked_motion`` (``build_arm``,
+# ``default_policy_arm``, ``freeze``, ``replay-check``)
+STAGE_POLICY_DEFAULTS: dict[str, Any] = {"blocked_correction": "head", "backoff_speed": -0.5, "yaw_noise": 0.8}
+
+
+def stage_policy(cfg: dict[str, Any]) -> dict[str, Any]:
+    """The policy settings of a ``jepa_plan_eval`` / ``blocked_motion`` stage config: ``blocked_correction`` (str),
+    ``posterior_margin`` (``None`` unless set), ``backoff_speed`` and ``yaw_noise`` (floats); a missing key takes
+    ``STAGE_POLICY_DEFAULTS``."""
+    d = STAGE_POLICY_DEFAULTS
+    pm = cfg.get("posterior_margin")
+    return {
+        "blocked_correction": str(cfg.get("blocked_correction", d["blocked_correction"])),
+        "posterior_margin": None if pm is None else float(pm),
+        "backoff_speed": float(cfg.get("backoff_speed", d["backoff_speed"])),
+        "yaw_noise": float(cfg.get("yaw_noise", d["yaw_noise"])),
+    }
+
+
 def plan_protocol(
     ctx: StageContext,
     program: SceneProgram,
@@ -929,7 +949,7 @@ def plan_protocol(
     seed: int,
     n_goals: int,
     probe: dict[str, Any] | None = None,
-    correction: str = "head",
+    correction: str = STAGE_POLICY_DEFAULTS["blocked_correction"],
     posterior_margin: float | None = None,
     context: int,
     blocked: OccupancyGrid | None = None,
@@ -961,7 +981,8 @@ def plan_protocol(
     if probe is not None:
         probe_panel(probe)  # a malformed panel fails before any episode runs
     # `correction` and the stage config are the only carriers; a protocol that says otherwise would be ignored
-    backoff_speed = float(ctx.cfg.get("backoff_speed", -0.5))
+    policy = stage_policy(ctx.cfg)
+    backoff_speed = policy["backoff_speed"]
     if protocol.get("blocked_correction", correction) != correction:
         raise ValueError(f"protocol blocked_correction {protocol['blocked_correction']!r} != correction {correction!r}")
     if float(protocol.get("backoff_speed", backoff_speed)) != backoff_speed:
@@ -988,7 +1009,7 @@ def plan_protocol(
         seed=seed,
         goal_radius=float(cfg.get("goal_radius", 0.5)),
         blocked=blocked,
-        yaw_noise=float(cfg.get("yaw_noise", 0.8)),
+        yaw_noise=policy["yaw_noise"],
         context=context if cfg.get("context", "auto") in ("auto", None) else int(cfg["context"]),
         goal_clip=bool(cfg.get("goal_clip", True)),
         clip_len=int(cfg.get("clip_len", 16)),
@@ -1165,8 +1186,8 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         n_goals=int(ctx.cfg.get("n_goals", 5)),
         context=context,
         blocked=blocked,
-        correction=str(ctx.cfg.get("blocked_correction", "head")),
-        posterior_margin=None if ctx.cfg.get("posterior_margin") is None else float(ctx.cfg["posterior_margin"]),
+        correction=stage_policy(ctx.cfg)["blocked_correction"],
+        posterior_margin=stage_policy(ctx.cfg)["posterior_margin"],
     )
     norm = ck.get("norm")
     out["planning"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, protocol, cem, **plan_kw)
@@ -1222,7 +1243,7 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     import world2.common.paths as paths
     import world2.eval.blocked_motion as bm
     from world2.common.io import sha256_bytes, sha256_file
-    from world2.eval.planning_eval import episode_keys, planning_grid, sample_episodes
+    from world2.eval.planning_eval import MAX_DIST, MIN_DIST, episode_keys, planning_grid, sample_episodes
     from world2.eval.reliability import probe_metrics
     from world2.jepa.train import load_predictor
     from world2.proxy.program import SceneProgram
@@ -1242,6 +1263,8 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
             raise ValueError(
                 f"blocked_motion mode eval: the profile's scene {prof.values['scene']!r} is not {ctx.scene!r}"
             )
+        # reads the repository's configs (``load_stage_config``), not the runner's ``--configs`` directory; on Kaggle
+        # the two are the same tree (S2 final review [202])
         bm.check_profile_overrides(load_stage_config(ctx.stage, ctx.scene), ctx.cfg)
         cfg: dict[str, Any] = {**copy.deepcopy(prof.values["config"]), "budget_s": ctx.cfg.get("budget_s")}
     else:
@@ -1305,7 +1328,7 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     if prof is None:
         t_fd = time.time()
         fd_cfg = {k: v for k, v in (cfg.get("fix_d") or {}).items() if k in ("near", "min_frac", "replacement")}
-        speed = float(cfg.get("backoff_speed", -0.5))
+        speed = stage_policy(cfg)["backoff_speed"]
         fix_d = bm.backoff_coverage(ro / "rollouts", list(prov["train_rollouts"]), backoff_speed=speed, **fd_cfg)
         if fix_d["fires"]:
             speed = float(fix_d["replacement_speed"])
@@ -1327,14 +1350,14 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
 
         blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=float(cfg.get("coverage_min_frac", 0.1)))
     grid = planning_grid(program, blocked)
-    yaw_noise = float(cfg.get("yaw_noise", 0.8))
+    yaw_noise = stage_policy(cfg)["yaw_noise"]
     eval_bytes: bytes | None = None
     if prof is None:
-        episodes = sample_episodes(grid, n_goals, seed, yaw_noise, bm.MIN_DIST, bm.MAX_DIST)
+        episodes = sample_episodes(grid, n_goals, seed, yaw_noise, MIN_DIST, MAX_DIST)
         tuning_bytes = bm.episodes_json(episodes)
     else:
         tun = prof.values["tuning"]
-        tuning_eps = sample_episodes(grid, int(tun["n_goals"]), int(tun["seed"]), yaw_noise, bm.MIN_DIST, bm.MAX_DIST)
+        tuning_eps = sample_episodes(grid, int(tun["n_goals"]), int(tun["seed"]), yaw_noise, MIN_DIST, MAX_DIST)
         tuning_bytes = bm.episodes_json(tuning_eps)
         if sha256_bytes(tuning_bytes) != prof.values["tuning_episodes_sha256"]:
             raise ValueError(
@@ -1343,9 +1366,7 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
             )
         # the evaluation draw rejects a candidate that repeats a tuning (start, goal) inside the sampler (S2-R4);
         # check_disjoint stays as the guard that raises
-        episodes = sample_episodes(
-            grid, n_goals, seed, yaw_noise, bm.MIN_DIST, bm.MAX_DIST, exclude=episode_keys(tuning_eps)
-        )
+        episodes = sample_episodes(grid, n_goals, seed, yaw_noise, MIN_DIST, MAX_DIST, exclude=episode_keys(tuning_eps))
         bm.check_disjoint(tuning_eps, episodes)
         eval_bytes = bm.episodes_json(episodes)
     renderer, encoder = run_ctx.renderer(), _encoder(run_ctx)

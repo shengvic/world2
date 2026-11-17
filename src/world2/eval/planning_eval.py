@@ -380,6 +380,9 @@ def _encode_context(
     return out
 
 
+MIN_DIST, MAX_DIST = 1.0, 3.0  # the start-goal distance band of every planning episode (m); one source
+
+
 def planning_success(
     program: SceneProgram,
     assets: SceneAssets,
@@ -394,8 +397,8 @@ def planning_success(
     goal_radius: float = 0.5,
     cem: CemConfig | None = None,
     seed: int = 0,
-    min_dist: float = 1.0,
-    max_dist: float = 3.0,
+    min_dist: float = MIN_DIST,
+    max_dist: float = MAX_DIST,
     blocked: OccupancyGrid | None = None,
     yaw_noise: float = 0.8,
     context: int = 2,
