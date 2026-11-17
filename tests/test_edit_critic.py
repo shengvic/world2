@@ -537,6 +537,22 @@ def test_stage_critic_resumes_and_records_source(env: Env, tmp_path: Path, proxy
     assert c["objects_source"] == "ranked_file" and c["objects"] == RANKED and c["scan_sha256"] == "ab" * 32
     assert c["n_pairs_valid"] >= 1 and "stopped" not in c
     assert set(m["inputs"]) == {"proxy", *UPSTREAMS}
+    from world2.eval import edit_plan as eplan
+
+    # (d) the dry plan made from this run's rollouts manifest records the stage's hash
+    prog = tmp_path / "scene_program.json"
+    env.program.save(prog)
+    man = tmp_path / "artifacts" / "rollouts" / SCENE / "manifest.json"
+    over = ["fps=8", "image_w=48", "image_h=36", "settle_s=0.5", "orbit_views=2", "drive_frames=8", "critic_pairs=1",
+            "critic_max_tries=1"]  # fmt: skip
+    args = ["edit-plan", "--program", str(prog), "--edits", cfg["edits"], "--scene", SCENE, "--critic",
+            "--ranked", cfg["critic_ranked"], "--rollouts-manifest", str(man), "--out", str(tmp_path / "plan.json"),
+            *[a for o in over for a in ("-o", o)]]  # fmt: skip
+    res = runner.invoke(app, args)
+    assert res.exit_code in (0, 1), res.output
+    plan = load_json(tmp_path / "plan.json")["critic"]
+    assert plan["rollouts_config_source"] == "manifest"
+    assert c["rollouts_config_sha256"] == plan["rollouts_config_sha256"] == eplan.rollouts_config_sha256(ROLLOUT_CFG)
 
 
 @pytest.mark.parametrize("missing", UPSTREAMS)

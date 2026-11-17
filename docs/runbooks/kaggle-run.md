@@ -183,10 +183,14 @@ is then not pushed. When fewer than two objects pass 40 dB it prints the count; 
 ```bash
 uv run world2 edit-plan --program $OUT/s5/room-inputs/proxy-v2/artifacts/proxy/mipnerf360_room/scene_program.json \
   --edits configs/edits/mipnerf360_room/demo.json --scene mipnerf360_room --out <scratch>/room-plan.json \
-  --critic --ranked configs/edits/mipnerf360_room/demo.ranked.json   # the same -o overrides as the push
+  --critic --ranked configs/edits/mipnerf360_room/demo.ranked.json \
+  --rollouts-manifest <pulled rollouts kernel>/artifacts/rollouts/mipnerf360_room/manifest.json   # + the push's -o
 ```
 
-Exit 1 (a part fails; the JSON says which) or 2 (bad input) means the push does not go.
+Exit 1 (a part fails; the JSON says which) or 2 (bad input) means the push does not go. With the critic on, the
+dry plan must pass `--rollouts-manifest` with the `manifest.json` pulled from the rollouts kernel the push will
+mount (the `--upstream-suffix rollouts=…` below), and the record's `critic.rollouts_config_source` must read
+`manifest`; a plan made from the local config (`local`, with a warning) does not clear the push.
 
 R2, the demo edit with the critic (commit `demo.json` and its `demo.ranked.json` sidecar first so
 `world2-src` carries them):

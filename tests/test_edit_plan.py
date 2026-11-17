@@ -318,6 +318,98 @@ def test_edit_plan_critic_records_objects_and_checks(
     assert third == {"tries": 1, "valid": 1, "reasons": {}}
 
 
+def _critic_args(tmp_path: Path, program: SceneProgram, *extra: str) -> list[str]:
+    over = ["critic_pairs=1", "critic_max_tries=1", "critic_objects_ids=[7]", "image_w=64", "image_h=48"]
+    return [*_plan_args(tmp_path, program, _no_site(program)), "--critic", *[a for o in over for a in ("-o", o)],
+            *extra]  # fmt: skip
+
+
+def _spy_rcfg(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    from world2.eval import edit_critic as crit
+    from world2.eval.edit_critic import PairPlan
+
+    seen: list[Any] = []
+
+    def fake(program: Any, spec: Any, rcfg: Any, *a: Any, **k: Any) -> PairPlan:
+        seen.append(rcfg)
+        return PairPlan(reason=None)
+
+    monkeypatch.setattr(crit, "plan_pair", fake)
+    return seen
+
+
+def _rollouts_manifest(path: Path, config: dict[str, Any] | None) -> Path:
+    rec: dict[str, Any] = {"stage": "rollouts", "scene": SCENE, "status": "done"}
+    if config is not None:
+        rec["config"] = config
+    path.write_text(json.dumps(rec), encoding="utf-8")
+    return path
+
+
+def test_edit_plan_rollouts_manifest_changes_inputs_and_hash(
+    tmp_path: Path, edit_room: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(a) a manifest whose config differs in duration_s plans from it; source ``manifest``, another hash."""
+    from world2 import stages
+
+    _, program, _ = edit_room
+    seen = _spy_rcfg(monkeypatch)
+    res = runner.invoke(app, _critic_args(tmp_path, program))
+    local = load_json(tmp_path / "plan.json")["critic"]
+    assert res.exit_code in (0, 1), res.output
+    assert "local rollouts config" in res.output
+    assert local["rollouts_config_source"] == "local" and len(local["rollouts_config_sha256"]) == 64
+    local_cfg = stages.load_stage_config("rollouts", SCENE)
+    assert seen[-1].duration_s == float(local_cfg["duration_s"])
+    other = {**local_cfg, "duration_s": float(local_cfg["duration_s"]) + 1.5}
+    man = _rollouts_manifest(tmp_path / "manifest.json", other)
+    res = runner.invoke(app, _critic_args(tmp_path, program, "--rollouts-manifest", str(man)))
+    c = load_json(tmp_path / "plan.json")["critic"]
+    assert res.exit_code in (0, 1), res.output
+    assert "local rollouts config" not in res.output
+    assert c["rollouts_config_source"] == "manifest" and seen[-1].duration_s == other["duration_s"]
+    assert c["rollouts_config_sha256"] != local["rollouts_config_sha256"]
+
+
+def test_rollouts_config_hash_ignores_extra_keys(
+    tmp_path: Path, edit_room: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(b) the same planning keys give the local hash, whatever other keys the manifest holds."""
+    from world2 import stages
+    from world2.eval import edit_plan as eplan
+
+    _, program, _ = edit_room
+    _spy_rcfg(monkeypatch)
+    local_cfg = stages.load_stage_config("rollouts", SCENE)
+    runner.invoke(app, _critic_args(tmp_path, program))
+    local = load_json(tmp_path / "plan.json")["critic"]["rollouts_config_sha256"]
+    extra = {**local_cfg, "scene_meta": {"floor_z": 0.1}, "n_rollouts": 999, "modes": ["rgb"]}
+    man = _rollouts_manifest(tmp_path / "manifest.json", extra)
+    res = runner.invoke(app, _critic_args(tmp_path, program, "--rollouts-manifest", str(man)))
+    c = load_json(tmp_path / "plan.json")["critic"]
+    assert res.exit_code in (0, 1), res.output
+    assert c["rollouts_config_source"] == "manifest" and c["rollouts_config_sha256"] == local
+    assert eplan.rollouts_config_sha256(extra) == eplan.rollouts_config_sha256(local_cfg) == local
+    assert eplan.rollouts_config_sha256({**local_cfg, "fps": 12}) != local
+
+
+@pytest.mark.parametrize("kind", ["missing", "no_config", "not_json"])
+def test_edit_plan_bad_rollouts_manifest_exits_2(
+    tmp_path: Path, edit_room: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """(c) a missing, config-less or unreadable manifest exits 2 and names the file."""
+    _, program, _ = edit_room
+    _spy_rcfg(monkeypatch)
+    man = tmp_path / f"{kind}-manifest.json"
+    if kind == "no_config":
+        _rollouts_manifest(man, None)
+    elif kind == "not_json":
+        man.write_text("{not json", encoding="utf-8")
+    res = runner.invoke(app, _critic_args(tmp_path, program, "--rollouts-manifest", str(man)))
+    assert res.exit_code == 2, res.output
+    assert man.name in res.output and not (tmp_path / "plan.json").exists()
+
+
 # ---- stage resilience ------------------------------------------------------------------------------------------
 
 

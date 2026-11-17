@@ -274,7 +274,10 @@ artifacts/edit/<scene>/<edit name>/
     left out as not placeable, per class tries, valid and reasons, `n_valid`, `min_valid` (`A11_MIN_VALID`), and
     `not_included`, the validity checks that need a render (the ghost window, latent steps, encoding, energies).
     Exit 0 when every part passes, 1 when one fails (the JSON is still written), 2 on bad input. It is required
-    before any `edit` push (`docs/runbooks/kaggle-run.md` §4a).
+    before any `edit` push (`docs/runbooks/kaggle-run.md` §4a). With `--rollouts-manifest M` the critic plans
+    from the `config` of the rollouts `manifest.json` `M` through the helper the stage critic uses (else the
+    local config, with a warning), and both records carry `rollouts_config_sha256`, the hash of the keys
+    `pair_rollout_config` reads; the dry plan also records `rollouts_config_source` (`manifest` or `local`).
   - **Demo pick.** `edit-pick` walks pairs of ranked objects (move rank `i`, remove rank `j`, `i ≠ j`) in order
     of `(i + j, i)` and takes the first pair whose whole file passes the dry plan (placement possible, orbit
     minimum met, drive reason `none`). Cheap checks come first (`demo_ready`, a `move_target` for the move

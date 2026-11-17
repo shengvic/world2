@@ -1729,13 +1729,14 @@ def _edit_critic(
 ) -> dict[str, Any]:
     """The critic pairs of S3 §5.6 on the unedited program: rollouts config, encoder and predictor from upstream."""
     from world2.eval.edit_critic import run_pairs
+    from world2.eval.edit_plan import rollouts_config_from_manifest, rollouts_config_sha256
     from world2.jepa.encoder import get_encoder
     from world2.jepa.train import load_predictor
 
     ups: dict[str, Path] = pre["ups"]
     for name in ups:
         inputs[name] = _input_record(ctx, name)
-    ro_cfg = dict((read_manifest(ups["rollouts"]) or {}).get("config") or {})
+    ro_cfg = rollouts_config_from_manifest(ups["rollouts"])
     feat_cfg = dict((read_manifest(ups["jepa_features"]) or {}).get("config") or {})
     kind, kw = str(feat_cfg.get("encoder", "auto")), dict(feat_cfg.get("encoder_kwargs") or {})
     clip_len = int(feat_cfg.get("clip_len", 16))
@@ -1754,7 +1755,8 @@ def _edit_critic(
         "clip_len": clip_len,
         "device": _encoder_device(ctx, enc),
     }
-    return run_pairs(program, splats, renderer, model, ck, enc, ro_cfg, out_dir, pcfg, ctx.budget)
+    res = run_pairs(program, splats, renderer, model, ck, enc, ro_cfg, out_dir, pcfg, ctx.budget)
+    return {**res, "rollouts_config_sha256": rollouts_config_sha256(ro_cfg)}
 
 
 SCAN_RINGS_M = (0.5, 0.75, 1.0, 1.25)

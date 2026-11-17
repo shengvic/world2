@@ -373,6 +373,34 @@ def plan_edit(before: SceneProgram, edits: EditFile, cfg: dict[str, Any]) -> dic
 # ---- the critic plan -------------------------------------------------------------------------------------------
 
 
+# the rollouts config keys ``pair_rollout_config`` reads: the only ones that change a pair plan
+ROLLOUT_PLAN_KEYS = ("cameras", "camera", "fps", "duration_s", "image_w", "image_h", "fov_x_deg", "seed")
+
+
+def rollouts_config_from_manifest(manifest: Path) -> dict[str, Any]:
+    """The ``config`` of a rollouts ``manifest.json`` (a file, or the stage folder holding it), read as the stage
+    critic reads it. Raises ``ValueError`` naming the file when it is missing, unreadable or has no ``config``."""
+    import json
+
+    path = manifest / "manifest.json" if manifest.is_dir() else manifest
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ValueError(f"rollouts manifest {path} cannot be read: {e}") from None
+    conf = rec.get("config") if isinstance(rec, dict) else None
+    if not isinstance(conf, dict) or not conf:
+        raise ValueError(f"rollouts manifest {path} has no config")
+    return dict(conf)
+
+
+def rollouts_config_sha256(rollout_cfg: dict[str, Any]) -> str:
+    """SHA-256 of the planning keys of a rollouts config (``ROLLOUT_PLAN_KEYS``), canonical JSON, sorted keys;
+    other keys (``scene_meta``, ``n_rollouts`` …) do not change it."""
+    from world2.common.io import sha256_json
+
+    return sha256_json({k: rollout_cfg[k] for k in ROLLOUT_PLAN_KEYS if k in rollout_cfg})
+
+
 def critic_plan_config(
     program: SceneProgram, cfg: dict[str, Any], rollout_cfg: dict[str, Any], ranked: Path | None
 ) -> tuple[dict[str, Any], Any]:

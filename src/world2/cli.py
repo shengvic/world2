@@ -668,11 +668,19 @@ def edit_plan(
     ranked: Annotated[
         Path | None, typer.Option("--ranked", help="ranked sidecar (<edit stem>.ranked.json) for the critic objects")
     ] = None,
+    rollouts_manifest: Annotated[
+        Path | None,
+        typer.Option(
+            "--rollouts-manifest", help="manifest.json of the rollouts run the edit will mount (critic config)"
+        ),
+    ] = None,
     overrides: Overrides = None,
 ) -> None:
     """The CPU dry plan of an edit (no render, no splat): orbit, drive and with --critic the pair plans.
 
-    Exit 0 when every part passes, 1 when one fails (the record is still written), 2 on bad input."""
+    With --critic the rollouts config comes from --rollouts-manifest as the stage reads it, else from the local
+    config (a warning is printed). Exit 0 when every part passes, 1 when one fails (the record is still written),
+    2 on bad input."""
     from world2 import stages
     from world2.common.io import save_json
     from world2.eval import edit_plan as eplan
@@ -688,8 +696,18 @@ def edit_plan(
         rec: dict[str, Any] = {"schema": eplan.EDIT_PLAN_SCHEMA, "scene": scene, "program_sha": prog.sha()}
         rec.update(eplan.plan_edit(prog, f, cfg))
         if critic:
-            pcfg, rcfg = eplan.critic_plan_config(prog, cfg, stages.load_stage_config("rollouts", scene), ranked)
-            rec["critic"] = eplan.plan_critic(prog, pcfg, rcfg)
+            if rollouts_manifest is not None:
+                ro_src, ro_cfg = "manifest", eplan.rollouts_config_from_manifest(rollouts_manifest)
+            else:
+                ro_src, ro_cfg = "local", stages.load_stage_config("rollouts", scene)
+                typer.echo("warning: --critic used the local rollouts config (no --rollouts-manifest); the count "
+                           "may not predict a run made from different rollouts")  # fmt: skip
+            pcfg, rcfg = eplan.critic_plan_config(prog, cfg, ro_cfg, ranked)
+            rec["critic"] = {
+                **eplan.plan_critic(prog, pcfg, rcfg),
+                "rollouts_config_source": ro_src,
+                "rollouts_config_sha256": eplan.rollouts_config_sha256(ro_cfg),
+            }
     except (OSError, ValueError, EditError) as e:
         typer.echo(f"world2 edit-plan: {e}")
         raise typer.Exit(2) from None
