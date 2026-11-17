@@ -343,8 +343,10 @@ writes one folder, never in git (`docs/specs/S5-browser-viewer.md` §5.1):
 - Layout: `bundle.json`, `program.json` (byte copy of the proxy `scene_program.json`), `labels.json`
   (only when the label overlay applies), `pieces/background.ply` (every Gaussian not owned by a
   program object, world frame), `pieces/obj_<id>.ply` (the object's Gaussians after the cap, in its own
-  frame: `by_object(id).transformed(T⁻¹)`), `tracks/<name>.json`, `media/<name>.mp4` (optional), and
-  the built viewer (`index.html`, `assets/`, `build-info.json`) unless `--data-only`.
+  frame: `by_object(id).transformed(T⁻¹)`), `tracks/<name>.json`, `media/<name>.mp4` (optional),
+  `before/…` (only with `--edit NAME --with-before`: the before world's `program.json`, `labels.json`,
+  `pieces/`, `tracks/`, `media/`), and the built viewer (`index.html`, `assets/`, `build-info.json`) unless
+  `--data-only`.
 - `bundle.json` (`world2.viewer-bundle/1`): `schema`, `scene`, `program`, `program_sha`, `labels`
   (`{file, labels_program_sha}` or null), `labels_status` (`applied` | `no_naming_stage` |
   `refused: <path>`), `splat {source_count, count, max_gaussians, sh_degree, sh_degree_source}`,
@@ -353,7 +355,9 @@ writes one folder, never in git (`docs/specs/S5-browser-viewer.md` §5.1):
   [{name, file, frames, blocked_steps, program_sha_recorded, program_sha_form, media, origin}]`,
   `rollouts_note`, `edit_enabled`, `edit_disabled_reason`, `files {relpath: sha256}` (data files),
   `viewer` (null, or `{files, lock_sha256, build_commit, build_dirty}`), `source {proxy_manifest_sha,
-  rollouts_manifest_sha, name_objects_manifest_sha, edit, commit}`. No timestamp, no absolute path.
+  rollouts_manifest_sha, name_objects_manifest_sha, edit, commit}`, `worlds` (null, or `{before, after}`;
+  see the two-world bundle below). No timestamp, no absolute path. `origin` is `rollouts`, `edit-drive-before`
+  or `edit-drive-after`; `media` is the clip's path in the bundle (`media/<name>.mp4`) or null.
 - **Bundle hash** = `sha256(bundle.json)`; `bundle.json` is written last and the folder is renamed
   into place from a sibling `.<name>.tmp-<pid>`.
 - Track (`world2.viewer-track/1`): `t`, `object_ids`, `obj_pose`, `robot_base`, `action`, `blocked`,
@@ -366,7 +370,8 @@ writes one folder, never in git (`docs/specs/S5-browser-viewer.md` §5.1):
 - Label overlay: the name_objects program supplies `name`, `cls`, `cls_source`, `cls_confidence`
   only when it equals the proxy program without those object fields; tracks still match the proxy.
 - `source.rollouts_manifest_sha` is a string for a plain bundle and null for an edited bundle, which
-  reads no rollouts stage. `source.edit` is null for a plain bundle.
+  reads no rollouts stage, except a `--with-before` bundle whose before world attaches proxy rollouts (then it
+  names the rollouts manifest that world read). `source.edit` is null for a plain bundle.
 - **Edited world** (`world2 viewer export --edit NAME`, `src/world2/viewer/edited.py`): reads
   `artifacts/edit/<scene>/<NAME>/` (§6.6) through `find_input("edit", …)` without `require_done` (the
   stage manifest is `partial` when any edit is). The stage index `metrics.json` must hold
@@ -379,13 +384,30 @@ writes one folder, never in git (`docs/specs/S5-browser-viewer.md` §5.1):
   metrics' `edit.program_after_sha`. `source.proxy_manifest_sha` is the edit metrics'
   `inputs.proxy.manifest_sha256`. `edit_enabled` is false.
 - Edited-world tracks: proxy rollouts never attach (they were recorded under the before world). The
-  only track is `drive/after/` as `edit-<NAME>-drive-after` (origin `edit-drive-after`, `media` null),
-  matched to `program_after` by the rule above. A complete edit whose `drive/after/` is absent, lacks
+  only track is `drive/after/` as `edit-<NAME>-drive-after` (origin `edit-drive-after`), matched to
+  `program_after` by the rule above. Its `media` is the clip's `rgb.mp4`, copied to `media/<track>.mp4`
+  (null with `--no-media` or when the file is absent). A complete edit whose `drive/after/` is absent, lacks
   a rollout file, or records a hash that `program_after` does not accept is refused; an edit with
   `clips_skipped_reason: "no_edit_site"` and no `drive/after/` exports no track, with
   `rollouts_note` "this edit has no edit site, so S3 recorded no drive clip". `orbit/` is never a
   track. Labels apply when the name_objects program matches `program_before`; they attach by ID, and
   objects the edit created keep their `program_after` names.
+- **Two-world bundle** (`--edit NAME --with-before`; `--with-before` without `--edit` exits 2): the top level
+  is the after world and `worlds.after` equals its world fields (`program`, `program_sha`, `labels`,
+  `labels_status`, `splat`, `pieces`, `objects`, `rollouts`, `rollouts_note`); `worlds.before` is the same block
+  for the before world, written under `before/`: the proxy program and splat, refused (`BundleError`) unless
+  the proxy program's `sha()` equals that of `program_before.json`. Its tracks are `drive/before/` first
+  (`edit-<NAME>-drive-before`, origin `edit-drive-before`, media as above) and then the first `--rollouts N`
+  proxy rollouts; each world's tracks match only that world's program. A before piece byte-equal to the after
+  piece of the same file name is not copied: its entry names the top-level file. `edit_enabled` is false. A
+  bundle without `worlds` (`null`) loads as before. `"before"` is a reserved data name.
+- **Viewer side.** The page opens the after world; a bundle with `worlds` shows a Before / After toggle that
+  swaps worlds in place and keeps the camera. The swap goes through `RenderBackend.removePiece(id)` (ADR-033's
+  backend protocol gains it: the piece leaves the scene and the count, is disposed, and its id is free again);
+  pieces whose id and file are the same in both worlds stay loaded (`viewer/src/scene/swap.ts`, `planSwap`).
+  A drive clip gives way to the other world's drive clip at the same frame (clamped); any other track to the new
+  world's first track at frame 0. A track's `media` is shown beside the replay, frame-stepped from a Blob object
+  URL of type `video/mp4` (the page CSP allows `media-src blob:` only; the video is never played).
 
 ## 7. One-call compositor (ADR-002)
 

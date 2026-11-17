@@ -1,7 +1,8 @@
 // The viewer's world (S5-R3), without the page: the three.js scene, the z-up world root, the splat pieces through
 // the render backend, the box and room overlays, the floor grid, the free cameras and, with a rollout track, the
 // replay (S5-R4): tracked poses at a time τ, the robot marker and the robot camera; and the edit preview (S5-R6):
-// previewed poses, a floor hit for dragging and a yaw handle on the selected box. main.ts wires it to the DOM.
+// previewed poses, a floor hit for dragging and a yaw handle on the selected box; and the before/after toggle (S5
+// Task 10): an in-place swap to the other world of a `--with-before` bundle. main.ts wires it to the DOM.
 import {
   BufferGeometry,
   Float32BufferAttribute,
@@ -15,7 +16,7 @@ import {
   Scene,
   Vector3,
 } from "three";
-import type { LoadedBundle, Pose, Track, Vec3 } from "../bundle/types";
+import type { LoadedBundle, PieceEntry, Pose, Track, Vec3 } from "../bundle/types";
 import { FlyControl } from "../camera/fly";
 import { applyFreeCamera, type FreeControl } from "../camera/free";
 import { OrbitControl } from "../camera/orbit";
@@ -41,6 +42,7 @@ import {
   setBoxSelected,
   setPose,
 } from "./overlays";
+import { planSwap } from "./swap";
 
 export type CameraMode = "orbit" | "fly" | "robot";
 
@@ -94,7 +96,8 @@ export class World {
   private room: Group | null = null;
   private floor: [number, number][] = [];
   private programPoses = new Map<number, Pose>();
-  private pieceIds = new Set<number>();
+  /** The loaded splat pieces: id → file, as the bundle names it (the toggle keeps a piece whose file is the same). */
+  private pieceFiles = new Map<number, string>();
   /** Edit preview poses (S5-R6): they win over the replayed and the program pose. */
   private preview = new Map<number, Pose>();
   /** The yaw handle: a line from the top centre of the box it is attached to along the object's +x. */
@@ -137,15 +140,53 @@ export class World {
 
   /** Load the bundle's pieces and overlays; frame the floor. */
   async load(loaded: LoadedBundle): Promise<void> {
-    const objects = loaded.program.objects;
-    const poses = new Map(objects.map((o) => [o.id, o.pose]));
-    for (const piece of loaded.bundle.pieces) {
+    await this.loadPieces(loaded, loaded.bundle.pieces);
+    this.buildOverlays(loaded);
+    this.reset();
+  }
+
+  /**
+   * Show another world of the bundle in place (the before/after toggle, ruling 4): pieces whose file is the same
+   * stay loaded, the rest are removed or loaded; the overlays are rebuilt; the camera is kept; the edit preview and
+   * the yaw handle are cleared; the selection is kept when the object exists in the new world. The track is
+   * dropped: the caller sets the new world's track (setTrack).
+   */
+  async swap(loaded: LoadedBundle): Promise<void> {
+    const plan = planSwap(this.pieceFiles, loaded.bundle.pieces);
+    for (const id of plan.drop) {
+      this.backend.removePiece(id);
+      this.pieceFiles.delete(id);
+    }
+    await this.loadPieces(loaded, plan.load);
+    const selected = this.selected;
+    this.select(null);
+    this.showHandle(null);
+    for (const box of this.boxes.values()) this.boxLayer.remove(box.poseNode);
+    this.boxes.clear();
+    this.programPoses.clear();
+    if (this.room !== null) this.root.remove(this.room);
+    this.buildOverlays(loaded);
+    this.preview.clear();
+    this.track = null;
+    this.sample = null;
+    this.select(selected);
+    this.applyPoses();
+    this.applyCamera();
+  }
+
+  private async loadPieces(loaded: LoadedBundle, pieces: readonly PieceEntry[]): Promise<void> {
+    const poses = new Map(loaded.program.objects.map((o) => [o.id, o.pose]));
+    for (const piece of pieces) {
       await this.backend.loadPiece(new URL(piece.file, loaded.base).href, piece.id);
-      this.pieceIds.add(piece.id);
+      this.pieceFiles.set(piece.id, piece.file);
       const pose = poses.get(piece.id);
       this.backend.setPieceMatrix(piece.id, piece.id === -1 || pose === undefined ? new Matrix4() : poseMatrix(pose));
     }
-    for (const o of objects) {
+  }
+
+  /** The program's boxes, room outline, floor and robot marker. */
+  private buildOverlays(loaded: LoadedBundle): void {
+    for (const o of loaded.program.objects) {
       this.programPoses.set(o.id, o.pose);
       const size = o.shape?.size;
       if (size === undefined || size.length !== 3) continue;
@@ -163,7 +204,6 @@ export class World {
     this.robotMarker = makeRobotMarker(loaded.program.robots[0]);
     this.robotMarker.visible = false;
     this.root.add(this.robotMarker);
-    this.reset();
   }
 
   /** Replay a rollout (null: none), from its first frame. */
@@ -221,7 +261,7 @@ export class World {
       const pose = this.preview.get(box.id) ?? tracked.get(box.id) ?? this.programPoses.get(box.id);
       if (pose !== undefined) setPose(box.poseNode, faultPose(pose, this.fault));
     }
-    for (const id of this.pieceIds) {
+    for (const id of this.pieceFiles.keys()) {
       if (id === -1) continue;
       const pose = this.preview.get(id) ?? tracked.get(id) ?? this.programPoses.get(id);
       if (pose !== undefined) this.backend.setPieceMatrix(id, poseMatrix(pose));

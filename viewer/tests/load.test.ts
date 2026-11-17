@@ -1,6 +1,6 @@
 // The bundle loader: schema check, text errors, the rollouts note, and the one wxyz → xyzw reorder.
 import { describe, expect, it } from "vitest";
-import { BUNDLE_SCHEMA, BundleLoadError, type Fetcher, loadBundle, loadTrack } from "../src/bundle/load";
+import { BUNDLE_SCHEMA, BundleLoadError, type Fetcher, loadBundle, loadTrack, loadWorld } from "../src/bundle/load";
 import type { QuatWxyz, RawProgram } from "../src/bundle/types";
 
 const BASE = "http://127.0.0.1:8080/bundle/";
@@ -151,5 +151,41 @@ describe("loadBundle", () => {
     const loaded = await loadBundle(BASE, serve(files));
     expect(loaded.bundle.rollouts).toEqual([]);
     expect(loaded.notes).toContain(note);
+  });
+});
+
+describe("loadWorld (a --with-before bundle, S5 Task 10)", () => {
+  function worldBlock(b: Record<string, unknown>, over: Record<string, unknown> = {}): Record<string, unknown> {
+    const keys = ["program", "program_sha", "labels", "labels_status", "splat", "pieces", "objects", "rollouts"];
+    return { ...Object.fromEntries([...keys, "rollouts_note"].map((k) => [k, b[k]])), ...over };
+  }
+
+  it("puts the chosen world's fields in place of the top level's and loads its program", async () => {
+    const top = bundle({ edit_enabled: false });
+    const before = worldBlock(top, {
+      program: "before/program.json",
+      program_sha: "b".repeat(64),
+      pieces: [{ id: 6, file: "before/pieces/obj_6.ply", count: 3 }],
+    });
+    const files = {
+      "bundle.json": { ...top, worlds: { before, after: worldBlock(top) } },
+      "program.json": program(),
+      "before/program.json": { ...program(), objects: [] },
+    };
+    const loaded = await loadBundle(BASE, serve(files));
+    const b = await loadWorld(loaded, "before", serve(files));
+    expect(b.bundle.program_sha).toBe("b".repeat(64));
+    expect(b.bundle.pieces).toEqual(before.pieces);
+    expect(b.bundle.scene).toBe("simroom");
+    expect(b.program.objects).toEqual([]);
+    const a = await loadWorld(loaded, "after", serve(files));
+    expect(a.bundle.program_sha).toBe(loaded.bundle.program_sha);
+    expect(a.program.objects).toHaveLength(1);
+  });
+
+  it("refuses a bundle that holds one world", async () => {
+    const files = { "bundle.json": bundle({ worlds: null }), "program.json": program() };
+    const loaded = await loadBundle(BASE, serve(files));
+    await expect(loadWorld(loaded, "before", serve(files))).rejects.toThrow(BundleLoadError);
   });
 });

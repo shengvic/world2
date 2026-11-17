@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>world2 viewer</title>
@@ -281,6 +281,45 @@
         gap: 0.25rem;
         margin-top: 0.25rem;
       }
+      #edit-loaded {
+        margin: 0.25rem 0;
+        padding-left: 1rem;
+        font-size: 0.85em;
+        color: #ffd36b;
+      }
+      #edit .load {
+        display: block;
+        margin-top: 0.25rem;
+        font-size: 0.85em;
+      }
+      #edit .load input {
+        max-width: 100%;
+      }
+      #worlds .world {
+        color: var(--muted);
+        font-size: 0.85em;
+        margin: 0.25rem 0;
+      }
+      /* the rollout clip, frame-stepped to the replay (it is never played) */
+      #clip {
+        position: absolute;
+        right: 0.5rem;
+        bottom: 0.5rem;
+        width: min(20rem, 40%);
+        margin: 0;
+        padding: 0.25rem;
+        background: rgba(16, 19, 24, 0.85);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+      }
+      #clip video {
+        display: block;
+        width: 100%;
+      }
+      #clip figcaption {
+        color: var(--muted);
+        font-size: 0.8em;
+      }
       #error {
         grid-area: notes;
         margin: 0;
@@ -294,6 +333,12 @@
     <ul id="notes"></ul>
     <p id="error" role="alert" hidden></p>
     <nav id="side" aria-label="viewer controls">
+      <section id="worlds" aria-label="world" hidden>
+        <h2>World</h2>
+        <button type="button" id="world-before" aria-pressed="false">Before</button>
+        <button type="button" id="world-after" aria-pressed="true">After</button>
+        <p class="world" id="world-shown" aria-live="polite"></p>
+      </section>
       <h2>Camera</h2>
       <button type="button" id="cam-orbit" aria-pressed="true">Orbit</button>
       <button type="button" id="cam-fly" aria-pressed="false">Fly</button>
@@ -327,7 +372,10 @@
           <button type="button" id="edit-move" disabled>Move</button>
           <button type="button" id="edit-undo" disabled>Undo</button>
           <button type="button" id="edit-export" disabled>Export edits</button>
+          <button type="button" id="edit-clear" hidden>Clear loaded file</button>
         </div>
+        <label class="load">Load an edit file <input type="file" id="edit-file" accept=".json,application/json" /></label>
+        <ul id="edit-loaded" aria-label="operations not previewed" hidden></ul>
         <ul id="edit-pending" aria-label="pending moves"></ul>
         <p id="edit-status" aria-live="polite"></p>
       </section>
@@ -341,6 +389,10 @@
       <div id="labels"></div>
       <div id="fps" aria-live="off"></div>
       <pre id="bench-result" hidden></pre>
+      <figure id="clip" hidden>
+        <video id="clip-video" muted playsinline preload="auto"></video>
+        <figcaption id="clip-note" hidden></figcaption>
+      </figure>
     </main>
     <section id="timeline" aria-label="replay">
       <button type="button" id="step-back" aria-label="previous frame" disabled>◀</button>

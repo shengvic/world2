@@ -10,6 +10,8 @@ self-contained folder::
     pieces/obj_<id>.ply     the object's Gaussians in its local frame (inverse of its pose)
     tracks/<rollout>.json   world2.viewer-track/1
     media/<rollout>.mp4     the rollout's rgb.mp4, when it has one (unless --no-media)
+    before/…                only with ``--edit NAME --with-before``: the before world's program.json, labels.json,
+                            pieces/, tracks/ and media/ (a piece equal to the after piece of its name is not copied)
     <viewer dist files>     index.html, assets/…, build-info.json (unless --data-only)
     bundle.json             written last; its sha256 is the bundle hash
 
@@ -18,6 +20,7 @@ The bundle is assembled in a sibling ``.<name>.tmp-<pid>`` folder and renamed in
 
 from __future__ import annotations
 
+import filecmp
 import os
 import shutil
 from dataclasses import dataclass
@@ -26,7 +29,7 @@ from typing import Any, Literal
 
 import numpy as np
 import torch
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from world2.common.io import load_json, save_json, sha256_file
 from world2.common.paths import Workspace, repo_root
@@ -52,12 +55,15 @@ __all__ = [
     "Track",
     "ViewerBlock",
     "World",
+    "WorldBlock",
+    "WorldsBlock",
     "cap_indices",
     "export_bundle",
     "write_bundle",
 ]
 
-DATA_NAMES = ("program.json", "labels.json", "pieces", "tracks", "media", "bundle.json")
+DATA_NAMES = ("program.json", "labels.json", "pieces", "tracks", "media", "before", "bundle.json")
+Origin = Literal["rollouts", "edit-drive-before", "edit-drive-after"]
 
 
 class _Strict(BaseModel):
@@ -100,7 +106,7 @@ class RolloutEntry(_Strict):
     program_sha_recorded: str
     program_sha_form: str
     media: str | None
-    origin: Literal["rollouts", "edit-drive-after"]
+    origin: Origin
 
 
 class LabelsBlock(_Strict):
@@ -132,6 +138,25 @@ class SourceBlock(_Strict):
     commit: str
 
 
+class WorldBlock(_Strict):
+    """One world of a two-world bundle (``--with-before``); every path is relative to the bundle root."""
+
+    program: str
+    program_sha: str
+    labels: LabelsBlock | None
+    labels_status: str
+    splat: SplatBlock
+    pieces: list[PieceEntry]
+    objects: list[ObjectEntry]
+    rollouts: list[RolloutEntry]
+    rollouts_note: str | None
+
+
+class WorldsBlock(_Strict):
+    before: WorldBlock
+    after: WorldBlock
+
+
 class Bundle(_Strict):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -151,6 +176,18 @@ class Bundle(_Strict):
     files: dict[str, str]  # data files only: relpath → sha256
     viewer: ViewerBlock | None
     source: SourceBlock
+    worlds: WorldsBlock | None = None  # both worlds of an edit (--with-before); the top level is the after world
+
+    @model_validator(mode="after")
+    def _after_is_top_level(self) -> Bundle:
+        if self.worlds is None:
+            return self
+        top = self.model_dump(include=set(WorldBlock.model_fields))
+        if self.worlds.after.model_dump() != top:
+            raise ValueError("worlds.after differs from the bundle's top-level (after world) fields")
+        if self.edit_enabled:
+            raise ValueError("a bundle with worlds (an edited world and its before world) has editing disabled")
+        return self
 
 
 def cap_indices(logits: np.ndarray | torch.Tensor, n: int) -> np.ndarray:
@@ -220,18 +257,18 @@ def _object_entries(
     return entries
 
 
-def _write_pieces(tmp: Path, kept: GaussianSet, program: SceneProgram) -> list[PieceEntry]:
+def _write_pieces(tmp: Path, kept: GaussianSet, program: SceneProgram, prefix: str = "") -> list[PieceEntry]:
     obj_ids = [o.id for o in program.objects]
     bg_mask = ~torch.isin(kept.object_ids, torch.as_tensor(obj_ids, dtype=kept.object_ids.dtype))
     bg = kept.subset(bg_mask)
-    bg.save_ply(tmp / "pieces" / "background.ply")
-    pieces = [PieceEntry(id=-1, file="pieces/background.ply", count=len(bg))]
+    bg.save_ply(tmp / f"{prefix}pieces" / "background.ply")
+    pieces = [PieceEntry(id=-1, file=f"{prefix}pieces/background.ply", count=len(bg))]
     for o in program.objects:
         sub = kept.by_object(o.id)
         if len(sub) == 0:
             continue
         inv = np.linalg.inv(o.pose.matrix().astype(np.float64))
-        rel = f"pieces/obj_{o.id}.ply"
+        rel = f"{prefix}pieces/obj_{o.id}.ply"
         sub.transformed(inv).save_ply(tmp / rel)
         pieces.append(PieceEntry(id=o.id, file=rel, count=len(sub)))
     return pieces
@@ -254,7 +291,7 @@ class Track:
     recorded: str
     form: str
     name: str
-    origin: Literal["rollouts", "edit-drive-after"]
+    origin: Origin
     media_src: Path | None  # the clip to copy into media/, when one is exported
 
 
@@ -276,6 +313,12 @@ class World:
     edit: EditSource | None
 
 
+def media_of(folder: Path, media: bool) -> Path | None:
+    """The folder's ``rgb.mp4`` when media is on and the file exists."""
+    clip = folder / "rgb.mp4"
+    return clip if media and clip.is_file() else None
+
+
 def check_export_options(rollouts: int, max_gaussians: int | None) -> None:
     if rollouts < 0:
         raise BundleError(f"--rollouts must be >= 0, got {rollouts}")
@@ -292,27 +335,17 @@ def check_sh_degree(splat: GaussianSet, sh_degree: int) -> None:
         raise BundleError(f"--sh-degree {sh_degree} is outside the source splat's sh degree 0..{splat.sh_degree}")
 
 
-def write_bundle(
-    world: World,
-    out: Path,
-    named_dir: Path | None,
-    dist: Path | None,
-    max_gaussians: int | None,
-    sh_degree: int,
-) -> Path:
-    """Every writing step both exports share: labels, the cap and SH cut, pieces, tracks, the ``files`` map, the
-    viewer files, ``bundle.json`` last, install by rename. ``out`` has passed ``check_out_path``; the refusals
-    left here (the viewer dist) are raised before anything is written."""
+def _write_world(
+    tmp: Path, prefix: str, world: World, named: SceneProgram | None, max_gaussians: int | None, sh_degree: int
+) -> WorldBlock:
+    """Write one world's data files under ``tmp / prefix`` and return its block (paths relative to ``tmp``)."""
     program, splat = world.program, world.splat
-    dist_files, build_info = _check_dist(dist) if dist is not None else ([], {})
-
     names, labels_block, labels_status, labels_doc = program, None, "no_naming_stage", None
-    if named_dir is not None:
-        named = SceneProgram.load(named_dir / "scene_program.json")
+    if named is not None:
         check = labels_compatible(world.label_base, named)
         if check:
             names, labels_status = named, "applied"
-            labels_block = LabelsBlock(file="labels.json", labels_program_sha=named.sha())
+            labels_block = LabelsBlock(file=f"{prefix}labels.json", labels_program_sha=named.sha())
             ids = {o.id for o in program.objects}
             labels_doc = {str(o.id): {k: getattr(o, k) for k in NAMING_FIELDS} for o in named.objects if o.id in ids}
         else:
@@ -324,37 +357,94 @@ def write_bundle(
     k = (sh_degree + 1) ** 2 - 1
     kept = GaussianSet(**{**kept.tensors(), "shN": kept.shN[:, :k, :].contiguous()}, meta=dict(kept.meta))
 
+    (tmp / prefix).mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(world.program_file, tmp / f"{prefix}program.json")
+    if labels_doc is not None:
+        save_json(tmp / f"{prefix}labels.json", labels_doc)
+    pieces = _write_pieces(tmp, kept, program, prefix)
+    entries = []
+    for tr in world.tracks:
+        ro = Rollout.load(tr.folder)
+        write_track(tmp / f"{prefix}tracks" / f"{tr.name}.json", rollout_to_track(ro))
+        media_rel = None
+        if tr.media_src is not None:
+            media_rel = f"{prefix}media/{tr.name}.mp4"
+            (tmp / f"{prefix}media").mkdir(exist_ok=True)
+            shutil.copyfile(tr.media_src, tmp / media_rel)
+        entries.append(
+            RolloutEntry(
+                name=tr.name,
+                file=f"{prefix}tracks/{tr.name}.json",
+                frames=ro.n_frames,
+                blocked_steps=int(ro.blocked_flags().sum()),
+                program_sha_recorded=tr.recorded,
+                program_sha_form=tr.form,
+                media=media_rel,
+                origin=tr.origin,
+            )
+        )
+    return WorldBlock(
+        program=f"{prefix}program.json",
+        program_sha=program.sha(),
+        labels=labels_block,
+        labels_status=labels_status,
+        splat=SplatBlock(
+            source_count=len(splat),
+            count=len(kept),
+            max_gaussians=max_gaussians,
+            sh_degree=sh_degree,
+            sh_degree_source=splat.sh_degree,
+        ),
+        pieces=pieces,
+        objects=_object_entries(program, names, splat.object_ids, kept.object_ids),
+        rollouts=entries,
+        rollouts_note=None if entries else world.empty_note,
+    )
+
+
+def _share_pieces(tmp: Path, before: WorldBlock, after: WorldBlock) -> WorldBlock:
+    """Point each before piece that equals, byte for byte, the after piece of the same file name at that file."""
+    after_files = {Path(p.file).name: p.file for p in after.pieces}
+    pieces = []
+    for p in before.pieces:
+        shared = after_files.get(Path(p.file).name)
+        if shared is not None and filecmp.cmp(tmp / p.file, tmp / shared, shallow=False):
+            (tmp / p.file).unlink()
+            p = p.model_copy(update={"file": shared})
+        pieces.append(p)
+    folder = tmp / Path(before.program).parent / "pieces"
+    if folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
+    return before.model_copy(update={"pieces": pieces})
+
+
+def write_bundle(
+    world: World,
+    out: Path,
+    named_dir: Path | None,
+    dist: Path | None,
+    max_gaussians: int | None,
+    sh_degree: int,
+    before: World | None = None,
+) -> Path:
+    """Every writing step the exports share: labels, the cap and SH cut, pieces, tracks, the ``files`` map, the
+    viewer files, ``bundle.json`` last, install by rename. ``out`` has passed ``check_out_path``; the refusals
+    left here (the viewer dist) are raised before anything is written. With ``before`` (``--with-before``), that
+    world is written under ``before/`` and both worlds go in ``worlds``; the top level stays ``world``."""
+    dist_files, build_info = _check_dist(dist) if dist is not None else ([], {})
+    named = SceneProgram.load(named_dir / "scene_program.json") if named_dir is not None else None
+
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.parent / f".{out.name}.tmp-{os.getpid()}"
     if tmp.exists():
         shutil.rmtree(tmp)
     tmp.mkdir()
     try:
-        shutil.copyfile(world.program_file, tmp / "program.json")
-        if labels_doc is not None:
-            save_json(tmp / "labels.json", labels_doc)
-        pieces = _write_pieces(tmp, kept, program)
-        entries = []
-        for tr in world.tracks:
-            ro = Rollout.load(tr.folder)
-            write_track(tmp / "tracks" / f"{tr.name}.json", rollout_to_track(ro))
-            media_rel = None
-            if tr.media_src is not None:
-                media_rel = f"media/{tr.name}.mp4"
-                (tmp / "media").mkdir(exist_ok=True)
-                shutil.copyfile(tr.media_src, tmp / media_rel)
-            entries.append(
-                RolloutEntry(
-                    name=tr.name,
-                    file=f"tracks/{tr.name}.json",
-                    frames=ro.n_frames,
-                    blocked_steps=int(ro.blocked_flags().sum()),
-                    program_sha_recorded=tr.recorded,
-                    program_sha_form=tr.form,
-                    media=media_rel,
-                    origin=tr.origin,
-                )
-            )
+        main = _write_world(tmp, "", world, named, max_gaussians, sh_degree)
+        worlds = None
+        if before is not None:
+            other = _write_world(tmp, "before/", before, named, max_gaussians, sh_degree)
+            worlds = WorldsBlock(before=_share_pieces(tmp, other, main), after=main)
         files = {p.relative_to(tmp).as_posix(): sha256_file(p) for p in sorted(tmp.rglob("*")) if p.is_file()}
         viewer = None
         if dist is not None:
@@ -371,36 +461,24 @@ def write_bundle(
                 build_dirty=bool(build_info["dirty"]),
             )
         named_manifest = named_dir / "manifest.json" if named_dir is not None else None
+        rollouts_sha = world.rollouts_manifest_sha or (before.rollouts_manifest_sha if before is not None else None)
         bundle = Bundle.model_validate(
             {
                 "schema": BUNDLE_SCHEMA,
                 "scene": world.scene,
-                "program": "program.json",
-                "program_sha": program.sha(),
-                "labels": labels_block,
-                "labels_status": labels_status,
-                "splat": SplatBlock(
-                    source_count=len(splat),
-                    count=len(kept),
-                    max_gaussians=max_gaussians,
-                    sh_degree=sh_degree,
-                    sh_degree_source=splat.sh_degree,
-                ),
-                "pieces": pieces,
-                "objects": _object_entries(program, names, splat.object_ids, kept.object_ids),
-                "rollouts": entries,
-                "rollouts_note": None if entries else world.empty_note,
+                **dict(main),
                 "edit_enabled": world.edit_disabled_reason is None,
                 "edit_disabled_reason": world.edit_disabled_reason,
                 "files": files,
                 "viewer": viewer,
                 "source": SourceBlock(
                     proxy_manifest_sha=world.proxy_manifest_sha,
-                    rollouts_manifest_sha=world.rollouts_manifest_sha,
+                    rollouts_manifest_sha=rollouts_sha,
                     name_objects_manifest_sha=sha256_file(named_manifest) if named_manifest else None,
                     edit=world.edit,
                     commit=git_commit(),
                 ),
+                "worlds": worlds,
             }
         )
         save_json(tmp / "bundle.json", bundle.model_dump(mode="json", by_alias=True))
@@ -423,15 +501,21 @@ def export_bundle(
     force: bool = False,
     viewer_dist: Path | None = None,
     edit: str | None = None,
+    with_before: bool = False,
 ) -> Path:
     """Write the bundle for ``scene`` to ``out`` and return the resolved folder. Every refusal is a
     ``BundleError`` raised before anything is written. With ``edit``, the bundle shows the after world of that
-    ``world2 edit`` output (``world2.viewer.edited``) and ``rollouts`` and ``media`` are not used."""
+    ``world2 edit`` output (``world2.viewer.edited``); ``media`` applies to its drive clips, and ``rollouts`` is
+    used only by ``with_before``, which adds the before world (the proxy world) to the same bundle."""
     check_export_options(rollouts, max_gaussians)
+    if with_before and edit is None:
+        raise BundleError("--with-before needs --edit NAME: it adds the before world of that edit")
     if edit is not None:
         from world2.viewer.edited import export_edited
 
-        return export_edited(scene, ws, out, edit, max_gaussians, sh_degree, data_only, force, viewer_dist)
+        return export_edited(
+            scene, ws, out, edit, max_gaussians, sh_degree, data_only, force, viewer_dist, media, with_before, rollouts
+        )
 
     proxy = _need("proxy", scene, ws)
     rollouts_dir = _need("rollouts", scene, ws)
@@ -446,7 +530,7 @@ def export_bundle(
     splat = GaussianSet.load_pt(proxy / "splats.pt")
     check_sh_degree(splat, sh_degree)
     tracks = [
-        Track(d, recorded, form, d.name, "rollouts", d / "rgb.mp4" if media and (d / "rgb.mp4").is_file() else None)
+        Track(d, recorded, form, d.name, "rollouts", media_of(d, media))
         for d, recorded, form in attach_tracks(rollout_dirs(rollouts_dir)[:rollouts], program)
     ]
     world = World(

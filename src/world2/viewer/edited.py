@@ -3,8 +3,13 @@
 Reads one ``world2 edit`` output, ``artifacts/edit/<scene>/<NAME>/`` (S3 §5.4), and writes an ordinary
 ``world2.viewer-bundle/1`` of its **after** world: ``program_after.json`` is the program, ``splats_after.pt`` the
 splat. The only track is the edit's own drive clip ``drive/after/``, matched to ``program_after`` by the hash its
-``meta.json`` records; proxy rollouts were recorded under the before world and are never attached. Labels from
-the name_objects overlay apply when it matches ``program_before``. Editing is disabled in such a bundle.
+``meta.json`` records, with its ``rgb.mp4`` as media; proxy rollouts were recorded under the before world and are
+never attached to it. Labels from the name_objects overlay apply when it matches ``program_before``. Editing is
+disabled in such a bundle.
+
+With ``--with-before`` the same bundle also holds the before world under ``before/`` (``Bundle.worlds``): the
+proxy program (its hash must equal that of ``program_before.json``) and the proxy splat, with the drive clip
+``drive/before/`` first and then the first ``--rollouts N`` proxy rollouts, each matched to the proxy program.
 
 Every refusal is a ``BundleError`` (exit 2 at the CLI) raised before anything is written.
 """
@@ -13,9 +18,9 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from world2.common.io import load_json
+from world2.common.io import load_json, sha256_file
 from world2.common.paths import Workspace
 from world2.kaggle.artifacts import find_input
 from world2.proxy.edit import EditFile
@@ -26,11 +31,12 @@ from world2.viewer.bundle import (
     Track,
     World,
     check_sh_degree,
+    media_of,
     resolve_dist,
     write_bundle,
 )
 from world2.viewer.guard import BundleError, check_out_path
-from world2.viewer.tracks import ROLLOUT_FILES, attach_tracks
+from world2.viewer.tracks import ROLLOUT_FILES, attach_tracks, rollout_dirs
 
 __all__ = ["EDIT_DISABLED_REASON", "EDIT_NAME_PATTERN", "NO_SITE_NOTE", "export_edited", "locate_edit"]
 
@@ -85,18 +91,27 @@ def locate_edit(scene: str, ws: Workspace, name: str) -> tuple[Path, Path]:
     return stage, d
 
 
-def _edit_tracks(name: str, d: Path, metrics: dict[str, Any], after: SceneProgram) -> list[Track]:
-    """The drive clip of the after world, or none for an edit with no edit site (ruling 30's table)."""
-    drive = d / "drive" / "after"
+_PROGRAM_WHAT = {"after": "edited program (program_after.json)", "before": "before program (program_before.json)"}
+
+
+def _edit_tracks(
+    name: str, d: Path, metrics: dict[str, Any], program: SceneProgram, side: Literal["before", "after"], media: bool
+) -> list[Track]:
+    """The drive clip ``drive/<side>`` matched to that side's program, or none for an edit with no edit site
+    (ruling 30's table). Its ``rgb.mp4`` is the media when ``media`` is on and the file exists."""
+    drive = d / "drive" / side
     if not drive.exists() and metrics.get("clips_skipped_reason") == "no_edit_site":
         return []
     if not drive.is_dir():
         raise BundleError(f"edit {name!r}: the edit is marked complete but has no drive clip ({drive} is absent)")
     missing = [f for f in ROLLOUT_FILES if not (drive / f).is_file()]
     if missing:
-        raise BundleError(f"edit {name!r}: the drive clip drive/after ({drive}) lacks {', '.join(missing)}")
-    (folder, recorded, form), *_ = attach_tracks([drive], after, what="edited program (program_after.json)")
-    return [Track(folder, recorded, form, f"edit-{name}-drive-after", "edit-drive-after", None)]
+        raise BundleError(f"edit {name!r}: the drive clip drive/{side} ({drive}) lacks {', '.join(missing)}")
+    (folder, recorded, form), *_ = attach_tracks([drive], program, what=_PROGRAM_WHAT[side])
+    origin: Literal["edit-drive-before", "edit-drive-after"] = (
+        "edit-drive-before" if side == "before" else "edit-drive-after"
+    )
+    return [Track(folder, recorded, form, f"edit-{name}-drive-{side}", origin, media_of(folder, media))]
 
 
 def export_edited(
@@ -109,12 +124,23 @@ def export_edited(
     data_only: bool = False,
     force: bool = False,
     viewer_dist: Path | None = None,
+    media: bool = True,
+    with_before: bool = False,
+    rollouts: int = 3,
 ) -> Path:
-    """Write the bundle of the after world of edit ``name`` to ``out`` and return the resolved folder."""
+    """Write the bundle of the after world of edit ``name`` to ``out`` and return the resolved folder. With
+    ``with_before``, the before world (proxy program and splat, ``drive/before`` and the first ``rollouts`` proxy
+    rollouts) goes in the same bundle under ``before/``."""
     stage, d = locate_edit(scene, ws, name)
     named_dir = find_input("name_objects", scene, ws, require_done=True)
     dist = resolve_dist(data_only, viewer_dist)
-    reads = [p for p in (stage, named_dir, dist) if p is not None]
+    proxy_dir = rollouts_dir = None
+    if with_before:
+        proxy_dir = find_input("proxy", scene, ws, require_done=True)
+        if proxy_dir is None:
+            raise BundleError(f"--with-before: no finished proxy artifact for scene {scene!r} under {ws.root}")
+        rollouts_dir = find_input("rollouts", scene, ws, require_done=True)
+    reads = [p for p in (stage, named_dir, dist, proxy_dir, rollouts_dir) if p is not None]
     out_dir = check_out_path(out, reads, ws, force)
 
     metrics = _json_or_refuse(d / "metrics.json", f"edit {name!r}")
@@ -145,7 +171,20 @@ def export_edited(
         raise BundleError(f"edit {name!r}: program_after.json is named {after.name!r}, not {scene!r}")
     splat = GaussianSet.load_pt(d / "splats_after.pt")
     check_sh_degree(splat, sh_degree)
-    tracks = _edit_tracks(name, d, metrics, after)
+    tracks = _edit_tracks(name, d, metrics, after, "after", media)
+    source = EditSource(
+        name=name,
+        edits_sha=edits_sha,
+        base_program_sha=rec["base_program_sha"],
+        program_before_sha=before.sha(),
+        program_after_sha=after.sha(),
+        program_after_sha_recorded=rec["program_after_sha"],
+    )
+    before_world = None
+    if proxy_dir is not None:
+        before_world = _before_world(
+            scene, name, d, metrics, before, (proxy_dir, rollouts_dir), rollouts, media, sh_degree, proxy_sha, source
+        )
 
     world = World(
         scene=scene,
@@ -158,13 +197,53 @@ def export_edited(
         edit_disabled_reason=EDIT_DISABLED_REASON,
         proxy_manifest_sha=proxy_sha,
         rollouts_manifest_sha=None,
-        edit=EditSource(
-            name=name,
-            edits_sha=edits_sha,
-            base_program_sha=rec["base_program_sha"],
-            program_before_sha=before.sha(),
-            program_after_sha=after.sha(),
-            program_after_sha_recorded=rec["program_after_sha"],
-        ),
+        edit=source,
     )
-    return write_bundle(world, out_dir, named_dir, dist, max_gaussians, sh_degree)
+    return write_bundle(world, out_dir, named_dir, dist, max_gaussians, sh_degree, before=before_world)
+
+
+def _before_world(
+    scene: str,
+    name: str,
+    d: Path,
+    metrics: dict[str, Any],
+    before: SceneProgram,
+    dirs: tuple[Path, Path | None],
+    rollouts: int,
+    media: bool,
+    sh_degree: int,
+    proxy_sha: str,
+    source: EditSource,
+) -> World:
+    """The before world of ``--with-before``: the proxy program and splat, ``drive/before`` first, then the first
+    ``rollouts`` proxy rollouts. The proxy program must be the edit's ``program_before.json`` (same hash)."""
+    proxy_dir, rollouts_dir = dirs
+    program = SceneProgram.load(proxy_dir / "scene_program.json")
+    if program.sha() != before.sha():
+        raise BundleError(
+            f"edit {name!r}: the proxy program {proxy_dir / 'scene_program.json'} hashes to {program.sha()}, but "
+            f"the edit's program_before.json hashes to {before.sha()}; the edit was made on another proxy world"
+        )
+    splat = GaussianSet.load_pt(proxy_dir / "splats.pt")
+    check_sh_degree(splat, sh_degree)
+    tracks = _edit_tracks(name, d, metrics, program, "before", media)
+    proxy_tracks: list[Track] = []
+    if rollouts_dir is not None:
+        proxy_tracks = [
+            Track(f, recorded, form, f.name, "rollouts", media_of(f, media))
+            for f, recorded, form in attach_tracks(rollout_dirs(rollouts_dir)[:rollouts], program)
+        ]
+    stage_note = f"--rollouts {rollouts}" if rollouts_dir is not None else "no rollouts stage"
+    return World(
+        scene=scene,
+        program_file=proxy_dir / "scene_program.json",
+        program=program,
+        label_base=program,
+        splat=splat,
+        tracks=tracks + proxy_tracks,
+        empty_note=f"{NO_SITE_NOTE}, and no proxy rollouts are exported ({stage_note})",
+        edit_disabled_reason=EDIT_DISABLED_REASON,
+        proxy_manifest_sha=proxy_sha,
+        rollouts_manifest_sha=sha256_file(rollouts_dir / "manifest.json") if proxy_tracks and rollouts_dir else None,
+        edit=source,
+    )

@@ -113,6 +113,26 @@ export async function loadBundle(base: string | URL, fetcher: Fetcher = (u) => f
   return { base: dir, bundle, program, notes };
 }
 
+/**
+ * Load one world of a bundle that holds both worlds of an edit (`worlds`, `--with-before`): the same bundle with
+ * that world's fields in place of the top level's, and its program. The after world is the top level itself.
+ */
+export async function loadWorld(
+  loaded: LoadedBundle,
+  side: "before" | "after",
+  fetcher: Fetcher = (u) => fetch(u),
+): Promise<LoadedBundle> {
+  const worlds = loaded.bundle.worlds;
+  if (worlds === undefined || worlds === null) throw new BundleLoadError("this bundle holds one world only");
+  const block = worlds[side];
+  if (!isObject(block) || typeof block.program !== "string" || !Array.isArray(block.pieces)) {
+    throw new BundleLoadError(`bundle.json: worlds.${side} is not a world block`);
+  }
+  const bundle = { ...loaded.bundle, ...block };
+  const program = toProgram(await fetchJson(loaded.base, block.program, fetcher));
+  return { base: loaded.base, bundle, program, notes: loaded.notes };
+}
+
 /** Load one rollout track of a bundle; every recorded pose is reordered here. */
 export async function loadTrack(
   base: string | URL,

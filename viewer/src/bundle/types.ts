@@ -46,7 +46,7 @@ export interface RolloutEntry {
   program_sha_recorded: string;
   program_sha_form: string;
   media: string | null;
-  origin: "rollouts" | "edit-drive-after";
+  origin: "rollouts" | "edit-drive-before" | "edit-drive-after";
 }
 
 export interface LabelsBlock {
@@ -78,6 +78,25 @@ export interface SourceBlock {
   commit: string;
 }
 
+/** One world of a `--with-before` bundle: the fields of the top level that differ between the two worlds. */
+export interface WorldBlock {
+  program: string;
+  program_sha: string;
+  labels: LabelsBlock | null;
+  labels_status: string;
+  splat: SplatBlock;
+  pieces: PieceEntry[];
+  objects: ObjectEntry[];
+  rollouts: RolloutEntry[];
+  rollouts_note: string | null;
+}
+
+/** Both worlds of an edit (`--edit NAME --with-before`); `after` repeats the top level. */
+export interface WorldsBlock {
+  before: WorldBlock;
+  after: WorldBlock;
+}
+
 export interface BundleJson {
   schema: "world2.viewer-bundle/1";
   scene: string;
@@ -95,6 +114,8 @@ export interface BundleJson {
   files: Record<string, string>;
   viewer: ViewerBlock | null;
   source: SourceBlock;
+  /** null (or absent, in a bundle written before the toggle) unless the bundle holds both worlds of an edit. */
+  worlds?: WorldsBlock | null;
 }
 
 // --- program.json (scene_program.json v1, the part the viewer reads) ------------------------------------

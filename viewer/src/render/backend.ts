@@ -11,6 +11,8 @@ export interface RenderBackend {
   loadPiece(url: string, id: number): Promise<void>;
   /** Place a piece: its matrix inside the world root (piece frame → z-up world). Taken whole, every frame if need be. */
   setPieceMatrix(id: number, m: Matrix4): void;
+  /** Take a loaded piece out of the scene and free it; its id can be loaded again (the before/after toggle). */
+  removePiece(id: number): void;
   /** Draw one frame from the viewer's camera. Never rebuilds the camera's projection. */
   render(camera: PerspectiveCamera): void;
   /** Gaussians in the pieces loaded so far. */

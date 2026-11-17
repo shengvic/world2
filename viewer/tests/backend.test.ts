@@ -140,6 +140,26 @@ describe("SparkBackend (RenderBackend)", () => {
     }
   });
 
+  it("removes a piece (the world toggle): out of the root and the count, and its id is free again", async () => {
+    const { root, pending, backend } = setup();
+    await loaded(backend, pending, "bg.ply", -1);
+    await loaded(backend, pending, "obj_7.ply", 7);
+    const object = (backend as SparkBackend).pieceObject(7);
+    let disposed = 0;
+    (object as Object3D & { dispose?: () => void }).dispose = () => {
+      disposed += 1;
+    };
+    backend.removePiece(7);
+    expect(root.children).toHaveLength(2); // the camera and the background
+    expect(object.parent).toBeNull();
+    expect(disposed).toBe(1);
+    expect(backend.gaussianCount()).toBe(100);
+    expect(() => backend.setPieceMatrix(7, new Matrix4())).toThrow(/piece 7/);
+    expect(() => backend.removePiece(7)).toThrow(/piece 7/);
+    await loaded(backend, pending, "obj_7.ply", 7);
+    expect(backend.gaussianCount()).toBe(112);
+  });
+
   it("refuses a matrix for a piece it does not have", () => {
     const { backend } = setup();
     expect(() => backend.setPieceMatrix(3, new Matrix4())).toThrow(/piece 3/);

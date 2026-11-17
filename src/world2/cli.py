@@ -535,25 +535,38 @@ def viewer_export(
         typer.Option("--out", help="bundle folder (default: out/viewer/<scene>, or out/viewer/<scene>-edit-<NAME>)"),
     ] = None,
     workspace: Workspace_ = None,
-    rollouts: Annotated[int, typer.Option("--rollouts", help="export the first N rollouts (not used with --edit)")] = 3,
+    rollouts: Annotated[
+        int,
+        typer.Option("--rollouts", help="export the first N rollouts (with --edit, only --with-before uses it)"),
+    ] = 3,
     max_gaussians: Annotated[
         int | None, typer.Option("--max-gaussians", help="keep the N highest-opacity Gaussians")
     ] = None,
     sh_degree: Annotated[int, typer.Option("--sh-degree", help="SH bands to keep (<= the source degree)")] = 0,
     data_only: Annotated[bool, typer.Option("--data-only", help="write the data without the built viewer")] = False,
-    no_media: Annotated[bool, typer.Option("--no-media", help="do not copy rollout rgb.mp4 files")] = False,
+    no_media: Annotated[
+        bool, typer.Option("--no-media", help="do not copy rgb.mp4 files (rollouts and edit drive clips)")
+    ] = False,
     force: Annotated[bool, typer.Option("--force", help="replace an existing bundle folder")] = False,
     edit: Annotated[
         str | None,
         typer.Option(
             "--edit",
             help="export the after world of this `world2 edit` output; its only track is the edit's own drive "
-            "clip, and proxy rollouts are never attached",
+            "clip, and proxy rollouts are never attached to it",
         ),
     ] = None,
+    with_before: Annotated[
+        bool,
+        typer.Option(
+            "--with-before",
+            help="with --edit: also put the before world (proxy program and splat, drive/before, the first "
+            "--rollouts proxy rollouts) in the bundle, so the viewer can switch between the two",
+        ),
+    ] = False,
 ) -> None:
     """Export proxy + rollouts (+ name_objects labels) as a world2.viewer-bundle/1 folder; with --edit NAME, the
-    after world of that edit instead."""
+    after world of that edit instead, and with --with-before both worlds of it."""
     from world2.common.io import load_json, sha256_file
     from world2.viewer.bundle import BundleError, export_bundle
 
@@ -570,6 +583,7 @@ def viewer_export(
             media=not no_media,
             force=force,
             edit=edit,
+            with_before=with_before,
         )
     except BundleError as e:
         typer.echo(f"refused: {e}", err=True)

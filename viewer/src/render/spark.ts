@@ -88,6 +88,13 @@ export class SparkBackend implements RenderBackend {
     object.matrixWorldNeedsUpdate = true;
   }
 
+  removePiece(id: number): void {
+    const object = this.pieceObject(id);
+    this.root.remove(object);
+    this.pieces.delete(id);
+    (object as Object3D & { dispose?: () => void }).dispose?.();
+  }
+
   render(camera: PerspectiveCamera): void {
     guardProjection(camera);
     this.renderer.render(this.scene, camera);

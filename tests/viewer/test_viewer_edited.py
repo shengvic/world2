@@ -122,7 +122,9 @@ def test_edit_bundle_attaches_drive_after(viewer_edit_ws: Workspace, tmp_path: P
     assert [r.name for r in b.rollouts] == [TRACK]
     r = b.rollouts[0]
     assert r.program_sha_form == "current" and r.origin == "edit-drive-after"
-    assert r.file == f"tracks/{TRACK}.json" and r.media is None
+    assert r.file == f"tracks/{TRACK}.json" and r.media == f"media/{TRACK}.mp4"
+    assert (out / r.media).read_bytes() == (_edit_dir(viewer_edit_ws) / "drive" / "after" / "rgb.mp4").read_bytes()
+    assert b.worlds is None
     drive = Rollout.load(_edit_dir(viewer_edit_ws) / "drive" / "after")
     assert r.program_sha_recorded == drive.meta["program_sha"] == b.program_sha
     assert r.frames == drive.n_frames

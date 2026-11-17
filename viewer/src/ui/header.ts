@@ -19,7 +19,12 @@ function field(doc: Document, name: string, text: string): HTMLSpanElement {
  * Fill the header. `gaussians` is what the render backend reports for the loaded pieces; the bundle's own count
  * is shown next to it only if the two differ.
  */
-export function renderHeader(el: HTMLElement, bundle: BundleJson, gaussians: number): void {
+export function renderHeader(
+  el: HTMLElement,
+  bundle: BundleJson,
+  gaussians: number,
+  world: "before" | "after" | null = null,
+): void {
   const doc = el.ownerDocument;
   const count =
     gaussians === bundle.splat.count
@@ -27,6 +32,7 @@ export function renderHeader(el: HTMLElement, bundle: BundleJson, gaussians: num
       : `${gaussians.toLocaleString("en")} Gaussians (bundle: ${bundle.splat.count.toLocaleString("en")})`;
   const fields = [
     field(doc, "scene", bundle.scene),
+    ...(world === null ? [] : [field(doc, "world", world === "before" ? "before the edit" : "after the edit")]),
     field(doc, "hash", `program ${shortHash(bundle.program_sha)}`),
     field(doc, "gaussians", count),
     field(doc, "labels", `labels: ${bundle.labels_status}`),

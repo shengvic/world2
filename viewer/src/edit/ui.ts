@@ -2,9 +2,11 @@
 // and the drag gestures on the canvas: drag the selected box to move it on the floor at its height, drag its yaw
 // handle's tip to turn it. A drag shows a transient preview and becomes one move on release. The pose maths, the
 // export and the name live in state.ts, export.ts and name.ts; this file only binds them to the page. Every string
-// goes in as text.
+// goes in as text. A loaded edit file (Task 10) replaces the draft with its moves as a preview; what it holds that the
+// preview cannot show is listed, and Export waits until the preview is cleared.
 import type { Pose } from "../bundle/types";
 import { ExportRefused, exportEdits } from "./export";
+import { EditFileRefused, NOT_PREVIEWED_HINT, previewEditFile } from "./load";
 import { EditRefused, type EditState, PREVIEW_NOTICE, yawDegOf, yawQuatWxyz } from "./state";
 
 /** The part of the World the panel drives. */
@@ -30,6 +32,10 @@ export interface EditElements {
   exportButton: HTMLButtonElement;
   pending: HTMLUListElement;
   status: HTMLElement;
+  /** Load an edit file (a file input), clear its preview, and the operations it holds that are not previewed. */
+  file: HTMLInputElement;
+  clear: HTMLButtonElement;
+  loaded: HTMLUListElement;
 }
 
 /** A pointer within this many pixels of the handle's tip turns the object instead of moving it. */
@@ -80,6 +86,16 @@ export class EditPanel {
       this.refresh("undone");
     });
     el.exportButton.addEventListener("click", () => this.exportNow());
+    el.file.disabled = !state.editEnabled;
+    el.file.addEventListener("change", () => {
+      const f = el.file.files?.[0];
+      if (f !== undefined) void f.text().then((text) => this.loadFile(f.name, text));
+    });
+    el.clear.addEventListener("click", () => {
+      this.state.clearPreview();
+      el.file.value = "";
+      this.refresh("the loaded file was cleared; the draft is back");
+    });
     this.refresh(state.draftError ?? (state.pending.length > 0 ? "draft restored" : ""));
   }
 
@@ -182,6 +198,21 @@ export class EditPanel {
     }
   }
 
+  /** Preview an edit file's moves; a file the viewer refuses leaves the state as it was. */
+  loadFile(filename: string, text: string): void {
+    try {
+      const p = previewEditFile(text, this.state);
+      this.state.loadPreview(p.name, p.moves, p.unpreviewed);
+      const shown = `${p.moves.length} move${p.moves.length === 1 ? "" : "s"} previewed`;
+      const not = p.unpreviewed.length === 0 ? "" : `, ${p.unpreviewed.length} not previewed`;
+      this.refresh(`loaded ${filename} (${p.name}): ${shown}${not}`);
+    } catch (e) {
+      if (!(e instanceof EditFileRefused)) throw e;
+      this.el.file.value = "";
+      this.refresh(`${filename} was not loaded: ${e.message}`, true);
+    }
+  }
+
   private fillFields(x: number, y: number, yaw: number): void {
     this.el.x.value = String(Math.round(x * 1e5) / 1e5);
     this.el.y.value = String(Math.round(y * 1e5) / 1e5);
@@ -213,7 +244,23 @@ export class EditPanel {
       }),
     );
     el.undo.disabled = !state.editEnabled || pending.length === 0;
-    el.exportButton.disabled = !state.editEnabled || pending.length === 0;
+    const blocked = state.exportBlockedReason();
+    el.exportButton.disabled = !state.editEnabled || pending.length === 0 || blocked !== null;
+    el.exportButton.title = blocked ?? "";
+    const loaded = state.loaded;
+    el.clear.hidden = loaded === null;
+    el.loaded.hidden = loaded === null || loaded.unpreviewed.length === 0;
+    const doc = el.loaded.ownerDocument;
+    const item = (text: string, kind: string): HTMLLIElement => {
+      const li = doc.createElement("li");
+      li.dataset.kind = kind;
+      li.textContent = text;
+      return li;
+    };
+    el.loaded.replaceChildren(
+      ...(loaded?.unpreviewed ?? []).map((t) => item(t, "op")),
+      ...(loaded !== null && loaded.unpreviewed.length > 0 ? [item(NOT_PREVIEWED_HINT, "hint")] : []),
+    );
     if (message !== null) {
       el.status.textContent = message;
       el.status.dataset.kind = error ? "error" : "info";

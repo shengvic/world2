@@ -81,7 +81,7 @@ All rows belong to release v1.0 unless the Pri cell names another release (PRD �
 
 ```
 uv run world2 viewer export --scene mipnerf360_room [--workspace DIR] [--rollouts 3] [--max-gaussians N]
-    [--sh-degree D] [--data-only] [--no-media] [--force] [--out out/viewer/<scene>] [--edit NAME]
+    [--sh-degree D] [--data-only] [--no-media] [--force] [--out out/viewer/<scene>] [--edit NAME [--with-before]]
 ```
 
 - `--edit NAME` exports the after world of a `world2 edit` output as an ordinary bundle; tracks attach
@@ -90,6 +90,20 @@ uv run world2 viewer export --scene mipnerf360_room [--workspace DIR] [--rollout
   `drive/after/` (`edit-<NAME>-drive-after`, origin `edit-drive-after`), and proxy rollouts are never
   attached. The edit must be `complete` and `source_unchanged` in the stage index; `edit_enabled` is
   false; `source.rollouts_manifest_sha` is null. Default `--out` is `out/viewer/<scene>-edit-<NAME>`.
+  The drive clip's `rgb.mp4` is its media (`media/<track>.mp4`), unless `--no-media`.
+
+- `--with-before` (with `--edit NAME` only; alone it exits 2) adds the before world to the same
+  bundle (S5-R10, Task 10). The top level stays the after world; `worlds: {before, after}` holds
+  the fields that differ between the two (`program`, `program_sha`, `labels`, `labels_status`,
+  `splat`, `pieces`, `objects`, `rollouts`, `rollouts_note`), and `worlds.after` repeats the top
+  level. The before world is the proxy program and splat, written under `before/` (`before/program.json`,
+  `before/pieces/`, `before/tracks/`, `before/media/`); a before piece byte-equal to the after piece
+  of the same name points at that file. Its program must hash like the edit's
+  `program_before.json`, else the export refuses. Its tracks are the edit's `drive/before/` clip
+  (`edit-<NAME>-drive-before`, origin `edit-drive-before`) first, then the first `--rollouts N`
+  proxy rollouts, each matched to the proxy program; an edit with no edit site has no drive clip
+  on either side. Then `source.rollouts_manifest_sha` names the rollouts manifest read. Both
+  worlds have editing disabled. Without `--with-before`, `worlds` is null.
 
 - Module `src/world2/viewer/bundle.py` (built in slice 1, ADR-032). Reads, through `find_input`
   with `require_done`, the program and labelled splat of the proxy stage (`scene_program.json`,
@@ -107,6 +121,7 @@ out/viewer/<scene>/
   pieces/obj_<id>.ply         one per object with Gaussians after the cap, in the object's own frame
   tracks/<name>.json          world2.viewer-track/1
   media/<name>.mp4            the rollout's rgb.mp4 when it has one, unless --no-media
+  before/…                    --edit NAME --with-before only: the before world's program, pieces, tracks, media
   index.html  assets/  build-info.json   the built viewer (viewer/dist), unless --data-only
 ```
 
@@ -131,7 +146,8 @@ Pieces are binary little-endian 3DGS `.ply` as `GaussianSet.save_ply` writes the
                 "program_sha_recorded": "<meta.program_sha>", "program_sha_form": "current",
                 "media": "media/r00000.mp4", "origin": "rollouts"}],
   "rollouts_note": null,
-  "edit_enabled": true, "edit_disabled_reason": null,
+"  "edit_enabled": true, "edit_disabled_reason": null,
+  "worlds": null,
   "files": {"program.json": "<sha256>", "pieces/background.ply": "<sha256>"},
   "viewer": {"files": {"index.html": "<sha256>"}, "lock_sha256": "<sha256>",
              "build_commit": "<commit>", "build_dirty": false},
@@ -245,6 +261,13 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
 - An object list. Selecting a row selects the box, and the reverse.
 - The header shows scene, program hash (short) and Gaussian count, so a screenshot identifies
   what it shows.
+- Before and after (S5-R10, P1): a bundle with `worlds` shows a World switch, Before and After.
+  The page opens the after world. A toggle swaps worlds in place: the camera stays; pieces whose
+  file is the same stay loaded, the rest go through `RenderBackend.removePiece` and `loadPiece`;
+  overlays, object list, labels and rollout list are rebuilt; the selection stays when the object
+  exists in the new world. A drive clip gives way to the other world's drive clip at the same
+  frame (clamped, paused); any other track to the new world's first track at frame 0. The header
+  names the world shown and its program hash. A bundle without `worlds` shows no switch.
 
 **Replay**
 
@@ -259,6 +282,12 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
   1, 2 and 4×. Keys are left alone in form fields, and Space and Enter on a button press the button.
   Step, seek, Home and End pause and land exactly on a frame time. The counter reads
   `frame k / T` (1-based).
+- The clip (S5-R11, P1): a track with `media` shows its video beside the replay, frame-stepped to
+  the replay's frame (the middle of frame k), never played: paused, muted, no controls. The clip
+  is fetched whole and shown from a Blob URL of type `video/mp4` (the server has no Range
+  support; the page's CSP allows `media-src blob:` only); the URL is revoked on a track change. A
+  track without media hides the panel; a clip that cannot be fetched or decoded leaves a note and
+  no console error.
 - The robot camera shows frame k's recorded camera, where k is the last frame at or before the
   replay time. Its `w × h` image is fitted into the canvas with one scale `s = min(W/w, H/h)`,
   centred with offsets `o`; the intrinsics are scaled by `s` and shifted by `o`, so a canvas pixel
@@ -289,7 +318,13 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
 **Safety and access**
 
 - Names from the program are inserted as text, never as markup.
-- A loaded edit file (P1) is validated before use.
+- A loaded edit file (P1, S5-R10) is validated before use: it must parse, pass the generated
+  `world2.edits/1` validator, and name this bundle's scene and program hash (a foreign hash is
+  refused with both hashes). It is offered only on an edit-enabled bundle. Its moves that keep an
+  object upright and on its height become a preview of pending moves; every other operation
+  (remove, duplicate, add, a height change, a tilt, an articulated object, and any later move of
+  an object such an operation touched) is listed as "not previewed here", with a hint to run
+  `world2 edit` and export with `--edit`. Export stays disabled until the preview is cleared.
 - Play, pause, step and scrub work from the keyboard; controls have visible focus.
 
 ### 5.5 Performance

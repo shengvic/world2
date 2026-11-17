@@ -12,6 +12,8 @@ export interface ViewerState {
   rollout: string | null;
   camera: string;
   pending: unknown[];
+  /** The world shown, for a bundle with both worlds of an edit (Task 10); null otherwise. */
+  world: "before" | "after" | null;
   /** Gaussians the render backend reports for the loaded pieces (the header shows the same number). */
   gaussians: number;
 }

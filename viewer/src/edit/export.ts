@@ -105,6 +105,8 @@ export function validateEdits(doc: unknown): string[] {
 /** The edit file for the pending moves of `state`, named for `now` in `timeZone`; refused when there is none. */
 export function exportEdits(state: EditState, now: Date, timeZone: string): ExportResult {
   if (!state.editEnabled) throw new ExportRefused(state.editDisabledReason ?? "editing is disabled for this bundle");
+  const blocked = state.exportBlockedReason();
+  if (blocked !== null) throw new ExportRefused(blocked);
   const pending = state.pending;
   if (pending.length === 0) throw new ExportRefused("no pending move to export");
   const name = exportName(now, timeZone);

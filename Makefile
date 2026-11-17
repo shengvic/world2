@@ -105,6 +105,11 @@ viewer-e2e: viewer-build ## browser smoke test on a SimRoom bundle
 	D=$$(mktemp -d "$(CURDIR)/viewer/.e2e/run-XXXXXX") && \
 	$(UV) run world2 viewer synth-workspace --out $$D/ws --image-w 320 --image-h 240 && \
 	$(UV) run world2 viewer export --scene simroom --workspace $$D/ws --out $$D/bundle && \
+	$(UV) run world2 viewer synth-workspace --out $$D/ws-pair --image-w 320 --image-h 240 && \
+	$(UV) run world2 edit --scene simroom --workspace $$D/ws-pair --edits tests/fixtures/viewer_edit_site.json \
+		-o renderer=cpu -o image_w=48 -o image_h=36 -o orbit_views=4 -o drive_frames=16 -o fps=8 && \
+	$(UV) run world2 viewer export --scene simroom --workspace $$D/ws-pair --edit viewer-site --with-before \
+		--out $$D/bundle-pair && \
 	cd viewer && W2_E2E_DIR=$$D ./node_modules/.bin/playwright test
 
 viewer-e2e-room: viewer-install ## the room box-corner check on a bundle: make viewer-e2e-room BUNDLE=<dir>

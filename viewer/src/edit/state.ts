@@ -70,6 +70,10 @@ export class EditState {
   private readonly storage: () => EditStorage | null;
   /** Every move in order; the pending set is the last move of each object. Undo drops the last one. */
   private history: PendingMove[] = [];
+  /** A loaded edit file (Task 10): its name and the operations it holds that the preview does not show. */
+  private loadedFile: { name: string; unpreviewed: string[] } | null = null;
+  /** The draft's moves while a loaded file is previewed; they come back when the preview is cleared. */
+  private draftHistory: PendingMove[] = [];
 
   constructor(init: EditStateInit) {
     this.scene = init.scene;
@@ -107,6 +111,47 @@ export class EditState {
     this.history.push(m);
     this.writeDraft();
     return { ...m, pos: [...m.pos] };
+  }
+
+  /** The loaded edit file, or null when the moves are the draft's. */
+  get loaded(): { name: string; unpreviewed: string[] } | null {
+    return this.loadedFile === null ? null : { ...this.loadedFile, unpreviewed: [...this.loadedFile.unpreviewed] };
+  }
+
+  /**
+   * Show a loaded edit file's moves in place of the draft. The draft is kept aside (and in storage, untouched);
+   * moves made while the file is loaded stay out of it.
+   */
+  loadPreview(name: string, moves: readonly PendingMove[], unpreviewed: readonly string[]): void {
+    if (this.loadedFile === null) this.draftHistory = this.history;
+    this.history = moves.map((m) => ({ ...m, pos: [...m.pos] }));
+    this.loadedFile = { name, unpreviewed: [...unpreviewed] };
+  }
+
+  /** Drop the loaded file's preview and bring the draft back. */
+  clearPreview(): void {
+    if (this.loadedFile === null) return;
+    this.history = this.draftHistory;
+    this.draftHistory = [];
+    this.loadedFile = null;
+  }
+
+  /** Why Export is refused now (a loaded file holds operations the preview does not show), or null. */
+  exportBlockedReason(): string | null {
+    const n = this.loadedFile?.unpreviewed.length ?? 0;
+    if (n === 0) return null;
+    const ops = n === 1 ? "1 operation" : `${n} operations`;
+    return `${ops} of ${this.loadedFile?.name} ${n === 1 ? "is" : "are"} not previewed here; clear the preview to export`;
+  }
+
+  /** The program pose of an object, or null when the program has none. */
+  programPose(id: number): Pose | null {
+    return this.poses.get(id) ?? null;
+  }
+
+  /** The object's name, or `object <id>`. */
+  objectName(id: number): string {
+    return this.objects.get(id)?.name ?? `object ${id}`;
   }
 
   /** Drop the last move; false when there is none. */
@@ -183,6 +228,7 @@ export class EditState {
   }
 
   private writeDraft(): void {
+    if (this.loadedFile !== null) return; // a loaded file's preview is not the draft
     try {
       this.storage()?.setItem(this.draftKey, JSON.stringify(this.history));
       this.draftError = null;
