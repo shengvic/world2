@@ -1,7 +1,7 @@
 # S3 — Object-edit demo (roadmap step 3)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); in progress (the four S3 gates are in the register, logged). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-17 (amendments (m)–(r), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged)
+- **Last updated:** 2026-11-17 (amendments (m)–(r), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged; first critic result and ADR-030, proposed)
 - **Related:** `docs/05-prd.md` (FR-E1 … FR-E7), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
 
 ## 1. Intent
@@ -62,7 +62,7 @@ All rows belong to release v1.0 unless the Pri cell names another release (PRD �
 | S3-R5 | Locality, hole and residue metrics on fixed views. | P0 | FR-E3 |
 | S3-R6 | Placement report, settle report and a determinism check. | P0 | FR-E4 |
 | S3-R7 | Critic scores for paired possible and impossible edits; AUROC reported per class. | P0 | FR-E5 |
-| S3-R8 | A threshold for S3-R7, set by ADR after the first measurement. | P1 | FR-E5 |
+| S3-R8 | A threshold for S3-R7, set by ADR after the first measurement (ADR-030, proposed: none accepted yet). | P1 | FR-E5 |
 | S3-R9 | A* and the latent planner evaluated on the edited scene with the unedited predictor. | P0 (v1.1) | FR-E6 |
 | S3-R10 | A `set` operation for name, class, mobility, mass and colour (built, ADR-031). | P1 | — |
 | S3-R11 | An "Edits" section on the results page, generated from `metrics.json`. | P1 | FR-D2 |
@@ -350,6 +350,10 @@ The question: does prediction energy rise when the video shows something that ca
   layouts with ordinary dynamics, so little separation is expected there. Class 3 is a dynamics
   violation and is the fair test. The measurement is P0; the threshold (0.70 `[estimate]`) is P1
   and is set by ADR after the first result (S3-R8).
+- **First result (room, 2026-11-17; ADR-030, proposed).** Overall AUROC 0.573 (95 % interval
+  0.454 – 0.684) over 23 valid pairs; embedded 0.469, floating 0.484, ghost 0.816. The expectation
+  held: only the ghost class is above chance. ADR-030 proposes that no threshold is accepted yet;
+  0.70 stays `[estimate]` and the AUROC stays a reported number, not a gate.
 - **What the product promises meanwhile.** Physical validity of an edit is carried by `placement`
   and `settle`, which are geometric and exact. The critic result is a research finding and is
   published as such, whatever it is.

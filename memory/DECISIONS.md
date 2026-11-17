@@ -894,3 +894,50 @@ of one object without moving it. S3 Task 8 builds it.
 - `src/world2/proxy/edit.py` (`SetOp`), `src/world2/render/edit.py` (docstring only) and the tests in
   `tests/test_edit_program.py`, `tests/test_edit_splats.py` and `tests/test_edit_stage.py`.
 - `docs/01` §6.6, S3 §5.1 and the glossary row "Edit file" describe it. No gate or threshold changes.
+
+## ADR-030 — S3 critic threshold (proposed, 2026-11-17)
+
+**Context.** S3-R7 measures whether the JEPA critic gives an impossible edit (object embedded in
+another, floating, or a ghost with no collision) a higher energy than its possible twin. S3-R8 says
+the threshold for that AUROC is set by ADR after the first measurement; until then the spec carries
+0.70 `[estimate]`. The first room measurement is in.
+
+**Measurement (room, 2026-11-17).** Edit kernel `shengruan/world2-edit-mipnerf360-room-s3demo-v2`
+version 1 (code at `4d0edb8b`); predictor from `shengruan/world2-jepa-train-mipnerf360-room-clean-20261109`
+version 1 (the clean rollout-split predictor, unchanged). The numbers below are the local recompute
+from the kernel's pair records, `out/s3/r3-recompute-20261117b/recomputed.json` (sha256
+`ed362dd7cbb1094870b842fc3f6004e36c2f214e19dd53b39b5b562271a211e0`); the valid-pair rows equal the
+kernel's own summary. Intervals are 95 % bootstrap intervals (1,000 resamples of pairs, seed 0).
+
+| Pairs | Class | n pairs | AUROC | 95 % interval |
+|---|---|---|---|---|
+| valid | overall | 23 | 0.573 | 0.454 – 0.684 |
+| valid | embedded | 8 | 0.469 | 0.281 – 0.656 |
+| valid | floating | 8 | 0.484 | 0.328 – 0.641 |
+| valid | ghost | 7 | 0.816 | 0.571 – 1.000 |
+| distinct | overall | 21 | 0.569 | 0.433 – 0.692 |
+| distinct | embedded | 7 | 0.429 | 0.224 – 0.612 |
+| distinct | floating | 8 | 0.484 | 0.328 – 0.641 |
+| distinct | ghost | 6 | 0.806 | 0.500 – 1.000 |
+
+62 pairs were tried (embedded 15, floating 13, ghost 34) on 8 configured objects of the room's 67;
+23 were valid (from 7 of the 8 objects; object 20 gave none), 21 of them distinct. S3-A11 (AUROC over
+at least 20 pairs, overall and per class, with intervals) is met as a measurement.
+
+**Decision (proposed).**
+- No threshold is set in code, and none is accepted here. 0.70 stays `[estimate]` in S3 and the
+  critic AUROC stays a reported number: it is not a gate in `configs/gates.yaml`.
+- The result is negative and is recorded as such. The overall AUROC is below 0.70 and its interval
+  includes 0.5, so on this set the critic does not separate impossible edits from possible ones.
+  Only the ghost class is above chance over valid pairs, and over distinct pairs its interval
+  reaches 0.5.
+- Accepting a threshold is the owner's decision. The controller's recommendation: accept none yet.
+  With about 20 pairs the interval is about ± 0.12 wide, so no threshold between 0.5 and 0.7 can be
+  told apart from the result. A threshold needs a larger pair set (more objects than the 7 that gave
+  valid pairs) and, for embedded and floating, a critic that sees the violation at all.
+
+**Consequences.**
+- S3-R8 stays open (P1) until the owner accepts or replaces this ADR. No gate, threshold or code
+  changes with it.
+- The plausibility claim of the product (PRD: the critic scores edits) has no supporting result on
+  the room for embedded and floating edits. This is an input to the owner's choice of what follows S3.
