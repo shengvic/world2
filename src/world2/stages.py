@@ -1602,17 +1602,17 @@ def stage_synthetic_dense_alignment(ctx: StageContext) -> dict[str, Any]:
     root = repo_root()
     check_overrides(ctx.cfg, profile_keys(load_profile(root).values))
     committed = load_stage_config(ctx.stage, ctx.scene)
-    overrides = sorted(_changed_keys(committed, ctx.cfg))
+    overrides = sorted(changed_keys(committed, ctx.cfg))
     return run_dense_alignment(ctx.out, root, overrides, renderer_kind=str(ctx.cfg.get("renderer", "auto")))
 
 
-def _changed_keys(base: dict[str, Any], cfg: dict[str, Any], prefix: str = "") -> list[str]:
+def changed_keys(base: dict[str, Any], cfg: dict[str, Any], prefix: str = "") -> list[str]:
     """Dotted keys whose value in `cfg` differs from `base` (added, removed or changed)."""
     changed: list[str] = []
     for key in sorted(set(base) | set(cfg), key=str):
         a, b = base.get(key), cfg.get(key)
         if isinstance(a, dict) and isinstance(b, dict):
-            changed.extend(_changed_keys(a, b, f"{prefix}{key}."))
+            changed.extend(changed_keys(a, b, f"{prefix}{key}."))
         elif key not in base or key not in cfg or a != b:
             changed.append(f"{prefix}{key}")
     return changed

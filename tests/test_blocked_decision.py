@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from world2.eval import blocked_ledger
 from world2.eval import blocked_motion as bm
 from world2.eval.reliability import probe_metrics
 
@@ -577,7 +578,7 @@ def test_ledger_files_are_never_rewritten_and_show_prints_the_table(
     bm.ledger_push(led, "k-v1", 1200, 0.25, version=1, now=_clock(0))
     with pytest.raises(FileExistsError):
         bm.ledger_push(led, "k-v1", 1200, 0.25, version=1, now=_clock(0))
-    monkeypatch.setattr(bm, "_utcnow", _clock(5))
+    monkeypatch.setattr(blocked_ledger, "_utcnow", _clock(5))
     assert bm.main(["ledger", "--dir", str(led), "show"]) == 0
     out = capsys.readouterr().out
     header = "| kernel | version | charged | session s | GPUs | wall h | allocated h | running total wall h |"
@@ -606,7 +607,7 @@ def test_ledger_rows_carry_charged_seconds_and_settle_reconciles_the_version(tmp
 def test_ledger_push_sums_the_charged_seconds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # [230]: the budget check reads ``charged_s``, not seconds recomputed from the float hours
     used = 14400 - 700  # 700 s remain: under the 0.2 h (720 s) floor
-    monkeypatch.setattr(bm, "ledger_table", lambda _led: [{"charged_s": used, "wall_h": 0.0}])
+    monkeypatch.setattr(blocked_ledger, "ledger_table", lambda _led: [{"charged_s": used, "wall_h": 0.0}])
     with pytest.raises(ValueError, match=r"0\.2"):
         bm.ledger_push(tmp_path / "ledger", "k-v1", 60, 0.01, now=_clock(0))
     assert not (tmp_path / "ledger").exists()

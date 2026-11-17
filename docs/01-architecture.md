@@ -297,6 +297,10 @@ config `configs/kaggle/blocked_motion.yaml`, T4) runs the closed-loop planning e
   - `print-retire-patch`: prints the `jepa_plan_eval` keys that install the frozen retire candidate.
   - `ledger push | settle | show`: charges each launch against the 4.0 h session-wall ceiling (`out/s2/ledger/`)
     and refuses a push that would exceed it.
+  - The CLI, the arms, the profile and `freeze` live in `eval.blocked_motion`; the decision (`decide`,
+    `paired_differences`, `decide_pull`, `DECISION_LIMITS`) in `eval.blocked_decision` and the ledger
+    (`ledger_push`, `ledger_settle`, `ledger_table`) in `eval.blocked_ledger`, both still importable from
+    `eval.blocked_motion`.
 - Pulls and decisions live under `out/s2/<kernel-slug>-v<N>[-decision]/` (never committed). The room result is in
   `docs/03` §4.5.1 (ADR-035).
 

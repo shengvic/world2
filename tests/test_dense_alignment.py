@@ -271,6 +271,6 @@ def test_the_stage_records_every_config_change_as_an_override() -> None:
     from world2 import stages
 
     committed = stages.load_stage_config("synthetic_dense_alignment", "simroom")
-    assert stages._changed_keys(committed, committed) == []
+    assert stages.changed_keys(committed, committed) == []
     changed = stages.load_stage_config("synthetic_dense_alignment", "simroom", ["renderer=cpu", "extra.a=1"])
-    assert stages._changed_keys(committed, changed) == ["extra", "renderer"]
+    assert stages.changed_keys(committed, changed) == ["extra", "renderer"]
