@@ -1045,3 +1045,61 @@ def test_verify_rechecks_the_attested_file(setup: dict[str, Path]) -> None:
     result = _invoke(setup, "room", "--verify")
     assert result.exit_code == 1
     assert "M1.ply_opens (default attested file): changed" in result.output
+
+
+# --- S3 gates: logged, never binding (S3 §5.5; Task 7) ----------------------------------------------
+
+S3_IDS = {"S3.source_unchanged", "S3.locality_psnr", "S3.settle_penetration", "S3.determinism"}
+
+
+def _edit_gates(**changes: Any) -> dict[str, Any]:
+    """Shaped like the `gates` block of an edit-stage `metrics.json`; fixture numbers, not the evidence of a run."""
+    gates: dict[str, Any] = {
+        "source_unchanged": True,
+        "locality_psnr_min_db": 45.0,
+        "settle_penetration_m": 0.001,
+        "determinism": True,
+        "not_measured": [],
+    }
+    return {"gates": {**gates, **changes}}
+
+
+def _room_edit_report(tmp_path: Path, **changes: Any) -> tuple[int, dict[str, Any]]:
+    """`world2 acceptance` on the committed room map over an evidence root holding only an edit index."""
+    emap = ar.load_evidence_map(ROOT / "configs" / "evidence" / "mipnerf360_room.yaml")
+    evidence = tmp_path / "out"
+    _write(evidence / emap.sources["edit_metrics"].path, _edit_gates(**changes))
+    out = tmp_path / "acceptance"
+    result = CliRunner().invoke(app, [
+        "acceptance", "--scene", "mipnerf360_room", "--evidence-root", str(evidence), "--out", str(out), "--no-docs",
+    ])  # fmt: skip
+    return result.exit_code, json.loads((out / "mipnerf360_room.json").read_text())
+
+
+def test_s3_locality_below_threshold_is_logged_not_binding(tmp_path: Path) -> None:
+    code_low, low = _room_edit_report(tmp_path / "low", locality_psnr_min_db=35.0)
+    code_high, high = _room_edit_report(tmp_path / "high", locality_psnr_min_db=45.0)
+    locality = _by_id(low)["S3.locality_psnr"]
+    assert locality["status"] == "fail" and locality["binding"] is False
+    assert locality["default"]["value"] == 35.0
+    assert _by_id(high)["S3.locality_psnr"]["status"] == "pass"
+    assert "S3.locality_psnr | fail | logged" in ar.to_markdown(low)
+    assert code_low == code_high and low["status"] == high["status"] and low["counts"] == high["counts"]
+    assert all(_by_id(low)[gate_id]["binding"] is False for gate_id in S3_IDS)
+
+
+def test_s3_null_settle_is_pending(tmp_path: Path) -> None:
+    _, report = _room_edit_report(tmp_path, settle_penetration_m=None)
+    settle = _by_id(report)["S3.settle_penetration"]
+    assert settle["status"] == "pending" and settle["default"]["passes"] is None
+
+
+@pytest.mark.parametrize("evidence_map", ["mipnerf360_garden.yaml", "simroom.e2e.yaml"])
+def test_s3_gates_not_in_scope_without_edit_stage(evidence_map: str) -> None:
+    gates = load_register(ROOT / "configs" / "gates.yaml")
+    emap = ar.load_evidence_map(ROOT / "configs" / "evidence" / evidence_map, {g.id for g in gates})
+    assert "edit" not in emap.stages
+    context = ar.Context(evidence_root=Path("/nonexistent"), repo_root=ROOT, attestations=[], attestations_path="a")
+    report = ar.build_report(gates, [], emap, context, generated=CLEAN)
+    assert {n["id"] for n in report["not_in_scope"]} >= S3_IDS
+    assert not S3_IDS & {g["id"] for g in report["gates"]}

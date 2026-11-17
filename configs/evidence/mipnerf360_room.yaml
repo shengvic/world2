@@ -24,7 +24,7 @@
 scene: mipnerf360_room
 kind: real
 stages: [recon, name_objects, proxy, rollouts, jepa_features, jepa_train, jepa_plan_eval, refiner_probe,
-         refiner_train, refiner_eval, eval]
+         refiner_train, refiner_eval, eval, edit]
 synthetic: simroom
 sources:
   # --- M0 (repo gates) ---
@@ -95,6 +95,13 @@ sources:
     path: kaggle/refiner_probe/mipnerf360_room/artifacts/refiner_probe/mipnerf360_room/probe.json
     base: evidence
     kernel: shengruan/world2-refiner-probe-mipnerf360-room
+  # --- S3 (logged gates) ---
+  edit_metrics:
+    # the edit stage index of the second room demo run (R2b); its `gates` block copies the demo edit's.
+    # The first run (-s3demo-v1) ended `partial` and is not evidence for any gate
+    path: s3/r2b-demo-20261117/artifacts/edit/mipnerf360_room/metrics.json
+    base: evidence
+    kernel: shengruan/world2-edit-mipnerf360-room-s3demo-v2
 overrides:
   M1.psnr: {source: recon_metrics, key: stages.recon.psnr}
   M1.ssim: {source: recon_metrics, key: stages.recon.ssim}

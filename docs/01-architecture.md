@@ -2,7 +2,7 @@
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
 - **Last updated:** 2026-11-17
-- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-029 for edits), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
 
@@ -49,7 +49,7 @@ photos/video ─► capture: frames, pycolmap (CPU SIFT) ─► cameras.json + s
 | `world2.jepa` | encoders, feature extraction, windows dataset, predictor, trainer, CEM planner, critic | `encoder.VideoEncoder`, `predictor.ActionConditionedPredictor`, `planner.cem_plan`, `critic.*` |
 | `world2.eval` | metrics per stage, the report, the gate register and the acceptance report (S1) | `report.*`, `gates.load_register` / `evaluate_gate`, `acceptance_report.run_acceptance`, `docs_sync.sync_docs`, `check_record.build_check_record`, `dense_alignment.run_dense_alignment` |
 | `world2.kaggle` | kernel bootstrap, stage runner, artifact discovery, push/status/output/promote CLI | `stages.run` (entry point `python -m world2.kaggle.stage`), `artifacts.find_input`, `cli.push` |
-| `world2.cli` | typer app `world2 …` | `ingest, colmap, recon, proxy, compile-mjcf, rollouts, render, jepa-features, jepa-train, plan, eval, synth-room, e2e-cpu, acceptance, check-record, docs-sync, report, kaggle` |
+| `world2.cli` | typer app `world2 …` | `ingest, colmap, recon, proxy, compile-mjcf, rollouts, render, jepa-features, jepa-train, plan, eval, synth-room, e2e-cpu, acceptance, check-record, docs-sync, report, kaggle, edit, edit-pick, edit-plan, edit-critic-recompute` |
 
 ## 4. Backend protocols (CPU-testable by design, ADR-004)
 
@@ -255,6 +255,10 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   error (writes nothing). `world2 docs-sync` renders the README scoreboard and the results-page gate
   blocks from the docs copies; `world2 check-record` writes `out/validation/check-record.json`
   (evidence of `M0.check_green`).
+  The four S3 gates (`S3.source_unchanged`, `S3.locality_psnr`, `S3.settle_penetration`, `S3.determinism`;
+  S3 (r)) are logged (`binding: false`) and read the edit-stage index `gates` block (source `edit_metrics`);
+  their `requires_stage: edit` puts them out of scope on a scene whose evidence map lists no `edit` stage, and a
+  `null` value reads as `pending`, never `pass`.
 
 ### 6.6 edits (S3, ADR-029)
 - Edit file `configs/edits/<scene>/<name>.json`, schema `world2.edits/1`:
@@ -333,7 +337,8 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   per edit name (`complete`, `source_unchanged`, `gates`, `path`), `n_edits`, `edit_names`, `last_edit`, the
   upstream `inputs` and the last edit's `gates`.
 - `world2 edit --scene S (--edits PATH | --scan)` runs the stage locally (Kaggle: `configs/kaggle/edit.yaml`,
-  `upstream: [proxy]`, `-o renderer=gsplat` passed explicitly). Before `stages.run` it finds the proxy program
+  `upstream: [proxy]`, `-o renderer=gsplat` passed explicitly; with the critic on the push names
+  `--upstream proxy,rollouts,jepa_features,jepa_train`, as the room `-s3demo-v2` kernel does). Before `stages.run` it finds the proxy program
   with `find_input`, loads the edit file and applies it dry; a flag misuse, a missing proxy or a bad file exits 2
   and leaves `artifacts/edit/` uncreated. A raise or `complete: false` exits 1; otherwise 0. It prints the edit
   directory, `renderer`/`device`, the four gate values and `not_measured`. **Scan mode** (`scan=true`) visits

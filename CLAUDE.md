@@ -26,6 +26,10 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   are split `legacy`. Latest checks: 489 CPU tests pass in `make check`, and full CPU e2e passes.
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2–S5 are being built in
   `.worktrees/` (nothing pushed or merged).
+- **S3 object edit (in progress, branch `s3/object-edit`, not merged):** plan
+  `docs/superpowers/plans/2026-11-16-s3-object-edit.md`. The four S3 gates are in the register, logged (not
+  binding until an ADR); room demo `-s3demo-v2`: locality 37.81 dB fails 40 dB `[estimate]`, the critic on
+  impossible edits is negative (`docs/03` §4.7).
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
   (≈ 21 T4 GPU-h; `docs/04`), then the clean rollout-split room retraining (predictor 35.01 %, pose
   6.52 cm, planning 20/20 vs executed A* 16/20, critic 0.8578 on 30 unseen rollouts), the throughput

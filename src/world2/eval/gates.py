@@ -37,7 +37,7 @@ _SINGLE_REDUCERS = ("is_sha256",)
 # Split kinds come from `world2.jepa.splits.SPLITS`; a window split is not a clean holdout (S1-R6).
 SPLIT_LABELS = {"rollout": "rollout", "window": "legacy"}
 
-_GATE_ID = re.compile(r"M\d\.[a-z0-9_]+")
+_GATE_ID = re.compile(r"[MS]\d\.[a-z0-9_]+")
 _ADR_ID = re.compile(r"ADR-\d{3}")
 _ADR_HEADING = re.compile(r"^## (ADR-\d{3})\b.*\((\w+)[^()]*\)\s*$")
 _KEY_SEGMENT = re.compile(r"[A-Za-z0-9_\-]+|\*")
@@ -273,7 +273,7 @@ def _parse_gate(entry: Any, index: int) -> Gate:
     _check_fields(entry, name, _GATE_FIELDS, _GATE_REQUIRED)
     gate_id = _str(entry, "id", name)
     if not _GATE_ID.fullmatch(gate_id):
-        raise GateRegisterError(f"{name}: id must look like 'M1.psnr'")
+        raise GateRegisterError(f"{name}: id must look like 'M1.psnr' or 'S3.locality_psnr'")
     milestone = _str(entry, "milestone", name)
     if gate_id.split(".", 1)[0] != milestone:
         raise GateRegisterError(f"{name}: milestone {milestone!r} does not match the id")
