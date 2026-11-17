@@ -24,6 +24,7 @@
         },
         "mass": {
           "default": 1.0,
+          "exclusiveMinimum": 0,
           "title": "Mass",
           "type": "number"
         },
@@ -276,6 +277,95 @@
       ],
       "title": "RemoveOp",
       "type": "object"
+    },
+    "SetOp": {
+      "additionalProperties": false,
+      "description": "Change named fields of one object (S3-R10). The splat is untouched; ``color`` is a program field only.",
+      "properties": {
+        "cls": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cls"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "mass": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mass"
+        },
+        "mobility": {
+          "anyOf": [
+            {
+              "enum": [
+                "static",
+                "dynamic"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mobility"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "op": {
+          "const": "set",
+          "title": "Op",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "title": "SetOp",
+      "type": "object"
     }
   },
   "$id": "world2.edits/1",
@@ -298,7 +388,8 @@
             "add": "#/$defs/AddOp",
             "duplicate": "#/$defs/DuplicateOp",
             "move": "#/$defs/MoveOp",
-            "remove": "#/$defs/RemoveOp"
+            "remove": "#/$defs/RemoveOp",
+            "set": "#/$defs/SetOp"
           },
           "propertyName": "op"
         },
@@ -314,6 +405,9 @@
           },
           {
             "$ref": "#/$defs/AddOp"
+          },
+          {
+            "$ref": "#/$defs/SetOp"
           }
         ]
       },
