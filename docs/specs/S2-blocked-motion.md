@@ -274,6 +274,28 @@ Output: `out/reliability/<scene>/blocked-decision.json` (schema `world2.blocked-
 frozen configuration hash, probe metrics, arm table, which rule fired, ADR ID). S1's register
 reads it for `M4.blocked_motion`.
 
+Amended 2026-11-17 (Task 9, plan D11/D12), awaiting the owner. `python -m world2.eval.blocked_motion decide`
+applies the rule above to a pulled, hash-checked evaluation output, after recomputing the arm table and the
+probe from `trace.npz` (integers and statuses exactly, floats to 1e-9):
+
+- The probe is `measured` only when the support minima of the frozen profile (`support_minima`: probe
+  positives and goals, reverse positives and goals) are met, overall and for the reverse class; otherwise it is
+  `pending`, and the probe metrics are not read.
+- **Keep** needs the probe and its reverse class measured, besides the conditions above.
+- **Retire** needs, besides the condition above for the profile's `retire_candidate`, the paired condition:
+  the candidate's success is not lower than `head`'s and its drift not higher by more than 0.02 m. The record
+  also carries the paired differences candidate − `head` with goal-cluster bootstrap intervals (2000
+  replicates, seed 0); the intervals raise flags and never change the exit.
+- A pending probe that is not retired leaves the step open, and an input that is missing, mismatched or not
+  verified leaves it open as well.
+- `closed` is `true` when the head is kept or retired, `false` when the step stays open with the probe
+  measured, and `null` when it stays open because the probe is pending or an input is missing.
+
+The output path is `out/s2/<kernel slug>-v<N>-decision/blocked-decision.json`, replacing
+`out/reliability/<scene>/blocked-decision.json`; the file holds no absolute path. `print-retire-patch` prints
+the `jepa_plan_eval` keys that make the candidate the default policy, and `ledger push | settle | show` keeps
+the GPU ledger against the ceiling of §6.5 (S2-A9).
+
 ## 7. Acceptance criteria
 
 - [ ] **S2-A1** CPU test: on a literal trace with known probabilities and labels, `probe_metrics`
@@ -317,6 +339,7 @@ reads it for `M4.blocked_motion`.
 | Kaggle unreachable from the dev environment | Launch scripts are prepared to run from the owner's terminal, as on 2026-11-12. |
 | 20 evaluation goals give coarse success numbers | Decisions use paired differences and the probe; success alone never decides. |
 | **Owner:** are the thresholds in §6.6 and the 4 GPU-hour ceiling acceptable? | Used as written unless changed before the freeze. |
+| **Owner:** the §6.6 amendment of 2026-11-17 (support minima make the probe pending; retirement also needs the paired condition; a pending probe that is not retired leaves the step open with `closed: null`; output under `out/s2/`) | Applied by `decide` as written; awaiting the owner's acceptance. |
 
 ## 10. Calls made by the designer, and what is left to the builder
 
