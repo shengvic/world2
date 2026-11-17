@@ -254,10 +254,14 @@ Limits used: keep needs pooled recall ≥ 0.80 at precision ≥ 0.80 and reverse
 worse than `nohead` (drift slack 0.02 m); retire needs rate ≥ 0.90, at least executed A* and drift ≤ 0.15 m,
 and paired success difference ≥ 0. Support minima: 200 positives from 10 goals pooled, 30 from 5 goals reverse.
 The keep limits and the support minima are `[estimate]`. The decision file's `flags` lists
-`paired_success_diff_min` (the lower bound of its interval, −4, is under 0). No default changed; see ADR-035.
+`paired_success_diff_min` (the lower bound of its interval, −4, is under 0). Flags are informative and never
+change the exit: the exit came from the point difference (−1), not from the interval. No default changed; see
+ADR-035.
 
 **Budget.** Session wall hours: tuning 0.8217, evaluation 1.4228, total 2.2444 of the 4.0 h ceiling. Allocated
-GPU hours on two T4s: 1.6433, 2.8456, total 4.4889. The unit of the ceiling awaits the owner.
+GPU hours on two T4s: 1.6433, 2.8456, total 4.4889. The unit of the ceiling awaits the owner. Each settled figure
+is the stage seconds of the pulled log's line `[run] stage exit code <rc> after <N>s` plus a 180 s start-up
+allowance (`LEDGER_STARTUP_H` 0.05 h); allocated hours are those wall hours times the two T4s.
 
 **Limits of this result.**
 - The probe measures the head on states the planner chose, not on a fixed set of states.
@@ -265,6 +269,9 @@ GPU hours on two T4s: 1.6433, 2.8456, total 4.4889. The unit of the ceiling awai
 - Reverse precision is undefined, so the reverse class reads `pending` under the frozen rule although its
   support is met; that is why `closed` is `null` and not `false`.
 - Back-off still reads simulator truth (FR-C5 limit, plan open point 4).
+- Tuning and evaluation are disjoint on exact (start, goal) pairs only: no pair repeats, but 14 of the 80
+  evaluation episodes end at a tuning goal (11 distinct goals, reached from other starts) and 8 start at a
+  tuning start (5 distinct starts).
 
 **Files.** Decision `out/s2/world2-blocked-motion-mipnerf360-room-s2-eval-v1-decision/blocked-decision.json`
 (schema `world2.blocked-decision/1`); evaluation pull `out/s2/world2-blocked-motion-mipnerf360-room-s2-eval-v1/`;

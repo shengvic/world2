@@ -258,6 +258,9 @@ and the retire candidate, and the manifest reads `partial`.
   blocked"; the cached `jepa_features` latents come from whole clips, not that window, so they serve
   only diagnostics (`calibrate_posterior_cached`). Calibration costs encoder passes, about one per
   scored step; `choose_margin` takes the margin with the best F1 (ties to the smaller margin).
+  Without a pose head the check still runs and is recorded in `posterior_trace`, but it never corrects:
+  the correction rewrites the pose head's step, and without one the dead-reckoning step is the commanded
+  kinematics.
 - **C. Coverage and one retrain.** Raise reverse and pressing coverage in `configs/rollouts.yaml`
   (for example `reverse_prob` 0.1 → 0.25 and pressing segments that end in a reverse at the
   back-off speed `[estimate]`), regenerate rollouts, features and the predictor once. Cost of one
@@ -338,9 +341,9 @@ its precision is undefined (the head flagged no reverse step), so it reads `pend
 ADR-035, left to the owner.
 
 The output path is `out/s2/<kernel slug>-v<N>-decision/blocked-decision.json`, replacing
-`out/reliability/<scene>/blocked-decision.json`; the file holds no absolute path. `print-retire-patch` prints
-the `jepa_plan_eval` keys that make the candidate the default policy, and `ledger push | settle | show` keeps
-the GPU ledger against the ceiling of §6.5 (S2-A9).
+`out/reliability/<scene>/blocked-decision.json`; the file holds no absolute path. `print-retire-patch` prints,
+as one JSON object with sorted keys, the `jepa_plan_eval` keys that make the candidate the default policy, and
+`ledger push | settle | show` keeps the GPU ledger against the ceiling of §6.5 (S2-A9).
 
 Amended 2026-11-18 (S2 final review [226], [227], [229], [230]; the schema stays `world2.blocked-decision/1`, and
 the recorded decision file is unchanged by these points):
@@ -393,7 +396,7 @@ The checkboxes above are the owner's to tick.
 | S2-A6 | met | `probe.status` `measured`: 883 positives (minimum 200 `[estimate]`) from 15 goals (minimum 10); the reverse class meets its support (237 from 9 goals; minima 30 and 5) and reads `pending` with the shortfall named (precision undefined); turn reads `pending` (0 of 30 positives, 0 of 5 goals) |
 | S2-A7 | met | `decide` checked the pull against `artifact_hashes.json` and recomputed the arm table and the probe from `trace.npz`; the decision file's `inputs_sha256` names `artifact_hashes.json`, `eval_result.json` and `trace.npz`; a re-run of `decide` on the same pull gives an equal file |
 | S2-A8 | met in part | ADR-035 records the decision with its numbers; `configs/jepa_plan_eval.yaml` (unchanged: `blocked_correction: head`, `cem.blocked_weight: 2.0`), `docs/01` and `docs/03` match it. The acceptance report shows `M4.blocked_motion` as `pending` (logged): neither a pass nor a retired head |
-| S2-A9 | met in session wall hours; open in allocated hours | Ledger (`out/s2/ledger/`): 2.2444 session wall hours (tuning 0.8217, evaluation 1.4228) against the 4.0 h ceiling; 4.4889 allocated GPU hours on two T4s, above 4.0. The unit awaits the owner (ADR-035) |
+| S2-A9 | met in session wall hours; open in allocated hours | Ledger (`out/s2/ledger/`): 2.2444 session wall hours (tuning 0.8217, evaluation 1.4228) against the 4.0 h ceiling; 4.4889 allocated GPU hours on two T4s, above 4.0. The unit awaits the owner (ADR-035). A settled figure is the stage seconds of the log line `[run] stage exit code <rc> after <N>s` plus the 180 s start-up allowance |
 
 - S2-R9 (fix C, one retraining attempt with better reverse and pressing coverage) was not run: its condition
   (forward recall ≥ 0.6, plan D9) did not hold on tuning (forward recall 0.2804).

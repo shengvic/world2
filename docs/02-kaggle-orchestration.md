@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-11-09
+- **Last updated:** 2026-11-18 (§4: `blocked_motion` budget row, S2)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -142,6 +142,7 @@ scenes through 2026-11-09 (the per-round sums are in the sections below and in `
 | refiner (optional) | `refiner-probe`, `refiner-train`, `refiner-eval` | 12 | 4.2 | probe 0.2 h, train 1.7 + 1.8 h, eval 0.1 + 0.3 h; room only |
 | eval | `eval` per scene (CPU) | 2 | 0 | ≈ 1 min each; regenerates `eval/report.{json,md}` = the results page |
 | **total** | | **≈ 35** | **≈ 21** | one week instead of 3–4; ≤ 30 h in any week held |
+| blocked_motion (S2, 2026-11-16; after the totals above) | `blocked-motion` -s2-tune, -s2-eval (room, dual T4) | 4.0 (S2 ceiling) | 2.2 | `configs/kaggle/blocked_motion.yaml`: `timeout_s` 3600, `margin_s` 300; tuning 0.8217 h (20 goals, four arms) + evaluation 1.4228 h (80 goals, two arms) from the S2 ledger, each the stage seconds plus a 180 s start-up; 4.4889 allocated GPU-h on the two T4s (docs/03 §4.5.1) |
 
 ## 5. The smoke kernel
 

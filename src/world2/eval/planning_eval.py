@@ -465,7 +465,9 @@ def planning_success(
     compares its last latent with the predictor's first-step predictions under the commanded action and under its
     rotation only; when ``d_cmd - d_rot > posterior_margin`` the robot is taken to have stayed and the
     dead-reckoning step is rotation-only, the head's probability playing no part; ``posterior_margin`` is
-    required, a ``None`` margin raises ``ValueError``). Only under ``posterior`` the per-goal row carries
+    required, a ``None`` margin raises ``ValueError``; without a pose head the check runs and is recorded but
+    never corrects, the dead-reckoning step then being the commanded kinematics). Only under ``posterior`` the
+    per-goal row carries
     ``posterior_trace``: one record per executed step, ``{"posterior_stayed", "d_cmd", "d_rot"}`` (floats
     unrounded, as ``blocked_pred_trace``). Encoder calls per episode: 1 + S under ``head`` / ``none`` (goal
     latent, one context per step), 2 + S under ``posterior`` (the post-step encode also follows the last step).
