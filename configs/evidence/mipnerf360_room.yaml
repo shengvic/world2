@@ -96,12 +96,12 @@ sources:
     base: evidence
     kernel: shengruan/world2-refiner-probe-mipnerf360-room
   blocked_decision:
-    # S2 decision (`python -m world2.eval.blocked_motion decide`, blocked-decision.json, key `closed`).
-    # Placeholder: no decision exists yet. The S2 closing step (C1) replaces this path with
-    # s2/<kernel-slug>-v<N>-decision/blocked-decision.json and adds the kernel. Until then the file is
-    # missing and M4.blocked_motion reads pending.
-    path: s2/no-decision-yet/blocked-decision.json
+    # The S2 decision: blocked-decision.json, written by `python -m world2.eval.blocked_motion decide` from
+    # the pull of the evaluation kernel world2-blocked-motion-mipnerf360-room-s2-eval, version 1. The gate
+    # reads the key `closed`. It is null (exit `open`, ADR-035), so M4.blocked_motion reads pending (logged).
+    path: s2/world2-blocked-motion-mipnerf360-room-s2-eval-v1-decision/blocked-decision.json
     base: evidence
+    kernel: shengruan/world2-blocked-motion-mipnerf360-room-s2-eval
 overrides:
   M1.psnr: {source: recon_metrics, key: stages.recon.psnr}
   M1.ssim: {source: recon_metrics, key: stages.recon.ssim}

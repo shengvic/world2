@@ -1,7 +1,7 @@
 # Glossary
 
 - **Status:** living document
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-18
 - **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`, `docs/05-prd.md`, `docs/specs/`
 
 | Term | Meaning in this repo |
@@ -38,7 +38,7 @@
 | **Evidence map** | `configs/evidence/<scene>.yaml`: for each evidence source the register names, the file (relative to `repo` or the evidence root), the kernel that produced it and, for learned-model sources, the training `split`. A source missing from the map makes its gates `pending`. |
 | **Attestation** | An owner's recorded check of a gate that has no number (for example `M1.ply_opens`, "opens in SuperSplat"): an entry in `configs/attestations.yaml` with who, when and the hash of the file checked. Without it the gate is `pending`. The file is empty as of 2026-11-16. |
 | **Legacy split** | Label for learned-model evidence trained on the 2026-11-09 window-level split, in which held-out windows can share rollouts with training. The report prints `legacy` (an evidence map `split: window`); `rollout` means rollout-disjoint. Garden's M4 gates are `legacy`. |
-| **Counterfactual probe** | S2's test of the blocked-motion head: at each visited state, score a fixed panel of actions and label each with what the simulator does. Proposed; not built. |
+| **Counterfactual probe** | S2's test of the blocked-motion head: at each visited state, score a fixed panel of actions and label each with what the simulator does. Built in S2 (`world2.eval.blocked_motion`); measured on the room 2026-11-18 (ADR-035). |
 | **Edit file** | JSON in schema `world2.edits/1`: ordered move / remove / duplicate / add operations against a named program hash. Written by hand or by the viewer, applied by `world2 edit`. Proposed in S3; not built. |
 | **Pre-flight check** | `world2 capture-check`: CPU checks on a capture (format, sharpness, overlap, parallax, loop) before GPU time is spent. Proposed in S4; not built. |
 | **Registered fraction** | Frames in the largest COLMAP model ÷ frames ingested. Proposed in S4 as the capture stage's pass condition for own captures. |

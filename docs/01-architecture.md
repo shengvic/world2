@@ -1,8 +1,8 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-17
-- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
+- **Last updated:** 2026-11-18
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
 
@@ -256,6 +256,46 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   blocks from the docs copies; `world2 check-record` writes `out/validation/check-record.json`
   (evidence of `M0.check_green`).
 
+### 6.5.1 blocked_motion (S2)
+The stage `blocked_motion` (`world2.stages.stage_blocked_motion`, config `configs/blocked_motion.yaml`, kernel
+config `configs/kaggle/blocked_motion.yaml`, T4) runs the closed-loop planning eval of `jepa_plan_eval` in several
+**arms** on one shared episode list and adds a counterfactual probe of the blocked-step head. It reads `proxy`,
+`rollouts`, `jepa_features` and `jepa_train` through `find_input`.
+- **Arms** (`eval.blocked_motion.ARMS`): `head` (`cem.blocked_weight` 2.0, `blocked_correction: head`, today's
+  default), `nohead` (0, `none`), `posterior` (0, `posterior`: fix B) and `costonly` (2.0, `none`). The stage draws
+  the episodes once and every arm runs that list (`check_pairing`).
+- **Counterfactual probe** (`probe` block of the stage config): at every planner step the head scores a panel of
+  14 normalised actions `[v, w]` (forward, turn in place, reverse at the back-off speed) from the current context,
+  and the executor's occupancy grid labels each one with the share of its frames that would be blocked. Classes by
+  `v`: forward, turn, reverse.
+- **Modes.** `mode: tune` runs fix D (`backoff_coverage`: is the back-off speed inside the training range of
+  reverse frames) and fix B (`calibrate_posterior`: the posterior margin with the best F1 on the validation
+  rollouts), then the requested arms on the seed-`seed` tuning episodes. `mode: eval` reads every setting from the
+  frozen profile `configs/validation/blocked-motion-eval.yaml` (schema `world2.blocked_profile/1`); it refuses an
+  unfrozen profile, another scene and any launch override but `mode` and `budget_s`, checks the inputs' identity
+  (`verify_identity`), redraws the tuning episodes and checks their hash, and draws evaluation episodes that repeat
+  no tuning `(start, goal)` (`check_disjoint`). Fix B and fix D are not re-run in eval mode.
+- **Artifacts** under `artifacts/blocked_motion/<scene>/`, each written atomically: `trace.npz` (per arm and goal:
+  success, drift, executed-A* success, `n_est_blocked`, seconds, and per step the probe's head probabilities
+  `probe_p` and blocked fractions `probe_blocked_frac`), `grid.npz` (the planning occupancy grid: `occupied`,
+  `origin`, `resolution`), `tuning_episodes.json`, `evaluation_episodes.json` (eval mode), `eval_result.json`
+  (schema `world2.blocked-eval-result/1`: arm table, probe by class with support and bootstrap intervals, fix B /
+  fix D, `config_sha256`, timing) and `artifact_hashes.json` (sha256 of the others), plus `metrics.json` and
+  `manifest.json`. An arm cut short by the budget is `complete: false` and the manifest `partial`.
+- **Local commands** (`python -m world2.eval.blocked_motion …`, CPU, no network):
+  - `replay-check`: redraws the episodes of a recorded `jepa_plan_eval` run and checks them against its trace.
+  - `freeze`: fills the frozen evaluation profile from a hash-checked tuning pull.
+  - `print-push-args --src-version <n>`: prints the `world2 kaggle push` arguments of the eval launch.
+  - `decide --pull <eval pull> --dest <dir>`: checks the pull against `artifact_hashes.json`, recomputes the arm
+    table and the probe from `trace.npz`, applies the S2 §6.6 rule and writes `blocked-decision.json` (schema
+    `world2.blocked-decision/1`; `exit` keep / retire / open with `closed` true / false / null, the key that
+    `M4.blocked_motion` reads); exits 2 when `--dest` exists.
+  - `print-retire-patch`: prints the `jepa_plan_eval` keys that install the frozen retire candidate.
+  - `ledger push | settle | show`: charges each launch against the 4.0 h session-wall ceiling (`out/s2/ledger/`)
+    and refuses a push that would exceed it.
+- Pulls and decisions live under `out/s2/<kernel-slug>-v<N>[-decision]/` (never committed). The room result is in
+  `docs/03` §4.5.1 (ADR-035).
+
 ## 7. One-call compositor (ADR-002)
 
 Per frame the compositor concatenates three Gaussian sets and rasterizes once:
@@ -291,7 +331,10 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   (`blocked_weight`, teacher-forced and in rollout mode) on the rollouts' `blocked` flags; the pose
   head's labels carry zero translation on those steps. `forward_heads` / `rollout_heads` return
   (latents, pose, blocked logit). Held-out AUROC / precision / recall at 0.5 (`blocked_curve`,
-  `eval.jepa_metrics.blocked_metrics`, gate AUROC ≥ 0.8 in docs/03).
+  `eval.jepa_metrics.blocked_metrics`, gate AUROC ≥ 0.8 in docs/03). S2 measured the head as a closed-loop
+  detector on the room (80 evaluation goals, counterfactual probe, §6.5.1): pooled precision 0.0851 and recall
+  0.2741 at 0.5, reverse recall 0.0, against an offline AUROC of 0.9614. The S2 decision is the exit `open`: the
+  head is neither kept nor retired (`docs/03` §4.5.1, ADR-035, proposed).
 - **Planner** `cem_plan(predictor, z_ctx, z_goal, cfg, goal_pose=…)`: cross-entropy method over
   action sequences minimising `latent_weight · ‖ẑ_H − z_goal‖ + pose_weight · ‖p̂_H − p_goal‖ (+ ¼ of
   the mean path distance) + heading_weight · (1 − cos Δyaw_H)`; receding horizon in the loop. The
@@ -332,7 +375,9 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   closer to the rotation-only prediction than to the commanded one by `posterior_margin`, S2 §6.4 B) — the pose
   head of the v6/v7 predictors predicted ≈ 0.07 m of progress per blocked frame, so the estimate ran ahead of the
   robot; `cem.blocked_weight` (2.0) adds the mean predicted blocked probability along a CEM sample to its cost
-  (`Plan.blocked`, `parts["blocked"]`).
+  (`Plan.blocked`, `parts["blocked"]`). The S2 decision (exit `open`, ADR-035) left these defaults unchanged:
+  `blocked_correction: head` and `cem.blocked_weight: 2.0`; with and without the head the room reached 79 and 78
+  of 80 evaluation goals against 73 for executed A* (`docs/03` §4.5.1).
   Per goal: `blocked_pred_trace` / `blocked_true_trace` (the head vs the executor per executed step),
   `n_est_blocked`, `blocked_head_acc`, `est_final` / `pose_final`; over all steps `blocked_head`
   (AUROC, precision, recall). `yaw_source` (`head` | `command`) says whether the dead-reckoned heading comes from the

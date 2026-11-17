@@ -1,8 +1,8 @@
 # S2 — Blocked motion and the scene-reliability exit (roadmap step 2)
 
-- **Status:** proposed 2026-11-13 (ADR-021); release v1.0 (ADR-022); naming and re-localisation parts are audited, blocked motion is open. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-17
-- **Related:** `docs/05-prd.md` (FR-C3, FR-C5, FR-C6, FR-A5), `docs/runbooks/scene-reliability.md` (evidence), `docs/superpowers/plans/2026-11-12-scene-reliability.md`, `memory/DECISIONS.md` (ADR-013, ADR-014), `src/world2/eval/planning_eval.py`, `src/world2/eval/reliability.py`, `src/world2/jepa/planner.py`, `configs/jepa_plan_eval.yaml`, `configs/rollouts.yaml`
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0 (ADR-022); built and measured 2026-11-18; blocked motion ended on the exit `open` (ADR-035, proposed): step 2 stays open; thresholds tagged `[estimate]` and the §6.6 amendment await the owner
+- **Last updated:** 2026-11-18
+- **Related:** `docs/05-prd.md` (FR-C3, FR-C5, FR-C6, FR-A5), `docs/runbooks/scene-reliability.md` (evidence), `docs/superpowers/plans/2026-11-12-scene-reliability.md`, `memory/DECISIONS.md` (ADR-013, ADR-014, ADR-035), `docs/03-eval-plan.md` §4.5.1 (S2 results), `src/world2/eval/planning_eval.py`, `src/world2/eval/reliability.py`, `src/world2/jepa/planner.py`, `configs/jepa_plan_eval.yaml`, `configs/rollouts.yaml`
 
 ## 1. Intent
 
@@ -46,6 +46,13 @@ What the audit found on room, 20 goals, 278 executed steps:
   `stages.rollouts.actions.reverse_frac` 0.012333; `docs/03` gives 3.5 % for v5). The scripted back-off (`backoff_speed: -0.5`, taken
   after 3 blocked steps) issues exactly this kind of action.
 - Planning still succeeds on 20/20 goals, and garden reaches 20/20 with no head at all.
+
+**Outcome (2026-11-18).** Two runs of the stage `blocked_motion` on the room: tuning (20 goals, four arms) and
+evaluation (80 goals, frozen profile). On the evaluation goals `head` reached 79 of 80 (drift 0.0831 m) and `nohead`
+78 of 80 (0.0782 m), against 73 for executed A*; the paired success difference is −1 (95 % interval −4 to 2). In
+closed loop the head is a poor detector of blocked moves: pooled precision 0.0851 and recall 0.2741 on 883
+positives from 15 goals, and on reverse actions it flags none (recall 0.0, precision undefined). The exit is
+`open` with `closed: null`: not kept, not retired (ADR-035, proposed; `docs/03` §4.5.1). No default changed.
 
 ## 3. Why the current measurement cannot settle the question
 
@@ -338,6 +345,26 @@ the GPU ledger against the ceiling of §6.5 (S2-A9).
       or the head as retired with the outcome numbers of the chosen arm.
 - [ ] **S2-A9** GPU-hours used are recorded and do not exceed the ceiling.
 
+### 7.1 Build state per criterion (2026-11-18)
+
+The checkboxes above are the owner's to tick.
+
+| Criterion | State | Evidence |
+|---|---|---|
+| S2-A1 | met | `tests/test_blocked_probe.py::test_literal_trace_metrics`, `tests/test_blocked_probe.py::test_unrounded_probability_survives_json` (green in `make check`, 2026-11-18) |
+| S2-A2 | met | `tests/test_blocked_probe.py::test_head_arm_probe_on_equals_probe_off`, `tests/test_blocked_probe.py::test_probe_does_not_change_the_run` (green in `make check`) |
+| S2-A3 | met | `tests/test_blocked_probe.py::test_labels_equal_independent_loop`, `tests/test_blocked_probe.py::test_forward_into_wall_is_blocked_and_open_floor_is_not` (green in `make check`) |
+| S2-A4 | met | unequal goal sets: `tests/test_blocked_probe.py::test_check_pairing_accepts_equal_and_rejects_unequal_episodes`; missing probe: `tests/test_blocked_decision.py::test_missing_probe_block_is_open_null`; changed frozen configuration: `tests/test_blocked_decision.py::test_astar_none_identity_and_config_hash`, `tests/test_blocked_motion_stage.py::test_eval_mode_override_raises`, `tests/test_blocked_motion_stage.py::test_unfrozen_profile_raises_before_any_input` (green in `make check`) |
+| S2-A5 | met | `configs/validation/blocked-motion-eval.yaml` sha256 `96477dd2423b2d05b6022ef314bbe0c60ce8ad3fbfa3008167963b5c99c73e3d` (`shasum -a 256`) equals `config_sha256` in `eval_result.json` and in `blocked-decision.json`; the profile was committed in `6ff5cc5` (2026-11-17 15:04 UTC) before the eval push (ledger, 15:09:48 UTC) |
+| S2-A6 | met | `probe.status` `measured`: 883 positives (minimum 200 `[estimate]`) from 15 goals (minimum 10); the reverse class meets its support (237 from 9 goals; minima 30 and 5) and reads `pending` with the shortfall named (precision undefined); turn reads `pending` (0 of 30 positives, 0 of 5 goals) |
+| S2-A7 | met | `decide` checked the pull against `artifact_hashes.json` and recomputed the arm table and the probe from `trace.npz`; the decision file's `inputs_sha256` names `artifact_hashes.json`, `eval_result.json` and `trace.npz`; a re-run of `decide` on the same pull gives an equal file |
+| S2-A8 | met in part | ADR-035 records the decision with its numbers; `configs/jepa_plan_eval.yaml` (unchanged: `blocked_correction: head`, `cem.blocked_weight: 2.0`), `docs/01` and `docs/03` match it. The acceptance report shows `M4.blocked_motion` as `pending` (logged): neither a pass nor a retired head |
+| S2-A9 | met in session wall hours; open in allocated hours | Ledger (`out/s2/ledger/`): 2.2444 session wall hours (tuning 0.8217, evaluation 1.4228) against the 4.0 h ceiling; 4.4889 allocated GPU hours on two T4s, above 4.0. The unit awaits the owner (ADR-035) |
+
+- S2-R9 (fix C, one retraining attempt with better reverse and pressing coverage) was not run: its condition
+  (forward recall ≥ 0.6, plan D9) did not hold on tuning (forward recall 0.2804).
+- S2-R10 (the same probe and arms on garden, P2) is outside this plan and was not run.
+
 ## 8. Build order
 
 1. Probe panel, trace fields and `probe_metrics`, with S2-A1 … S2-A3.
@@ -358,8 +385,8 @@ the GPU ledger against the ceiling of §6.5 (S2-A9).
 | Fix B confuses "blocked" with "moved through a textureless area" | Calibrated and reported on validation rollouts before any closed-loop run. |
 | Kaggle unreachable from the dev environment | Launch scripts are prepared to run from the owner's terminal, as on 2026-11-12. |
 | 20 evaluation goals give coarse success numbers | Decisions use paired differences and the probe; success alone never decides. |
-| **Owner:** are the thresholds in §6.6 and the 4 GPU-hour ceiling acceptable? | Used as written unless changed before the freeze. |
-| **Owner:** the §6.6 amendment of 2026-11-17 (support minima make the probe pending; retirement also needs the paired condition; a pending probe that is not retired leaves the step open with `closed: null`; output under `out/s2/`) | Applied by `decide` as written; awaiting the owner's acceptance. |
+| **Owner:** are the thresholds in §6.6 and the 4 GPU-hour ceiling acceptable? | Used as written unless changed before the freeze. The decision of 2026-11-18 used the thresholds as written; ADR-035 lists the owner's open choices. |
+| **Owner:** the §6.6 amendment of 2026-11-17 (support minima make the probe pending; retirement also needs the paired condition; a pending probe that is not retired leaves the step open with `closed: null`; output under `out/s2/`) | Applied by `decide` as written; awaiting the owner's acceptance. The decision of 2026-11-18 used the thresholds as written; ADR-035 lists the owner's open choices. |
 
 ## 10. Calls made by the designer, and what is left to the builder
 

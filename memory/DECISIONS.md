@@ -822,3 +822,79 @@ validation runs fit the T4 (ADR-027, Evidence).
   a case-1 shortfall; whether a release may depend on a paid GPU is the part still to decide,
   because NFR-1 keeps every GPU stage on one free T4 session.
 - Docs only.
+
+## ADR-035 — Blocked motion (S2): the head is neither kept nor retired; step 2 stays open (proposed, 2026-11-18)
+
+**Context.** S2 asks whether the predictor's blocked-step head earns its place in closed-loop planning
+(FR-C5). The S2 §6.6 rule, as amended on 2026-11-17, decides on evaluation episodes with a configuration
+frozen beforehand: keep the head if its counterfactual probe is accurate and the `head` arm is no worse
+than `nohead`; retire it if the frozen candidate arm meets the outcome limits and is no worse than `head`;
+otherwise the step stays open. This ADR is the controller's record of that decision under the owner's
+delegation of 2026-11-16. It is proposed and open to veto.
+
+**Evidence (room, 2026-11-18).** Kernel `shengruan/world2-blocked-motion-mipnerf360-room-s2-eval`
+version 1 (code at `6ff5cc5`, `world2-src` v64), predictor from
+`shengruan/world2-jepa-train-mipnerf360-room-clean-20261109` version 1. Frozen profile
+`configs/validation/blocked-motion-eval.yaml`, sha256
+`96477dd2423b2d05b6022ef314bbe0c60ce8ad3fbfa3008167963b5c99c73e3d`, committed before the launch; the
+kernel and the decision file record the same hash (S2-A5). The decision
+file is `out/s2/world2-blocked-motion-mipnerf360-room-s2-eval-v1-decision/blocked-decision.json`, written
+by `python -m world2.eval.blocked_motion decide` after it checked the pulled files against
+`artifact_hashes.json` and recomputed the arm table and the probe from `trace.npz` (S2-A7).
+
+| Quantity | `head` | `nohead` (retire candidate) | Limit |
+|---|---|---|---|
+| Goals reached of 80 | 79 | 78 | retire: rate ≥ 0.90 and ≥ executed A* (73) |
+| Mean final drift | 0.0831 m | 0.0782 m | retire: ≤ 0.15 m |
+
+Paired difference `nohead` − `head` on the 80 goals (goal-cluster bootstrap, 2,000 replicates, seed 0):
+success −1 (95 % interval −4 to 2); drift −0.0049 m (−0.0234 to 0.0141).
+
+| Probe of the head (label: majority-blocked, threshold 0.5) | Positives | Goals | Precision | Recall | AUROC |
+|---|---|---|---|---|---|
+| Pooled (27,090 pairs) | 883 | 15 | 0.0851 | 0.2741 | 0.6625 |
+| Forward | 646 | 12 | 0.0851 | 0.3746 | 0.7776 |
+| Reverse | 237 | 9 | undefined | 0.0 | 0.6347 |
+| Turn | 0 | 0 | undefined | undefined | undefined |
+
+The keep limits are recall ≥ 0.80 at precision ≥ 0.80 and reverse recall ≥ 0.60, all `[estimate]`.
+
+**Decision (proposed).**
+- The exit is `open`. The head is not kept: its probe is far below the keep limits, and on reverse actions
+  it flags no blocked step at all. The head is not retired: the candidate `nohead` meets the outcome limits
+  (78 of 80, above executed A*, drift 0.078 m) but reaches one goal fewer than `head`, and the rule retires
+  the head only when the candidate is not worse.
+- No default changes. `configs/jepa_plan_eval.yaml` keeps `blocked_correction: head` and
+  `cem.blocked_weight: 2.0`; `backoff_speed` stays −0.5 (fix D did not fire on tuning). No threshold and no
+  gate wording changes.
+- `M4.blocked_motion` stays `binding: false`. The decision file records `closed: null`, so the gate reads
+  `pending` (logged). It is `null` and not `false` because the rule reads a class with an undefined metric
+  as pending: the head predicted no blocked reverse step, so reverse precision is undefined, although the
+  reverse support minima are met (237 positives from 9 goals; minima 30 and 5). The rule is applied as
+  frozen; it is not changed after the result.
+- No further S2 run is made. Fix C (retraining the head) did not qualify on tuning, and the plan has no run
+  after the evaluation.
+
+**Reading of the result.**
+- Both arms beat executed A* (79 and 78 against 73 of 80), with and without the head. The one-goal
+  difference between them is inside its interval (−4 to 2): this run does not show that the head helps, and
+  it does not show that it can be removed without loss.
+- The head is a poor detector of blocked moves in closed loop (pooled precision 0.085, recall 0.274), in
+  contrast to its offline AUROC of 0.9614, which stays a logged value (`M4.blocked_auroc`).
+
+**Budget.** S2 used 2.2444 session wall hours of the 4.0 h ceiling (tuning 0.8217, evaluation 1.4228);
+1.7556 h are unspent. On two T4s this is 4.4889 allocated GPU hours. S2-A9 holds if the ceiling is read in
+session wall hours, as the plan does, and does not hold if it is read in allocated hours; the unit is the
+owner's to confirm.
+
+**Consequences.**
+- Step 2 stays open on blocked motion. Steps 3 and 5 do not depend on it; step 4 inherits the limit
+  (S2 §6.6). S2-A8 is met only in part: this ADR records the decision with its numbers and the config and
+  docs match it, but the acceptance report shows neither a pass nor a retired head.
+- For the owner: accept or veto this ADR; confirm the unit of the ceiling; accept or change the §6.6
+  amendment of 2026-11-17, including whether an undefined precision at met support should read `measured`
+  (the exit would still be `open`, with `closed: false` and the gate a logged fail; `decide` can be re-run
+  on the same pull at no GPU cost).
+- Paths out of `open`, each a new plan and the owner's choice: a larger evaluation set to resolve the
+  one-goal difference; a change of the retire condition from "not worse" to a paired interval; or a fix to
+  the head (fix C, or more reverse-action training data) followed by a new evaluation.
