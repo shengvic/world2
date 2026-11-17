@@ -13,7 +13,8 @@ Filled from pulled Kaggle outputs (`out/kaggle/`, not in git). The per-scene pag
 kernel's `report.json` (`world2 report --json … --acceptance <scene>.acceptance.json`, runbook §4), which keeps the
 marked gate block; this page keeps the images and the reading of each round. A page's `## Edits` section (S3-R11)
 comes from the `edit` stage, which the eval kernel does not mount: `world2 report --json … --add-artifacts <root>`
-adds it (`docs/01-architecture.md` §6.6).
+adds it (`docs/01-architecture.md` §6.6). An added stage is marked in the JSON (`sources.<stage>.added_by`) and on
+the page (named as added in the status line and in Sources).
 
 ## mipnerf360_room (Mip-NeRF 360 `room`, 311 images at `images_4`)
 

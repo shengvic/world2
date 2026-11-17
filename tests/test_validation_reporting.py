@@ -459,6 +459,7 @@ def test_add_artifacts_adds_edit_and_keeps_existing(tmp_path) -> None:  # type: 
         "commit": "c0ffee" * 6,
         "status": "done",
         "finished": "2026-11-17T11:48:38+00:00",
+        "added_by": "report --add-artifacts",
     }
     assert "## Edits" in out.read_text()
 
@@ -604,3 +605,89 @@ def test_add_kernel_and_version_land_in_sources(tmp_path) -> None:  # type: igno
         res = _cli(*common, *bad)
         assert res.exit_code == 2, (bad, res.output)
         assert not out.exists() and not out.with_suffix(".json").exists()
+
+
+# --- fix round 1: an added stage is marked (F1), an empty merge is refused (F2) -----------------------------------
+
+ADDED_STATUS = (
+    "(9 stages found: recon, proxy, name_objects, rollouts, jepa_features, jepa_train, jepa_plan_eval, refiner_probe, "
+    "refiner_train; 1 stage added with `world2 report --add-artifacts` from its own kernel's pulled output: edit)"
+)
+ADDED_SOURCES = (
+    "Which kernel output each stage of this page reflects (the chain the eval kernel mounted). A stage marked "
+    '"added" was not mounted by the eval kernel: it was merged with `world2 report --add-artifacts` from that '
+    "stage's own pulled output."
+)
+
+
+def _merge_cli(tmp_path):  # type: ignore[no-untyped-def]
+    base = _base_report(tmp_path / "room.json")
+    root = _edit_root(tmp_path / "artifacts")
+    out = tmp_path / "page" / "room.md"
+    common = ["--json", str(tmp_path / "room.json"), "--add-artifacts", str(root), "--scene", "room", "--out", str(out)]
+    res = _cli(*common, "--add-kernel", "edit=owner/world2-edit-room", "--add-version", "edit=1")
+    assert res.exit_code == 0, res.output
+    return base, out
+
+
+def test_added_by_marks_only_the_added_source(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import json
+
+    base, out = _merge_cli(tmp_path)
+    written = json.loads(out.with_suffix(".json").read_text())
+    assert written["sources"]["edit"]["added_by"] == "report --add-artifacts"
+    marked = [s for s, src in written["sources"].items() if "added_by" in src]
+    assert marked == ["edit"]
+    for s in base["stages"]:  # type: ignore[attr-defined]
+        assert _canon(written["sources"][s]) == _canon(base["sources"][s])  # type: ignore[index]
+
+
+def test_added_stage_is_named_as_added_on_the_page(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    _, out = _merge_cli(tmp_path)
+    text = out.read_text()
+    assert ADDED_STATUS in text
+    assert "10 stages found" not in text
+    assert ADDED_SOURCES + "\n" in text
+    assert "| edit (added) | `owner/world2-edit-room` | 1 |" in text
+    assert "| recon | `owner/recon` |" in text
+
+
+def test_rerendering_a_merged_json_gives_the_same_page(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    _, out = _merge_cli(tmp_path)
+    page = out.read_text()
+    again = tmp_path / "again" / "room.md"
+    res = _cli("--json", str(out.with_suffix(".json")), "--scene", "room", "--out", str(again))
+    assert res.exit_code == 0, res.output
+    assert again.read_text() == page
+
+
+def test_locally_collected_edit_stage_is_not_marked(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from world2.eval.report import collect
+
+    rep = collect(_edit_root(tmp_path / "artifacts"), "room")
+    assert "added_by" not in rep["sources"]["edit"]
+    text = to_markdown(rep)
+    assert "(1 stages found: edit)" in text and "added with" not in text and "(added)" not in text
+    assert "(the chain the eval kernel mounted).\n" in text
+
+
+def test_empty_merge_exits_2_and_writes_nothing(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from world2.eval.report import ReportMergeError, add_artifacts
+
+    _base_report(tmp_path / "room.json")
+    empty = tmp_path / "artifacts"
+    empty.mkdir()
+    out = tmp_path / "room.md"
+    out.write_text("old page\n")
+    before = (tmp_path / "room.json").read_bytes()
+    res = _cli(
+        "--json", str(tmp_path / "room.json"), "--add-artifacts", str(empty), "--scene", "room", "--out", str(out)
+    )
+    assert res.exit_code == 2, res.output
+    assert out.read_bytes() == b"old page\n" and (tmp_path / "room.json").read_bytes() == before
+    try:
+        add_artifacts({"stages": {}, "sources": {}}, empty, "room", {}, {})
+    except ReportMergeError as e:
+        assert str(empty) in str(e) and "no stage found under" in str(e)
+    else:
+        raise AssertionError("an empty merge must raise")

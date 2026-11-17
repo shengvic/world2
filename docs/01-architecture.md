@@ -416,9 +416,11 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   [--add-kernel <key>=<user/slug>] [--add-version <key>=<N>]` adds the stages found under `<root>`
   (`<stage>/<scene>/metrics.json`) to the report: `<key>` is an added stage or `<stage>.<upstream>` (written to
   `sources.<stage>.upstream.<upstream>`). The added source has the keys `collect` gives one, with `path` relative to
-  `<root>` and `status`, `commit` and `finished` from the stage's manifest (`null` when absent). A stage already in
-  the report, a key naming no added stage, a value that does not parse, or `--add-artifacts` without `--json`
-  exits 2 before anything is written. The room evidence map declares `edit`, so `M6.report_regenerated` reads the
+  `<root>` and `status`, `commit` and `finished` from the stage's manifest (`null` when absent). An added stage is
+  marked in the JSON (`sources.<stage>.added_by: "report --add-artifacts"`) and on the page (named as added in the
+  status line, `<stage> (added)` in Sources). A root with no stage, a stage already in the report, a key naming no
+  added stage, a value that does not parse, or `--add-artifacts` without `--json` exits 2 before anything is
+  written. The room evidence map declares `edit`, so `M6.report_regenerated` reads the
   page's `sources.edit` once the page is rebuilt this way.
 
 ## 7. One-call compositor (ADR-002)
