@@ -230,8 +230,8 @@ The four S3 gates are logged until an ADR; the critic has no threshold (`thresho
 | mipnerf360_room, `shengruan/world2-edit-mipnerf360-room-s3demo-v2` (world2-src v63, T4, 2026-11-17) | `demo`: move 26 (3 124 Gaussians), remove 18 (4 508) | **37.81** (view 8) / 66.86: **fail** (< 40 `[estimate]`) | 0.00012 | 0.894 (object 26; warn) | 0.000106 m: pass | pass / true | 100 dB | orbit 24 of 24 kept (256 × 192, 1 occluded); drive at site 18 (remove), site 26 (move) skipped `no_route` | `s3/r2b-demo-20261117/artifacts/edit/mipnerf360_room/demo/metrics.json` (index `…/mipnerf360_room/metrics.json`, the register's `edit_metrics`) |
 
 The first room run, `-s3demo-v1` (`s3/r2-demo-20261117`), ended `partial` (manifest status) and is not used.
-The room locality gate fails as measured: one view of 24 falls below 40 dB; the threshold is an `[estimate]`
-and stays unchanged here.
+The room locality gate fails as measured: three views of 24 fall below 40 dB (views 0, 2 and 8: 39.89, 39.16 and
+37.81 dB; minimum 37.81 dB at view 8); the threshold is an `[estimate]` and stays unchanged here.
 
 **Critic pairs (S3 §5.6), room `-s3demo-v2`.** Impossible positive, seeded bootstrap interval, no threshold.
 
