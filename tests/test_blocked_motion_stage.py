@@ -643,17 +643,25 @@ def test_kernel_render_lists_the_four_upstreams(tmp_path: Path) -> None:
 # --- Task 8: the frozen profile (S2 §6.1), eval mode and the identity checks (S2 §6.2), the n_goals rule (D13) ---
 
 
-def test_committed_profile_is_the_generated_blank() -> None:
-    """``configs/validation/blocked-motion-eval.yaml`` is written by code (``render_profile(blank_profile(...))``),
-    unfrozen, and loads; its sha256 is that of the raw bytes."""
+def test_committed_profile_is_written_by_code() -> None:
+    """``configs/validation/blocked-motion-eval.yaml`` is written by code in either state: the blank layout before
+    the freeze, the frozen values after it. Its bytes are ``render_profile`` of what the loader reads, and its sha256
+    is that of the raw bytes."""
     from world2.eval.blocked_motion import PROFILE_PATH, blank_profile, load_blocked_profile, render_profile
 
     assert PROFILE_PATH == PROFILE
     raw = (REPO / PROFILE).read_bytes()
-    assert raw == render_profile(blank_profile("mipnerf360_room"))
     prof = load_blocked_profile(REPO)
-    assert prof.values["frozen"] is False and prof.path == PROFILE
-    assert prof.sha256 == hashlib.sha256(raw).hexdigest()
+    assert raw == render_profile(prof.values)
+    assert prof.path == PROFILE and prof.sha256 == hashlib.sha256(raw).hexdigest()
+    if prof.values["frozen"] is False:
+        assert raw == render_profile(blank_profile("mipnerf360_room"))
+    else:
+        v = prof.values
+        assert v["frozen"] is True and v["scene"] == "mipnerf360_room"
+        for key in ("n_goals", "retire_candidate", "tuning_episodes_sha256", "seeds"):
+            assert v[key] is not None, key
+        assert v["seeds"]["tuning"] != v["seeds"]["evaluation"]
 
 
 def _write_profile(root: Path, values: dict[str, Any]) -> None:
@@ -661,6 +669,34 @@ def _write_profile(root: Path, values: dict[str, Any]) -> None:
 
     (root / PROFILE).parent.mkdir(parents=True, exist_ok=True)
     (root / PROFILE).write_bytes(render_profile(values))
+
+
+def test_frozen_profile_round_trips_with_the_same_header(tmp_path: Path) -> None:
+    """A frozen file written by code reads back and re-renders to the same bytes; the header is the blank's header."""
+    from world2.eval import blocked_motion as bm
+
+    arms = ["head", "nohead"]
+    v = bm.blank_profile("mipnerf360_room")
+    v.update(
+        frozen=True,
+        config={"mode": "eval", "arms": arms, "seed": bm.SEEDS["evaluation"], "n_goals": 20, "backoff_speed": -0.5},
+        arms=arms,
+        retire_candidate="nohead",
+        backoff_speed=-0.5,
+        n_goals=20,
+        tuning={"seed": 0, "n_goals": 20},
+        tuning_episodes_sha256="e" * 64,
+        identity=dict.fromkeys(bm.IDENTITY_KEYS, "f" * 64),
+        launch={**{k: {"suffix": "-t1", "version": 1} for k in bm.LAUNCH_UPSTREAM}, "kernel_suffix": "-e1"},
+        plan={**dict.fromkeys(bm.PLAN_KEYS, 1), "need": None, "n_goals": 20, "capped": False},
+    )
+    _write_profile(tmp_path, v)
+    raw = (tmp_path / PROFILE).read_bytes()
+    prof = bm.load_blocked_profile(tmp_path)
+    assert prof.values["frozen"] is True
+    assert raw == bm.render_profile(prof.values)
+    assert b"the freeze commit replaces it with the frozen values" in raw
+    assert b"The committed file is the blank layout" not in raw
 
 
 def test_profile_loader_is_strict(tmp_path: Path) -> None:

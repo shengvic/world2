@@ -2,7 +2,8 @@
 #
 # Written by code only: `python -m world2.eval.blocked_motion freeze --pull <tuning pull> ...` fills it from a
 # tuning run of the stage `blocked_motion` (mode tune) and sets `frozen: true`; never edit a value by hand.
-# The committed file is the blank layout (`frozen: false`, every value only freeze can know is null).
+# Until the freeze the committed file is the blank layout (`frozen: false`, every value only freeze can know is
+# null); the freeze commit replaces it with the frozen values, and a frozen file is never written again.
 # The stage `blocked_motion` in mode eval reads this file and nothing else for its settings: it refuses an
 # unfrozen profile, another scene, or a launch that overrides any key but `mode` and `budget_s`, and records
 # this file's SHA-256 as `config_sha256`. `n_goals` follows the D13 rule (the `plan` block holds its inputs).
