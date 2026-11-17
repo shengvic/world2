@@ -4,8 +4,8 @@
   block at the top of `simroom.md`, `mipnerf360_room.md` and `mipnerf360_garden.md` and the README scoreboard, all
   written by `world2 docs-sync` from `<scene>.acceptance.json` (`make docs-check` fails when one is stale); the rest of
   room page comes from the clean eval kernel `shengruan/world2-eval-mipnerf360-room-clean` v3 (run 2026-11-17 local
-  time, 2026-11-16 UTC), the rest of the
-  garden page from the eval `-final` kernel of 2026-11-09 (window split, history)
+  time, 2026-11-16 UTC) plus the `edit` stage added from `shengruan/world2-edit-mipnerf360-room-s3demo-v2` v1, the
+  rest of the garden page from the eval `-final` kernel of 2026-11-09 (window split, history)
 - **Last updated:** 2026-11-17
 - **Related:** `docs/03-eval-plan.md` (gates and tables), `docs/runbooks/kaggle-run.md`, `memory/SESSION_LOG.md`
 
@@ -23,6 +23,12 @@ CPU): recon v1 · proxy v2 · name_objects v7 (step-2 run, 23 named, size prior 
 jepa_features -v6 v1 · jepa_train -clean-20261109 v1 · jepa_plan_eval -clean-1111 v1 · refiner_probe v3 ·
 refiner_train -v2 v1 (`partial`) · refiner_eval -v2 v1. v2 of that kernel did not mount `refiner_probe`, so room
 `M6.report_regenerated` failed on it; v3 mounts it with an explicit `--upstream`.
+**Edit stage** (S3, added to the page on 2026-11-17 with `world2 report --add-artifacts`; the eval kernel does not
+mount it): `shengruan/world2-edit-mipnerf360-room-s3demo-v2` v1 (T4, code at `4d0edb8b`), edit `demo` (move object 26,
+remove object 18). The page's `## Edits` row reads: locality minimum 37.8 dB against the 40 dB `[estimate]`
+(**fail**; the median is 66.9 dB and view 8 is the worst), hole fraction 0.00012, residue ratio 0.894 (warning),
+deterministic, settle penetration 0.000106 m, source unchanged, critic AUROC 0.573 [0.454, 0.684] over 23 valid
+pairs (the interval includes 0.5). The four `S3.*` gates are logged, not binding.
 The page's critic row is that evaluation's own figure on its clips; the gate `M4.critic_auroc` reads the 30-rollout
 audit (`out/validation/remaining-gpu-audit.json`), listed in the page's "Gate evidence outside this page".
 **Final chain** (history; the page until 2026-11-17, `world2-eval-mipnerf360-room-final` v1): recon v1 · proxy v2 ·

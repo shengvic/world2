@@ -4,11 +4,15 @@
 # pulled). `world2 acceptance --scene mipnerf360_room` reads this map.
 #
 # docs/results/mipnerf360_room.json is the committed results page of `world2-eval-mipnerf360-room-clean`
-# v3 (CPU, run 2026-11-17 local time, generated.when 2026-11-16 UTC; world2-src v59; a byte-for-byte copy of
-# its report.json): it nests each stage's metrics.json under `stages.<stage>` and names the kernel and version
-# of each under `sources.<stage>` — recon v1, proxy v2, name_objects v7, rollouts -v6 v2, jepa_features -v6 v1,
-# jepa_train -clean-20261109 v1, jepa_plan_eval -clean-1111 v1, refiner_probe v3, refiner_train -v2 v1
-# (partial), refiner_eval -v2 v1.
+# v3 (CPU, run 2026-11-17 local time, generated.when 2026-11-16 UTC; world2-src v59): that kernel's
+# report.json plus one stage it did not mount. It nests each stage's metrics.json under `stages.<stage>` and
+# names the kernel and version of each under `sources.<stage>` — recon v1, proxy v2, name_objects v7,
+# rollouts -v6 v2, jepa_features -v6 v1, jepa_train -clean-20261109 v1, jepa_plan_eval -clean-1111 v1,
+# refiner_probe v3, refiner_train -v2 v1 (partial), refiner_eval -v2 v1.
+# The `edit` stage (S3) was added on 2026-11-17 with `world2 report --add-artifacts` from the pulled output of
+# `world2-edit-mipnerf360-room-s3demo-v2` v1 (out/s3/r2b-demo-20261117/artifacts); its source carries
+# `added_by`. The eval kernel's stages and sources are unchanged by the merge, but the file is no longer a
+# byte-for-byte copy of the eval kernel's report.json.
 # One source per stage points at it with that stage's kernel, and `overrides` move the register's keys
 # under `stages.<stage>`.
 #

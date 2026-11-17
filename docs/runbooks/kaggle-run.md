@@ -149,6 +149,16 @@ kernel and key, so a figure in the page is never mistaken for the one a gate rea
 `--eval-kernel shengruan/world2-eval-mipnerf360-room-clean --eval-version 3 --evidence-map
 configs/evidence/mipnerf360_room.yaml`.
 
+A stage the eval kernel did not mount is added to a committed page with `--add-artifacts <root>` (the pulled
+output of that stage's own kernel), `--add-kernel <stage>=<owner/slug>` and `--add-version <stage>=<N>`
+(`<stage>.<upstream>=…` names an upstream of the added stage). The source is marked `added_by` in the JSON and
+"added" on the page; a stage already in the report, or a root with no stage, exits 2 and writes nothing. The
+room page's `edit` stage (S3) was added this way on 2026-11-17, with `--json docs/results/mipnerf360_room.json`:
+`--add-artifacts out/s3/r2b-demo-20261117/artifacts --add-kernel
+edit=shengruan/world2-edit-mipnerf360-room-s3demo-v2 --add-version edit=1 --add-kernel
+edit.jepa_train=shengruan/world2-jepa-train-mipnerf360-room-clean-20261109 --add-version edit.jepa_train=1`.
+A later run of the same command needs a `--json` without the `edit` stage (the eval kernel's `report.json`).
+
 The kernel log lists `eval: <stage> ← <kernel> (<status>, commit …)` per stage; `n_stages` in its metrics must equal the
 number of upstream kernels, otherwise a mount is missing (check `kernel_sources` in the rendered `kernel-metadata.json`).
 `make report SCENE=<scene>` still collects from a local `out/kaggle/<stage>/<scene>/` layout when every stage was pulled.
