@@ -1,12 +1,13 @@
 // The render backend (ruling 4): the viewer reaches the splat library only through RenderBackend. The Spark adapter
 // is tested here with stand-in pieces and a stand-in renderer (Node has no WebGL); the bake-off and the browser
 // smoke test cover real drawing.
-import { type Group, Matrix4, Object3D, PerspectiveCamera, Quaternion, Scene, Vector3 } from "three";
+import { type Group, Matrix4, type Object3D, PerspectiveCamera, Quaternion, Scene, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import type { OpenCvCamera } from "../src/bundle/types";
 import { applyOpenCvCamera, makeWorldRoot, poseMatrix } from "../src/math/conventions";
 import type { RenderBackend } from "../src/render/backend";
-import { guardProjection, type PieceFactory, SparkBackend, type SplatPiece } from "../src/render/spark";
+import { guardProjection, SparkBackend } from "../src/render/spark";
+import { type Deferred, fakePieces } from "./fake-pieces";
 
 const CAM: OpenCvCamera = {
   name: "c",
@@ -24,37 +25,6 @@ const CAM: OpenCvCamera = {
   h: 720,
 };
 
-interface Deferred {
-  resolve: () => void;
-  reject: (e: Error) => void;
-}
-
-/** Stand-in pieces: one Object3D per URL, counted once ready; loading finishes when the test says so. */
-function fakePieces(counts: Record<string, number>): { factory: PieceFactory; pending: Map<string, Deferred> } {
-  const pending = new Map<string, Deferred>();
-  const factory: PieceFactory = (url) => {
-    let ready = false;
-    let d: Deferred = { resolve: () => undefined, reject: () => undefined };
-    const promise = new Promise<void>((resolve, reject) => {
-      d = {
-        resolve: () => {
-          ready = true;
-          resolve();
-        },
-        reject,
-      };
-    });
-    pending.set(url, d);
-    const piece: SplatPiece = {
-      object: new Object3D(),
-      ready: promise,
-      count: () => (ready ? (counts[url] ?? 0) : 0),
-    };
-    return piece;
-  };
-  return { factory, pending };
-}
-
 function setup(counts: Record<string, number> = { "bg.ply": 100, "obj_7.ply": 12 }) {
   const scene = new Scene();
   const root: Group = makeWorldRoot();
@@ -66,6 +36,11 @@ function setup(counts: Record<string, number> = { "bg.ply": 100, "obj_7.ply": 12
   const { factory, pending } = fakePieces(counts);
   const backend: RenderBackend = new SparkBackend({ renderer, scene, root, pieces: factory });
   return { scene, root, camera, renderer, calls, pending, backend };
+}
+
+/** The piece object still loading under id -1 (pieceObject reads the same map). */
+function root0(b: RenderBackend): Object3D {
+  return (b as SparkBackend).pieceObject(-1);
 }
 
 async function loaded(b: RenderBackend, pending: Map<string, Deferred>, url: string, id: number): Promise<void> {
@@ -103,6 +78,33 @@ describe("SparkBackend (RenderBackend)", () => {
     expect(backend.gaussianCount()).toBe(0);
     await loaded(backend, pending, "bg.ply", -1); // the id is free again
     expect(backend.gaussianCount()).toBe(100);
+  });
+
+  it("frees a piece whose load fails (B-M5)", async () => {
+    const { pending, backend } = setup();
+    const p = backend.loadPiece("bg.ply", -1);
+    let disposed = 0;
+    const object = root0(backend);
+    (object as Object3D & { dispose?: () => void }).dispose = () => {
+      disposed += 1;
+    };
+    pending.get("bg.ply")?.reject(new Error("bad ply"));
+    await expect(p).rejects.toThrow(/bad ply/);
+    expect(disposed).toBe(1);
+  });
+
+  it("loads a piece hidden and uncounted until it is shown (a staged swap)", async () => {
+    const { pending, backend } = setup();
+    await loaded(backend, pending, "bg.ply", -1);
+    const p = backend.loadPiece("obj_7.ply", 7, { hidden: true });
+    pending.get("obj_7.ply")?.resolve();
+    await p;
+    const object = (backend as SparkBackend).pieceObject(7);
+    expect(object.visible).toBe(false);
+    expect(backend.gaussianCount()).toBe(100);
+    backend.setPieceVisible(7, true);
+    expect(object.visible).toBe(true);
+    expect(backend.gaussianCount()).toBe(112);
   });
 
   it("places a piece by its matrix inside the z-up root, as recorded", async () => {

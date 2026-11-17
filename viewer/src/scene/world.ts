@@ -10,12 +10,15 @@ import {
   Group,
   Line,
   LineBasicMaterial,
+  type Material,
   Matrix4,
+  type Object3D,
   PerspectiveCamera,
   Ray,
   Scene,
   Vector3,
 } from "three";
+import { BundleLoadError } from "../bundle/load";
 import type { LoadedBundle, PieceEntry, Pose, Track, Vec3 } from "../bundle/types";
 import { FlyControl } from "../camera/fly";
 import { applyFreeCamera, type FreeControl } from "../camera/free";
@@ -45,6 +48,15 @@ import {
 import { planSwap } from "./swap";
 
 export type CameraMode = "orbit" | "fly" | "robot";
+
+/** Splat pieces loading at once (B-I2: a pool, so a world of many objects does not open every request together). */
+export const PIECE_POOL = 8;
+
+interface StagedPiece {
+  piece: PieceEntry;
+  key: number;
+  ok: boolean;
+}
 
 /** Deliberate overlay faults for the geometry check's negative case (overlays only, never the splat). */
 export type OverlayFault = "yaw-sign" | "offset-5cm";
@@ -96,8 +108,14 @@ export class World {
   private room: Group | null = null;
   private floor: [number, number][] = [];
   private programPoses = new Map<number, Pose>();
-  /** The loaded splat pieces: id → file, as the bundle names it (the toggle keeps a piece whose file is the same). */
-  private pieceFiles = new Map<number, string>();
+  /**
+   * The drawn splat pieces: object id → backend key and file, as the bundle names it (the toggle keeps a piece whose
+   * file is the same). Every load gets a fresh key, so a new world's piece loads beside the old one of the same id.
+   */
+  private pieces = new Map<number, { key: number; file: string }>();
+  private nextKey = 0;
+  /** Piece loads started since the page opened (the test hook reports it: a kept piece is not loaded again). */
+  pieceLoads = 0;
   /** Edit preview poses (S5-R6): they win over the replayed and the program pose. */
   private preview = new Map<number, Pose>();
   /** The yaw handle: a line from the top centre of the box it is attached to along the object's +x. */
@@ -140,7 +158,8 @@ export class World {
 
   /** Load the bundle's pieces and overlays; frame the floor. */
   async load(loaded: LoadedBundle): Promise<void> {
-    await this.loadPieces(loaded, loaded.bundle.pieces);
+    const staged = await this.stagePieces(loaded, loaded.bundle.pieces);
+    this.commitPieces([], staged);
     this.buildOverlays(loaded);
     this.reset();
   }
@@ -149,22 +168,18 @@ export class World {
    * Show another world of the bundle in place (the before/after toggle, ruling 4): pieces whose file is the same
    * stay loaded, the rest are removed or loaded; the overlays are rebuilt; the camera is kept; the edit preview and
    * the yaw handle are cleared; the selection is kept when the object exists in the new world. The track is
-   * dropped: the caller sets the new world's track (setTrack).
+   * dropped: the caller sets the new world's track (setTrack). The new pieces load hidden, all at once, before
+   * anything old goes; if any fails, they are all removed and the old world stays as it was (B-I1).
    */
   async swap(loaded: LoadedBundle): Promise<void> {
-    const plan = planSwap(this.pieceFiles, loaded.bundle.pieces);
-    for (const id of plan.drop) {
-      this.backend.removePiece(id);
-      this.pieceFiles.delete(id);
-    }
-    await this.loadPieces(loaded, plan.load);
+    const plan = planSwap(this.loadedPieceMap(), loaded.bundle.pieces);
+    const staged = await this.stagePieces(loaded, plan.load);
+    // from here on nothing awaits: the old world is replaced in one step
+    this.commitPieces(plan.drop, staged);
     const selected = this.selected;
     this.select(null);
     this.showHandle(null);
-    for (const box of this.boxes.values()) this.boxLayer.remove(box.poseNode);
-    this.boxes.clear();
-    this.programPoses.clear();
-    if (this.room !== null) this.root.remove(this.room);
+    this.disposeOverlays();
     this.buildOverlays(loaded);
     this.preview.clear();
     this.track = null;
@@ -174,14 +189,82 @@ export class World {
     this.applyCamera();
   }
 
-  private async loadPieces(loaded: LoadedBundle, pieces: readonly PieceEntry[]): Promise<void> {
+  /** The drawn pieces, id and file, in load order. */
+  loadedPieces(): [number, string][] {
+    return [...this.pieces].map(([id, p]) => [id, p.file]);
+  }
+
+  private loadedPieceMap(): Map<number, string> {
+    return new Map([...this.pieces].map(([id, p]) => [id, p.file]));
+  }
+
+  /**
+   * Load pieces hidden, at most PIECE_POOL at a time, each placed by its program pose as it resolves (B-I2). On any
+   * failure every piece loaded here is removed and one BundleLoadError names each failed file.
+   */
+  private async stagePieces(loaded: LoadedBundle, pieces: readonly PieceEntry[]): Promise<StagedPiece[]> {
     const poses = new Map(loaded.program.objects.map((o) => [o.id, o.pose]));
-    for (const piece of pieces) {
-      await this.backend.loadPiece(new URL(piece.file, loaded.base).href, piece.id);
-      this.pieceFiles.set(piece.id, piece.file);
-      const pose = poses.get(piece.id);
-      this.backend.setPieceMatrix(piece.id, piece.id === -1 || pose === undefined ? new Matrix4() : poseMatrix(pose));
+    const staged: StagedPiece[] = pieces.map((piece) => ({ piece, key: this.nextKey++, ok: false }));
+    const failed: string[] = [];
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      for (let i = next++; i < staged.length; i = next++) {
+        const s = staged[i] as StagedPiece;
+        this.pieceLoads += 1;
+        try {
+          await this.backend.loadPiece(new URL(s.piece.file, loaded.base).href, s.key, { hidden: true });
+        } catch (e) {
+          failed.push(`${s.piece.file} (${e instanceof Error ? e.message : String(e)})`);
+          continue;
+        }
+        s.ok = true;
+        const pose = poses.get(s.piece.id);
+        this.backend.setPieceMatrix(s.key, s.piece.id === -1 || pose === undefined ? new Matrix4() : poseMatrix(pose));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PIECE_POOL, staged.length) }, worker));
+    if (failed.length > 0) {
+      for (const s of staged) if (s.ok) this.backend.removePiece(s.key);
+      throw new BundleLoadError(`refused: splat pieces did not load: ${failed.join("; ")}`);
     }
+    return staged;
+  }
+
+  /** Drop the old pieces and show the staged ones, in one synchronous step (keeps the sequential load order). */
+  private commitPieces(drop: readonly number[], staged: readonly StagedPiece[]): void {
+    for (const id of drop) {
+      const old = this.pieces.get(id);
+      if (old === undefined) continue;
+      this.backend.removePiece(old.key);
+      this.pieces.delete(id);
+    }
+    for (const s of staged) {
+      this.backend.setPieceVisible(s.key, true);
+      this.pieces.set(s.piece.id, { key: s.key, file: s.piece.file });
+    }
+  }
+
+  /** Take the box, room and robot overlays out of the scene and free their geometry and materials (B-M4). */
+  private disposeOverlays(): void {
+    const free = (o: Object3D): void =>
+      o.traverse((n) => {
+        const line = n as Object3D & { geometry?: BufferGeometry; material?: Material };
+        line.geometry?.dispose();
+        line.material?.dispose();
+      });
+    for (const box of this.boxes.values()) {
+      this.boxLayer.remove(box.poseNode);
+      free(box.poseNode);
+    }
+    this.boxes.clear();
+    this.programPoses.clear();
+    if (this.room !== null) {
+      this.root.remove(this.room);
+      free(this.room);
+      this.room = null;
+    }
+    this.root.remove(this.robotMarker);
+    free(this.robotMarker);
   }
 
   /** The program's boxes, room outline, floor and robot marker. */
@@ -261,10 +344,10 @@ export class World {
       const pose = this.preview.get(box.id) ?? tracked.get(box.id) ?? this.programPoses.get(box.id);
       if (pose !== undefined) setPose(box.poseNode, faultPose(pose, this.fault));
     }
-    for (const id of this.pieceFiles.keys()) {
+    for (const [id, piece] of this.pieces) {
       if (id === -1) continue;
       const pose = this.preview.get(id) ?? tracked.get(id) ?? this.programPoses.get(id);
-      if (pose !== undefined) this.backend.setPieceMatrix(id, poseMatrix(pose));
+      if (pose !== undefined) this.backend.setPieceMatrix(piece.key, poseMatrix(pose));
     }
     if (sample !== null) {
       setPose(this.robotMarker, sample.robot);

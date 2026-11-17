@@ -90,12 +90,12 @@ async function main(): Promise<void> {
   let edits: EditState | null = null;
   /** The world shown of a bundle with both worlds of an edit; null for a bundle with one. */
   let side: Side | null = null;
-  /** Seeks waiting for their frame to be drawn (resolved after the next render). */
-  let drawn: (() => void)[] = [];
   let resolveReady: () => void = () => undefined;
-  const ready = new Promise<void>((r) => {
-    resolveReady = r;
+  const ready = new Promise<void>((resolve, reject) => {
+    resolveReady = resolve;
+    failReady = reject; // a page that fails to load rejects ready instead of leaving it pending (119)
   });
+  ready.catch(() => undefined); // the page reports the failure on #error; only a waiting test needs the rejection
   installTestHook(window, {
     ready,
     state: () => ({
@@ -107,14 +107,20 @@ async function main(): Promise<void> {
       world: side,
       pending: edits?.pending ?? [],
       gaussians: world.backend.gaussianCount(),
+      piece_loads: world.pieceLoads,
     }),
     seek: (k) => {
-      if (playback === null) return Promise.reject(new Error("no rollout is loaded"));
-      playback.seekFrame(k);
-      world.applyTime(playback.tau);
-      clip.frame(world.frame);
-      timeline.update();
-      return new Promise<void>((r) => drawn.push(r));
+      try {
+        if (playback === null) throw new Error("no rollout is loaded");
+        playback.seekFrame(k);
+        world.applyTime(playback.tau);
+        clip.frame(world.frame);
+        timeline.update();
+        world.render(); // drawn here, not on the next animation frame: a hidden tab runs none (138)
+        return Promise.resolve();
+      } catch (e) {
+        return Promise.reject(e); // a bad frame rejects; it never throws at the caller (138)
+      }
     },
     boxCornersPx: () => ({ frame: world.frame, corners: world.cornersPx() }),
     setOverlayFault: (kind) => world.setOverlayFault(kind),
@@ -263,9 +269,13 @@ async function main(): Promise<void> {
   const rolloutSelect = el<HTMLSelectElement>("rollout");
   fillRollouts(rolloutSelect, bundle.rollouts);
   const base = loaded.base;
+  let opening = 0; // the latest openRollout wins: an earlier one still loading drops its track (B-I1, 137)
   const openRollout = async (name: string): Promise<void> => {
+    const mine = ++opening;
     const entry = bundle.rollouts.find((r) => r.name === name);
-    track = entry === undefined ? null : await loadTrack(base, entry);
+    const got = entry === undefined ? null : await loadTrack(base, entry);
+    if (mine !== opening) return;
+    track = got;
     playback = track === null ? null : new Playback(track.t);
     world.setTrack(track);
     timeline.setPlayback(playback, track?.blocked ?? []);
@@ -287,12 +297,17 @@ async function main(): Promise<void> {
     (to) => {
       if (side === null || to === side || swapping) return;
       swapping = true;
-      toggle.busy(true);
+      const busy = (on: boolean): void => {
+        toggle.busy(on);
+        rolloutSelect.disabled = on || bundle.rollouts.length === 0;
+        editPanel.setBusy(on);
+      };
+      busy(true);
       showWorld(to)
         .catch(showError)
         .finally(() => {
           swapping = false;
-          toggle.busy(false);
+          busy(false);
         });
     },
   );
@@ -454,9 +469,6 @@ async function main(): Promise<void> {
       }
     }
     world.render();
-    const done = drawn;
-    drawn = [];
-    for (const r of done) r();
     if (!labelLayer.hidden) {
       for (const [id, px] of world.labelPixels()) {
         const label = labels.get(id);
@@ -481,4 +493,10 @@ async function main(): Promise<void> {
   requestAnimationFrame(frame);
 }
 
-main().catch(showError);
+/** Rejects the test hook's ready (set once main has made it). */
+let failReady: (e: unknown) => void = () => undefined;
+
+main().catch((e: unknown) => {
+  showError(e);
+  failReady(e);
+});

@@ -66,11 +66,12 @@ export class SparkBackend implements RenderBackend {
     return new SparkBackend({ renderer, scene, root });
   }
 
-  async loadPiece(url: string, id: number): Promise<void> {
+  async loadPiece(url: string, id: number, opts: { hidden?: boolean } = {}): Promise<void> {
     if (this.pieces.has(id)) throw new Error(`piece ${id} is already loaded`);
     const piece = this.makePiece(url);
     piece.object.matrixAutoUpdate = false;
     piece.object.name = `piece ${id}`;
+    piece.object.visible = opts.hidden !== true;
     this.pieces.set(id, piece);
     this.root.add(piece.object);
     try {
@@ -78,8 +79,13 @@ export class SparkBackend implements RenderBackend {
     } catch (e) {
       this.root.remove(piece.object);
       if (this.pieces.get(id) === piece) this.pieces.delete(id);
+      (piece.object as Object3D & { dispose?: () => void }).dispose?.();
       throw e;
     }
+  }
+
+  setPieceVisible(id: number, visible: boolean): void {
+    this.pieceObject(id).visible = visible;
   }
 
   setPieceMatrix(id: number, m: Matrix4): void {
@@ -102,7 +108,7 @@ export class SparkBackend implements RenderBackend {
 
   gaussianCount(): number {
     let n = 0;
-    for (const p of this.pieces.values()) n += p.count();
+    for (const p of this.pieces.values()) if (p.object.visible) n += p.count();
     return n;
   }
 

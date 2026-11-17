@@ -263,8 +263,13 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
   what it shows.
 - Before and after (S5-R10, P1): a bundle with `worlds` shows a World switch, Before and After.
   The page opens the after world. A toggle swaps worlds in place: the camera stays; pieces whose
-  file is the same stay loaded, the rest go through `RenderBackend.removePiece` and `loadPiece`;
-  overlays, object list, labels and rollout list are rebuilt; the selection stays when the object
+  file is the same stay loaded. The new world's other pieces load together (at most 8 at a time),
+  hidden and uncounted; only when every one has loaded are the old pieces removed and the new ones
+  shown, in one step. A piece that fails to load leaves the old world shown and usable, the loaded
+  new pieces are removed, and the error names every failed file. While a swap runs, the World
+  switch, the rollout list and the edit-file input are disabled; of two quick rollout choices the
+  later one wins. Then overlays (their geometry and materials freed), object list, labels and
+  rollout list are rebuilt; the selection stays when the object
   exists in the new world. A drive clip gives way to the other world's drive clip at the same
   frame (clamped, paused); any other track to the new world's first track at frame 0. The header
   names the world shown and its program hash. A bundle without `worlds` shows no switch.
@@ -366,8 +371,9 @@ make viewer-e2e       # browser smoke test on a SimRoom bundle
   compare, and for a bundle that lacks `bundle.json`, `program.json` or the track file (a
   `refused: …` message, no traceback).
 - The page opened with `?test=1` exposes `window.__world2`: `state()` (scene, program hash,
-  frame, rollout, camera, pending edits, Gaussians), `ready`, `seek(frame)` (pauses on that frame and resolves
-  once it is drawn), `boxCornersPx()` (the drawn box corners, read from the line vertices through
+  frame, rollout, camera, world, pending edits, Gaussians, `piece_loads`: the piece loads started so far),
+  `ready` (rejects when the page fails to load), `seek(frame)` (pauses on that frame, draws it at once and
+  resolves; a bad frame rejects), `boxCornersPx()` (the drawn box corners, read from the line vertices through
   their world matrix and the active camera, in recorded-camera pixels in the robot camera) and
   `setOverlayFault("offset-5cm" | "yaw-sign" | null)`. A fault moves the box overlays only
   (+5 cm on world x, or the quaternion's z negated). The check passes when every compared corner is

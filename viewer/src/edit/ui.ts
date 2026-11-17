@@ -99,6 +99,11 @@ export class EditPanel {
     this.refresh(state.draftError ?? (state.pending.length > 0 ? "draft restored" : ""));
   }
 
+  /** While the page swaps worlds no edit file can be loaded (B-I1); editing a disabled bundle stays off. */
+  setBusy(busy: boolean): void {
+    this.el.file.disabled = busy || !this.state.editEnabled;
+  }
+
   /** The selection changed: fill the fields with the object's shown pose and say whether it can be moved. */
   selectionChanged(): void {
     this.refresh(null);

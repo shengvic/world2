@@ -16,6 +16,8 @@ export interface ViewerState {
   world: "before" | "after" | null;
   /** Gaussians the render backend reports for the loaded pieces (the header shows the same number). */
   gaussians: number;
+  /** Splat piece loads started since the page opened (a piece the toggle keeps is not loaded again). */
+  piece_loads: number;
 }
 
 export interface TestHook {
