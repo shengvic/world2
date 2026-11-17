@@ -159,6 +159,16 @@ profile's raw bytes, and `resolved_config_sha256`, the hash of the canonical JSO
 regenerates the tuning episodes, checks their hash and that the evaluation episodes are disjoint from them, and
 checks the checkpoint identity, all before it writes the trace.
 
+`freeze` (run on the developer's machine, not in the kernel) checks, in this order: (1) the pulled
+`tuning_episodes.json` hashes (sha256 of its bytes) to `tuning_episodes_sha256` of `eval_result.json`, a missing file
+being the same refusal; (2) the tuning episodes redrawn from `grid.npz` equal the pulled ones by value: same count,
+`null` only against `null`, `goal`, `start`, `goal_xy` and `path` exactly, `heading` and `yaw0` within an absolute
+`1e-12` rad (`REDRAW_ATOL`, a numerical-equality tolerance, not a gate threshold); a mismatch names the first episode
+index and field; (3) the evaluation episodes are disjoint from them. The profile records the kernel's
+`tuning_episodes_sha256`. The canonical episode hash is taken over `repr`-exact floats, so it is bound to the platform
+that drew the episodes (`np.arctan2` differs in the last bit between macOS and Linux): the eval stage's check is
+byte-exact and must run on the platform of the tuning run (Kaggle), while `freeze` compares values.
+
 ### 6.3 Outcome arms
 
 All arms use the same goals, starts and initial yaw (the paired check in `eval.reliability`

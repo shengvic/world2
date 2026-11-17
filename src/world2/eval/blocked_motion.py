@@ -37,7 +37,9 @@ with ``check_profile_overrides`` (only ``LAUNCH_KEYS`` may be launched), ``verif
 
 ``freeze`` fills the unfrozen profile from the hash-checked tuning pull (numbers come from the pull, never by
 hand) and refuses a frozen profile, an eval pull, an incomplete arm, a short or unlimited budget, a negative
-bootstrap and ``n_goals`` 0; ``print-push-args`` prints the ``world2 kaggle push`` arguments of the eval launch.
+bootstrap and ``n_goals`` 0, and checks the pulled ``tuning_episodes.json`` by hash and the episodes redrawn from
+``grid.npz`` against it by value (``check_redraw``, ``REDRAW_ATOL`` on the angles); ``print-push-args`` prints the
+``world2 kaggle push`` arguments of the eval launch.
 Exit status 2 on a refusal.
 
 The decision (S2 §6.6, S2-R7, plan D12, Task 9) and the S2 ledger, three more subcommands::
@@ -1048,6 +1050,34 @@ def check_disjoint(tuning: Sequence[Any], evaluation: Sequence[Any]) -> None:
         raise ValueError(f"evaluation episodes {hit} repeat a tuning (start, goal): the sets must be disjoint")
 
 
+# libm last-bit differences (np.arctan2) between platforms move heading / yaw0 by an ulp or two; this is a
+# numerical-equality tolerance in radians for comparing a redraw with a pulled file, not a gate threshold
+REDRAW_ATOL = 1e-12
+
+
+def check_redraw(pulled: Sequence[Any], redrawn: Sequence[Any]) -> None:
+    """Raises ``ValueError`` unless the episodes redrawn on this machine equal the ``pulled`` rows (the parsed
+    ``tuning_episodes.json``): same length, ``None`` only against ``None``, ``goal``, ``start``, ``goal_xy`` and
+    ``path`` exactly (as ``episodes_json`` writes them), ``heading`` and ``yaw0`` within ``REDRAW_ATOL``. The
+    message names the first episode index and field that differ, with both values."""
+    if len(pulled) != len(redrawn):
+        raise ValueError(f"the pulled tuning episodes number {len(pulled)}, the redraw {len(redrawn)}")
+    for i, (a, e) in enumerate(zip(pulled, redrawn, strict=True)):
+        if a is None or e is None:
+            if not (a is None and e is None):
+                what = "None" if e is None else "an episode"
+                raise ValueError(f"episode {i}: pulled {a!r} differs from the redraw ({what})")
+            continue
+        b = json.loads(episodes_json([e]))[0]
+        for k in ("goal", "start", "goal_xy", "path"):
+            if a.get(k) != b[k]:
+                raise ValueError(f"episode {i}: {k} pulled {a.get(k)!r} differs from redrawn {b[k]!r}")
+        for k in ("heading", "yaw0"):
+            x = a.get(k)
+            if not isinstance(x, (int, float)) or not abs(float(x) - b[k]) <= REDRAW_ATOL:
+                raise ValueError(f"episode {i}: {k} pulled {x!r}, redrawn {b[k]!r}, differ by more than {REDRAW_ATOL}")
+
+
 def _resolve_pull(pull: Path) -> Path:
     if (pull / "eval_result.json").is_file():
         return pull
@@ -1080,7 +1110,11 @@ def freeze(
     pull: Path, remaining_s: int, push_timeout_s: float, rel: str, launch: dict[str, Any], repo_root: Path
 ) -> BlockedProfile:
     """Fill the unfrozen profile at ``repo_root/rel`` from the tuning pull ``pull`` (plan Task 8 ruling 6) and write
-    it with ``frozen: true``. Raises ``ValueError`` on every refusal; the file is written only when all pass."""
+    it with ``frozen: true``. Raises ``ValueError`` on every refusal; the file is written only when all pass.
+    The pulled ``tuning_episodes.json`` must hash to ``tuning_episodes_sha256``; the episodes redrawn from
+    ``grid.npz`` must equal it by value (``check_redraw``: ``heading`` / ``yaw0`` within ``REDRAW_ATOL``, the rest
+    exactly), because the byte hash is bound to the platform that drew them; then they must be disjoint from the
+    evaluation episodes."""
     import numpy as np
 
     from world2.common.io import sha256_bytes
@@ -1162,8 +1196,15 @@ def freeze(
     grid = OccupancyGrid(np.asarray(g["origin"], np.float64), res, np.asarray(g["occupied"], bool))
     yaw_noise = float(cfg.get("yaw_noise", DEFAULTS["yaw_noise"]))
     tuning_eps = sample_episodes(grid, tune_n, SEEDS["tuning"], yaw_noise, MIN_DIST, MAX_DIST)
-    if sha256_bytes(episodes_json(tuning_eps)) != ev["tuning_episodes_sha256"]:
-        raise ValueError(f"{d}: the tuning episodes redrawn from grid.npz do not hash to tuning_episodes_sha256")
+    eps_file = d / "tuning_episodes.json"
+    eps_bytes = eps_file.read_bytes() if eps_file.is_file() else None
+    if eps_bytes is None or sha256_bytes(eps_bytes) != ev["tuning_episodes_sha256"]:
+        got = None if eps_bytes is None else sha256_bytes(eps_bytes)
+        raise ValueError(f"{eps_file}: sha256 {got} is not tuning_episodes_sha256 ({ev['tuning_episodes_sha256']})")
+    try:
+        check_redraw(json.loads(eps_bytes), tuning_eps)
+    except ValueError as exc:
+        raise ValueError(f"{eps_file}: the pulled tuning episodes differ from the redraw from grid.npz: {exc}") from exc
     check_disjoint(tuning_eps, sample_episodes(grid, n_goals, SEEDS["evaluation"], yaw_noise, MIN_DIST, MAX_DIST))
 
     speed = float(ev["fix_d"]["backoff_speed_used"])

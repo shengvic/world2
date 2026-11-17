@@ -356,6 +356,73 @@ def test_episodes_json_is_byte_stable() -> None:
         episodes_json([bad])
 
 
+def _redraw_pair() -> tuple[list[Any], list[Any]]:
+    """Redrawn episodes (one ``None``) and the rows parsed from the file ``episodes_json`` writes for them."""
+    from world2.eval.blocked_motion import episodes_json
+    from world2.eval.planning_eval import Episode
+
+    eps: list[Any] = [
+        Episode(
+            goal=g,
+            start=np.array([0.1 * g, 1.0 / 3.0]),
+            goal_xy=np.array([2.5 + g, 0.7]),
+            path=[np.array([0.1 * g, 1.0 / 3.0]), (1.0, 2.0 + g)],
+            heading=3.465326757847421 + g,
+            yaw0=-0.25 * g,
+        )
+        for g in (1, 2)
+    ]
+    return [eps[0], None, eps[1]], json.loads(episodes_json([eps[0], None, eps[1]]))
+
+
+def _nudge(x: float, to: float = math.inf) -> float:
+    return math.nextafter(x, to)
+
+
+def test_check_redraw_accepts_equal_and_last_bit_angles() -> None:
+    from world2.eval.blocked_motion import check_redraw
+
+    eps, rows = _redraw_pair()
+    check_redraw(rows, eps)
+    for i in (0, 2):
+        rows[i]["heading"] = _nudge(rows[i]["heading"])
+        rows[i]["yaw0"] = _nudge(rows[i]["yaw0"], -math.inf)
+    check_redraw(rows, eps)
+    check_redraw([None], [None])
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "word"),
+    [
+        ("yaw0", lambda v: v + 1e-9, "yaw0"),
+        ("heading", lambda v: v + 1e-9, "heading"),
+        ("start", lambda v: [_nudge(v[0]), v[1]], "start"),
+        ("goal_xy", lambda v: [v[0], _nudge(v[1])], "goal_xy"),
+        ("path", lambda v: [*v[:-1], [1.0, 9.0]], "path"),
+        ("goal", lambda v: v + 1, "goal"),
+    ],
+)
+def test_check_redraw_refuses_a_real_difference(field: str, value: Any, word: str) -> None:
+    from world2.eval.blocked_motion import check_redraw
+
+    eps, rows = _redraw_pair()
+    rows[2][field] = value(rows[2][field])
+    with pytest.raises(ValueError, match=rf"episode 2.*{word}"):
+        check_redraw(rows, eps)
+
+
+def test_check_redraw_refuses_length_and_none_mismatch() -> None:
+    from world2.eval.blocked_motion import check_redraw
+
+    eps, rows = _redraw_pair()
+    with pytest.raises(ValueError, match=r"3.*2|2.*3"):
+        check_redraw(rows[:2], eps)
+    with pytest.raises(ValueError, match="episode 1"):
+        check_redraw([rows[0], rows[0], rows[2]], eps)  # an episode where the redraw has None
+    with pytest.raises(ValueError, match="episode 0"):
+        check_redraw([None, None, rows[2]], eps)  # None where the redraw has an episode
+
+
 def _assert_every_file(d: Path) -> dict[str, Any]:
     """Every output exists, the hashes match, the manifest reads ``partial``; returns ``eval_result.json``."""
     hashes = json.loads((d / "artifact_hashes.json").read_text())
@@ -812,6 +879,73 @@ def test_freeze_refuses_short_budget_and_eval_pulls(
         (inc / "artifact_hashes.json").write_text(json.dumps(hashes))
         assert main(["freeze", "--pull", str(inc), *args[2:], *LAUNCH]) == 2  # an evaluation arm incomplete
     assert b"frozen: false" in (root / PROFILE).read_bytes()
+
+
+def _rewrite_tuning_episodes(src: Path, dst: Path, mutate: Any, *, update_eval_hash: bool) -> str:
+    """Copy the tuning pull ``src`` to ``dst``, rewrite ``tuning_episodes.json`` after ``mutate(rows)`` through the
+    canonical form, keep ``artifact_hashes.json`` consistent, and (when asked) record the new file hash in
+    ``eval_result.json``. Returns the new file hash."""
+    shutil.copytree(src, dst)
+    rows = json.loads((dst / "tuning_episodes.json").read_bytes())
+    mutate(rows)
+    (dst / "tuning_episodes.json").write_bytes(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode())
+    new = _sha(dst / "tuning_episodes.json")
+    if update_eval_hash:
+        ev = json.loads((dst / "eval_result.json").read_text())
+        ev["tuning_episodes_sha256"] = new
+        (dst / "eval_result.json").write_text(json.dumps(ev))
+    hashes = json.loads((dst / "artifact_hashes.json").read_text())
+    hashes["tuning_episodes.json"] = new
+    hashes["eval_result.json"] = _sha(dst / "eval_result.json")
+    (dst / "artifact_hashes.json").write_text(json.dumps(hashes))
+    return new
+
+
+def _one_ulp(rows: list[Any]) -> None:
+    for r in rows:
+        if r is not None:
+            r["heading"] = math.nextafter(r["heading"], math.inf)
+            r["yaw0"] = math.nextafter(r["yaw0"], math.inf)
+
+
+@pytest.mark.slow
+def test_freeze_accepts_a_pull_whose_angles_differ_in_the_last_bit(
+    main_run: tuple[dict[str, Any], Path], tmp_path: Path
+) -> None:
+    import world2.common.paths as paths
+    from world2.eval.blocked_motion import main
+
+    root = _tiny_root(tmp_path / "root")
+    pull = tmp_path / "pull"
+    new = _rewrite_tuning_episodes(main_run[1], pull, _one_ulp, update_eval_hash=True)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: root)
+        assert main(["freeze", *_freeze_args(pull), *LAUNCH]) == 0
+    assert f"tuning_episodes_sha256: {new}" in (root / PROFILE).read_text()
+
+
+@pytest.mark.slow
+def test_freeze_refuses_a_real_episode_difference_and_a_file_hash_mismatch(
+    main_run: tuple[dict[str, Any], Path], tmp_path: Path
+) -> None:
+    import world2.common.paths as paths
+    from world2.eval.blocked_motion import main
+
+    def moved(rows: list[Any]) -> None:
+        r = next(x for x in rows if x is not None)
+        r["yaw0"] += 1e-6
+
+    root = _tiny_root(tmp_path / "root")
+    before = (root / PROFILE).read_bytes()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paths, "repo_root", lambda: root)
+        diff = tmp_path / "diff"
+        _rewrite_tuning_episodes(main_run[1], diff, moved, update_eval_hash=True)
+        assert main(["freeze", *_freeze_args(diff), *LAUNCH]) == 2
+        stale = tmp_path / "stale"
+        _rewrite_tuning_episodes(main_run[1], stale, _one_ulp, update_eval_hash=False)
+        assert main(["freeze", *_freeze_args(stale), *LAUNCH]) == 2  # file hash is not tuning_episodes_sha256
+    assert (root / PROFILE).read_bytes() == before
 
 
 @pytest.mark.slow
