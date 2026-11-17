@@ -150,7 +150,7 @@ def _budget() -> Any:
 
 
 def test_profile_problem_accepts_only_the_committed_hash_and_no_override() -> None:
-    good = {"profile": {"path": PROFILE, "sha256": "a" * 64}, "overrides": []}
+    good = {"profile": {"path": PROFILE, "sha256": "a" * 64}, "overrides": [], "device": "cuda"}
     assert profile_problem(good, "a" * 64) is None
     assert "sha256" in str(profile_problem({**good, "profile": {"sha256": "b" * 64}}, "a" * 64))
     assert "override" in str(profile_problem({**good, "overrides": ["spacing=0.1"]}, "a" * 64))
@@ -173,14 +173,48 @@ def _depth_gate(tmp_path: Path, metrics: dict[str, Any]) -> dict[str, Any]:
     return dict(gate)
 
 
-def _run_metrics(sha: str, overrides: list[str]) -> dict[str, Any]:
-    # Fixture numbers for the rule only; they are not the evidence of any run.
+def _run_metrics(sha: str, overrides: list[str], **changes: Any) -> dict[str, Any]:
+    # Fixture numbers for the rule only; they are not the evidence of any run. The committed profile names 20 views.
+    views = changes.pop("views", 20)
     return {
         "profile": {"path": PROFILE, "sha256": sha, "values": {}},
         "overrides": overrides,
-        "default": {"worst_view_median_m": 0.03},
-        "dense": {"worst_view_median_m": 0.01},
+        "device": "cuda",
+        "n_views": 20,
+        "default": {"worst_view_median_m": 0.03, "per_view": [{"pass": False}] * 20},
+        "dense": {"worst_view_median_m": 0.01, "per_view": [{"pass": True}] * views},
+        **changes,
     }
+
+
+def test_profile_problem_requires_the_gpu_and_every_view_of_the_profile() -> None:
+    """A16 (`renderer: auto` may fall back to the CPU) and A8 (ADR-024 compares all 20 views)."""
+    good = _run_metrics("a" * 64, [])
+    assert profile_problem(good, "a" * 64, n_views=20) is None
+    assert "device" in str(profile_problem({**good, "device": "cpu"}, "a" * 64, n_views=20))
+    assert "device" in str(profile_problem(_without_key(good, "device"), "a" * 64))
+    assert "n_views" in str(profile_problem({**good, "n_views": 19}, "a" * 64, n_views=20))
+    assert "n_views" in str(profile_problem(_without_key(good, "n_views"), "a" * 64, n_views=20))
+    short = _run_metrics("a" * 64, [], views=19)
+    assert "dense.per_view" in str(profile_problem(short, "a" * 64, n_views=20))
+    no_list = {**good, "dense": {"worst_view_median_m": 0.01}}
+    assert "dense.per_view" in str(profile_problem(no_list, "a" * 64, n_views=20))
+
+
+def _without_key(data: dict[str, Any], key: str) -> dict[str, Any]:
+    return {k: v for k, v in data.items() if k != key}
+
+
+@pytest.mark.parametrize(
+    ("changes", "word"),
+    [({"device": "cpu"}, "device"), ({"n_views": 19}, "n_views"), ({"views": 19}, "per_view")],
+)
+def test_a_cpu_run_or_a_run_short_of_views_is_not_an_exception(
+    tmp_path: Path, changes: dict[str, Any], word: str
+) -> None:
+    gate = _depth_gate(tmp_path, _run_metrics(sha256_file(ROOT / PROFILE), [], **changes))
+    assert gate["status"] == "pending"
+    assert gate["exception"]["value"] is None and word in gate["exception"]["reason"]
 
 
 def test_matching_profile_hash_and_no_override_is_an_exception(tmp_path: Path) -> None:

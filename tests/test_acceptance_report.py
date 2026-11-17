@@ -23,6 +23,7 @@ from world2.eval.gates import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+_REAL_GIT_STATE = ar.git_state  # captured before the autouse fixture replaces it
 CLEAN = {"commit": "abc123", "when": "2026-11-16T00:00:00+00:00", "dirty": False}
 DIRTY = {**CLEAN, "dirty": True}
 
@@ -601,7 +602,10 @@ def test_committed_maps_and_attestations_load() -> None:
     gates = load_register(ROOT / "configs" / "gates.yaml")
     ids = {g.id for g in gates}
     load_exceptions(ROOT / "configs" / "gate_exceptions.yaml", gates)
-    assert ar.load_attestations(ROOT / "configs" / "attestations.yaml") == []
+    maps = ROOT / "configs" / "evidence"
+    for attestation in ar.load_attestations(ROOT / "configs" / "attestations.yaml"):
+        assert isinstance(attestation, ar.Attestation)
+        assert attestation.gate in ids and (maps / f"{attestation.scene}.yaml").is_file(), attestation
     full = ar.load_evidence_map(ROOT / "configs" / "evidence" / "simroom.yaml", ids)
     e2e = ar.load_evidence_map(ROOT / "configs" / "evidence" / "simroom.e2e.yaml", ids)
     assert full.scene == e2e.scene == "simroom"
@@ -657,18 +661,72 @@ def _committed_report(tmp_path: Path, scene: str, files: dict[str, Any], prefix:
     return _by_id(ar.build_report(gates, exceptions, emap, context, generated=CLEAN))
 
 
+# Shaped like out/validation/gpu-diagnostic-audit.json; fixture numbers, not the evidence of any run.
+AUDIT: dict[str, Any] = {
+    "shared_prefix_sha256_verified": "c" * 64,
+    "same_eval_cameras_and_configs": True,
+    "steps_all": 7000,
+    "restore_state_reports": {"resume-a": {"exact": True}, "resume-b": {"exact": True}},
+    "paired_psnr_differences_db": {"full_vs_resume-a": 0.0108, "full_vs_resume-b": 0.0746,
+                                   "resume-a_vs_resume-b": 0.0639},
+}  # fmt: skip
+RESUME_METRICS = {
+    "validation/remaining-gpu-results/artifacts/validation/mipnerf360_room/metrics.json":
+        {"resume": {"full_steps": 7000, "resumed_steps": 7000, "noop_steps": 7000, "psnr_delta_db": 0.1535}},
+}  # fmt: skip
+
+
 def test_room_resume_psnr_is_an_exception_that_keeps_the_default(tmp_path: Path) -> None:
     gates = _committed_report(tmp_path, "mipnerf360_room", {
-        "validation/remaining-gpu-results/artifacts/validation/mipnerf360_room/metrics.json":
-            {"resume": {"full_steps": 7000, "resumed_steps": 7000, "noop_steps": 7000, "psnr_delta_db": 0.1535}},
-        "validation/gpu-diagnostic-audit.json": {"paired_psnr_differences_db": {"a": 0.0108, "b": 0.0746}},
+        **RESUME_METRICS, "validation/gpu-diagnostic-audit.json": AUDIT,
     }, "M1.resume_")  # fmt: skip
     resume = gates["M1.resume_psnr"]
     assert resume["status"] == "exception"
     assert resume["default"]["value"] == 0.1535 and resume["default"]["passes"] is False
     assert resume["default"]["threshold"] == 0.1
     assert resume["exception"]["value"] == 0.0746 and resume["exception"]["adr"] == "ADR-023"
+    conditions = resume["exception"]["conditions"]
+    assert len(conditions) == 5 and all(c["passes"] is True for c in conditions)
+    assert all(c["evidence"]["path"] == "validation/gpu-diagnostic-audit.json" for c in conditions)
     assert gates["M1.resume_steps"]["status"] == "pass"
+
+
+def _audit_with(path: str, value: Any) -> dict[str, Any]:
+    audit = json.loads(json.dumps(AUDIT))
+    *parents, last = path.split(".")
+    node = audit
+    for part in parents:
+        node = node[part]
+    if value is None:
+        del node[last]
+    else:
+        node[last] = value
+    return audit
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("restore_state_reports.resume-a.exact", False),
+        ("restore_state_reports.resume-b.exact", None),
+        ("shared_prefix_sha256_verified", "yes"),
+        ("steps_all", 1500),
+        ("same_eval_cameras_and_configs", False),
+        ("paired_psnr_differences_db.full_vs_resume-b", None),
+    ],
+)
+def test_resume_exception_needs_every_condition_of_adr_023(tmp_path: Path, path: str, value: Any) -> None:
+    """A5: a condition of the protocol not shown in the evidence leaves the gate pending, never exception."""
+    gates = _committed_report(tmp_path, "mipnerf360_room", {
+        **RESUME_METRICS, "validation/gpu-diagnostic-audit.json": _audit_with(path, value),
+    }, "M1.resume_psnr")  # fmt: skip
+    resume = gates["M1.resume_psnr"]
+    assert resume["status"] == "pending", resume
+    assert resume["exception"]["passes"] is None
+    if path.startswith("paired"):
+        assert "full_vs_resume-b" in resume["exception"]["reason"]
+    else:
+        assert resume["exception"]["reason"].startswith("condition not shown")
 
 
 @pytest.mark.parametrize(("trained_split", "label"), [("window", "legacy"), ("rollout", "rollout")])
@@ -802,3 +860,188 @@ def test_report_regenerated_accepts_done_and_partial_and_fails_on_failed(
     gate = _by_id(ar.build_report(gates, [], emap, context, generated=CLEAN))["M6.report_regenerated"]
     assert gate["status"] == status
     assert gate["default"]["value"] == sorted(set(statuses))
+
+
+# --- final-review fix wave (A1, A3, A6, A7, A9, A10, A16) -------------------------------------------------
+
+
+def test_attestation_without_a_file_and_hash_is_pending(setup: dict[str, Path]) -> None:
+    """A1: an attestation must name the inspected file and its SHA-256."""
+    _attest(setup)
+    ply = _by_id(_report(setup))["M1.ply_opens"]
+    assert ply["status"] == "pending"
+    assert ply["default"]["reason"] == "attestation names no file and SHA-256"
+
+
+def test_attestation_records_the_attested_file_and_its_hash(setup: dict[str, Path]) -> None:
+    metrics = setup["evidence"] / "kaggle" / "recon" / "room" / "metrics.json"
+    _attest(setup, source="recon_metrics", sha256=sha256_file(metrics))
+    evidence = _by_id(_report(setup))["M1.ply_opens"]["default"]["evidence"]
+    assert evidence["attested_source"] == "recon_metrics"
+    assert evidence["attested_path"] == "kaggle/recon/room/metrics.json"
+    assert evidence["attested_base"] == "evidence"
+    assert evidence["attested_sha256"] == sha256_file(metrics)
+
+
+@pytest.mark.parametrize("sha", ["A" * 64, "g" * 64, "0" * 63])
+def test_attestation_with_a_malformed_hash_is_a_configuration_error(tmp_path: Path, sha: str) -> None:
+    entry = {"gate": "M1.ply_opens", "scene": "room", "who": "o", "when": "2026-11-16", "source": "s", "sha256": sha}
+    with pytest.raises(GateRegisterError, match="sha256"):
+        ar.load_attestations(_write(tmp_path / "attestations.yaml", [entry]))
+
+
+@pytest.mark.parametrize(("field", "value"), [("gate", "M9.unknown"), ("scene", "nowhere")])
+def test_attestation_for_an_unknown_gate_or_scene_exits_3(setup: dict[str, Path], field: str, value: str) -> None:
+    """A3: an attestation's gate must be in the register and its scene must have an evidence map."""
+    metrics = setup["evidence"] / "kaggle" / "recon" / "room" / "metrics.json"
+    _attest(setup, source="recon_metrics", sha256=sha256_file(metrics), **{field: value})
+    result = _invoke(setup, "room")
+    assert result.exit_code == 3, result.output
+    assert value in result.output
+    assert _no_output(setup)
+
+
+def _check_green_register(setup: dict[str, Path]) -> None:
+    register = [dict(g) for g in REGISTER]
+    for entry in register:
+        if entry["id"] == "M0.check_green":
+            entry["commit_key"] = "commit"
+    _write(setup["register"], register)
+
+
+@pytest.mark.parametrize(
+    ("record", "status", "words"),
+    [
+        ({"all_green": True, "commit": "abc123"}, "pass", []),
+        ({"all_green": True, "commit": "def456"}, "pending", ["def456", "abc123"]),
+        ({"all_green": True}, "pending", ["commit"]),
+    ],
+)
+def test_check_green_counts_only_a_record_of_head(
+    setup: dict[str, Path], record: dict[str, Any], status: str, words: list[str]
+) -> None:
+    """A7: the record's commit must equal git HEAD at report time (here CLEAN's `abc123`)."""
+    _check_green_register(setup)
+    _write(setup["evidence"] / "validation" / "check.json", record)
+    gate = _by_id(_report(setup))["M0.check_green"]
+    assert gate["status"] == status, gate
+    for word in words:
+        assert word in gate["default"]["reason"]
+
+
+def test_check_green_reads_head_from_the_command(setup: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    _check_green_register(setup)
+    _write(setup["evidence"] / "validation" / "check.json", {"all_green": True, "commit": "abc123"})
+    _invoke(setup, "room", "--no-docs")
+    assert _by_id(json.loads((setup["out"] / "room.json").read_text()))["M0.check_green"]["status"] == "pass"
+    monkeypatch.setattr(ar, "git_state", lambda repo_root: {**CLEAN, "commit": "fff999"})
+    _invoke(setup, "room", "--no-docs")
+    gate = _by_id(json.loads((setup["out"] / "room.json").read_text()))["M0.check_green"]
+    assert gate["status"] == "pending" and "fff999" in gate["default"]["reason"]
+
+
+def test_git_state_reads_head_with_check_record(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A16: one definition of HEAD for the record and the report."""
+    from world2.eval import check_record
+
+    monkeypatch.setattr(check_record, "git_head", lambda repo_root: ("f" * 40, False))
+    state = _REAL_GIT_STATE(tmp_path)
+    assert state["commit"] == "f" * 40 and state["dirty"] is False and state["when"]
+
+
+def _git(repo: Path, *args: str) -> str:
+    import subprocess
+
+    return subprocess.check_output(["git", "-C", str(repo), *args], text=True)
+
+
+def test_git_state_ignores_only_the_acceptance_report_copies(tmp_path: Path) -> None:
+    """Closure C2: `make acceptance` rewrites the tracked `docs/results/<scene>.acceptance.json`, so those paths
+    must not make the next scene's report dirty; any other tracked change (a results page too) still does."""
+    repo = tmp_path / "repo"
+    files = {
+        "docs/results/room.acceptance.json": "{}\n",
+        "docs/results/garden.acceptance.json": "{}\n",
+        "docs/results/room.md": "page\n",
+        "src/code.py": "x = 1\n",
+    }
+    for rel, text in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    _git(repo.parent, "init", "-q", str(repo))
+    _git(repo, "add", *files)
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    assert _REAL_GIT_STATE(repo)["dirty"] is False
+    (repo / "docs/results/room.acceptance.json").write_text('{"a": 1}\n')
+    (repo / "docs/results/garden.acceptance.json").write_text('{"b": 2}\n')
+    state = _REAL_GIT_STATE(repo)
+    assert state["commit"] == head and state["dirty"] is False
+    for rel in ("docs/results/room.md", "src/code.py"):
+        (repo / rel).write_text("changed\n")
+        assert _REAL_GIT_STATE(repo)["dirty"] is True, rel
+        _git(repo, "checkout", "-q", "--", rel)
+    assert _REAL_GIT_STATE(repo)["dirty"] is False
+
+
+def _m6_report(tmp_path: Path, stages: list[str], sources: dict[str, str]) -> dict[str, Any]:
+    repo = tmp_path / "repo"
+    _write(repo / "results" / "room.json", {"sources": {k: {"status": v} for k, v in sources.items()}})
+    gates = [g for g in load_register(ROOT / "configs" / "gates.yaml") if g.id == "M6.report_regenerated"]
+    emap = ar.load_evidence_map(_write(tmp_path / "room.yaml", {
+        "scene": "room", "kind": "real", "stages": stages, "synthetic": "simroom",
+        "sources": {"eval_report": _source("results/room.json", base="repo")},
+    }))  # fmt: skip
+    context = ar.Context(evidence_root=tmp_path / "out", repo_root=repo, attestations=[], attestations_path="a.yaml")
+    return dict(_by_id(ar.build_report(gates, [], emap, context, generated=CLEAN))["M6.report_regenerated"])
+
+
+def test_report_regenerated_fails_when_a_declared_stage_is_not_in_the_report(tmp_path: Path) -> None:
+    """A10: every declared stage that `report.STAGES` knows must be in the report's sources (`eval` is not one)."""
+    stages = ["recon", "proxy", "refiner_probe", "eval"]
+    gate = _m6_report(tmp_path, stages, {"recon": "done", "proxy": "partial"})
+    assert gate["status"] == "fail"
+    assert gate["default"]["evidence"]["missing_stages"] == ["refiner_probe"]
+    assert "refiner_probe" in gate["default"]["reason"]
+    gate = _m6_report(tmp_path, stages, {"recon": "done", "proxy": "partial", "refiner_probe": "done"})
+    assert gate["status"] == "pass" and "missing_stages" not in gate["default"]["evidence"]
+
+
+def test_register_note_is_in_the_markdown(setup: dict[str, Path]) -> None:
+    """A9: the register note is rendered in the Note column."""
+    register = [dict(g) for g in REGISTER]
+    register[2]["note"] = "proxy: a note for the reader"
+    _write(setup["register"], register)
+    report = _report(setup)
+    assert _by_id(report)["M1.psnr"]["note"] == "proxy: a note for the reader"
+    line = next(line for line in ar.to_markdown(report).splitlines() if line.startswith("| M1.psnr "))
+    assert line.endswith("proxy: a note for the reader |")
+
+
+def test_verify_refuses_a_file_that_is_not_an_acceptance_report(setup: dict[str, Path]) -> None:
+    """A6: the legacy results JSON (an eval report) is not a report `--verify` can succeed on."""
+    _write(setup["out"] / "room.json", json.loads((ROOT / "docs" / "results" / "mipnerf360_room.json").read_text()))
+    result = _invoke(setup, "room", "--verify")
+    assert result.exit_code == 3, result.output
+    assert "world2.acceptance/1" in result.output
+
+
+def test_verify_fails_on_a_docs_copy_without_paths(setup: dict[str, Path]) -> None:
+    """A6: a judged verdict whose evidence names no file is not verifiable."""
+    _invoke(setup, "room")
+    (setup["out"] / "room.json").write_text((setup["docs"] / "room.acceptance.json").read_text())
+    result = _invoke(setup, "room", "--verify")
+    assert result.exit_code == 1, result.output
+    assert "M1.psnr" in result.output and "not verifiable" in result.output
+
+
+def test_verify_rechecks_the_attested_file(setup: dict[str, Path]) -> None:
+    metrics = setup["evidence"] / "kaggle" / "recon" / "room" / "metrics.json"
+    _attest(setup, source="recon_metrics", sha256=sha256_file(metrics))
+    assert _invoke(setup, "room", "--no-docs").exit_code == 0  # every room gate of the fixture passes
+    assert _by_id(json.loads((setup["out"] / "room.json").read_text()))["M1.ply_opens"]["status"] == "pass"
+    assert _invoke(setup, "room", "--verify").exit_code == 0
+    _write(metrics, {"psnr": 31.9, "edited": True})
+    result = _invoke(setup, "room", "--verify")
+    assert result.exit_code == 1
+    assert "M1.ply_opens (default attested file): changed" in result.output

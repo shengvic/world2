@@ -34,7 +34,7 @@ docs-check:         ## fail (exit 1, with a diff) when a generated block is stal
 
 check-record:       ## M0.check_green evidence: make check, then (only if it passed) this commit's CI run via gh
 	$(MAKE) check
-	$(UV) run world2 check-record --out out/validation/check-record.json
+	$(UV) run world2 check-record --out out/validation/check-record.json --local-green
 
 synth:              ## generate the synthetic SimRoom scene (GT program + cameras + CPU renders)
 	$(UV) run world2 synth-room --out out/simroom

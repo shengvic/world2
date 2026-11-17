@@ -2,7 +2,7 @@
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
 - **Last updated:** 2026-11-17
-- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015), `CLAUDE.md`
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
 
@@ -47,14 +47,14 @@ photos/video ─► capture: frames, pycolmap (CPU SIFT) ─► cameras.json + s
 | `world2.sim` | MuJoCo world, robots, occupancy grid, A*, action DSL, camera paths, rollout recorder | `world.World.from_program`, `planner.astar`, `rollout.run_rollout` |
 | `world2.render` | renderer backends, mesh→Gaussians, palette, one-call compositor, rollout rendering | `backend.SplatRenderer`, `compositor.compose`, `rollout_render.*` |
 | `world2.jepa` | encoders, feature extraction, windows dataset, predictor, trainer, CEM planner, critic | `encoder.VideoEncoder`, `predictor.ActionConditionedPredictor`, `planner.cem_plan`, `critic.*` |
-| `world2.eval` | metrics per stage and the report | `report.*` |
+| `world2.eval` | metrics per stage, the report, the gate register and the acceptance report (S1) | `report.*`, `gates.load_register` / `evaluate_gate`, `acceptance_report.run_acceptance`, `docs_sync.sync_docs`, `check_record.build_check_record`, `dense_alignment.run_dense_alignment` |
 | `world2.kaggle` | kernel bootstrap, stage runner, artifact discovery, push/status/output/promote CLI | `stages.run` (entry point `python -m world2.kaggle.stage`), `artifacts.find_input`, `cli.push` |
-| `world2.cli` | typer app `world2 …` | `ingest, colmap, recon, proxy, compile-mjcf, rollouts, render, jepa-features, jepa-train, plan, eval, synth-room, e2e-cpu, kaggle` |
+| `world2.cli` | typer app `world2 …` | `ingest, colmap, recon, proxy, compile-mjcf, rollouts, render, jepa-features, jepa-train, plan, eval, synth-room, e2e-cpu, acceptance, check-record, docs-sync, report, kaggle` |
 
 ## 4. Backend protocols (CPU-testable by design, ADR-004)
 
 Every GPU-only dependency sits behind a small protocol with a synthetic stand-in, so the whole
-pipeline runs in `pytest` on a laptop CPU in under two minutes with no downloads.
+pipeline runs in `pytest` on a laptop CPU with no downloads.
 
 | Protocol | Real backend (Kaggle) | Stand-in (tests, `e2e-cpu`) |
 |---|---|---|
@@ -241,6 +241,20 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `jepa/metrics.json` (horizon curve + pose-head held-out error + blocked-head AUROC / precision /
   recall), `jepa/plan_eval.json`.
 - `eval/report.json`, `eval/report.md`.
+- **Gate register and acceptance report (S1, 2026-11-16).** `configs/gates.yaml` names every gate of
+  `docs/03` §2 (ID, threshold, comparator, evidence source and key, binding or logged).
+  `configs/evidence/<scene>.yaml` (the *evidence map*) names, per source, the file, its base
+  (`repo` or the evidence root) and the kernel that produced it; a source may carry a `split`
+  (`window` reads as `legacy`). `configs/gate_exceptions.yaml` holds the accepted exceptions (an
+  accepted ADR and a protocol name: `shared-prefix`, `dense-profile`), `configs/attestations.yaml`
+  the owner attestations (empty today). `world2 acceptance --scene <scene>` writes
+  `out/acceptance/<scene>.{json,md}` (schema `world2.acceptance/1`: per gate status `pass` / `fail` /
+  `pending` / `exception`, value, evidence path and SHA-256, the default value beside an exception;
+  `counts`, `not_in_scope`) and a docs copy without evidence paths,
+  `docs/results/<scene>.acceptance.json`. Exit codes 0 pass, 1 fail, 2 pending, 3 configuration
+  error (writes nothing). `world2 docs-sync` renders the README scoreboard and the results-page gate
+  blocks from the docs copies; `world2 check-record` writes `out/validation/check-record.json`
+  (evidence of `M0.check_green`).
 
 ### 6.6 edits (S3, ADR-029)
 - Edit file `configs/edits/<scene>/<name>.json`, schema `world2.edits/1`:

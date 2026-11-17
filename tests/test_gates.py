@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ import pytest
 import yaml
 
 from world2.eval.gates import (
+    Condition,
     EvidenceRef,
     Gate,
     GateException,
@@ -686,3 +688,233 @@ def test_committed_probe_gates_read_the_primary_attempt() -> None:
     gates = {g.id: g for g in load_register(ROOT / "configs" / "gates.yaml")}
     assert gates["M5.probe_memory"].evidence == EvidenceRef("refiner_probe", "attempts.0.peak_gb")
     assert gates["M5.probe_step_time"].evidence == EvidenceRef("refiner_probe", "attempts.0.s_per_step")
+
+
+# --- final-review fix wave (A5, A6, A9, A10, A15, A16) ------------------------------------------------
+
+
+def test_list_threshold_equality_ignores_order() -> None:
+    """A16 (progress.md:84): `==` over a list of strings compares the sorted lists."""
+    gate = _gate(comparator="==", threshold=("a", "b"))
+    measured = Measurement(value=["b", "a"], path="validation/a.json", sha256="0" * 64, key="k")
+    assert evaluate_gate(gate, measured)["status"] == "pass"
+
+
+def test_exception_with_a_subset_comparator_loads(tmp_path: Path) -> None:
+    """A16 (progress.md:106): an exception may keep a gate's `subset` comparison."""
+    entry = {**ENTRY, "comparator": "subset", "threshold": ["done", "partial"],
+             "evidence": {"source": "eval_report", "key": "sources.*.status", "reduce": "distinct"}}  # fmt: skip
+    gates = load_register(_write_yaml(tmp_path / "gates.yaml", [entry]))
+    exception = {**EXCEPTION_ENTRY, "comparator": "subset", "threshold": ["done", "partial"],
+                 "evidence": {"source": "eval_report", "key": "sources.*.status", "reduce": "distinct"}}  # fmt: skip
+    [loaded] = load_exceptions(_write_yaml(tmp_path / "gate_exceptions.yaml", [exception]), gates)
+    assert loaded.comparator == "subset" and loaded.threshold == ("done", "partial")
+
+
+def test_is_sha256_reduce_applies_to_a_plain_key_only() -> None:
+    assert parse_evidence_ref({"source": "s", "key": "a.b", "reduce": "is_sha256"}, "g") == EvidenceRef(
+        "s", "a.b", reduce="is_sha256"
+    )
+    with pytest.raises(GateRegisterError, match="is_sha256"):
+        parse_evidence_ref({"source": "s", "key": "a.*", "reduce": "is_sha256"}, "g")
+    with pytest.raises(GateRegisterError, match="is_sha256"):
+        parse_evidence_ref({"source": "s", "keys": ["a", "b"], "reduce": "is_sha256"}, "g")
+
+
+CONDITIONS = [
+    {"text": "resume-a restored exactly", "evidence": {"source": "gpu_diagnostic_audit",
+                                                      "key": "restore_state_reports.resume-a.exact"},
+     "comparator": "==", "threshold": True},
+    {"text": "more than 2,000 steps", "evidence": {"source": "gpu_diagnostic_audit", "key": "steps_all"},
+     "comparator": ">", "threshold": 2000},
+]  # fmt: skip
+
+
+def test_exception_conditions_load(tmp_path: Path) -> None:
+    """A5: an exception lists the conditions its ADR states; each is read from evidence."""
+    _write_yaml(tmp_path / "gates.yaml", [ENTRY])
+    [loaded] = load_exceptions(
+        _write_yaml(tmp_path / "gate_exceptions.yaml", [{**EXCEPTION_ENTRY, "conditions": CONDITIONS}])
+    )
+    assert loaded.conditions == (
+        Condition("resume-a restored exactly",
+                  EvidenceRef("gpu_diagnostic_audit", "restore_state_reports.resume-a.exact"), "==", True),
+        Condition("more than 2,000 steps", EvidenceRef("gpu_diagnostic_audit", "steps_all"), ">", 2000.0),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("conditions", "match"),
+    [
+        ("not a list", "conditions"),
+        ([{**CONDITIONS[0], "text": ""}], "text"),
+        ([_without(CONDITIONS[0], "evidence")], "evidence"),
+        ([{**CONDITIONS[0], "comparator": "~"}], "comparator"),
+        ([{**_without(CONDITIONS[1], "threshold"), "threshold_key": "x"}], "threshold_key"),
+        ([{**CONDITIONS[0], "extra": 1}], "unknown field"),
+    ],
+)
+def test_malformed_exception_conditions_raise(tmp_path: Path, conditions: Any, match: str) -> None:
+    gates = load_register(_write_yaml(tmp_path / "gates.yaml", [ENTRY]))
+    path = _write_yaml(tmp_path / "gate_exceptions.yaml", [{**EXCEPTION_ENTRY, "conditions": conditions}])
+    with pytest.raises(GateRegisterError, match=match):
+        load_exceptions(path, gates)
+
+
+def test_register_note_commit_key_and_stages_key_load(tmp_path: Path) -> None:
+    """A9 note, A7 commit_key, A10 stages_key."""
+    m6 = {**ENTRY, "id": "M6.report_regenerated", "milestone": "M6", "comparator": "subset",
+          "threshold": ["done", "partial"], "stages_key": "sources",
+          "evidence": {"source": "eval_report", "key": "sources.*.status", "reduce": "distinct"}}  # fmt: skip
+    check = {**ENTRY, "id": "M0.check_green", "milestone": "M0", "comparator": "==", "threshold": True,
+             "commit_key": "commit", "note": "a note"}  # fmt: skip
+    gates = {g.id: g for g in load_register(_write_yaml(tmp_path / "gates.yaml", [m6, check]))}
+    assert gates["M6.report_regenerated"].stages_key == "sources"
+    assert gates["M0.check_green"].commit_key == "commit" and gates["M0.check_green"].note == "a note"
+    assert gates["M0.check_green"].stages_key is None and gates["M6.report_regenerated"].note is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "match"),
+    [
+        ({"stages_key": "sources"}, "stages_key"),  # only with comparator subset
+        ({"stages_key": "a.*"}, "stages_key"),
+        ({"commit_key": "a.*"}, "commit_key"),
+        ({"note": ""}, "note"),
+    ],
+)
+def test_malformed_note_commit_key_and_stages_key_raise(tmp_path: Path, changes: dict[str, Any], match: str) -> None:
+    with pytest.raises(GateRegisterError, match=match):
+        load_register(_write_yaml(tmp_path / "gates.yaml", [{**ENTRY, **changes}]))
+
+
+def test_note_is_part_of_the_gate_result() -> None:
+    """A9: a register note travels into the report entry; the status rule does not change."""
+    result = evaluate_gate(_gate(note="proxy: a note"), _measured(0.05))
+    assert result["note"] == "proxy: a note" and result["status"] == "pass"
+    assert "note" not in evaluate_gate(_gate(), _measured(0.05))
+
+
+def test_reason_of_a_judged_measurement_is_kept() -> None:
+    """A10: a measurement that was judged may still say why (the stages missing from the report)."""
+    gate = _gate(comparator="subset", threshold=STATUSES_OK)
+    measured = Measurement(value=["done", "missing"], path="r.json", sha256="0" * 64, key="k", reason="why")
+    result = evaluate_gate(gate, measured)
+    assert result["status"] == "fail" and result["default"]["reason"] == "why"
+
+
+def test_verify_hashes_flags_a_judged_block_without_path_or_hash(tmp_path: Path) -> None:
+    """A6: a verdict whose evidence names no file cannot be re-checked, so verify does not succeed."""
+    report = {"gates": [
+        {"id": "M1.psnr", "default": {"passes": True, "evidence": {"sha256": "0" * 64, "key": "psnr"}}},
+        {"id": "M1.ssim", "default": {"passes": None, "evidence": {"path": None, "sha256": None}}},
+    ]}  # fmt: skip
+    problems = verify_hashes(report, tmp_path)
+    assert [(p["id"], p["part"], p["problem"]) for p in problems] == [("M1.psnr", "default", "not verifiable")]
+
+
+def test_verify_hashes_checks_profile_attested_file_and_condition_evidence(tmp_path: Path) -> None:
+    """A6: the profile hash of an exception, the attested file and each condition's file are re-hashed."""
+    repo, evidence = tmp_path / "repo", tmp_path / "out"
+    for root, name in ((repo, "profile.yaml"), (evidence, "attested.json"), (evidence, "audit.json")):
+        root.mkdir(exist_ok=True)
+        (root / name).write_text("{}")
+    sha = sha256_file(repo / "profile.yaml")
+    report = {"gates": [
+        {"id": "M3.depth_alignment", "default": {"evidence": {}},
+         "exception": {"evidence": {}, "profile": "profile.yaml", "profile_sha256": sha,
+                       "conditions": [{"text": "c", "evidence": {"path": "audit.json", "sha256": sha}}]}},
+        {"id": "M1.ply_opens", "default": {"evidence": {"attested_path": "attested.json", "attested_base": "evidence",
+                                                         "attested_sha256": sha}}},
+    ]}  # fmt: skip
+    assert verify_hashes(report, evidence, repo) == []
+    (repo / "profile.yaml").write_text("changed")
+    (evidence / "attested.json").write_text("changed")
+    (evidence / "audit.json").write_text("changed")
+    problems = {(p["id"], p["part"], p["problem"]) for p in verify_hashes(report, evidence, repo)}
+    assert problems == {
+        ("M3.depth_alignment", "exception profile", "changed"),
+        ("M3.depth_alignment", "exception condition 0", "changed"),
+        ("M1.ply_opens", "default attested file", "changed"),
+    }
+
+
+def test_committed_register_notes_and_keys() -> None:
+    """A7, A9, A10, A14 on the committed register."""
+    gates = {g.id: g for g in load_register(ROOT / "configs" / "gates.yaml")}
+    assert gates["M3.determinism"].note == "proxy: two settles end in the same MuJoCo state hash; no rollout replay"
+    assert gates["M0.check_green"].commit_key == "commit"
+    assert gates["M6.report_regenerated"].stages_key == "sources"
+    assert gates["M5.lpips"].learned_model is True
+
+
+def test_committed_resume_exception_states_every_condition_of_adr_023() -> None:
+    """A5: exact restoration of both restarts, the verified shared prefix, the step count, the same evaluation."""
+    register = load_register(ROOT / "configs" / "gates.yaml")
+    [resume] = [e for e in load_exceptions(ROOT / "configs" / "gate_exceptions.yaml", register)
+                if e.gate == "M1.resume_psnr"]  # fmt: skip
+    keys = {c.evidence.key for c in resume.conditions}
+    assert keys == {
+        "restore_state_reports.resume-a.exact",
+        "restore_state_reports.resume-b.exact",
+        "shared_prefix_sha256_verified",
+        "steps_all",
+        "same_eval_cameras_and_configs",
+    }
+    assert resume.evidence.keys is not None and len(resume.evidence.keys) == 3 and resume.evidence.reduce == "max"
+
+
+# --- thresholds of docs/03 §2 against the register (A15) ----------------------------------------------
+
+_OPERATORS = {"≥": ">=", "≤": "<=", "<": "<", ">": ">"}
+_PAIR = re.compile(r"(≥|≤|<|>)\s*(\d+(?:\.\d+)?)\s*(%|cm|min|°|GB|GPU-h|s/step|dB|m)?")
+_NUMBER = re.compile(r"(\d+(?:\.\d+)?)\s*(%|cm|min|°|GB|GPU-h|s/step|dB|m)?")
+_SCALE = {"%": 0.01, "cm": 0.01, "min": 60.0}
+# Rows whose condition names the number without an operator; only the number is compared.
+NUMBER_ONLY = {"M1.colmap_rotation": "1°", "M1.resume_psnr": "within 0.1 dB", "M3.throughput": "within the 4 GPU-h"}
+
+
+def _doc_gate_cells() -> dict[str, str]:
+    """Gate id -> the Gate cell of its docs/03 §2 row, without the bold result notes (`**...**`)."""
+    text = (ROOT / "docs" / "03-eval-plan.md").read_text()
+    section = text.split("## 2. Gates per milestone", 1)[1].splitlines()
+    first = next(i for i, line in enumerate(section) if line.startswith("|"))
+    rest = section[first:]
+    rows = rest[: next((i for i, line in enumerate(rest) if not line.startswith("|")), len(rest))]
+    header = [cell.strip() for cell in rows[0].strip("|").split("|")]
+    id_col, gate_col = header.index("ID"), header.index("Gate")
+    cells: dict[str, str] = {}
+    for row in rows[2:]:
+        parts = row.strip("|").split("|")
+        cell = re.sub(r"\*\*.*?\*\*", "", parts[gate_col])
+        for part in parts[id_col].split("<br>"):
+            cells[part.strip().strip("`")] = cell
+    return cells
+
+
+def _scaled(number: str, unit: str | None) -> float:
+    return float(number) * _SCALE.get(unit or "", 1.0)
+
+
+def test_docs03_thresholds_match_the_register() -> None:
+    """Every numeric register threshold appears in its docs/03 §2 row with the same comparator."""
+    cells = _doc_gate_cells()
+    not_comparable: list[str] = []
+    for gate in load_register(ROOT / "configs" / "gates.yaml"):
+        if isinstance(gate.threshold, bool) or not isinstance(gate.threshold, float):
+            not_comparable.append(gate.id)  # boolean, list or threshold_key: no number in the register
+            continue
+        cell = cells[gate.id]
+        if gate.id in NUMBER_ONLY:
+            assert NUMBER_ONLY[gate.id] in cell, gate.id
+            numbers = [_scaled(n, u) for n, u in _NUMBER.findall(cell)]
+            assert any(math.isclose(n, gate.threshold) for n in numbers), (gate.id, gate.threshold, numbers)
+            continue
+        pairs = [(_OPERATORS[op], _scaled(n, u)) for op, n, u in _PAIR.findall(cell)]
+        assert any(op == gate.comparator and math.isclose(n, gate.threshold) for op, n in pairs), (
+            gate.id, gate.comparator, gate.threshold, pairs
+        )  # fmt: skip
+    assert sorted(not_comparable) == [
+        "M0.check_green", "M0.smoke_ok", "M1.ply_opens", "M1.resume_steps", "M2.mjcf_settles",
+        "M3.determinism", "M3.silhouette_alignment", "M5.lpips", "M6.report_regenerated",
+    ]  # fmt: skip
