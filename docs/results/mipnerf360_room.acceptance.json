@@ -71,7 +71,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-recon-mipnerf360-room",
           "key": "stages.recon.psnr",
-          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
+          "sha256": "3d110a3468256acfe55e66f4cc34001de456683d74081b0c843d9d6f98ccaa08",
           "source": "recon_metrics"
         },
         "passes": true,
@@ -91,7 +91,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-recon-mipnerf360-room",
           "key": "stages.recon.ssim",
-          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
+          "sha256": "3d110a3468256acfe55e66f4cc34001de456683d74081b0c843d9d6f98ccaa08",
           "source": "recon_metrics"
         },
         "passes": true,
@@ -316,7 +316,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-name-objects-mipnerf360-room",
           "key": "stages.name_objects.n_named",
-          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
+          "sha256": "3d110a3468256acfe55e66f4cc34001de456683d74081b0c843d9d6f98ccaa08",
           "source": "name_objects_metrics"
         },
         "passes": true,
@@ -336,7 +336,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-proxy-mipnerf360-room",
           "key": "stages.proxy.mask_agreement_median",
-          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
+          "sha256": "3d110a3468256acfe55e66f4cc34001de456683d74081b0c843d9d6f98ccaa08",
           "source": "proxy_metrics"
         },
         "passes": true,
@@ -356,7 +356,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-proxy-mipnerf360-room",
           "key": "stages.proxy.sim_sanity.ok",
-          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
+          "sha256": "3d110a3468256acfe55e66f4cc34001de456683d74081b0c843d9d6f98ccaa08",
           "source": "proxy_metrics"
         },
         "passes": true,
@@ -376,7 +376,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-rollouts-mipnerf360-room-v6",
           "key": "stages.rollouts.sim_sanity.deterministic",
-          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
+          "sha256": "3d110a3468256acfe55e66f4cc34001de456683d74081b0c843d9d6f98ccaa08",
           "source": "rollouts_metrics"
         },
         "passes": true,
@@ -397,7 +397,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-proxy-mipnerf360-room",
           "key": "stages.proxy.sim_sanity.max_penetration",
-          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
+          "sha256": "3d110a3468256acfe55e66f4cc34001de456683d74081b0c843d9d6f98ccaa08",
           "source": "proxy_metrics"
         },
         "passes": true,
@@ -625,7 +625,7 @@
           "base": "repo",
           "kernel": "shengruan/world2-refiner-eval-mipnerf360-room-v2",
           "key": "stages.refiner_eval.lpips_refined",
-          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
+          "sha256": "3d110a3468256acfe55e66f4cc34001de456683d74081b0c843d9d6f98ccaa08",
           "source": "refiner_eval"
         },
         "passes": true,
@@ -647,7 +647,7 @@
           "kernel": "shengruan/world2-eval-mipnerf360-room-clean",
           "key": "sources.*.status",
           "reduce": "distinct",
-          "sha256": "3bf4583190b5fd35ef774bd932523326da56621c1927c9de29a94de51f8005c1",
+          "sha256": "3d110a3468256acfe55e66f4cc34001de456683d74081b0c843d9d6f98ccaa08",
           "source": "eval_report"
         },
         "passes": true,
@@ -743,9 +743,9 @@
     }
   ],
   "generated": {
-    "commit": "21c1e931cdadd305efcdc2b39bbb6b1a04b372f0",
+    "commit": "9e753953342d56d22d5b4c86a6c42b0f19767fb6",
     "dirty": false,
-    "when": "2026-11-17T14:52:33+00:00"
+    "when": "2026-11-17T15:52:12+00:00"
   },
   "not_in_scope": [],
   "scene": "mipnerf360_room",
