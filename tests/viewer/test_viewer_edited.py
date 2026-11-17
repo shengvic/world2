@@ -181,12 +181,17 @@ def test_edit_bundle_labels_attach_by_before_id(viewer_edit_ws: Workspace, tmp_p
 def test_cli_edit_export_default_out(
     viewer_edit_ws: Workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.chdir(tmp_path)
+    # the default is under the repository root, wherever the command runs (S5 final review A-M2)
+    root = tmp_path / "repo"
+    (root / "viewer").mkdir(parents=True)
+    monkeypatch.setattr("world2.common.paths.repo_root", lambda: root)
+    monkeypatch.chdir(root / "viewer")
     r = _cli(viewer_edit_ws, None)
     assert r.exit_code == 0, r.output
-    b = _bundle(tmp_path / "out" / "viewer" / f"{SCENE}-edit-{NAME}")
+    b = _bundle(root / "out" / "viewer" / f"{SCENE}-edit-{NAME}")
     assert [t.name for t in b.rollouts] == [TRACK]
-    assert not (tmp_path / "out" / "viewer" / SCENE).exists()
+    assert not (root / "out" / "viewer" / SCENE).exists()
+    assert not (root / "viewer" / "out").exists()
 
 
 # ---- refusals (ruling 30): exit 2, the message, nothing written ---------------------------------------
@@ -245,6 +250,18 @@ def test_incomplete_or_unknown_edit_refused(viewer_edit_ws: Workspace, tmp_path:
     out = tmp_path / "bundle"
     r = _cli(ws, out, name=name)
     _assert_refused(r, out, *needles)
+
+
+def test_edit_whose_program_after_differs_from_its_record_refused(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
+    """S5 final review C-1: metrics.json's edit.program_after_sha must be the hash of program_after.json."""
+    ws = _copy_ws(viewer_edit_ws, tmp_path)
+    d = _edit_dir(ws)
+    metrics = load_json(d / "metrics.json")
+    metrics["edit"]["program_after_sha"] = "0" * 64
+    save_json(d / "metrics.json", metrics)
+    after_sha = SceneProgram.load(d / "program_after.json").sha()
+    out = tmp_path / "bundle"
+    _assert_refused(_cli(ws, out), out, "program_after.json hashes to", after_sha, "0" * 64)
 
 
 def test_edit_bundle_guard_rejects_edit_dir(viewer_edit_ws: Workspace, tmp_path: Path) -> None:

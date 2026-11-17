@@ -4,12 +4,20 @@ from __future__ import annotations
 
 import threading
 import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from world2.cli import app
 from world2.viewer.serve import LOOPBACK, ServeError, make_server, serve_dir
+
+
+def _no_serving(self: ThreadingHTTPServer, poll_interval: float = 0.5) -> None:
+    """Stands in for ``serve_forever`` where a refusal is expected: a regression fails the test instead of hanging
+    ``make check`` (S5 final review A-M8, deferred 120)."""
+    raise AssertionError("the server started; the refusal did not happen")
 
 
 def test_server_binds_loopback_and_serves_the_folder(tmp_path: Path) -> None:
@@ -32,7 +40,8 @@ def test_server_binds_loopback_and_serves_the_folder(tmp_path: Path) -> None:
         server.server_close()
 
 
-def test_missing_folder_is_refused(tmp_path: Path) -> None:
+def test_missing_folder_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", _no_serving)
     missing = tmp_path / "no-such-bundle"
     try:
         serve_dir(missing, port=0)
@@ -50,7 +59,8 @@ def test_missing_folder_is_refused(tmp_path: Path) -> None:
         raise AssertionError("serving a file was not refused")
 
 
-def test_cli_refuses_a_missing_folder_and_has_no_host_option(tmp_path: Path) -> None:
+def test_cli_refuses_a_missing_folder_and_has_no_host_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", _no_serving)
     runner = CliRunner()
     r = runner.invoke(app, ["viewer", "serve", "--dir", str(tmp_path / "gone"), "--port", "0"])
     assert r.exit_code == 2
@@ -58,3 +68,13 @@ def test_cli_refuses_a_missing_folder_and_has_no_host_option(tmp_path: Path) -> 
     r = runner.invoke(app, ["viewer", "serve", "--dir", str(tmp_path), "--host", "0.0.0.0"])
     assert r.exit_code != 0
     assert "No such option" in r.output
+
+
+def test_cli_scene_default_is_under_the_repository_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S5 final review A-M2: `--scene NAME` serves `<repo root>/out/viewer/NAME`, wherever the command runs."""
+    monkeypatch.setattr("world2.common.paths.repo_root", lambda: tmp_path / "repo")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", _no_serving)
+    r = CliRunner().invoke(app, ["viewer", "serve", "--scene", "nowhere", "--port", "0"])
+    assert r.exit_code == 2, r.output
+    assert str(tmp_path / "repo" / "out" / "viewer" / "nowhere") in r.output

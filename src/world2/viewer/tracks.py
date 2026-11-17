@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 
 from world2.common.io import load_json
+from world2.common.log import get_logger
 from world2.proxy.program import SceneProgram
 from world2.sim.rollout import Rollout
 from world2.viewer.guard import BundleError
@@ -23,14 +24,21 @@ ROLLOUT_FILES = ("rollout.npz", "cameras.json", "meta.json")
 
 
 def rollout_dirs(stage_dir: Path) -> list[Path]:
-    """``<stage_dir>/rollouts/r*/`` in name order, keeping folders that hold a complete rollout."""
+    """``<stage_dir>/rollouts/r*/`` in name order, keeping folders that hold a complete rollout. A folder that lacks
+    one of ``ROLLOUT_FILES`` is left out and named in a warning, so it does not vanish from the bundle unseen."""
     root = Path(stage_dir) / "rollouts"
     if not root.is_dir():
         return []
-    return sorted(
-        (d for d in root.glob("r*") if d.is_dir() and all((d / f).is_file() for f in ROLLOUT_FILES)),
-        key=lambda d: d.name,
-    )
+    kept = []
+    for d in sorted((d for d in root.glob("r*") if d.is_dir()), key=lambda d: d.name):
+        missing = [f for f in ROLLOUT_FILES if not (d / f).is_file()]
+        if missing:
+            get_logger("world2.viewer").warning(
+                "rollout %s (%s) is skipped: it lacks %s", d.name, d, ", ".join(missing)
+            )
+        else:
+            kept.append(d)
+    return kept
 
 
 def attach_tracks(dirs: list[Path], program: SceneProgram, what: str = "proxy program") -> list[tuple[Path, str, str]]:

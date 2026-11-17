@@ -291,3 +291,23 @@ def test_the_page_date_is_the_newest_recorded_date(tmp_path: Path) -> None:
     del doc["entries"][0]["recorded"]
     with pytest.raises(BenchError, match="entry 0: recorded"):
         render_results(doc)
+
+
+def test_default_paths_are_under_the_repository_root_not_the_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S5 final review A-M2 (deferred 65): run from `viewer/`, the defaults still name `docs/results/` at the root."""
+    root = tmp_path / "repo"
+    (root / "docs" / "results").mkdir(parents=True)
+    (root / "viewer").mkdir()
+    monkeypatch.setattr("world2.common.paths.repo_root", lambda: root)
+    monkeypatch.chdir(root / "viewer")
+    b = _bundle(tmp_path)
+    bench = _write(tmp_path / "bench.json", _bench(b))
+    r = _cli("bench-record", "--bench", str(bench), "--bundle", str(b))
+    assert r.exit_code == 0, r.output
+    assert (root / "docs" / "results" / "viewer.json").is_file()
+    r = _cli("results")
+    assert r.exit_code == 0, r.output
+    assert (root / "docs" / "results" / "viewer.md").is_file()
+    assert not (root / "viewer" / "docs").exists()

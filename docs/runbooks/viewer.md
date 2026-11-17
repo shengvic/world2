@@ -4,7 +4,9 @@
 - **Last updated:** 2026-11-17
 - **Related:** `docs/specs/S5-browser-viewer.md`, `docs/01-architecture.md` §10, `docs/results/viewer.md`, `Makefile`
 
-All commands run from the repo root. The viewer is served from `127.0.0.1` only.
+All commands run from the repo root. The viewer is served from `127.0.0.1` only. The default paths of
+`world2 viewer` (`export --out`, `serve --scene`, `bench-record --out`, `results --json/--out`, `schema --out`) are
+under the repository root wherever the command runs; a path you pass is taken as given.
 
 ## 1. Set up and build
 

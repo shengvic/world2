@@ -275,10 +275,16 @@ def _write_pieces(tmp: Path, kept: GaussianSet, program: SceneProgram, prefix: s
 
 
 def _install(tmp: Path, out: Path) -> None:
+    """Move ``tmp`` to ``out``; an existing ``out`` is replaced, and gets its name back if the move fails."""
     old = out.parent / f".{out.name}.old-{os.getpid()}"
     if out.exists():
         out.rename(old)
-    tmp.rename(out)
+    try:
+        tmp.rename(out)
+    except OSError:
+        if old.exists() and not out.exists():
+            old.rename(out)
+        raise
     if old.exists():
         shutil.rmtree(old)
 
@@ -514,7 +520,18 @@ def export_bundle(
         from world2.viewer.edited import export_edited
 
         return export_edited(
-            scene, ws, out, edit, max_gaussians, sh_degree, data_only, force, viewer_dist, media, with_before, rollouts
+            scene,
+            ws,
+            out,
+            edit,
+            max_gaussians=max_gaussians,
+            sh_degree=sh_degree,
+            data_only=data_only,
+            force=force,
+            viewer_dist=viewer_dist,
+            media=media,
+            with_before=with_before,
+            rollouts=rollouts,
         )
 
     proxy = _need("proxy", scene, ws)

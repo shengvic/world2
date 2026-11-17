@@ -528,3 +528,44 @@ def test_a_non_finite_rollout_value_is_refused_by_rollout_and_field(tmp_path: Pa
     with pytest.raises(BundleError, match=r"rollout r00007: robot_base holds a non-finite value"):
         write_track(path, {"t": [0.0, 1.0], "robot_base": [[0.0, float("nan")]], "blocked": [False, False]})
     assert not path.exists()
+
+
+def test_a_failed_install_puts_the_old_bundle_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S5 final review A-M1 (deferred 66): if the new folder cannot take the bundle's name, the old one gets it back."""
+    from world2.viewer.bundle import _install
+
+    out, tmp = tmp_path / "bundle", tmp_path / ".bundle.tmp"
+    out.mkdir()
+    (out / "bundle.json").write_text("old", encoding="utf-8")
+    tmp.mkdir()
+    (tmp / "bundle.json").write_text("new", encoding="utf-8")
+    real = Path.rename
+
+    def rename(self: Path, target: Any) -> Path:
+        if self == tmp:
+            raise OSError("cannot rename")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    with pytest.raises(OSError, match="cannot rename"):
+        _install(tmp, out)
+    assert (out / "bundle.json").read_text(encoding="utf-8") == "old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".bundle.tmp", "bundle"]
+
+
+def test_an_incomplete_rollout_folder_is_skipped_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """S5 final review A-M11: a rollout folder lacking a file is left out and named in the log, not silently."""
+    from world2.viewer.tracks import ROLLOUT_FILES, rollout_dirs
+
+    for name, files in (("r00000", ROLLOUT_FILES), ("r00001", ROLLOUT_FILES[:2])):
+        d = tmp_path / "rollouts" / name
+        d.mkdir(parents=True)
+        for f in files:
+            (d / f).write_bytes(b"x")
+    with caplog.at_level("WARNING", logger="world2"):
+        dirs = rollout_dirs(tmp_path)
+    assert [d.name for d in dirs] == ["r00000"]
+    assert "r00001" in caplog.text and "meta.json" in caplog.text
+    assert "r00000" not in caplog.text

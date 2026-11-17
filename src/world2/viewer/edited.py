@@ -119,6 +119,7 @@ def export_edited(
     ws: Workspace,
     out: Path | str,
     name: str,
+    *,
     max_gaussians: int | None = None,
     sh_degree: int = 0,
     data_only: bool = False,
@@ -167,6 +168,11 @@ def export_edited(
         )
     before = SceneProgram.load(d / "program_before.json")
     after = SceneProgram.load(d / "program_after.json")
+    if after.sha() != rec["program_after_sha"]:
+        raise BundleError(
+            f"edit {name!r}: program_after.json hashes to {after.sha()}, but metrics.json records "
+            f"program_after_sha {rec['program_after_sha']}"
+        )
     if after.name != scene:
         raise BundleError(f"edit {name!r}: program_after.json is named {after.name!r}, not {scene!r}")
     splat = GaussianSet.load_pt(d / "splats_after.pt")
@@ -183,7 +189,17 @@ def export_edited(
     before_world = None
     if proxy_dir is not None:
         before_world = _before_world(
-            scene, name, d, metrics, before, (proxy_dir, rollouts_dir), rollouts, media, sh_degree, proxy_sha, source
+            scene,
+            name,
+            d,
+            metrics,
+            before,
+            dirs=(proxy_dir, rollouts_dir),
+            rollouts=rollouts,
+            media=media,
+            sh_degree=sh_degree,
+            proxy_sha=proxy_sha,
+            source=source,
         )
 
     world = World(
@@ -208,6 +224,7 @@ def _before_world(
     d: Path,
     metrics: dict[str, Any],
     before: SceneProgram,
+    *,
     dirs: tuple[Path, Path | None],
     rollouts: int,
     media: bool,

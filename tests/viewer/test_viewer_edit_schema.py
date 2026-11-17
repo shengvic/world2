@@ -16,8 +16,11 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
+from typer.testing import CliRunner
 
 from world2.capture.synthetic import simroom_program
+from world2.cli import app
 from world2.common.se3 import quat_to_rotmat
 from world2.proxy.edit import EditFile, apply_edits
 from world2.viewer.schema import edits_json_schema, schema_text
@@ -67,3 +70,15 @@ def test_viewer_edit_applies_where_previewed() -> None:
         assert _rotation_deg(pose.quat, p["quat"]) <= TOL_ROT_DEG
     before = {o.id: o.pose for o in program.objects}
     assert before[7].pos != poses[7].pos  # the golden is a real move, not the program pose
+
+
+def test_schema_default_path_is_under_the_repository_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S5 final review A-M2: with no --out, the schema goes to `<repo root>/viewer/src/generated/`, not the cwd."""
+    root = tmp_path / "repo"
+    (root / "viewer").mkdir(parents=True)
+    monkeypatch.setattr("world2.common.paths.repo_root", lambda: root)
+    monkeypatch.chdir(root / "viewer")
+    r = CliRunner().invoke(app, ["viewer", "schema"])
+    assert r.exit_code == 0, r.output
+    assert (root / "viewer" / "src" / "generated" / "edits.schema.json").read_text(encoding="utf-8") == schema_text()
+    assert not (root / "viewer" / "viewer").exists()

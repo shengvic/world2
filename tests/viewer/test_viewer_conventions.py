@@ -4,32 +4,46 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from world2.common.camera import Camera
+from world2.common.se3 import pose_to_matrix, transform_points
 from world2.proxy.program import box_corners
 from world2.viewer.conventions import make_conventions_fixture
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "viewer_conventions.json"
 
 
-def _committed() -> dict:
-    return json.loads(FIXTURE.read_text(encoding="utf-8"))
+def _committed() -> dict[str, Any]:
+    doc: dict[str, Any] = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    return doc
 
 
-def _allclose(a: object, b: object, tol: float = 1e-9) -> bool:
+def _mismatch(a: object, b: object, tol: float = 1e-9, path: str = "$") -> str | None:
+    """The path of the first place ``a`` and ``b`` differ (floats within ``tol``), or None when they agree."""
     if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(_allclose(a[k], b[k], tol) for k in a)
+        if a.keys() != b.keys():
+            return f"{path}: keys {sorted(a)} != {sorted(b)}"
+        return next((m for k in a if (m := _mismatch(a[k], b[k], tol, f"{path}.{k}")) is not None), None)
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_allclose(x, y, tol) for x, y in zip(a, b, strict=True))
+        if len(a) != len(b):
+            return f"{path}: length {len(a)} != {len(b)}"
+        return next(
+            (m for i, (x, y) in enumerate(zip(a, b, strict=True)) if (m := _mismatch(x, y, tol, f"{path}[{i}]"))),
+            None,
+        )
     if isinstance(a, float) or isinstance(b, float):
-        return abs(float(a) - float(b)) <= tol  # type: ignore[arg-type]
-    return a == b
+        ok = abs(float(a) - float(b)) <= tol  # type: ignore[arg-type]
+    else:
+        ok = a == b
+    return None if ok else f"{path}: {a!r} != {b!r}"
 
 
 def test_fixture_matches_generator() -> None:
-    assert _allclose(_committed(), json.loads(json.dumps(make_conventions_fixture())))
+    m = _mismatch(_committed(), json.loads(json.dumps(make_conventions_fixture())))
+    assert m is None, m
 
 
 def test_fixture_is_asymmetric() -> None:
@@ -73,3 +87,6 @@ def test_fixture_corner_order_is_box_corners() -> None:
         o = next(o for o in fx["objects"] if o["id"] == p["object_id"])
         assert len(p["local"]) == len(p["world"]) >= 2
         assert o["corners_world"] and p["local"][0] != p["world"][0]
+        # world = the object's pose applied to the local point (recomputed here, S5 final review A-M7)
+        pose = pose_to_matrix(np.asarray(o["pos"]), np.asarray(o["quat"]))
+        assert np.allclose(transform_points(pose, np.asarray(p["local"])), p["world"], atol=1e-9)

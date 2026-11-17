@@ -532,7 +532,10 @@ def viewer_export(
     scene: Scene,
     out: Annotated[
         Path | None,
-        typer.Option("--out", help="bundle folder (default: out/viewer/<scene>, or out/viewer/<scene>-edit-<NAME>)"),
+        typer.Option(
+            "--out",
+            help="bundle folder (default: out/viewer/<scene>, or out/viewer/<scene>-edit-<NAME>, under the repo root)",
+        ),
     ] = None,
     workspace: Workspace_ = None,
     rollouts: Annotated[
@@ -568,14 +571,16 @@ def viewer_export(
     """Export proxy + rollouts (+ name_objects labels) as a world2.viewer-bundle/1 folder; with --edit NAME, the
     after world of that edit instead, and with --with-before both worlds of it."""
     from world2.common.io import load_json, sha256_file
+    from world2.common.paths import repo_root
     from world2.viewer.bundle import BundleError, export_bundle
 
     ws = Workspace(workspace) if workspace else Workspace.default()
+    default_out = repo_root() / "out" / "viewer" / (scene if edit is None else f"{scene}-edit-{edit}")
     try:
         path = export_bundle(
             scene,
             ws,
-            out if out is not None else Path("out/viewer") / (scene if edit is None else f"{scene}-edit-{edit}"),
+            out if out is not None else default_out,
             rollouts=rollouts,
             max_gaussians=max_gaussians,
             sh_degree=sh_degree,
@@ -622,17 +627,18 @@ def viewer_conventions(
 # ---- S5 browser viewer: loopback serve (ruling 18, S5-R8) ----------------------------------------
 @viewer_app.command("serve")
 def viewer_serve(
-    scene: Annotated[str | None, typer.Option("--scene", help="serve out/viewer/<scene>")] = None,
+    scene: Annotated[str | None, typer.Option("--scene", help="serve out/viewer/<scene> under the repo root")] = None,
     directory: Annotated[Path | None, typer.Option("--dir", help="bundle folder to serve")] = None,
     port: Annotated[int, typer.Option("--port", help="port on 127.0.0.1")] = 8080,
 ) -> None:
     """Serve a viewer bundle on 127.0.0.1 only (no host option); Ctrl-C stops."""
+    from world2.common.paths import repo_root
     from world2.viewer.serve import ServeError, serve_dir
 
     if (scene is None) == (directory is None):
         typer.echo("refused: give exactly one of --scene or --dir", err=True)
         raise typer.Exit(2)
-    target = directory if directory is not None else Path("out/viewer") / str(scene)
+    target = directory if directory is not None else repo_root() / "out" / "viewer" / str(scene)
     try:
         serve_dir(target, port)
     except ServeError as e:
@@ -671,13 +677,18 @@ def viewer_corners(
 def viewer_bench_record(
     bench: Annotated[Path, typer.Option("--bench", help="bench-<hash>.json downloaded from ?bench=1")],
     bundle: Annotated[Path, typer.Option("--bundle", help="the bundle folder that was benched")],
-    out: Annotated[Path, typer.Option("--out", help="results JSON to create or update")] = Path(
-        "docs/results/viewer.json"
-    ),
+    out: Annotated[
+        Path | None,
+        typer.Option(
+            "--out", help="results JSON to create or update (default: docs/results/viewer.json at the repo root)"
+        ),
+    ] = None,
 ) -> None:
     """Merge a bench record with this machine and the bundle's sizes into the results JSON (run it on the device)."""
+    from world2.common.paths import repo_root
     from world2.viewer.results import BenchError, bench_record
 
+    out = out if out is not None else repo_root() / "docs" / "results" / "viewer.json"
     try:
         doc = bench_record(bench, bundle, out)
     except BenchError as e:
@@ -688,11 +699,20 @@ def viewer_bench_record(
 
 @viewer_app.command("results")
 def viewer_results(
-    json_path: Annotated[Path, typer.Option("--json", help="results JSON")] = Path("docs/results/viewer.json"),
-    out: Annotated[Path, typer.Option("--out", help="results page to write")] = Path("docs/results/viewer.md"),
+    json_path: Annotated[
+        Path | None, typer.Option("--json", help="results JSON (default: docs/results/viewer.json at the repo root)")
+    ] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="results page to write (default: docs/results/viewer.md at the repo root)"),
+    ] = None,
 ) -> None:
     """Render the results JSON as the results page (never edited by hand). Exit 2 on a file it cannot read."""
+    from world2.common.paths import repo_root
     from world2.viewer.results import BenchError, read_results, render_results, write_text
+
+    json_path = json_path if json_path is not None else repo_root() / "docs" / "results" / "viewer.json"
+    out = out if out is not None else repo_root() / "docs" / "results" / "viewer.md"
 
     try:
         page = render_results(read_results(json_path), name=json_path.name)
@@ -706,14 +726,17 @@ def viewer_results(
 # ---- S5 browser viewer: the edit-file schema the viewer validates its export against (S5-R6) ------------
 @viewer_app.command("schema")
 def viewer_schema(
-    out: Annotated[Path, typer.Option("--out", help="schema file to write")] = Path(
-        "viewer/src/generated/edits.schema.json"
-    ),
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="schema file to write (default: viewer/src/generated/ at the repo root)"),
+    ] = None,
 ) -> None:
     """Write the JSON schema of world2.edits/1, generated from the EditFile model (committed in viewer/)."""
+    from world2.common.paths import repo_root
     from world2.viewer.schema import write_schema
 
-    typer.echo(str(write_schema(out)))
+    target = out if out is not None else repo_root() / "viewer" / "src" / "generated" / "edits.schema.json"
+    typer.echo(str(write_schema(target)))
 
 
 @app.command("edit")

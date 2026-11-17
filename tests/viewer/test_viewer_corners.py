@@ -163,7 +163,7 @@ def test_unknown_rollout_is_a_typed_error_and_exits_2(bundle_dir: Path, tmp_path
     assert not out.exists()
 
 
-def test_a_rollout_name_with_the_old_marker_text_still_exits_by_type(bundle_dir: Path, tmp_path: Path) -> None:
+def test_too_few_frames_exits_1_by_the_exception_type_not_its_text(bundle_dir: Path, tmp_path: Path) -> None:
     """The exit code follows the exception type, not its wording: too few frames exits 1 whatever the text says."""
     name, _ = _first_rollout(bundle_dir)
     out = tmp_path / "corners.json"
