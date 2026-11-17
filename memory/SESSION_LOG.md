@@ -1342,3 +1342,54 @@ Newest first. Each entry: date, what changed, what's next, open threads.
 - Open: the owner items of S1 — the push that lets CI run (S1-A10, then `make check-record` for
   `M0.check_green`), the `M1.ply_opens` attestation, a decision on `M3.silhouette_alignment`; garden resume and
   throughput runs; re-review Minor 2 (`outside_evidence` table) and Minor 3 (ADR-023 conditions) are owner items.
+
+## 2026-11-18 — S2 blocked motion: built, evaluated (exit `open`), final review and fix wave, not merged
+
+- Done: S2 is built on branch `s2/blocked-motion` (32 commits on S1's head 01e54fe, this one included; S1's closure is
+  merged in; nothing pushed, not merged). Plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10,
+  the freeze follow-ups F1–F4 and the closing task C1, each with a task review: the shared episode sampler and
+  `plan_protocol`, the counterfactual probe of the blocked head (14-action panel) and `probe_metrics`, the four arms
+  (`head`, `nohead`, `posterior`, `costonly`) and the `blocked_correction` protocol key, fix B (posterior
+  moved-or-stayed check) and the fix D check, the stage `blocked_motion` with its kernel config, the frozen evaluation
+  profile with identity, pairing and disjointness checks, the decision CLI (`decide`, `closed` true / false / null)
+  and the S2 ledger, and the logged register entry `M4.blocked_motion` (`binding: false`).
+- Room runs on the free T4 (both kernel version 1): tuning `…-s2-tune` (code 035ddd9, `world2-src` v62, 20 goals, four
+  arms: all 20 / 20, executed A* 16 / 20; fix D did not fire, fix C did not qualify, retire candidate `nohead`), then
+  evaluation `…-s2-eval` (code 6ff5cc5, `world2-src` v64, 80 goals, frozen profile sha256 `96477dd2…`). Evaluation:
+  `head` 79 / 80 (drift 0.0831 m), `nohead` 78 / 80 (0.0782 m), executed A* 73 / 80; paired `nohead` − `head` success
+  −1 (95 % interval −4 to 2). Probe of the head, pooled: recall 0.2741, precision 0.0851, AUROC 0.6625 on 883
+  positives from 15 goals; reverse recall 0.0 on 237 positives (precision undefined). Exit `open`, `closed: null`: the
+  head is neither kept nor retired, no default changes (ADR-035, proposed; `docs/03` §4.5.1). Budget: 2.2444 session
+  wall hours of the 4.0 h ceiling (4.4889 allocated hours on two T4s); the unit awaits the owner.
+- Final review (whole branch): 0 Critical, 2 Important, 7 Minor, plus a triage of the 78 deferred ledger lines. One
+  fix wave (1acc5cc, a74ba59, 1077c46, c47c5f7, 20078fc): the spec's §6.6 states the probe rule as built and as frozen
+  before the evaluation (a class is `pending` when its support is unmet or a point metric is undefined; I1), the stale
+  `eval` lines of the spec (I2), a pool over different episode lists is refused, `choose_margin` refuses non-finite
+  distances, a `blocked` array of the wrong length raises, the eval manifest names the profile values that ran, the
+  non-JSON fallback nulls the rule block, the paired drift flag is named `paired_drift_slack_m`, ledger rows carry
+  `charged_s` and settle checks the version, refusal and test hardening, the doc items, and the move-only split of the
+  decision and the ledger into `eval/blocked_decision.py` and `eval/blocked_ledger.py`. After the wave `decide` on the
+  pulled evaluation gives a file byte-equal to the committed evidence (sha256 `a35bec08…`), and `ledger show` prints
+  the same totals. The scoped re-review found all 43 findings addressed and no new Critical or Important issue; its
+  one new Minor (the episode-list refusal does not reach rows rebuilt from `trace.npz`, so `decide` still relies on
+  the stage's pairing check) is parked with a ruling.
+- Audited state after regeneration (reports made from a clean tree at 20078fc, commit 6b22886): room `pending` (22
+  pass · 0 fail · 3 pending · 2 exception; logged gates `M4.blocked_auroc` pass 0.9614 offline and `M4.blocked_motion`
+  pending); garden `pending` (17 pass · 6 pending · 1 exception · 4 not in scope); simroom `pending` (3 pass · 1
+  pending · 1 exception · 24 not in scope). No gate changed status.
+- Checks: `make check` 667 passed, 1 deselected (312 s on the closing run; during the fix wave, under load, the
+  SimRoom stage fixture hit the 600 s test timeout twice and passed on rerun); Ruff, mypy, docs-check clean. `make
+  e2e-cpu` passes on 6b22886 (SimRoom acceptance: 1 pass, 28 not in scope; the run resumed the predictor checkpoint
+  already under `out/e2e`).
+- Next: owner review of S2; S4 Tasks 5–6 wait on the owner (capture drive, room clip); then the integration of S1–S5
+  (INT-1: timed `make check` on the merged branch, with the SimRoom stage fixture of
+  `tests/test_blocked_motion_stage.py` a first slow-tier candidate; INT-2: S3's stable tie sort against S2's macOS
+  goldens).
+- Open: the exit `open` itself (paths out: a larger evaluation set, a paired-interval retire condition, more reverse
+  data or fix C); whether an undefined precision at met support should read `measured`, which would turn `closed` from
+  `null` to `false` (`decide` can be re-run on the pull at no GPU cost, as a new rule version); the unit of the 4.0 h
+  ceiling; ADR-035 is proposed, not accepted; the keep limits and support minima are `[estimate]`; back-off still
+  reads simulator truth; S2-R9 (fix C) and S2-R10 (garden) were not run; the S2 value goldens are compared on
+  Darwin/arm64 only; the deferred minors are in the workspace ledger. The re-review's notes (a second `yaw_noise`
+  default in `planning_success`, list-length checks in the golden structure test, a private import across the split)
+  are ruled on there and go to integration.

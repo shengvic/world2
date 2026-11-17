@@ -21,11 +21,21 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   (ADR-024, dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). Open: `M1.ply_opens`
   (owner attestation), `M3.silhouette_alignment` (owner decision), `M0.check_green` (`make check-record`
   after a push lets CI run), garden `M1.resume_*` and `M3.throughput` (no garden run). Room blocked motion
-  fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013; subject
-  of S2), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass; garden M4 gates
-  are split `legacy`. Latest checks: 489 CPU tests pass in `make check`, and full CPU e2e passes.
+  fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013; measured
+  again by S2, below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass; garden
+  M4 gates are split `legacy`. Latest checks (branch `s2/blocked-motion`, 2026-11-18): 667 CPU tests pass in
+  `make check`, and full CPU e2e passes.
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2–S5 are being built in
   `.worktrees/` (nothing pushed or merged).
+- **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; not merged, not accepted):**
+  plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10, F1–F4, C1, final review, one fix
+  wave, re-review clean. The room evaluation (80 goals, frozen profile) ended with the exit `open`,
+  `closed: null`: `head` 79/80, `nohead` 78/80, executed A* 73/80; the head's probe is far below the keep
+  limits (pooled recall 0.2741, precision 0.0851; reverse recall 0.0) and `nohead` reaches one goal fewer, so
+  the head is neither kept nor retired and no default changed (`docs/03` §4.5.1). The logged gate
+  `M4.blocked_motion` reads `pending` (not binding); on this branch garden reads 4 not in scope. ADR-035 is
+  proposed. GPU: 2.2444 session wall hours of the 4.0 h ceiling (4.4889 allocated hours on two T4s; the unit
+  awaits the owner).
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
   (≈ 21 T4 GPU-h; `docs/04`), then the clean rollout-split room retraining (predictor 35.01 %, pose
   6.52 cm, planning 20/20 vs executed A* 16/20, critic 0.8578 on 30 unseen rollouts), the throughput
