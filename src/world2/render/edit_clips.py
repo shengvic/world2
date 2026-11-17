@@ -17,7 +17,7 @@ import numpy as np
 import torch
 
 from world2.common.camera import Camera
-from world2.proxy.edit import _hull
+from world2.proxy.edit import _hull, box_of, edited_ids
 from world2.proxy.program import SceneObject, SceneProgram
 from world2.recon.gaussians import GaussianSet
 from world2.render.backend import SplatRenderer, seg_from_channels
@@ -103,23 +103,69 @@ def edit_site(
     return centre, float(radius), float(height)
 
 
+def edit_camera_grids(before: SceneProgram, after: SceneProgram, eye_z: float) -> tuple[OccupancyGrid, OccupancyGrid]:
+    """Camera grids of both worlds at eye height ``eye_z`` (ruling R2-fix 1): a box counts only when its z range
+    meets ``eye_z ± CAMERA_CLEARANCE``; the edit's site objects (moved, removed, created) always count."""
+    site = _site_ids(edited_ids(before, after))
+    return camera_grid(before, eye_z=eye_z, always=site), camera_grid(after, eye_z=eye_z, always=site)
+
+
 def orbit_cameras(
     before: SceneProgram, after: SceneProgram, centre: np.ndarray, radius: float, height: float, cfg: ClipConfig
 ) -> tuple[list[Camera], int]:
-    """``cfg.orbit_views`` eyes equally spaced from azimuth 0, pulled onto free cells; occupied eyes are dropped."""
-    gb, ga = camera_grid(before), camera_grid(after)
+    """``cfg.orbit_views`` eyes equally spaced from azimuth 0, pulled onto free cells of the eye-height grids
+    (``edit_camera_grids``); an eye whose walk toward the centre finds no free cell, or whose cell is occupied in
+    either world, is dropped (never placed on the centre)."""
+    gb, ga = edit_camera_grids(before, after, height)
     c = np.asarray(centre, dtype=np.float64)
     cams: list[Camera] = []
     dropped = 0
     for k in range(cfg.orbit_views):
         az = 2.0 * math.pi * k / cfg.orbit_views
-        eye = np.array([c[0] + radius * math.cos(az), c[1] + radius * math.sin(az), height])
-        eye = free_eye(gb, eye, c)
-        if not (gb.is_free(eye[:2]) and ga.is_free(eye[:2])):
+        eye0 = np.array([c[0] + radius * math.cos(az), c[1] + radius * math.sin(az), height])
+        eye = free_eye(gb, eye0, c, fallback=False)
+        if eye is None or not (gb.is_free(eye[:2]) and ga.is_free(eye[:2])):
             dropped += 1
             continue
         cams.append(fixed_camera(eye, c, cfg.image_w, cfg.image_h, cfg.fov_x_deg, name=f"orbit_{k:03d}"))
     return cams, dropped
+
+
+def _segment_hits_box(p0: np.ndarray, p1: np.ndarray, obj: SceneObject) -> bool:
+    """Slab test: does the segment ``p0 -> p1`` pass through ``obj``'s oriented box?"""
+    box = box_of(obj)
+    a = box.axes.T @ (np.asarray(p0, dtype=np.float64) - box.c)
+    d = box.axes.T @ (np.asarray(p1, dtype=np.float64) - np.asarray(p0, dtype=np.float64))
+    lo, hi = 0.0, 1.0
+    for i in range(3):
+        if abs(d[i]) < 1e-12:
+            if abs(a[i]) > box.half[i]:
+                return False
+            continue
+        t0, t1 = (-box.half[i] - a[i]) / d[i], (box.half[i] - a[i]) / d[i]
+        lo, hi = max(lo, min(t0, t1)), min(hi, max(t0, t1))
+        if lo > hi:
+            return False
+    return True
+
+
+def orbit_diagnostics(
+    before: SceneProgram, after: SceneProgram, cams: list[Camera], centre: np.ndarray, dropped: int
+) -> dict[str, Any]:
+    """Diagnostics of an orbit, never a filter (ruling R2-fix 6): views kept and dropped, the smallest eye-to-centre
+    distance of a kept view, and how many kept views see the centre through a proxy box that is not a site object
+    (in either world)."""
+    site = set(_site_ids(edited_ids(before, after)))
+    others = [o for p in (before, after) for o in p.objects if o.id not in site]
+    c = np.asarray(centre, dtype=np.float64)
+    occluded = sum(1 for cam in cams if any(_segment_hits_box(cam.position, c, o) for o in others))
+    dists = [float(np.linalg.norm(cam.position - c)) for cam in cams]
+    return {
+        "orbit_kept": len(cams),
+        "orbit_dropped": int(dropped),
+        "orbit_min_eye_dist_m": min(dists) if dists else None,
+        "orbit_occluded": int(occluded),
+    }
 
 
 def drive_sites(before: SceneProgram, after: SceneProgram) -> list[tuple[np.ndarray, int, str]]:
@@ -243,16 +289,19 @@ def drive_camera(
     height: float,
     cfg: ClipConfig,
 ) -> Camera | None:
-    """One fixed camera at the orbit radius beside the route, looking at the site; ``None`` after 8 tries."""
-    gb, ga = camera_grid(before), camera_grid(after)
+    """One fixed camera at the orbit radius beside the route, looking at the site; ``None`` after 8 tries.
+
+    The eye stands on cells free in both eye-height grids (``edit_camera_grids``); an eye with no free cell on its
+    walk toward the site is not used."""
+    gb, ga = edit_camera_grids(before, after, height)
     target = np.array([float(site[0]), float(site[1]), float(site[2]) if len(site) > 2 else 0.0])
     route = np.asarray(goal, dtype=np.float64)[:2] - np.asarray(start, dtype=np.float64)[:2]
     base = math.atan2(route[1], route[0])
     for deg in DRIVE_CAMERA_ANGLES_DEG[:CAMERA_TRIES]:
         th = base + math.radians(deg)
-        eye = np.array([target[0] + radius * math.cos(th), target[1] + radius * math.sin(th), height])
-        eye = free_eye(gb, eye, target)
-        if gb.is_free(eye[:2]) and ga.is_free(eye[:2]):
+        eye0 = np.array([target[0] + radius * math.cos(th), target[1] + radius * math.sin(th), height])
+        eye = free_eye(gb, eye0, target, fallback=False)
+        if eye is not None and gb.is_free(eye[:2]) and ga.is_free(eye[:2]):
             return fixed_camera(eye, target, cfg.image_w, cfg.image_h, cfg.fov_x_deg, name="drive")
     return None
 

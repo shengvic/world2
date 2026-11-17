@@ -193,7 +193,7 @@ def test_pairs_balanced_and_deterministic(env: Env) -> None:
     flat = [p for t in slots for p in t]
     assert len({p.pair_id for p in flat}) == len({p.seed for p in flat}) == len({p.index for p in flat}) == 72
     assert slots == ec.pair_specs(24, 72, [2, 3, 4, 6, 7])
-    assert slots[1][2].pair_id == "05-1-3-49-embedded"
+    assert slots[1][2].pair_id == "05-1-6-49-embedded"  # R2-fix: try k of slot s takes object (s + k) mod n
     assert ec.pair_objects(env.program, {"ranked": [7, 6, 4, 3]}, k=2) == [7, 6]
     assert ec.pair_objects(env.program, None, counts={2: 600, 3: 10, 7: 501}, min_gaussians=500) == [2, 7]
     a, b = (ec.make_pair(env.program, 7, 3, "floating") for _ in range(2))
@@ -311,15 +311,17 @@ def test_objects_source_recorded(env: Env) -> None:
     src = {"critic_min_gaussians": 500}
     rf = ec.choose_objects(env.program, {**src, "scan": {"ranked": [6, 7]}, "objects_source": "ranked_file",
                                          "scan_sha256": "ab" * 32}, counts)  # fmt: skip
-    assert rf == {"objects_source": "ranked_file", "objects": [6, 7], "scan_sha256": "ab" * 32}
+    assert rf == {"objects_source": "ranked_file", "objects": [6, 7], "scan_sha256": "ab" * 32, "not_placeable": []}
     assert ec.choose_objects(env.program, {**src, "scan": {"ranked": [6]}}, counts) == {
         "objects_source": "scan",
         "objects": [6],
+        "not_placeable": [],
     }
     for scan in (None, {"ranked": []}):  # a scan without a ranked list falls back
         assert ec.choose_objects(env.program, {**src, "scan": scan, "objects_source": "scan"}, counts) == {
             "objects_source": "fallback",
             "objects": [2, 7],
+            "not_placeable": [],
         }
     with pytest.raises(ValueError, match="objects_source"):
         ec.choose_objects(env.program, {**src, "scan": {"ranked": [6]}, "objects_source": "other"}, counts)

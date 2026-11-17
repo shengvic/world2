@@ -19,7 +19,7 @@ each pair) and ``objects.json`` (the pair objects and their source: ``ranked_fil
 from __future__ import annotations
 
 import shutil
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +39,7 @@ A11_MIN_VALID = 20  # S3-A11
 FLOAT_RANGE_M = (0.3, 0.6)
 SETTLE_GATE_M = 0.02
 MIN_GAUSSIANS = 500  # [estimate] objects eligible without a scan
-OBJECT_SOURCES = ("ranked_file", "scan", "fallback")
+OBJECT_SOURCES = ("ranked_file", "scan", "fallback", "config")
 CLIP_FILES = ("rollout.npz", "cameras.json", "rgb.mp4")
 SIDES = ("possible", "impossible")
 PAIR_FIELDS = (
@@ -89,6 +89,25 @@ class PairPrograms:
 # ---- pairs -----------------------------------------------------------------------------------------------------
 
 
+def placeable(program: SceneProgram, object_id: int) -> bool:
+    """Ruling R2-fix 5: some candidate of ``scan_offsets(64)`` at the object's own z and orientation gives a
+    clean placement (``placement_report(...)["possible"]``). ``make_pair`` tries the same 64 candidates in a
+    seed-dependent order and takes the first clean one, so it returns a pair for every seed and class exactly when
+    this is true. An ID that is not an object of ``program`` is not placeable."""
+    from world2.stages import SCAN_ANGLES, SCAN_RINGS_M, scan_offsets
+
+    if object_id not in {o.id for o in program.objects}:
+        return False
+    obj = program.object_by_id(object_id)
+    old = [float(x) for x in obj.pose.pos]
+    quat = [float(x) for x in obj.pose.quat]
+    for dx, dy in scan_offsets(len(SCAN_RINGS_M) * SCAN_ANGLES):
+        cand = _with_object(program, object_id, [old[0] + dx, old[1] + dy, old[2]], quat)
+        if placement_report(cand, [object_id])["possible"]:
+            return True
+    return False
+
+
 def pair_objects(
     program: SceneProgram,
     scan: dict[str, Any] | None,
@@ -96,41 +115,75 @@ def pair_objects(
     *,
     counts: dict[int, int] | None = None,
     min_gaussians: int = MIN_GAUSSIANS,
+    excluded: list[int] | None = None,
 ) -> list[int]:
-    """The top ``k`` of the scan's ``ranked`` list; without one, every object with ``min_gaussians`` Gaussians
-    (``counts``; every object when ``counts`` is ``None``), by ID."""
+    """The first ``k`` placeable IDs of the scan's ``ranked`` list, in ranked order (duplicates kept); without
+    one, every placeable object with ``min_gaussians`` Gaussians (``counts``; every object when ``counts`` is
+    ``None``), by ID and not capped. IDs left out as not placeable are appended to ``excluded`` when given."""
+    cache: dict[int, bool] = {}
+
+    def ok(i: int) -> bool:
+        if i not in cache:
+            cache[i] = placeable(program, i)
+            if not cache[i] and excluded is not None:
+                excluded.append(i)
+        return cache[i]
+
     if scan and scan.get("ranked"):
-        return [int(i) for i in scan["ranked"][:k]]
+        out: list[int] = []
+        for i in (int(x) for x in scan["ranked"]):
+            if len(out) >= k:
+                break
+            if ok(i):
+                out.append(i)
+        return out
     ids = sorted(o.id for o in program.objects)
-    return [i for i in ids if counts is None or counts.get(i, 0) >= min_gaussians]
+    return [i for i in ids if (counts is None or counts.get(i, 0) >= min_gaussians) and ok(i)]
 
 
-def choose_objects(program: SceneProgram, cfg: dict[str, Any], counts: dict[int, int]) -> dict[str, Any]:
-    """The pair objects and their source: ``{"objects_source", "objects"}`` (plus ``scan_sha256`` for a
-    ranked file). ``cfg["objects_source"]`` names where ``cfg["scan"]`` came from (``ranked_file`` or ``scan``,
-    default ``scan``); without a ranked list the source is ``fallback``."""
+def config_object_ids(program: SceneProgram, ids: Any) -> list[int]:
+    """``critic_objects_ids`` checked against ``program``: a non-empty list of its object IDs, else ``ValueError``."""
+    known = {o.id for o in program.objects}
+    listed = [int(i) for i in (ids or [])]
+    missing = sorted({i for i in listed if i not in known})
+    if not listed or missing:
+        raise ValueError(f"edit: critic_objects_ids must name objects of the program; unknown {missing or ids}")
+    return listed
+
+
+def choose_objects(program: SceneProgram, cfg: dict[str, Any], counts: dict[int, int] | None) -> dict[str, Any]:
+    """The pair objects and their source: ``{"objects_source", "objects", "not_placeable"}`` (plus
+    ``scan_sha256`` for a ranked file). ``cfg["objects_ids"]`` (``critic_objects_ids``) is used as given, not
+    filtered, with source ``config``. Else ``cfg["objects_source"]`` names where ``cfg["scan"]`` came from
+    (``ranked_file`` or ``scan``, default ``scan``); without a ranked list the source is ``fallback``.
+    ``not_placeable`` lists the IDs left out by ``placeable``, in the order they were met."""
+    if cfg.get("objects_ids") is not None:
+        return {"objects_source": "config", "objects": [int(i) for i in cfg["objects_ids"]], "not_placeable": []}
     scan = cfg.get("scan")
     src = str(cfg.get("objects_source") or "scan")
     if src not in OBJECT_SOURCES:
         raise ValueError(f"critic: objects_source must be one of {OBJECT_SOURCES}, got {src!r}")
     if not (scan and scan.get("ranked")):
         src = "fallback"
+    excluded: list[int] = []
     objects = pair_objects(
         program,
         scan,
         int(cfg.get("critic_objects", 8)),
         counts=counts,
         min_gaussians=int(cfg.get("critic_min_gaussians", MIN_GAUSSIANS)),
+        excluded=excluded,
     )
-    out: dict[str, Any] = {"objects_source": src, "objects": objects}
+    out: dict[str, Any] = {"objects_source": src, "objects": objects, "not_placeable": excluded}
     if src == "ranked_file":
         out["scan_sha256"] = cfg.get("scan_sha256")
     return out
 
 
 def pair_specs(n_slots: int, max_tries: int, objects: list[int]) -> list[list[PairSpec]]:
-    """Per slot, its tries in order: slot ``s`` has class ``s mod 3`` and object ``s mod len(objects)``; try ``k``
-    uses seed ``s + k * n_slots`` and index ``s * tries + k`` (``tries = max_tries // n_slots``)."""
+    """Per slot, its tries in order: slot ``s`` has class ``s mod 3``; try ``k`` of slot ``s`` takes object
+    ``(s + k) mod len(objects)`` (ruling R2-fix 4), seed ``s + k * n_slots`` and index ``s * tries + k``
+    (``tries = max_tries // n_slots``)."""
     if n_slots < 1 or not objects:
         raise ValueError("critic: needs at least one slot and one object")
     tries = max(1, max_tries // n_slots)
@@ -139,7 +192,7 @@ def pair_specs(n_slots: int, max_tries: int, objects: list[int]) -> list[list[Pa
             PairSpec(
                 index=s * tries + k,
                 slot=s,
-                object_id=int(objects[s % len(objects)]),
+                object_id=int(objects[(s + k) % len(objects)]),
                 seed=s + k * n_slots,
                 cls=IMPOSSIBLE_CLASSES[s % len(IMPOSSIBLE_CLASSES)],
             )
@@ -393,10 +446,68 @@ def _render_splats(run: _Run, prog: SceneProgram) -> Any:
     return edit_splats(run.splats, run.program, prog.copy_with(meta=meta))[0]
 
 
+@dataclass
+class PairPlan:
+    """The planning part of one try (no render, no encoding): ``reason`` is ``no_place``, a drive reason, or a
+    ``pair_valid`` reason when a window was given; ``None`` when every check made so far passed."""
+
+    reason: str | None
+    pp: PairPrograms | None = None
+    settle: Any = None
+    ros: dict[str, Any] | None = None  # by side: "possible" / "impossible"
+    crossing: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
+
+    def record(self) -> dict[str, Any]:
+        return {"reason": self.reason, "crossing_frames": [int(f) for f in self.crossing]}
+
+
+def plan_pair(
+    program: SceneProgram,
+    spec: PairSpec,
+    rcfg: Any,
+    settle_s: float,
+    gate_m: float,
+    window_frames: tuple[int, int] | None = None,
+) -> PairPlan:
+    """Pair programs, settle, the drive plan of both clips (``edit_plan.plan_drive`` with ``follow=True``) and,
+    with ``window_frames``, ``pair_valid`` on that window. The dry plan passes ``(0, 10**9)``: the window check
+    needs the encoder and the predictor, so it is not included there."""
+    from world2.eval.edit_plan import plan_drive
+
+    pp = make_pair(program, spec.object_id, spec.seed, spec.cls)
+    if pp is None:
+        return PairPlan(reason="no_place")
+    settle = settle_report(pp.possible, settle_s)
+    new_pos = np.asarray(pp.possible.object_by_id(spec.object_id).pose.pos, dtype=np.float64)
+    rcfg = replace(rcfg, seed=int(spec.seed))
+    ghost = spec.cls == "ghost"
+    if ghost:  # the route crosses the new place in the world that keeps the object at its old one
+        before, after, kind = pp.impossible_sim, pp.possible, "add"
+        sides = {"possible": "after", "impossible": "before"}
+    else:
+        before, after, kind = pp.possible, pp.impossible_sim, "move"
+        sides = {"possible": "before", "impossible": "after"}
+    reason, drive, ros = plan_drive(
+        before, after, [(new_pos, spec.object_id, kind)], 0.0, 0.0, None, rcfg, settle_s,
+        follow=True, require_cross=ghost,
+    )  # fmt: skip
+    if ros is None or drive is None:
+        return PairPlan(reason=reason or "drive", pp=pp, settle=settle)
+    crossing = np.asarray(drive["crossing_frames"] if ghost else [], dtype=np.int64)
+    ro = {side: ros[sides[side]] for side in SIDES}
+    for r in ro.values():
+        r.meta["route_seed"] = int(spec.seed)
+    plan = PairPlan(reason=None, pp=pp, settle=settle, ros=ro, crossing=crossing)
+    if window_frames is not None:
+        _, plan.reason = pair_valid(
+            pp, ro["possible"], ro["impossible"], settle, crossing, window_frames, gate_m=gate_m
+        )
+    return plan
+
+
 def _run_pair(run: _Run, spec: PairSpec, d: Path) -> dict[str, Any]:
     from world2.jepa.features import encode_rollout
     from world2.render.compositor import SceneAssets, render_rollout
-    from world2.stages import _plan_drive
 
     if d.exists():
         shutil.rmtree(d)  # stale clips or latents of an earlier try are never reused
@@ -421,36 +532,18 @@ def _run_pair(run: _Run, spec: PairSpec, d: Path) -> dict[str, Any]:
         "predictor_sha256": run.pred_sha,
         "encoder_config_sha256": run.enc_sha,
     }
-    pp = make_pair(run.program, spec.object_id, spec.seed, spec.cls)
-    if pp is None:
-        rec["reason"] = "no_place"
+    plan = plan_pair(run.program, spec, run.rcfg, run.settle_s, run.gate_m)
+    pp = plan.pp
+    if pp is not None:
+        rec["sim_program_sha"] = {"possible": pp.possible.sha(), "impossible": pp.impossible_sim.sha()}
+        rec["render_program_sha"] = {"possible": pp.possible.sha(), "impossible": pp.impossible_render.sha()}
+    if pp is None or plan.ros is None:
+        rec["reason"] = plan.reason
         save_json(d / "pair.json", rec)
         return rec
-    rec["sim_program_sha"] = {"possible": pp.possible.sha(), "impossible": pp.impossible_sim.sha()}
-    rec["render_program_sha"] = {"possible": pp.possible.sha(), "impossible": pp.impossible_render.sha()}
-    settle = settle_report(pp.possible, run.settle_s)
-    new_pos = np.asarray(pp.possible.object_by_id(spec.object_id).pose.pos, dtype=np.float64)
-    rcfg = replace(run.rcfg, seed=int(spec.seed))
+    settle, crossing, ro = plan.settle, plan.crossing, plan.ros
     ghost = spec.cls == "ghost"
-    if ghost:  # the route crosses the new place in the world that keeps the object at its old one
-        before, after, kind = pp.impossible_sim, pp.possible, "add"
-        sides = {"possible": "after", "impossible": "before"}
-    else:
-        before, after, kind = pp.possible, pp.impossible_sim, "move"
-        sides = {"possible": "before", "impossible": "after"}
-    reason, drive, ros = _plan_drive(
-        before, after, [(new_pos, spec.object_id, kind)], 0.0, 0.0, None, rcfg, run.settle_s,
-        follow=True, require_cross=ghost,
-    )  # fmt: skip
-    if ros is None or drive is None:
-        rec["reason"] = reason or "drive"
-        save_json(d / "pair.json", rec)
-        return rec
-    crossing = np.asarray(drive["crossing_frames"] if ghost else [], dtype=np.int64)
     rec["crossing_frames"] = [int(f) for f in crossing]
-    ro = {side: ros[sides[side]] for side in SIDES}
-    for r in ro.values():
-        r.meta["route_seed"] = int(spec.seed)
     tb = int(run.encoder.tubelet)
     n_steps = min(r.n_frames for r in ro.values()) // tb
     window = run.context + run.horizon

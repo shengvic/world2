@@ -6,7 +6,6 @@ import numpy as np
 
 from world2.proxy.edit import EditFile
 from world2.proxy.program import SceneProgram
-from world2.sim.rollout import robot_grid
 
 CRATE_SIZE_M = 0.3
 BOX_MOVE_M = (0.6, 0.0)
@@ -20,11 +19,14 @@ def _first(program: SceneProgram, cls: str) -> int:
 
 
 def clearance_cell(program: SceneProgram) -> list[float]:
-    """Ruling 16b: the centre of the robot-grid free cell farthest from every occupied cell centre.
+    """Ruling 16b: the centre of the free cell of the drive planning grid (``edit_plan.drive_grids``, the grid the
+    demo drive plans on) farthest from every occupied cell centre.
 
     Clearance is the Euclidean distance between cell centres; ties go to the lowest row, then the lowest column.
     """
-    grid = robot_grid(program)
+    from world2.eval.edit_plan import drive_grids
+
+    grid = drive_grids(program, None, follow=False)[0]
     free = grid.free_cells()
     busy = np.argwhere(grid.occupied)
     if len(free) == 0 or len(busy) == 0:

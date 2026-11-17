@@ -453,7 +453,9 @@ def test_pick_writes_valid_demo_file(scanned: Scanned, tmp_path: Path) -> None:
     assert isinstance(move, MoveOp) and isinstance(remove, RemoveOp)
     assert move.to is not None and move.by is None
     s = load_json(scan)
-    assert move.id == s["ranked"][0] and remove.id == s["ranked"][1]
+    r = s["ranked"]  # R2-fix: the first pair in (i + j, i) order whose whole file passes the dry plan
+    assert move.id in r and remove.id in r and move.id != remove.id
+    assert "dry plan: orbit" in res.output and "drive none" in res.output
     after = apply_edits(program, f)
     assert placement_report(after, [move.id])["possible"] is True
     side = load_json(out.with_name("demo.ranked.json"))  # fix B: the ranked list travels beside the edit file

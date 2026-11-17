@@ -21,6 +21,9 @@ from world2.common.camera import load_cameras
 from world2.common.io import load_json, load_npz, read_image, save_json, write_image
 from world2.common.log import get_logger
 from world2.common.paths import Workspace
+from world2.eval.edit_plan import DRIVE_STEPS as DRIVE_STEPS  # re-exported
+from world2.eval.edit_plan import drive_failure_reason as drive_failure_reason  # re-exported
+from world2.eval.edit_plan import drive_rollout, plan_drive
 from world2.kaggle.artifacts import find_input, read_manifest
 
 log = get_logger("world2.stages")
@@ -1377,156 +1380,11 @@ def _write_orbit(d: Path, program: Any, splats: Any, cams: list[Any], renderer: 
 
 
 def _drive_rollout(program: Any, route: list[np.ndarray], cam: Any, rcfg: Any, settle_s: float) -> Any:
-    """Ruling 16: settle, place the robot at the route start facing its first segment, follow the route.
-
-    ``cam`` is the fixed camera of every frame; ``None`` uses ``camera_fn_for(rcfg, program, rng(rcfg.seed))``
-    (the follow camera of the critic pair clips, Task 6)."""
-    from world2.sim.actions import FollowPath, Timeline
-    from world2.sim.rollout import camera_fn_for, robot_grid, run_rollout
-    from world2.sim.world import World
-
-    world = World.from_program(program)
-    world.settle(settle_s)
-    seg = np.asarray(route[1], dtype=np.float64) - np.asarray(route[0], dtype=np.float64)
-    start = np.asarray(route[0], dtype=np.float64)
-    world.set_robot_pose(np.array([start[0], start[1], 0.0]), float(np.arctan2(seg[1], seg[0])))
-    timeline = Timeline().add(0.0, FollowPath([np.asarray(p, dtype=np.float64) for p in route]))
-    camera_fn = (
-        camera_fn_for(rcfg, program, np.random.default_rng(int(rcfg.seed))) if cam is None else (lambda w, k: cam)
-    )
-    return run_rollout(world, timeline, rcfg, camera_fn, grid=robot_grid(program))
+    """The demo drive's rollout on the planner's grid (``world2.eval.edit_plan.drive_rollout``)."""
+    return drive_rollout(program, route, cam, rcfg, settle_s)
 
 
-DRIVE_STEPS = ("unreachable", "no_route", "no_camera", "missed")  # furthest step a site reached, in order
-_DRIVE_REASONS = {
-    "unreachable": "drive_site_unreachable",
-    "no_route": "drive_no_route",
-    "no_camera": "drive_no_camera",
-    "missed": "drive_missed_site",
-}
-
-
-def drive_failure_reason(steps: list[str]) -> str:
-    """Ruling 16b: with no (site, candidate) pair chosen, the stage reason is the furthest step any site reached."""
-    if not steps:
-        raise ValueError("drive_failure_reason: no site was visited")
-    return _DRIVE_REASONS[max(steps, key=DRIVE_STEPS.index)]
-
-
-def _plan_drive(
-    before: Any,
-    after: Any,
-    sites: list[tuple[np.ndarray, int, str]],
-    radius: float,
-    height: float,
-    ccfg: Any,
-    rcfg: Any,
-    settle_s: float,
-    *,
-    follow: bool = False,
-    require_cross: bool = True,
-) -> tuple[str | None, dict[str, Any] | None, Any]:
-    """The first (site, candidate) pair, in op order, passing route, camera and crossing (rulings 16, 16a, 16b).
-
-    Critic pair clips (Task 6) pass ``follow=True``: no fixed camera is searched, ``cam`` is ``None`` (each clip
-    uses the follow camera) and ``camera_free`` is ``None``. ``require_cross=False`` drops the waypoint: each world
-    plans ``start -> goal`` directly and the first candidate passing the route is used (crossing is only recorded).
-
-    Returns ``(reason, drive record, {"before": Rollout, "after": Rollout, "routes": ..., "cam": ...})``. When no
-    pair passes, the clip data are those of the last pair that passed route and camera (``drive_missed_site``),
-    else ``None``. Every site visited before the chosen one, or every site when none is chosen, is listed in
-    ``sites_skipped`` as ``{id, kind, reason}``. The record is ``None`` only when there is no site.
-    """
-    from world2.render import edit_clips as ec
-    from world2.sim import planner
-    from world2.sim.rollout import camera_grid, robot_grid
-
-    if not sites:
-        return None, None, None
-    grids = {"before": robot_grid(before), "after": robot_grid(after)}
-    cam_grids = (camera_grid(before), camera_grid(after))
-    programs = {"before": before, "after": after}
-    robot = before.robots[0] if before.robots else None
-    rr = robot.radius if robot else 0.3
-    empty: dict[str, Any] = {
-        "site_id": None,
-        "site_kind": None,
-        "waypoint": None,
-        "candidate": None,
-        "start": None,
-        "goal": None,
-        "routes": None,
-        "crosses_edit_site": False,
-        "crossing_frames": [],
-        "camera_free": False,
-        "route_found": False,
-    }
-    skipped: list[dict[str, Any]] = []
-    route_found = False
-    last: tuple[dict[str, Any], dict[str, Any]] | None = None  # the last pair, in iteration order, passing 1-2
-    for site in sites:
-        pos, oid, kind = site
-        footprint = ec.site_target(before, after, site)
-        cross_side = ec.absent_side(kind)
-        other = "before" if cross_side == "after" else "after"
-        w = ec.site_waypoint(grids[cross_side], footprint, pos[:2], rr) if require_cross else None
-        step = "unreachable"
-        if w is not None or not require_cross:
-            step = "no_route"
-            site_rec = {
-                "site_id": int(oid),
-                "site_kind": kind,
-                "waypoint": None if w is None else [float(w[0]), float(w[1])],
-            }
-            for i, pair in enumerate(ec.drive_endpoints((grids["before"], grids["after"]), pos[:2], int(rcfg.seed))):
-                if pair is None:
-                    continue
-                start, goal = pair
-                if w is not None:
-                    leg1 = planner.plan_path(grids[cross_side], start, w)
-                    leg2 = planner.plan_path(grids[cross_side], w, goal)
-                    direct = planner.plan_path(grids[other], start, goal)
-                    if leg1 is None or leg2 is None or direct is None:
-                        continue
-                    routes = {cross_side: [*leg1, *leg2[1:]], other: direct}  # joined without repeating w
-                else:
-                    r_cross = planner.plan_path(grids[cross_side], start, goal)
-                    r_other = planner.plan_path(grids[other], start, goal)
-                    if r_cross is None or r_other is None:
-                        continue
-                    routes = {cross_side: r_cross, other: r_other}
-                if any(len(r) < 2 for r in routes.values()):
-                    continue
-                route_found = True
-                step = max(step, "no_camera", key=DRIVE_STEPS.index)
-                cam = None if follow else ec.drive_camera(before, after, pos, start, goal, radius, height, ccfg)
-                # the eye as the saved camera gives it back (-R^T t) can fall in the next grid cell
-                if not follow and (cam is None or not all(g.is_free(cam.position[:2]) for g in cam_grids)):
-                    continue
-                step = "missed"
-                ros = {cross_side: _drive_rollout(programs[cross_side], routes[cross_side], cam, rcfg, settle_s)}
-                frames = ec.crosses(ros[cross_side].robot_base, footprint, rr)
-                ros[other] = _drive_rollout(programs[other], routes[other], cam, rcfg, settle_s)
-                rec = {
-                    **empty,
-                    **site_rec,
-                    "candidate": i,
-                    "start": [float(start[0]), float(start[1])],
-                    "goal": [float(goal[0]), float(goal[1])],
-                    "routes": {s: [[float(p[0]), float(p[1])] for p in r] for s, r in sorted(routes.items())},
-                    "crosses_edit_site": bool(len(frames) > 0),
-                    "crossing_frames": [int(f) for f in frames],
-                    "camera_free": None if follow else True,
-                    "route_found": True,
-                }
-                last = (rec, {**ros, "routes": routes, "cam": cam})
-                if len(frames) > 0 or not require_cross:
-                    return None, {**rec, "sites_skipped": skipped}, last[1]
-        skipped.append({"id": int(oid), "kind": kind, "reason": step})
-    reason = drive_failure_reason([e["reason"] for e in skipped])
-    if reason == "drive_missed_site" and last is not None:
-        return reason, {**last[0], "sites_skipped": skipped}, last[1]
-    return reason, {**empty, "route_found": route_found, "sites_skipped": skipped}, None
+_plan_drive = plan_drive  # one planning path (ruling R2-fix): ``world2.eval.edit_plan.plan_drive``
 
 
 def _compare_frames(orbit: dict[str, Any], d: Path, label: str) -> list[np.ndarray]:
@@ -1576,13 +1434,13 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     Per-edit outputs go to ``<stage dir>/<edits.name>/``; ``metrics.json`` there is written last. The returned
     dict is the stage index (ruling 20), which ``run`` writes as the stage ``metrics.json``.
     """
-    import math
     import shutil
     import tempfile
 
     from world2.common import io
     from world2.common.paths import repo_root
     from world2.eval import edit_metrics as em
+    from world2.eval import edit_plan as eplan
     from world2.proxy.compile_mjcf import compile_mjcf
     from world2.proxy.edit import EditFile, apply_edits, edited_ids, placement_report
     from world2.proxy.program import SceneProgram
@@ -1590,7 +1448,6 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     from world2.render import edit_clips as ec
     from world2.render.compositor import SceneAssets, render_rollout
     from world2.render.edit import edit_splats
-    from world2.sim.rollout import RolloutConfig
     from world2.sim.world import World
 
     cfg = ctx.cfg
@@ -1637,16 +1494,8 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     (d / "scene.xml").write_text(compile_mjcf(after, robot), encoding="utf-8")
 
     renderer = ctx.renderer()
-    fps, settle_s, seed = int(cfg.get("fps", 12)), float(cfg.get("settle_s", 2.0)), int(cfg.get("seed", 0))
-    ccfg = ec.ClipConfig(
-        orbit_views=int(cfg.get("orbit_views", 24)),
-        image_w=int(cfg.get("image_w", 256)),
-        image_h=int(cfg.get("image_h", 192)),
-        fov_x_deg=float(cfg.get("fov_x_deg", 70.0)),
-        drive_frames=int(cfg.get("drive_frames", 64)),
-        fps=fps,
-        seed=seed,
-    )
+    fps, settle_s = int(cfg.get("fps", 12)), float(cfg.get("settle_s", 2.0))
+    ccfg = eplan.clip_config(cfg)
     reasons: list[str] = []
     m: dict[str, Any] = {
         "schema": "world2.edit-metrics/1",
@@ -1681,32 +1530,18 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
         "critic": None,
         "planning": None,
     }
-    # 5. site -----------------------------------------------------------------------------------
-    site = ec.primary_site(before, after)
+    # 5.-6. site and orbit (the planning path, ruling R2-fix) -----------------------------------
+    op = eplan.plan_orbit(before, after, ccfg)
+    site = op.site
     stopped = False
     orbit: dict[str, Any] = {}
     cams: list[Any] = []
     if site is None:
         m["clips_skipped_reason"] = "no_edit_site"
     else:
-        centre, radius, height = ec.edit_site(before, after, ids, ccfg)
-        m["site"] = {
-            "centre": [float(x) for x in centre],
-            "radius": radius,
-            "eye_height": height,
-            "primary_op": {"kind": site[2], "id": site[1], "pos": [float(x) for x in site[0]]},
-        }
-        # 6. orbit ------------------------------------------------------------------------------
-        cams, dropped = ec.orbit_cameras(before, after, centre, radius, height, ccfg)
-        m["clips"] = {
-            "orbit_views": ccfg.orbit_views,
-            "orbit_dropped": dropped,
-            "drive_frames": ccfg.drive_frames,
-            "fps": fps,
-            "w": ccfg.image_w,
-            "h": ccfg.image_h,
-        }
-        if len(cams) < math.ceil(ccfg.orbit_views / 2):
+        radius, height, cams = op.radius, op.height, op.cams
+        m["site"], m["clips"] = site, op.clips
+        if op.too_few:
             reasons.append("orbit_too_few_views")
         if cams:
             orbit["before"] = _write_orbit(d / "orbit" / "before", before, splats, cams, renderer, fps)
@@ -1714,16 +1549,7 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
         stopped = ctx.budget.should_stop()
         # 7. drive ------------------------------------------------------------------------------
         drive: dict[str, Any] | None = None
-        rcfg = RolloutConfig(
-            fps=fps,
-            duration_s=ccfg.drive_frames / fps,
-            camera="fixed",
-            image_w=ccfg.image_w,
-            image_h=ccfg.image_h,
-            fov_x_deg=ccfg.fov_x_deg,
-            settle_s=settle_s,
-            seed=seed,
-        )
+        rcfg = eplan.demo_rollout_config(ccfg, settle_s)
         if not stopped:
             sites = ec.drive_sites(before, after)
             reason, m["drive"], drive = _plan_drive(before, after, sites, radius, height, ccfg, rcfg, settle_s)
@@ -1791,22 +1617,16 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
                 io.write_mp4(d / "compare.mp4", frames, fps)
         # 13. critic pairs (S3 §5.6, Task 6; off by default) ------------------------------------------
         if not stopped and critic_pre is not None:
+            # ruling R2-fix 6: the edit's metrics are on disk before the critic starts (critic null, and
+            # `critic_pending` in incomplete_reason so a crash inside the critic never reads as complete)
+            early = [*reasons, "critic_pending"]
+            _finalise_edit(m, d, early, sha_before, (src_program, src_splats), site is not None, cfg)
             m["critic"] = _edit_critic(ctx, before, splats, renderer, d / "critic", inputs, critic_pre)
             stopped = bool(m["critic"].pop("stopped"))
         if stopped:
             reasons.append("time_budget")
-    # 12. source check --------------------------------------------------------------------------
-    sha_after = {"program": io.sha256_file(src_program), "splats": io.sha256_file(src_splats)}
-    m["source_unchanged"] = sha_before == sha_after
-    # 14. finalise (ruling 19) ------------------------------------------------------------------
-    required = edit_required(site is not None, bool(cfg.get("compare", True)))
-    reasons += [f"missing:{p}" for p in required if not (d / p).exists()]
-    m["complete"] = not reasons
-    m["incomplete_reason"] = reasons
-    m["gates"] = _edit_gates(m)
-    io.save_json(d / "metrics.json", m)
-    if not (d / "metrics.json").is_file():
-        raise RuntimeError(f"edit: {d / 'metrics.json'} was not written")
+    # 12., 14. source check and finalise (ruling 19) ----------------------------------------------
+    _finalise_edit(m, d, reasons, sha_before, (src_program, src_splats), site is not None, cfg)
     # 15. the stage index (ruling 20) -----------------------------------------------------------
     prev = ctx.out / "metrics.json"
     old = load_json(prev) if prev.is_file() else {}
@@ -1835,13 +1655,40 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     return index
 
 
+def _finalise_edit(
+    m: dict[str, Any],
+    d: Path,
+    reasons: list[str],
+    sha_before: dict[str, str],
+    src: tuple[Path, Path],
+    has_site: bool,
+    cfg: dict[str, Any],
+) -> None:
+    """Source check, required files, completeness and gates into ``m``; writes ``d/metrics.json`` (ruling 19)."""
+    from world2.common import io
+
+    sha_after = {"program": io.sha256_file(src[0]), "splats": io.sha256_file(src[1])}
+    m["source_unchanged"] = sha_before == sha_after
+    required = edit_required(has_site, bool(cfg.get("compare", True)))
+    reasons += [f"missing:{p}" for p in required if not (d / p).exists()]
+    m["complete"] = not reasons
+    m["incomplete_reason"] = reasons
+    m["gates"] = _edit_gates(m)
+    io.save_json(d / "metrics.json", m)
+    if not (d / "metrics.json").is_file():
+        raise RuntimeError(f"edit: {d / 'metrics.json'} was not written")
+
+
 def _critic_inputs(ctx: StageContext, program: Any) -> dict[str, Any]:
     """The critic's upstreams and its object list, checked before the edit writes anything (S3 §5.6).
 
     Raises ``ValueError`` on a missing ``rollouts``, ``jepa_features`` or ``jepa_train``, and on a
-    ``critic_ranked`` sidecar that is missing, has the wrong schema or was made on another program. The object
-    source is ``ranked_file`` (the sidecar), else ``scan`` (this stage's ``scan.json``), else ``fallback``."""
+    ``critic_ranked`` sidecar that is missing, has the wrong schema or was made on another program, and on a
+    ``critic_objects_ids`` entry that is not an object of ``program``. The object source is ``config``
+    (``critic_objects_ids``: the list as given, not filtered), else ``ranked_file`` (the sidecar), else ``scan``
+    (this stage's ``scan.json``), else ``fallback``."""
     from world2.common.paths import repo_root
+    from world2.eval.edit_critic import config_object_ids
     from world2.eval.edit_pick import load_ranked
 
     ups: dict[str, Path] = {}
@@ -1850,8 +1697,17 @@ def _critic_inputs(ctx: StageContext, program: Any) -> dict[str, Any]:
         if p is None:
             raise ValueError(f"edit: critic_enabled needs the upstream {name}; run that stage first")
         ups[name] = p
-    pre: dict[str, Any] = {"ups": ups, "scan": None, "objects_source": "fallback", "scan_sha256": None}
-    if ctx.cfg.get("critic_ranked") is not None:
+    pre: dict[str, Any] = {
+        "ups": ups,
+        "scan": None,
+        "objects_source": "fallback",
+        "scan_sha256": None,
+        "objects_ids": None,
+    }
+    ids = ctx.cfg.get("critic_objects_ids")
+    if ids is not None:
+        pre.update(objects_source="config", objects_ids=config_object_ids(program, ids))
+    elif ctx.cfg.get("critic_ranked") is not None:
         side = Path(str(ctx.cfg["critic_ranked"]))
         if not side.is_absolute():
             side = repo_root() / side
@@ -1892,6 +1748,7 @@ def _edit_critic(
         "scan": pre["scan"],
         "objects_source": pre["objects_source"],
         "scan_sha256": pre["scan_sha256"],
+        "objects_ids": pre.get("objects_ids"),
         "predictor_path": str(pred),
         "encoder_config": enc_conf,
         "clip_len": clip_len,

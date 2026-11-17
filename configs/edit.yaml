@@ -23,3 +23,4 @@ critic_enabled: false      # Task 6
 critic_pairs: 24           # [estimate]
 critic_max_tries: 72       # 3 seeds per pair slot
 critic_ranked: null        # Task 6 fix 1: the `world2 edit-pick` sidecar <edit stem>.ranked.json (repo-relative)
+critic_objects_ids: null   # R2-fix: an explicit list of object IDs for the critic pairs (objects_source "config")

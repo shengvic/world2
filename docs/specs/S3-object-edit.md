@@ -1,7 +1,7 @@
 # S3 — Object-edit demo (roadmap step 3)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); not started. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-17
+- **Last updated:** 2026-11-17 (amendments (m)–(p), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks)
 - **Related:** `docs/05-prd.md` (FR-E1 … FR-E7), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
 
 ## 1. Intent
@@ -244,6 +244,46 @@ artifacts/edit/<scene>/<edit name>/
   `drive_site_unreachable`; in the last three `site_id` and `site_kind` are null and no clip is written.
   `site_id`, `site_kind`, `waypoint`, `candidate`, `start`, `goal`, `routes` and `crossing_frames`
   describe the chosen pair.
+- *Amended 2026-11-17 (m, ruling R2-fix 1; amends `orbit` above and (e); awaiting the owner, §9; no threshold,
+  minimum or gate changes):* the orbit plans on camera grids at its own eye height. A box counts for an eye only
+  when its world z range (min and max z of its 8 corners) meets eye height ± `CAMERA_CLEARANCE`; the edit's site
+  objects (moved, removed, created) always count, so an eye never stands over a site; walls and `blocked` cells
+  are never filtered. An eye whose walk toward the centre finds no free cell (`free_eye(..., fallback=False)`) is
+  dropped and never placed on the centre. The minimum stays `ceil(orbit_views / 2)`. The `clips` block of
+  `metrics.json` adds `orbit_kept`, `orbit_minimum`, `orbit_min_eye_dist_m` (smallest eye-to-centre distance of a
+  kept view) and `orbit_occluded` (kept views whose segment from eye to site centre passes through a proxy box
+  that is not a site object); these are diagnostics, not filters. **Locality ranks:** the R1 scan's ranks were
+  measured on the old cameras and are not re-measured; the demo run measures its own locality on the new cameras.
+- *Amended 2026-11-17 (n, ruling R2-fix 2; amends `drive` above, (h) and (i); awaiting the owner, §9):* for the
+  builtin robot (`builtin:diffdrive`) the drive planning grid leaves out every box whose bottom is above the body
+  top (`compile_mjcf.builtin_body_top`, from the constants `robot_xml` uses) + `BODY_CLEARANCE_M`; a box with its
+  bottom at or under that height still blocks. Any other robot model keeps today's `robot_grid`. The rollout is
+  given the planner's grid; MuJoCo still simulates every box, and the executed-crossing check of (i) stays. The
+  fixed outside camera (`drive_camera`) and its free-cell check use camera grids at that camera's eye height with
+  the site objects always counted, as in (m). The defaults of `occupancy_from_program`, `camera_grid`,
+  `robot_grid`, `free_eye` and `camera_fn_for` are unchanged (the rollout stage uses them); a test pins the
+  default SimRoom grids byte-equal to their state before this amendment.
+- *Amended 2026-11-17 (o, ruling R2-fix 4, 6; amends (e) and (l); awaiting the owner, §9):*
+  - **Dry plan.** `world2 edit-plan --program P --edits F --scene S --out J [--critic --ranked R] [-o k=v …]`
+    (`world2.eval.edit_plan`) runs the planning path alone (apply, settle, orbit cameras, drive plan and, with
+    `--critic`, the pair programs and their drive plans) with no render, splat or GPU, on the config the stage
+    takes. The stage, its critic, `make e2e-cpu` and both commands use this one path; the e2e fails when the
+    stage's orbit count, drive site or `sites_skipped` differ from the dry plan. `J` is `world2.edit-plan/1`:
+    program and edit-file hashes; `orbit` (kept, dropped, minimum, occluded, pass); `drive` (reason or `none`,
+    site, candidate, `sites_skipped`, crossing frames); with `--critic`, the objects and their source, the IDs
+    left out as not placeable, per class tries, valid and reasons, `n_valid`, `min_valid` (`A11_MIN_VALID`), and
+    `not_included`, the validity checks that need a render (the ghost window, latent steps, encoding, energies).
+    Exit 0 when every part passes, 1 when one fails (the JSON is still written), 2 on bad input. It is required
+    before any `edit` push (`docs/runbooks/kaggle-run.md` §4a).
+  - **Demo pick.** `edit-pick` walks pairs of ranked objects (move rank `i`, remove rank `j`, `i ≠ j`) in order
+    of `(i + j, i)` and takes the first pair whose whole file passes the dry plan (placement possible, orbit
+    minimum met, drive reason `none`). Cheap checks come first (`demo_ready`, a `move_target` for the move
+    object, a dry `apply_edits`, placement) and full dry plans are cached; at most `MAX_DRY_PLANS` (24) full dry
+    plans run. It prints each rejected pair with its reason; with no pair passing it exits 1 with the count of
+    pairs tried and writes nothing. This replaces "move the top-ranked object, remove the second" of (e).
+  - **Metrics first.** With the critic on, the edit's `metrics.json` is written before the critic starts
+    (`critic: null`, `critic_pending` in `incomplete_reason`) and again after it, so a crash inside the critic
+    never leaves the edit without metrics nor reads as complete.
 
 ### 5.5 Metrics
 
@@ -325,6 +365,19 @@ The question: does prediction energy rise when the video shows something that ca
   - **e2e.** `make e2e-cpu` runs the SimRoom edit with `critic_enabled=true`, `critic_pairs=3`,
     `critic_max_tries=9` and `critic_min_gaussians=50` (SimRoom objects hold 12–152 Gaussians) on the real e2e
     upstreams, and fails when the critic summary or `objects_source` is missing.
+- *Amended 2026-11-17 (p, ruling R2-fix 3, 4; amends (j) and (k); awaiting the owner, §9; `critic_pairs`,
+  `critic_max_tries` and `A11_MIN_VALID` unchanged):*
+  - **Objects.** The first 8 *placeable* IDs in ranked order (duplicates kept); the fallback list (every object
+    with `critic_min_gaussians` Gaussians, by ID) gets the same filter. An ID is placeable when it is an object
+    of the program and some candidate of `scan_offsets(64)` (the scan's rings × angles) around the object's own
+    xy, at its own z and orientation, gives `placement_report(...)["possible"]`; `make_pair` tries the same 64
+    candidates in a seed-dependent order, so it returns a pair for every class and seed exactly when the object is
+    placeable. IDs left out are recorded as `not_placeable`. A new config key `critic_objects_ids` (default
+    `null`) names the objects explicitly (`objects_source: "config"`); an unknown ID is an error.
+  - **Rotation.** Try `k` of slot `s` takes object `(s + k) mod len(objects)`; class and seed rule unchanged.
+  - **Follow clips.** When the rollout camera mode is `follow`, a pair's planning grid is the body grid of (n)
+    OR the occupied cells of the camera grid at the follow eye height (`FOLLOW_UP_M`, the `up` of
+    `follow_camera`), and the follow camera reads that camera grid. Any other camera mode keeps today's grids.
 
 ### 5.7 Compute
 
@@ -397,6 +450,12 @@ Slices 1–3 need no GPU and no owner input. Slice 1 fixes the format S5 depends
 - The critic threshold is P1 and follows the first measurement.
 - Planning in the edited world (S3-R9) is specified here and counted in v1.1; fill of exposed
   areas is specified in S8 and counted in v2.0 (ADR-022).
+
+**Awaiting the owner**
+
+- Amendments (m), (n), (o) and (p) (ruling R2-fix, after the failed room run R2): height-aware orbit and drive
+  grids, the CPU dry plan and the drivable demo pick, placeable critic objects with rotating tries. They change
+  how clips are planned, not what passes: the orbit minimum, 20 valid pairs, 40 dB and 2 cm stand.
 
 **Left to the builder**
 

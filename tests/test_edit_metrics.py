@@ -38,6 +38,7 @@ from world2.render.edit_clips import (
     drive_candidates,
     drive_endpoints,
     drive_sites,
+    edit_camera_grids,
     edit_site,
     orbit_cameras,
     primary_site,
@@ -50,7 +51,7 @@ from world2.render.edit_clips import (
     snap_endpoint,
 )
 from world2.render.mesh2splat import program_to_gaussians
-from world2.sim.rollout import camera_grid, robot_grid
+from world2.sim.rollout import robot_grid
 
 EditRoom = tuple[SimRoomSpec, SceneProgram, GaussianSet]
 AddInterior = Callable[[GaussianSet, SceneProgram, int, int, int], GaussianSet]
@@ -332,7 +333,7 @@ def test_orbit_cameras_fixed_and_free(edit_room: EditRoom) -> None:
     assert dropped == dropped2 and len(cams) + dropped == COARSE.orbit_views and len(cams) > 0
     for a, b in zip(cams, again, strict=True):
         assert a.to_dict() == b.to_dict()
-    gb, ga = camera_grid(before), camera_grid(after)
+    gb, ga = edit_camera_grids(before, after, height)  # R2-fix: the eye-height grids the orbit plans on
     for cam in cams:
         eye = cam.position[:2]
         assert gb.is_free(eye) and ga.is_free(eye)

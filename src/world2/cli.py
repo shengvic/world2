@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -149,6 +149,7 @@ def _run_e2e_edit(ws: Workspace, scene: str, out: Path) -> None:
     from world2 import stages
     from world2.common.io import load_json
     from world2.eval.edit_e2e import build_e2e_edits
+    from world2.eval.edit_plan import plan_edit
     from world2.proxy.program import SceneProgram
 
     program = SceneProgram.load(ws.artifacts / "proxy" / scene / "scene_program.json")
@@ -194,6 +195,12 @@ def _run_e2e_edit(ws: Workspace, scene: str, out: Path) -> None:
         failures.append(f"drive site and skipped sites: got {got}; expected add, {want}")
     if settle["gate_applies"] and settle["pass"] is not True:
         failures.append("settle gate")
+    # R2-fix: the dry plan is the stage's own planning path, so the two agree
+    plan = plan_edit(program, edits, cfg)
+    got_plan = (plan["orbit"]["kept"], plan["drive"]["site"]["id"], plan["drive"]["sites_skipped"])
+    got_stage = (m["clips"]["orbit_kept"], drive.get("site_id"), drive.get("sites_skipped"))
+    if got_plan != got_stage:
+        failures.append(f"dry plan {got_plan} differs from the stage {got_stage}")
     c = m.get("critic")
     if not isinstance(c, dict) or c.get("objects_source") not in ("ranked_file", "scan", "fallback"):
         failures.append(f"critic summary or objects_source missing: {c}")
@@ -609,10 +616,13 @@ def edit_pick(
     program: Annotated[Path, typer.Option("--program", help="scene_program.json the scan was run on")],
     scene: Annotated[str, typer.Option("--scene", "-s", help="scene name")],
     out: Annotated[Path, typer.Option("--out", help="edit file to write (configs/edits/<scene>/demo.json)")],
+    overrides: Overrides = None,
 ) -> None:
-    """Write the demo edit file from a scan: move the top-ranked object, remove the second-ranked one.
+    """Write the demo edit file from a scan: the first ranked pair (move one, remove another) whose file passes
+    the dry plan (``world2 edit-plan``); pairs rejected before it are printed with the reason.
 
     Beside it goes ``<out stem>.ranked.json``: the scan's ranked list for the critic (``-o critic_ranked=…``)."""
+    from world2 import stages
     from world2.common.io import load_json, save_json, sha256_file
     from world2.eval.edit_pick import NotDemoReadyError, pick_demo, ranked_path, ranked_record
     from world2.proxy.program import SceneProgram
@@ -620,6 +630,7 @@ def edit_pick(
     try:
         s = load_json(scan)
         prog = SceneProgram.load(program)
+        cfg = stages.load_stage_config("edit", scene, overrides)
     except (OSError, ValueError) as e:
         typer.echo(f"world2 edit-pick: {e}")
         raise typer.Exit(2) from None
@@ -627,23 +638,77 @@ def edit_pick(
         typer.echo(f"world2 edit-pick: the program is scene {prog.name!r}, not {scene!r}")
         raise typer.Exit(2)
     try:
-        f, placement = pick_demo(s, prog, out.stem)
+        pick = pick_demo(s, prog, out.stem, cfg, log=typer.echo)
     except NotDemoReadyError as e:
         typer.echo(str(e))
         raise typer.Exit(1) from None
-    except ValueError as e:  # EditError: the picked file does not apply
-        typer.echo(f"world2 edit-pick: {e}")
-        raise typer.Exit(1) from None
-    f.save(out)
+    pick.edits.save(out)
     side = ranked_path(out)
     save_json(side, ranked_record(s, sha256_file(scan), prog, scene))
-    top, second = s["ranked"][0], s["ranked"][1]
-    target = next(r["move_target"] for r in s["objects"] if r["id"] == top)
-    typer.echo(f"wrote {out}: move {top} to {target}, remove {second}; ranked list in {side.name}")
-    typer.echo(f"placement of {top}: possible {placement['possible']} {placement['objects'][str(top)]}")
+    plan = pick.plan
+    typer.echo(f"wrote {out}: move {pick.move} to {pick.target}, remove {pick.remove}; ranked list in {side.name}")
+    typer.echo(f"placement of {pick.move}: possible {pick.placement['possible']} {pick.placement['objects']}")
+    if plan["orbit"] is not None:
+        o, d = plan["orbit"], plan["drive"]
+        typer.echo(f"dry plan: orbit {o['kept']} kept, {o['dropped']} dropped (minimum {o['minimum']}); "
+                   f"drive {d['reason']} at site {d['site']}; {pick.dry_plans} dry plan(s), "
+                   f"{len(pick.rejected)} pair(s) rejected")  # fmt: skip
     n_pass = int(s.get("n_pass", 0))
     if n_pass < 2:
         typer.echo(f"only {n_pass} object(s) pass the locality threshold: the owner may veto before R2")
+
+
+@app.command("edit-plan")
+def edit_plan(
+    program: Annotated[Path, typer.Option("--program", help="scene_program.json the edit applies to")],
+    edits: Annotated[Path, typer.Option("--edits", help="world2.edits/1 file")],
+    scene: Annotated[str, typer.Option("--scene", "-s", help="scene name")],
+    out: Annotated[Path, typer.Option("--out", help="world2.edit-plan/1 record to write")],
+    critic: Annotated[bool, typer.Option("--critic", help="also plan the critic pairs (S3 §5.6)")] = False,
+    ranked: Annotated[
+        Path | None, typer.Option("--ranked", help="ranked sidecar (<edit stem>.ranked.json) for the critic objects")
+    ] = None,
+    overrides: Overrides = None,
+) -> None:
+    """The CPU dry plan of an edit (no render, no splat): orbit, drive and with --critic the pair plans.
+
+    Exit 0 when every part passes, 1 when one fails (the record is still written), 2 on bad input."""
+    from world2 import stages
+    from world2.common.io import save_json
+    from world2.eval import edit_plan as eplan
+    from world2.proxy.edit import EditError, EditFile
+    from world2.proxy.program import SceneProgram
+
+    try:
+        prog = SceneProgram.load(program)
+        f = EditFile.load(edits)
+        cfg = stages.load_stage_config("edit", scene, overrides)
+        if prog.name != scene:
+            raise ValueError(f"the program is scene {prog.name!r}, not {scene!r}")
+        rec: dict[str, Any] = {"schema": eplan.EDIT_PLAN_SCHEMA, "scene": scene, "program_sha": prog.sha()}
+        rec.update(eplan.plan_edit(prog, f, cfg))
+        if critic:
+            pcfg, rcfg = eplan.critic_plan_config(prog, cfg, stages.load_stage_config("rollouts", scene), ranked)
+            rec["critic"] = eplan.plan_critic(prog, pcfg, rcfg)
+    except (OSError, ValueError, EditError) as e:
+        typer.echo(f"world2 edit-plan: {e}")
+        raise typer.Exit(2) from None
+    parts = [rec["pass"], *([rec["critic"]["pass"]] if critic else [])]
+    rec["pass"] = all(parts)
+    save_json(out, rec)
+    o, d = rec["orbit"], rec["drive"]
+    typer.echo(f"wrote {out}: pass {rec['pass']}")
+    if o is not None:
+        typer.echo(f"orbit: {o['kept']} kept, {o['dropped']} dropped, minimum {o['minimum']}, pass {o['pass']}")
+        typer.echo(f"drive: {d['reason']} site {d['site']} skipped {len(d['sites_skipped'])}")
+    if critic:
+        c = rec["critic"]
+        typer.echo(f"critic: {c['n_valid']} valid of {len(c['tries'])} tries (minimum {c['min_valid']}), "
+                   f"objects {c['objects']} ({c['objects_source']})")  # fmt: skip
+        for cls, row in c["per_class"].items():
+            typer.echo(f"  {cls}: {row['valid']} valid of {row['tries']}; {row['reasons']}")
+    if not rec["pass"]:
+        raise typer.Exit(1)
 
 
 @app.command("edit-critic-recompute")

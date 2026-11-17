@@ -178,6 +178,10 @@ def test_fresh_directory_clean_edit_is_complete(ran: Ran) -> None:
     assert m["clips"] == {
         "orbit_views": 4,
         "orbit_dropped": m["clips"]["orbit_dropped"],
+        "orbit_kept": 4 - m["clips"]["orbit_dropped"],
+        "orbit_minimum": 2,
+        "orbit_min_eye_dist_m": m["clips"]["orbit_min_eye_dist_m"],
+        "orbit_occluded": m["clips"]["orbit_occluded"],
         "drive_frames": 16,
         "fps": 8,
         "w": 48,

@@ -1,7 +1,8 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-11-17 (§4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`)
+- **Last updated:** 2026-11-17 (§4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry
+  plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -172,8 +173,20 @@ uv run world2 edit-pick --scan $OUT/s3/r1-scan-<date>/artifacts/edit/mipnerf360_
   --scene mipnerf360_room --out configs/edits/mipnerf360_room/demo.json
 ```
 
-`edit-pick` exits 1 and writes nothing when fewer than two objects are evaluable: R2 is then not pushed. When fewer
-than two objects pass 40 dB it prints the count; the owner may veto before R2.
+`edit-pick` takes the first pair of ranked objects, in `(i + j, i)` order, whose file passes the dry plan, and prints
+the pairs it rejected. It exits 1 and writes nothing when fewer than two objects are evaluable or no pair passes: R2
+is then not pushed. When fewer than two objects pass 40 dB it prints the count; the owner may veto before R2.
+
+**Required before any `edit` push: the CPU dry plan.** It runs the stage's own planning (orbit, drive and, with
+`--critic`, the pair plans) with no render and no GPU, and exits 0 only when every part passes:
+
+```bash
+uv run world2 edit-plan --program $OUT/s5/room-inputs/proxy-v2/artifacts/proxy/mipnerf360_room/scene_program.json \
+  --edits configs/edits/mipnerf360_room/demo.json --scene mipnerf360_room --out <scratch>/room-plan.json \
+  --critic --ranked configs/edits/mipnerf360_room/demo.ranked.json   # the same -o overrides as the push
+```
+
+Exit 1 (a part fails; the JSON says which) or 2 (bad input) means the push does not go.
 
 R2, the demo edit with the critic (commit `demo.json` and its `demo.ranked.json` sidecar first so
 `world2-src` carries them):

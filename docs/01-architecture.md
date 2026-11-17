@@ -270,8 +270,11 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   with `save_pt`, which is authoritative (it keeps `object_ids`); a `.ply` export carries no object IDs.
 - `world2.render.edit_clips` fixes the cameras of edit clips and renders view stacks. `edit_site` gives the
   centre, orbit radius (`max(1.2, 1.5 × largest half-diagonal + half the largest move)` m) and eye height
-  (`top + 0.8` m, capped at `ceiling_height − 0.2`); `orbit_cameras` rings it from azimuth 0 and drops eyes
-  that are not free in both `camera_grid`s; `drive_sites`/`primary_site` (the sites in op order),
+  (`top + 0.8` m, capped at `ceiling_height − 0.2`); `orbit_cameras` rings it from azimuth 0 on the eye-height
+  grids `edit_camera_grids` (S3 (m): a box counts when its z range meets eye height ± `CAMERA_CLEARANCE`, site
+  objects always count) and drops an eye with no free cell on its walk toward the centre or not free in both
+  grids; `orbit_diagnostics` adds kept, minimum, the nearest kept eye and occluded views to `clips`;
+  `drive_sites`/`primary_site` (the sites in op order),
   `site_waypoint` (the absent world's free cell in the target region nearest the site), `drive_candidates` (24
   nominal routes through the site) with `snap_endpoint`/`drive_endpoints` (endpoints snapped to cells free in
   both robot grids, within half the distance; ruling 16a), `drive_camera` (one fixed camera beside the route,
@@ -294,10 +297,13 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `orbit/{before,after}/` (`rgb.mp4`, `seg.npz`, `alpha.npz`, `cameras.json`, a static `rollout.npz`),
   `drive/{before,after}/` (`rgb.mp4`, `seg.npz`, `cameras.json`, `rollout.npz`, one shared fixed camera),
   `compare.mp4` (before | after) and `metrics.json` (`world2.edit-metrics/1`), which is written last, so its
-  presence means every other output was already on disk. The orbit centre comes from the moved, removed and
+  presence means every other output was already on disk (with the critic on it is also written once before the
+  critic, `critic: null` and `critic_pending` in `incomplete_reason`, then again after it). The orbit centre
+  comes from the moved, removed and
   created IDs, never from duplicate sources. The drive camera stands at the orbit radius beside the route,
   tried at ±90°, ±112.5°, ±67.5° and ±135° from the route direction, and its eye (as `cameras.json` gives it
-  back) must be free in both `camera_grid`s; this re-check of the saved eye is what makes a stored camera
+  back) must be free in both camera grids at its eye height (site objects always counted); this re-check of the
+  saved eye is what makes a stored camera
   usable. For each site (ruling 16a) the absent world (`after` for a move or remove, `before` for an add or
   duplicate) drives `start → waypoint → goal` and the other world replans `start → goal`. The drive is the first
   (site, candidate) pair, sites in op order, that passes routes, camera and the executed crossing (ruling 16b);
@@ -331,9 +337,22 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   index keeps one status per mode: the scan summary goes under `scan`, `edits` is carried byte-unchanged (`{}`
   when fresh), and the returned top-level `complete` is the scan's own, so a failed scan is `partial` even after
   a complete demo. `world2 edit-pick --scan … --program … --scene … --out configs/edits/<scene>/demo.json`
-  (`world2.eval.edit_pick`) writes the demo file against the program's own hash: move the top-ranked object to
-  its `move_target`, remove the second; it exits 1 and writes nothing when the scan is not demo-ready, and prints
-  the pass count when fewer than two objects pass 40 dB (the owner may veto).
+  (`world2.eval.edit_pick`) writes the demo file against the program's own hash: it walks pairs of ranked
+  objects (move rank `i` to its `move_target`, remove rank `j`, `i ≠ j`) in `(i + j, i)` order and takes the
+  first whose whole file passes the dry plan, cheap checks first, at most `MAX_DRY_PLANS` full plans (S3 (o)); it
+  prints each rejected pair, exits 1 and writes nothing when the scan is not demo-ready or no pair passes, and
+  prints the pass count when fewer than two objects pass 40 dB (the owner may veto).
+- Edit planning (S3 (m)–(p), `world2.eval.edit_plan`) is one path without a renderer: apply, settle, orbit
+  cameras, the drive plan and, for the critic, the pair programs and their drive plans. `stage_edit`,
+  `_edit_critic`, `eval/edit_e2e.py`, `edit-pick` and `edit-plan` all call it. For the builtin robot the drive
+  planning grid (`drive_grids`) leaves out boxes whose bottom is above `builtin_body_top` + `BODY_CLEARANCE_M`,
+  the rollout gets the planner's grid and MuJoCo still simulates every box; another robot model keeps
+  `robot_grid`. Critic follow clips plan on that body grid OR the camera grid at `FOLLOW_UP_M`, which the follow
+  camera reads. The grid functions' defaults (used by the rollout stage) are unchanged.
+  `world2 edit-plan --program … --edits … --scene … --out J [--critic --ranked R] [-o k=v …]` writes
+  `world2.edit-plan/1` (hashes, `orbit`, `drive`, with `--critic` objects, `not_placeable`, per-class tries,
+  valid and reasons, `n_valid`, `min_valid` and the render-only checks `not_included`); exit 0 pass, 1 a part
+  fails, 2 bad input.
 - Critic pairs (S3 §5.6, `world2.eval.edit_critic`; `critic_enabled: true`, off by default) run in the edit
   stage on the unedited program and write `<edits.name>/critic/<index:02d>/`: `possible/` and `impossible/`
   (each `rollout.npz`, `cameras.json`, `rgb.mp4`, `latents.npz`) and `pair.json`, written last (`pair_id`,
@@ -352,7 +371,10 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `world2 edit-pick` writes beside the edit file (`schema: world2.edit-ranked/1`, `scene`, `scan_sha256`,
   `program_sha`, the full `ranked` list; rejected on another schema or program); else the stage folder's
   `scan.json`; else every object with `critic_min_gaussians` Gaussians. `critic` records `objects_source`
-  (`ranked_file`, `scan` or `fallback`), `objects` and, for `ranked_file`, `scan_sha256`.
+  (`ranked_file`, `scan` or `fallback`), `objects` and, for `ranked_file`, `scan_sha256`. Only placeable IDs
+  are kept (the first 8 in ranked order; S3 (p)), the others listed in `not_placeable`; `critic_objects_ids`
+  (default `null`) names them explicitly (`objects_source: "config"`). Try `k` of slot `s` takes object
+  `(s + k) mod len(objects)`.
 
 ## 7. One-call compositor (ADR-002)
 
