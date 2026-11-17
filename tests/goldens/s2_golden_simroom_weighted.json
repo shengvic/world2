@@ -39,9 +39,9 @@
  "mean_drift_after_reloc_m": 0.063,
  "mean_drift_before_reloc_m": 0.187,
  "mean_drift_deg": 5.000000323093639,
- "mean_drift_m": 0.08350810410062554,
+ "mean_drift_m": 0.08351223459674834,
  "mean_final_dist": 2.3436624241378055,
- "mean_pose_err_1step_m": 0.10671946965157986,
+ "mean_pose_err_1step_m": 0.10672021346787611,
  "mean_reloc_shift_m": 0.21200000000000002,
  "mean_start_dist": 2.3817356759701167,
  "metric_goal": true,
@@ -93,10 +93,10 @@
    "astar_path_m": 3.0563212219201077,
    "blocked_head_acc": 1.0,
    "blocked_pred_trace": [
-    0.4626253545284271,
-    0.46291977167129517,
-    0.4541400372982025,
-    0.4581022560596466,
+    0.4626257121562958,
+    0.46291911602020264,
+    0.45413991808891296,
+    0.45810210704803467,
     0.4520488977432251,
     0.45801225304603577
    ],
@@ -138,7 +138,7 @@
     },
     {
      "normalized_abs_max": 3.2919275760650635,
-     "normalized_rms": 0.9998784065246582,
+     "normalized_rms": 0.9998783469200134,
      "observed_frames": 7,
      "padded_frames": 1
     },
@@ -158,7 +158,7 @@
    "drift_after_reloc_m": 0.082,
    "drift_before_reloc_m": 0.151,
    "drift_deg": 9.999999787400721,
-   "drift_m": 0.0759953651370098,
+   "drift_m": 0.07599746185674297,
    "drift_trace": [
     0.081,
     0.113,
@@ -205,7 +205,7 @@
     0.75
    ],
    "latent_dist_first": 0.3761,
-   "latent_dist_last": 0.3663,
+   "latent_dist_last": 0.3664,
    "latent_dist_min": 0.3397,
    "latent_dist_trace": [
     0.3761,
@@ -213,7 +213,7 @@
     0.3882,
     0.363,
     0.341,
-    0.3663
+    0.3664
    ],
    "n_backoffs": 0,
    "n_blocked_moves": 0,
@@ -230,7 +230,7 @@
     0.866,
     0.768
    ],
-   "pose_err_1step_m": 0.074242169658343,
+   "pose_err_1step_m": 0.07424291719992955,
    "pose_final": [
     2.1125,
     -1.0183,
@@ -308,8 +308,8 @@
     0.461272269487381,
     0.44126617908477783,
     0.4477808475494385,
-    0.4107052981853485,
-    0.4423637390136719
+    0.4107065498828888,
+    0.44236332178115845
    ],
    "blocked_true_trace": [
     0.5,
@@ -361,7 +361,7 @@
     },
     {
      "normalized_abs_max": 3.3697938919067383,
-     "normalized_rms": 0.9998801350593567,
+     "normalized_rms": 0.9998801946640015,
      "observed_frames": 8,
      "padded_frames": 0
     }
@@ -369,7 +369,7 @@
    "drift_after_reloc_m": 0.044,
    "drift_before_reloc_m": 0.223,
    "drift_deg": 8.587865566517047e-07,
-   "drift_m": 0.09102084306424126,
+   "drift_m": 0.0910270073367537,
    "drift_trace": [
     0.107,
     0.103,
@@ -416,15 +416,15 @@
     0.25
    ],
    "latent_dist_first": 0.1604,
-   "latent_dist_last": 0.194,
+   "latent_dist_last": 0.1941,
    "latent_dist_min": 0.133,
    "latent_dist_trace": [
     0.1604,
-    0.1363,
+    0.1362,
     0.133,
     0.1911,
-    0.2989,
-    0.194
+    0.2988,
+    0.1941
    ],
    "n_backoffs": 0,
    "n_blocked_moves": 2,
@@ -441,7 +441,7 @@
     1.107,
     0.841
    ],
-   "pose_err_1step_m": 0.13919676964481673,
+   "pose_err_1step_m": 0.13919750973582268,
    "pose_final": [
     0.229,
     1.711,
