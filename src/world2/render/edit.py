@@ -41,9 +41,13 @@ def edit_splats(splats: GaussianSet, before: SceneProgram, after: SceneProgram) 
     """The splat consistent with ``after``, and a per-op report (``ops``, ``n_before``, ``n_after``, ``transient``).
 
     The input ``splats`` is not mutated. Zero Gaussians for an ID that is moved, removed or used as a root
-    is an ``EditError``.
+    is an ``EditError``. When ``after``'s lineage names a ``base_program_sha`` it must be ``before.sha()``; a lineage
+    without one (the critic's in-memory pairs) is not checked.
     """
     lin = lineage(after)
+    base_sha = after.meta["edit"].get("base_program_sha")
+    if base_sha is not None and base_sha != before.sha():
+        raise EditError(f"after was edited from base_program_sha {base_sha}, not from before ({before.sha()})")
     created = {int(k): v for k, v in lin["created"].items()}
     transient = sorted(int(k) for k in lin["transient"])
     ops: list[dict[str, Any]] = list(after.meta["edit"]["ops"])

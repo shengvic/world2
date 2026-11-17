@@ -94,7 +94,7 @@ class AddObject(_Strict):
     shape: BoxSpec
     pose: PoseSpec
     mobility: Literal["static", "dynamic"] = "dynamic"
-    mass: float = 1.0
+    mass: float = Field(default=1.0, gt=0)
     friction: list[float] | None = None
 
 
@@ -494,6 +494,9 @@ def _polygons_overlap(a: np.ndarray, b: np.ndarray) -> bool:
 
 
 def _inside_polygon(x: float, y: float, poly: list[list[float]]) -> bool:
+    """Even-odd test of one point. The placement report tests the four footprint corners only, which assumes a
+    convex floor polygon: on a concave (for example L-shaped) floor a box with every corner inside can still
+    cross the notch, and ``inside_floor`` then reads true."""
     inside = False
     n = len(poly)
     for k in range(n):

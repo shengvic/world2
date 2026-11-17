@@ -134,6 +134,16 @@ def test_move_of_object_without_gaussians_errors(edit_room: EditRoom) -> None:
         _edit(edit_room, [{"op": "move", "id": 2, "by": {"dpos": [0.3, 0.0]}}], no_chair)
 
 
+def test_before_must_be_the_programs_base(edit_room: EditRoom) -> None:
+    """Final review M4: ``before`` must be the program the edit file was applied to (``base_program_sha``)."""
+    _, before, gs = edit_room
+    after = apply_edits(before, _file(before, [{"op": "remove", "id": 6}]))
+    other = apply_edits(before, _file(before, [{"op": "move", "id": 2, "by": {"dpos": [0.3, 0.0]}}]))
+    assert other.sha() != before.sha()
+    with pytest.raises(EditError, match=r"base_program_sha"):
+        edit_splats(gs, other, after)
+
+
 # ---- created objects and chains (ruling 6) ------------------------------------------------------
 
 

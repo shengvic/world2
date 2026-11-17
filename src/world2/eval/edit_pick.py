@@ -1,4 +1,4 @@
-"""Pick the room demo edit from a scan (S3 §5.4, Task 5; ruling R2-fix 4): move one ranked object, remove another.
+"""Pick the room demo edit from a scan (S3 §5.4 amendment (o), Task 5): move one ranked object, remove another.
 
 The pair search walks (move rank ``i``, remove rank ``j``, ``i != j``) in order of ``i + j``, then ``i``, and takes
 the first pair whose whole edit file passes the dry plan of ``world2.eval.edit_plan`` (orbit minimum met, drive
@@ -17,7 +17,7 @@ from world2.proxy.edit import EditError, EditFile, apply_edits, placement_report
 from world2.proxy.program import SceneProgram
 
 NOT_READY = "fewer than two evaluable objects: R2 is not pushed"
-MAX_DRY_PLANS = 24  # full dry plans (orbit and drive) per pick; S3 §5.4 amendment (q)
+MAX_DRY_PLANS = 24  # full dry plans (orbit and drive) per pick; S3 §5.4 amendment (o)
 
 
 class NotDemoReadyError(ValueError):

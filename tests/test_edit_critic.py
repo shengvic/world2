@@ -312,21 +312,26 @@ def test_ghost_programs_and_shas(env: Env) -> None:
         assert not any(isinstance(v, str) and "/" in v for v in r.values())  # no paths in a record
 
 
+def test_pair_clips_share_the_spec_seed(env: Env) -> None:
+    """Final review M9: both clips of a pair come from one drive plan on the pair's seed (``s + k * n_slots``), so
+    the same route seed holds by construction; each saved clip records it as ``route_seed``."""
+    for r in _valid(env.base):
+        d = env.base / f"{r['index']:02d}"
+        seeds = {load_json(d / side / "meta.json")["route_seed"] for side in ec.SIDES}
+        assert seeds == {r["seed"]} and r["seed"] == r["slot"]  # try 0 of each baseline slot
+
+
 def test_ghost_crossing_inside_window(env: Env) -> None:
     ghost = next(r for r in _valid(env.base) if r["cls"] == "ghost")
     w0, w1 = ghost["window_frames"]
     assert ghost["crossing_frames"] and any(w0 <= f < w1 for f in ghost["crossing_frames"])
     pp = ec.make_pair(env.program, 7, 2, "ghost")
     assert pp is not None
-
-    class Ro:
-        meta = {"route_seed": 2}
-
     ok = _settle(0.0)
-    assert ec.pair_valid(pp, Ro(), Ro(), ok, np.array([5]), (0, 8)) == (True, None)
-    assert ec.pair_valid(pp, Ro(), Ro(), ok, np.array([12]), (0, 8)) == (False, "window")
-    assert ec.pair_valid(pp, Ro(), Ro(), ok, np.array([], dtype=np.int64), (0, 8)) == (False, "no_crossing")
-    assert ec.pair_valid(pp, Ro(), Ro(), _settle(0.05), np.array([5]), (0, 8)) == (False, "settle")
+    assert ec.pair_valid(pp, ok, np.array([5]), (0, 8)) == (True, None)
+    assert ec.pair_valid(pp, ok, np.array([12]), (0, 8)) == (False, "window")
+    assert ec.pair_valid(pp, ok, np.array([], dtype=np.int64), (0, 8)) == (False, "no_crossing")
+    assert ec.pair_valid(pp, _settle(0.05), np.array([5]), (0, 8)) == (False, "settle")
     assert ec.choose_window(12, 4, 2, np.array([20, 21, 22])) == 8
     assert ec.choose_window(12, 4, 2, None) == 0
     with pytest.raises(ValueError):

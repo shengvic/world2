@@ -312,6 +312,14 @@ def test_set_mass_must_be_positive(tmp_path: Path) -> None:
         assert "mass" in _set_error(simroom_program(), tmp_path, [{"op": "set", "id": 7, "mass": mass}])
 
 
+def test_add_mass_must_be_positive(tmp_path: Path) -> None:
+    """Final review M3: an `add` refuses a zero or negative mass, as `set` does; the default (1 kg) stays."""
+    for mass in (0, -1.0):
+        op = {**ADD, "object": {**ADD["object"], "mass": mass}}
+        assert "mass" in _set_error(simroom_program(), tmp_path, [op])
+    assert _apply(simroom_program(), [ADD]).objects[-1].mass == 1.0
+
+
 @pytest.mark.parametrize("color", [[0.1, 0.2], [0.1, 0.2, 1.5], [-0.1, 0.2, 0.3]], ids=["short", "high", "low"])
 def test_set_color_must_be_three_numbers_in_unit_range(tmp_path: Path, color: list[float]) -> None:
     assert "color" in _set_error(simroom_program(), tmp_path, [{"op": "set", "id": 7, "color": color}])

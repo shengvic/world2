@@ -91,10 +91,10 @@ class PairPrograms:
 
 
 def placeable(program: SceneProgram, object_id: int) -> bool:
-    """Ruling R2-fix 5: some candidate of ``scan_offsets(64)`` at the object's own z and orientation gives a
+    """True when some candidate of ``scan_offsets(64)`` at the object's own z and orientation gives a
     clean placement (``placement_report(...)["possible"]``). ``make_pair`` tries the same 64 candidates in a
     seed-dependent order and takes the first clean one, so it returns a pair for every seed and class exactly when
-    this is true. An ID that is not an object of ``program`` is not placeable."""
+    this is true. An ID that is not an object of ``program`` is not placeable. (S3 §5.6 amendment (p), Objects.)"""
     from world2.stages import SCAN_ANGLES, SCAN_RINGS_M, scan_offsets
 
     if object_id not in {o.id for o in program.objects}:
@@ -183,7 +183,7 @@ def choose_objects(program: SceneProgram, cfg: dict[str, Any], counts: dict[int,
 
 def pair_specs(n_slots: int, max_tries: int, objects: list[int]) -> list[list[PairSpec]]:
     """Per slot, its tries in order: slot ``s`` has class ``s mod 3``; try ``k`` of slot ``s`` takes object
-    ``(s + k) mod len(objects)`` (ruling R2-fix 4), seed ``s + k * n_slots`` and index ``s * tries + k``
+    ``(s + k) mod len(objects)`` (S3 amendment (p), Rotation), seed ``s + k * n_slots`` and index ``s * tries + k``
     (``tries = max_tries // n_slots``)."""
     if n_slots < 1 or not objects:
         raise ValueError("critic: needs at least one slot and one object")
@@ -274,15 +274,16 @@ def settle_report(program: SceneProgram, settle_s: float) -> Any:
 
 def pair_valid(
     pp: PairPrograms,
-    ro_possible: Any,
-    ro_impossible: Any,
     settle: Any,
     crossing_frames: np.ndarray,
     window_frames: tuple[int, int],
     *,
     gate_m: float = SETTLE_GATE_M,
 ) -> tuple[bool, str | None]:
-    """``(True, None)`` or ``(False, reason)``: placement, settle, mobility, seed; for ghost no_crossing, window."""
+    """``(True, None)`` or ``(False, reason)``: placement, settle, mobility; for ghost no_crossing, window.
+
+    The same route seed (§5.6) is not checked here: ``plan_pair`` makes both clips from one drive plan on the
+    pair's seed, so it holds by construction, and each clip records it as ``route_seed``."""
     oid = pp.object_id
     if not placement_report(pp.possible, [oid])["possible"]:
         return False, "placement"
@@ -291,9 +292,6 @@ def pair_valid(
     mob = {p.object_by_id(oid).mobility for p in (pp.possible, pp.impossible_sim, pp.impossible_render)}
     if mob != {"static"}:
         return False, "mobility"
-    seeds = (ro_possible.meta.get("route_seed"), ro_impossible.meta.get("route_seed"))
-    if seeds[0] is None or seeds[0] != seeds[1]:
-        return False, "seed"
     if pp.cls == "ghost":
         frames = np.asarray(crossing_frames, dtype=np.int64)
         if frames.size == 0:
@@ -526,9 +524,7 @@ def plan_pair(
         r.meta["route_seed"] = int(spec.seed)
     plan = PairPlan(reason=None, pp=pp, settle=settle, ros=ro, crossing=crossing)
     if window_frames is not None:
-        _, plan.reason = pair_valid(
-            pp, ro["possible"], ro["impossible"], settle, crossing, window_frames, gate_m=gate_m
-        )
+        _, plan.reason = pair_valid(pp, settle, crossing, window_frames, gate_m=gate_m)
     return plan
 
 
@@ -578,8 +574,7 @@ def _run_pair(run: _Run, spec: PairSpec, d: Path) -> dict[str, Any]:
         raise ValueError(f"critic: pair clips give {n_steps} latent steps < window {window}")
     s = choose_window(n_steps, window, tb, crossing if ghost else None)
     rec["s"], rec["window_frames"] = s, [s * tb, (s + window) * tb]
-    ok, why = pair_valid(pp, ro["possible"], ro["impossible"], settle, crossing, (s * tb, (s + window) * tb),
-                         gate_m=run.gate_m)  # fmt: skip
+    ok, why = pair_valid(pp, settle, crossing, (s * tb, (s + window) * tb), gate_m=run.gate_m)
     if not ok:
         rec["reason"] = why
         save_json(d / "pair.json", rec)
