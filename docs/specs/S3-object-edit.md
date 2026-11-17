@@ -1,7 +1,7 @@
 # S3 — Object-edit demo (roadmap step 3)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); in progress (the four S3 gates are in the register, logged). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-17 (amendments (m)–(r), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged; first critic result and ADR-030, proposed)
+- **Last updated:** 2026-11-17 (amendments (m)–(s), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged; (s) the S3 gates read the demo edit by name; first critic result and ADR-030, proposed)
 - **Related:** `docs/05-prd.md` (FR-E1 … FR-E7), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
 
 ## 1. Intent
@@ -328,6 +328,14 @@ The four gated fields enter the gate register (S1) as `S3.source_unchanged`, `S3
   value (for example `settle_penetration_m` when no settle ran or the edit is impossible) reads as `pending`,
   never `pass`. Logged gates do not enter the binding counts or the scene status: on the room
   `S3.locality_psnr` reads `fail` (37.81 dB, `docs/03` §4.7) and the scene status is unchanged.
+- *Amended 2026-11-17 (s, final review I1; amends (r); no threshold or gate wording changes):* the four gates
+  read the index entry of the edit named `demo` (the file `configs/edits/<scene>/demo.json`):
+  `edits.demo.gates.source_unchanged`, `edits.demo.gates.locality_psnr_min_db`,
+  `edits.demo.gates.settle_penetration_m` and `edits.demo.gates.determinism`. The top-level `gates` block of
+  the index copies the last edit run and is labelled by `gates_of` (the edit it copies); `last_run`
+  (`edit:<name>` or `scan`) names the run the top-level `complete`, `renderer`, `device` and `inputs` describe.
+  A second edit or a scan in the same output tree therefore cannot change the evidence of these gates, and an
+  index without a `demo` edit reads as `pending`, never `pass`.
 
 ### 5.6 Critic on impossible edits
 

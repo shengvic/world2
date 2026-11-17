@@ -362,8 +362,10 @@
 # --- S3 ---------------------------------------------------------------------------------------------
 # The object-edit demo (docs/specs/S3-object-edit.md §5.5). Logged, not binding until an ADR confirms
 # them; a scene whose evidence map declares no `edit` stage puts them out of scope. The evidence is the
-# edit stage index `artifacts/edit/<scene>/metrics.json`, whose `gates` block copies the demo edit's; a
-# null value reads as missing, so the gate is pending, never pass.
+# edit stage index `artifacts/edit/<scene>/metrics.json`, read at `edits.demo.gates` (the gates of the edit
+# named `demo`, the file `configs/edits/<scene>/demo.json`), never at the top-level `gates` block, which
+# copies the last edit run (`gates_of`). An index without a `demo` edit, or a null value, reads as missing,
+# so the gate is pending, never pass.
 - id: S3.source_unchanged
   milestone: S3
   text: "upstream program and splat hashes equal before and after the edit run (logged until an ADR)"
@@ -373,7 +375,7 @@
   threshold: true
   binding: false
   learned_model: false
-  evidence: {source: edit_metrics, key: gates.source_unchanged}
+  evidence: {source: edit_metrics, key: edits.demo.gates.source_unchanged}
 
 - id: S3.locality_psnr
   milestone: S3
@@ -384,7 +386,7 @@
   threshold: 40.0
   binding: false
   learned_model: false
-  evidence: {source: edit_metrics, key: gates.locality_psnr_min_db}
+  evidence: {source: edit_metrics, key: edits.demo.gates.locality_psnr_min_db}
 
 - id: S3.settle_penetration
   milestone: S3
@@ -395,7 +397,7 @@
   threshold: 0.02
   binding: false
   learned_model: false
-  evidence: {source: edit_metrics, key: gates.settle_penetration_m}
+  evidence: {source: edit_metrics, key: edits.demo.gates.settle_penetration_m}
 
 - id: S3.determinism
   milestone: S3
@@ -406,4 +408,4 @@
   threshold: true
   binding: false
   learned_model: false
-  evidence: {source: edit_metrics, key: gates.determinism}
+  evidence: {source: edit_metrics, key: edits.demo.gates.determinism}

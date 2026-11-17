@@ -256,9 +256,10 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   blocks from the docs copies; `world2 check-record` writes `out/validation/check-record.json`
   (evidence of `M0.check_green`).
   The four S3 gates (`S3.source_unchanged`, `S3.locality_psnr`, `S3.settle_penetration`, `S3.determinism`;
-  S3 (r)) are logged (`binding: false`) and read the edit-stage index `gates` block (source `edit_metrics`);
-  their `requires_stage: edit` puts them out of scope on a scene whose evidence map lists no `edit` stage, and a
-  `null` value reads as `pending`, never `pass`.
+  S3 (r)) are logged (`binding: false`) and read the edit-stage index at `edits.demo.gates` (source
+  `edit_metrics`; the gates of the edit named `demo`, not the top-level `gates` copy of the last edit run);
+  their `requires_stage: edit` puts them out of scope on a scene whose evidence map lists no `edit` stage, and an
+  index without a `demo` edit or a `null` value reads as `pending`, never `pass`.
 
 ### 6.6 edits (S3, ADR-029)
 - Edit file `configs/edits/<scene>/<name>.json`, schema `world2.edits/1`:
@@ -341,7 +342,10 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `source_unchanged`, `locality_psnr_min_db`, `settle_penetration_m`, `determinism` and the sorted
   `not_measured`. The stage `metrics.json` is an index (`world2.edit-index/1`) merged across runs: one entry
   per edit name (`complete`, `source_unchanged`, `gates`, `path`), `n_edits`, `edit_names`, `last_edit`, the
-  upstream `inputs` and the last edit's `gates`.
+  upstream `inputs` and the last edit's `gates`, with `gates_of` naming the edit they copy. `last_run`
+  (`edit:<name>` or `scan`) names the run that the top-level `complete`, `renderer`, `device` and `inputs`
+  describe; a scan leaves `gates` and `gates_of` as they were. The register reads `edits.demo.gates`, never
+  the top-level copy.
 - `world2 edit --scene S (--edits PATH | --scan)` runs the stage locally (Kaggle: `configs/kaggle/edit.yaml`,
   `upstream: [proxy]`, `-o renderer=gsplat` passed explicitly; with the critic on the push names
   `--upstream proxy,rollouts,jepa_features,jepa_train`, as the room `-s3demo-v2` kernel does). Before `stages.run` it finds the proxy program

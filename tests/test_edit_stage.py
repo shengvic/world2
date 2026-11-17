@@ -298,6 +298,8 @@ def test_manifest_indexes_edits(ran: Ran) -> None:
     assert set(index["edits"]) == {"a", "b"}
     assert index["n_edits"] == 2 and index["last_edit"] == "b"
     assert index["gates"] == ran.metrics("b")["gates"]
+    assert index["gates_of"] == "b" and index["last_run"] == "edit:b"  # final review I1: the copy is labelled
+    assert index["edits"]["a"]["gates"] == ran.metrics("a")["gates"]  # each edit's gates stay under its name
     man = load_json(ran.stage_dir / "manifest.json")
     assert man["status"] == "done"
     assert man["metrics"]["n_edits"] == 2

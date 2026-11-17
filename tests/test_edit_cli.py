@@ -328,6 +328,11 @@ def test_scan_keeps_edit_index(scanned: Scanned, demo: tuple[Path, Any]) -> None
     assert set(index["scan"]) == {"n_evaluable", "n_pass", "pass_rate", "demo_ready", "complete", "renderer", "device"}
     assert index["complete"] is True
     assert load_json(_stage_dir(root) / "manifest.json")["status"] == "done"
+    # final review I1: the top-level `complete`/`inputs` now describe the scan, labelled by `last_run`; the
+    # top-level `gates` and `gates_of` still name the edit they copy
+    assert before["last_run"] == "edit:a" and index["last_run"] == "scan"
+    assert index["gates_of"] == before["gates_of"] == "a"
+    assert _canon(index["gates"]) == _canon(before["gates"])
 
 
 def test_scan_no_evaluable(tmp_path: Path, src: Src, monkeypatch: pytest.MonkeyPatch) -> None:

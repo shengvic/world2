@@ -1644,11 +1644,15 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
         "n_edits": len(names),
         "edit_names": ",".join(names),
         "last_edit": edits.name,
+        # `last_run` names the run the top-level complete/renderer/device/inputs describe; `gates_of` the edit the
+        # top-level `gates` copy. The register reads `edits.demo.gates`, never this copy (final review I1)
+        "last_run": f"edit:{edits.name}",
         "complete": m["complete"],
         "renderer": m["renderer"],
         "device": m["device"],
         "inputs": inputs,
         "gates": m["gates"],
+        "gates_of": edits.name,
     }
     if "scan" in old:
         index["scan"] = old["scan"]
@@ -1781,7 +1785,8 @@ def _edit_scan(ctx: StageContext) -> dict[str, Any]:
     """Scan mode (S3 §5.4, Task 5): a trial remove per object, ranked by locality; writes ``scan.json`` only.
 
     The returned index carries the earlier one forward (``edits`` unchanged) with the scan summary under ``scan``;
-    its top-level ``complete`` is this scan's own, so a failed scan is never ``done``.
+    its top-level ``complete`` is this scan's own, so a failed scan is never ``done``, and ``last_run`` reads
+    ``scan``. The top-level ``gates`` and ``gates_of`` (the edit they copy) are left as they were.
     """
     from world2.common import io
     from world2.eval import edit_metrics as em
@@ -1916,7 +1921,7 @@ def _edit_scan(ctx: StageContext) -> dict[str, Any]:
     index["inputs"] = inputs
     index["scan"] = {k: scan[k] for k in ("n_evaluable", "n_pass", "pass_rate", "demo_ready", "complete")}
     index["scan"].update(renderer=scan["renderer"], device=scan["device"])
-    index.update(complete=scan["complete"], renderer=scan["renderer"], device=scan["device"])
+    index.update(complete=scan["complete"], renderer=scan["renderer"], device=scan["device"], last_run="scan")
     return index
 
 

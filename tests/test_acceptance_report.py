@@ -1074,8 +1074,8 @@ def test_verify_rechecks_the_attested_file(setup: dict[str, Path]) -> None:
 S3_IDS = {"S3.source_unchanged", "S3.locality_psnr", "S3.settle_penetration", "S3.determinism"}
 
 
-def _edit_gates(**changes: Any) -> dict[str, Any]:
-    """Shaped like the `gates` block of an edit-stage `metrics.json`; fixture numbers, not the evidence of a run."""
+def _gates(**changes: Any) -> dict[str, Any]:
+    """Shaped like the `gates` block of one edit; fixture numbers, not the evidence of a run."""
     gates: dict[str, Any] = {
         "source_unchanged": True,
         "locality_psnr_min_db": 45.0,
@@ -1083,14 +1083,22 @@ def _edit_gates(**changes: Any) -> dict[str, Any]:
         "determinism": True,
         "not_measured": [],
     }
-    return {"gates": {**gates, **changes}}
+    return {**gates, **changes}
 
 
-def _room_edit_report(tmp_path: Path, **changes: Any) -> tuple[int, dict[str, Any]]:
+def _edit_gates(**changes: Any) -> dict[str, Any]:
+    """Shaped like an edit-stage `metrics.json` (the stage index) whose `demo` edit holds the given gates."""
+    gates = _gates(**changes)
+    return {"edits": {"demo": {"gates": gates}}, "gates": gates, "gates_of": "demo", "last_run": "edit:demo"}
+
+
+def _room_edit_report(
+    tmp_path: Path, index: dict[str, Any] | None = None, **changes: Any
+) -> tuple[int, dict[str, Any]]:
     """`world2 acceptance` on the committed room map over an evidence root holding only an edit index."""
     emap = ar.load_evidence_map(ROOT / "configs" / "evidence" / "mipnerf360_room.yaml")
     evidence = tmp_path / "out"
-    _write(evidence / emap.sources["edit_metrics"].path, _edit_gates(**changes))
+    _write(evidence / emap.sources["edit_metrics"].path, _edit_gates(**changes) if index is None else index)
     out = tmp_path / "acceptance"
     result = CliRunner().invoke(app, [
         "acceptance", "--scene", "mipnerf360_room", "--evidence-root", str(evidence), "--out", str(out), "--no-docs",
@@ -1114,6 +1122,25 @@ def test_s3_null_settle_is_pending(tmp_path: Path) -> None:
     _, report = _room_edit_report(tmp_path, settle_penetration_m=None)
     settle = _by_id(report)["S3.settle_penetration"]
     assert settle["status"] == "pending" and settle["default"]["passes"] is None
+
+
+def test_s3_gates_read_the_demo_edit_by_name(tmp_path: Path) -> None:
+    """Final review I1: the four S3 gates read `edits.demo.gates`, never the top-level block (which copies the
+    last edit run) nor another edit; an index without a `demo` edit leaves them pending, never pass."""
+    other = _gates(source_unchanged=False, locality_psnr_min_db=30.0, settle_penetration_m=0.5, determinism=False)
+    demo = _gates(locality_psnr_min_db=41.5)
+    index = {"edits": {"demo": {"gates": demo}, "other": {"gates": other}}, "gates": other, "gates_of": "other",
+             "last_run": "scan"}  # fmt: skip
+    _, report = _room_edit_report(tmp_path / "demo", index)
+    gates = _by_id(report)
+    assert {gate_id: gates[gate_id]["status"] for gate_id in S3_IDS} == dict.fromkeys(S3_IDS, "pass")
+    assert gates["S3.locality_psnr"]["default"]["value"] == 41.5
+    del index["edits"]["demo"]
+    _, report = _room_edit_report(tmp_path / "no_demo", index)
+    gates = _by_id(report)
+    assert {gate_id: gates[gate_id]["status"] for gate_id in S3_IDS} == dict.fromkeys(S3_IDS, "pending")
+    assert all(gates[gate_id]["default"]["passes"] is None for gate_id in S3_IDS)
+    assert "edits.demo.gates" in gates["S3.locality_psnr"]["default"]["reason"]
 
 
 @pytest.mark.parametrize("evidence_map", ["mipnerf360_garden.yaml", "simroom.e2e.yaml"])
