@@ -1,6 +1,6 @@
 """Object edits on a scene program: the edit file ``world2.edits/1``, ``apply_edits`` and placement (S3, ADR-029).
 
-An edit file is an ordered list of ``move`` / ``remove`` / ``duplicate`` / ``add`` operations bound to the
+An edit file is an ordered list of ``move`` / ``remove`` / ``duplicate`` / ``add`` / ``set`` operations bound to the
 ``SceneProgram.sha()`` of the program it was written against. ``apply_edits`` is pure: it returns a new
 program (schema version 1) whose ``meta.edit`` records the lineage that ``edit_splats`` reads; new IDs
 never reuse a retired ID (``meta.edit.max_id``). ``placement_report`` describes, from oriented boxes
@@ -103,7 +103,30 @@ class AddOp(_Strict):
     object: AddObject
 
 
-EditOp = Annotated[MoveOp | RemoveOp | DuplicateOp | AddOp, Field(discriminator="op")]
+class SetOp(_Strict):
+    """Change named fields of one object (S3-R10). The splat is untouched; ``color`` is a program field only."""
+
+    op: Literal["set"]
+    id: int
+    name: str | None = None
+    cls: str | None = None
+    mobility: Literal["static", "dynamic"] | None = None
+    mass: float | None = Field(default=None, gt=0)
+    color: list[float] | None = None
+
+    @field_validator("color")
+    @classmethod
+    def _color3(cls, v: list[float] | None) -> list[float] | None:
+        if v is not None and (len(v) != 3 or any(not 0.0 <= x <= 1.0 for x in v)):
+            raise ValueError("color must be 3 numbers in [0, 1]")
+        return v
+
+    def fields(self) -> list[str]:
+        """The names this op sets, in declaration order."""
+        return [k for k in ("name", "cls", "mobility", "mass", "color") if getattr(self, k) is not None]
+
+
+EditOp = Annotated[MoveOp | RemoveOp | DuplicateOp | AddOp | SetOp, Field(discriminator="op")]
 
 
 class EditFile(BaseModel):
@@ -219,6 +242,15 @@ def _plan(program: SceneProgram, edits: EditFile) -> _Plan:
             alive.discard(op.id)
             retired.add(op.id)
             rec["id"] = op.id
+        elif isinstance(op, SetOp):
+            check_id(pre, op.id)
+            if not op.fields():
+                raise EditError(f"{pre} nothing to set")
+            if op.mobility is not None:
+                if mobility[op.id] == "articulated":
+                    raise EditError(f"{pre} ID {op.id} is articulated; its mobility cannot be set")
+                mobility[op.id] = op.mobility
+            rec["id"], rec["fields"] = op.id, op.fields()
         elif isinstance(op, DuplicateOp):
             check_id(pre, op.id)
             _check_to_by(pre, op.to, op.by)
@@ -296,6 +328,12 @@ def apply_edits(program: SceneProgram, edits: EditFile) -> SceneProgram:
         elif isinstance(op, RemoveOp):
             del objects[op.id]
             order.remove(op.id)
+        elif isinstance(op, SetOp):
+            obj = objects[op.id]
+            for field in op.fields():
+                setattr(obj, field, getattr(op, field))
+            if op.cls is not None:  # a class named by hand is a manual class (ADR-015)
+                obj.cls_source, obj.cls_confidence = "manual", None
         elif isinstance(op, DuplicateOp):
             nid = plan.new_ids[i]
             src = objects[op.id]

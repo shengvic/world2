@@ -263,13 +263,19 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
 ### 6.6 edits (S3, ADR-029)
 - Edit file `configs/edits/<scene>/<name>.json`, schema `world2.edits/1`:
   `{schema, name, scene, base_program_sha, ops[]}`. `ops` are applied in order: `move` (`to` absolute pose
-  or `by` `{dpos, dyaw_deg}`, exactly one), `remove`, `duplicate` (`to` or `by`, optional `name`) and `add`
-  (path-free primitive `box` only). Strict validation: unknown keys, a wrong `base_program_sha`, an unknown or
-  removed ID, a move of an articulated object and a mesh `add` are errors that name the op index.
+  or `by` `{dpos, dyaw_deg}`, exactly one), `remove`, `duplicate` (`to` or `by`, optional `name`), `add`
+  (path-free primitive `box` only) and `set` (S3-R10, ADR-031: `id` plus at least one of `name`, `cls`,
+  `mobility` static or dynamic, `mass` > 0, `color` 3 numbers in [0, 1]). A `set` changes program fields
+  only and touches no Gaussian: `color` never recolours the splat (`proxy` mode ignores `obj.color`, and the
+  photographic splat is never recoloured), and a `cls` set is recorded as `cls_source: "manual"`. A file of
+  `set` ops alone has no edit site, so it writes no clip (S3 §5.4 (g)). Strict validation: unknown keys, a
+  wrong `base_program_sha`, an unknown or removed ID, a move of an articulated object, a `set` of an
+  articulated object's `mobility`, an empty `set` and a mesh `add` are errors that name the op index.
 - `world2.proxy.edit.apply_edits(program, edits)` returns a new `SceneProgram` (version 1; only `meta` grows).
   New IDs are `max(input IDs, meta.edit.max_id, IDs assigned earlier in the file) + 1`, so a removed ID is
   never reused. Created objects carry `source: "edit"`.
-- `meta.edit {name, edits_sha, base_program_sha, max_id, ops[{index, kind, id, new_id}],
+- `meta.edit {name, edits_sha, base_program_sha, max_id, ops[{index, kind, id, new_id}] (a `set` op adds
+  `fields`, the names it set),
   created{"<id>": {from, root}}, transient[]}`: `created` lists surviving new objects with their source and
   root input ID; `transient` lists IDs created and removed in the same file.
 - `placement_report(program, ids)` per object: overlaps (15-axis box SAT, objects and walls), inside the

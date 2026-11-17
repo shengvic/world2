@@ -55,7 +55,7 @@ All rows belong to release v1.0 unless the Pri cell names another release (PRD Â
 
 | ID | Requirement | Pri | PRD |
 |---|---|---|---|
-| S3-R1 | Edit file `world2.edits/1` with `move`, `remove`, `duplicate`, `add`; strict validation. | P0 | FR-E1 |
+| S3-R1 | Edit file `world2.edits/1` with `move`, `remove`, `duplicate`, `add` (and `set`, S3-R10); strict validation. | P0 | FR-E1 |
 | S3-R2 | `apply_edits(program, edits)` is a pure function that returns a new program. | P0 | FR-E1 |
 | S3-R3 | `edit_splats(splats, before, after)` returns a new splat consistent with the new program. | P0 | FR-E1 |
 | S3-R4 | An `edit` stage and `world2 edit` command; outputs and manifest under `artifacts/edit/<scene>/`. | P0 | FR-E2 |
@@ -64,7 +64,7 @@ All rows belong to release v1.0 unless the Pri cell names another release (PRD Â
 | S3-R7 | Critic scores for paired possible and impossible edits; AUROC reported per class. | P0 | FR-E5 |
 | S3-R8 | A threshold for S3-R7, set by ADR after the first measurement. | P1 | FR-E5 |
 | S3-R9 | A* and the latent planner evaluated on the edited scene with the unedited predictor. | P0 (v1.1) | FR-E6 |
-| S3-R10 | A `set` operation for name, class, mobility, mass and colour. | P1 | â€” |
+| S3-R10 | A `set` operation for name, class, mobility, mass and colour (built, ADR-031). | P1 | â€” |
 | S3-R11 | An "Edits" section on the results page, generated from `metrics.json`. | P1 | FR-D2 |
 | S3-R12 | Fill for exposed areas (plane patch, or the refiner as inpainter). Moved: it is now S8-R5. | v2.0 (S8) | FR-J2 |
 
@@ -105,6 +105,11 @@ Rules:
   meta.edit.max_id of the input if present, every ID assigned earlier in the same file) + 1`, and
   `apply_edits` writes `meta.edit.max_id`, which counts IDs created and removed in the same file.
   A removed or transient ID is never given out again, also not by a later file applied to the output.
+- A `set` op (S3-R10, ADR-031) is `{"op": "set", "id": 7, "name": ..., "cls": ..., "mobility": "static" |
+  "dynamic", "mass": ..., "color": [r, g, b]}` with at least one of the five fields (otherwise `op <i> set:
+  nothing to set`), `mass` > 0 and `color` 3 numbers in [0, 1]. Setting the `mobility` of an articulated
+  object is an error. It changes program fields only, never a Gaussian: `color` does not recolour the splat.
+  A `cls` set marks `cls_source: "manual"`. A file of `set` ops alone has no edit site (amendment (g)).
 - The file carries no paths and no free-form code.
 - *Amended 2026-11-16 (a), ADR-029:* edit files live at `configs/edits/<scene>/<name>.json`; `name`
   matches `^[a-z0-9][a-z0-9_-]{0,63}$` and names the output directory.

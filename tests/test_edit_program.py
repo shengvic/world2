@@ -27,6 +27,7 @@ from world2.proxy.edit import (
     placement_report,
 )
 from world2.proxy.program import BoxShape, Joint, Pose, Room, SceneObject, SceneProgram
+from world2.sim.world import World
 
 BOX_MOVE = {"op": "move", "id": 7, "by": {"dpos": [0.6, -0.6]}}
 
@@ -267,6 +268,73 @@ def test_apply_to_own_output_fails_hash_check() -> None:
     with pytest.raises(EditError) as err:
         apply_edits(after, edits)
     assert p.sha() in str(err.value) and after.sha() in str(err.value)
+
+
+# ---- the set op (S3-R10) ------------------------------------------------------------------------
+
+
+def _set_error(program: SceneProgram, tmp_path: Path, ops: list[dict[str, Any]]) -> str:
+    path = tmp_path / "bad.json"
+    raw = {"schema": "world2.edits/1", "scene": program.name, "name": "bad", "base_program_sha": program.sha()}
+    path.write_text(json.dumps({**raw, "ops": ops}))
+    with pytest.raises(EditError) as err:
+        apply_edits(program, EditFile.load(path))
+    return str(err.value)
+
+
+def test_set_changes_only_named_fields() -> None:
+    before = simroom_program()
+    after = _apply(before, [{"op": "set", "id": 7, "name": "crate", "mass": 2.5, "color": [0.1, 0.2, 0.3]}])
+    want = _dump_without_meta(before)
+    for o in want["objects"]:
+        if o["id"] == 7:
+            o.update(name="crate", mass=2.5, color=[0.1, 0.2, 0.3])
+    assert _dump_without_meta(after) == want
+    assert edited_ids(before, after)["moved"] == []
+    op = after.meta["edit"]["ops"][0]
+    assert op == {"index": 0, "kind": "set", "id": 7, "new_id": None, "fields": ["name", "mass", "color"]}
+    assert after.meta["edit"]["created"] == {} and after.meta["edit"]["max_id"] == 7
+
+
+def test_set_class_is_a_manual_class() -> None:
+    after = _apply(simroom_program(), [{"op": "set", "id": 7, "cls": "crate"}])
+    assert (after.object_by_id(7).cls, after.object_by_id(7).cls_source) == ("crate", "manual")
+    assert after.object_by_id(7).cls_confidence is None
+
+
+def test_set_requires_a_field(tmp_path: Path) -> None:
+    msg = _set_error(simroom_program(), tmp_path, [{"op": "set", "id": 7}])
+    assert "op 0 set: nothing to set" in msg
+
+
+def test_set_mass_must_be_positive(tmp_path: Path) -> None:
+    for mass in (0, -1.0):
+        assert "mass" in _set_error(simroom_program(), tmp_path, [{"op": "set", "id": 7, "mass": mass}])
+
+
+@pytest.mark.parametrize("color", [[0.1, 0.2], [0.1, 0.2, 1.5], [-0.1, 0.2, 0.3]], ids=["short", "high", "low"])
+def test_set_color_must_be_three_numbers_in_unit_range(tmp_path: Path, color: list[float]) -> None:
+    assert "color" in _set_error(simroom_program(), tmp_path, [{"op": "set", "id": 7, "color": color}])
+
+
+def test_set_unknown_field_rejected(tmp_path: Path) -> None:
+    assert "size" in _set_error(simroom_program(), tmp_path, [{"op": "set", "id": 7, "size": [1, 1, 1]}])
+
+
+def test_set_unknown_and_articulated_mobility_errors(tmp_path: Path) -> None:
+    assert "op 0 set" in (msg := _set_error(simroom_program(), tmp_path, [{"op": "set", "id": 99, "mass": 1}]))
+    assert "99" in msg
+    msg = _set_error(_articulated_program(), tmp_path, [{"op": "set", "id": 3, "mobility": "static"}])
+    assert "op 0 set" in msg and "3" in msg and "articulated" in msg
+    _apply(_articulated_program(), [{"op": "set", "id": 3, "name": "wardrobe"}])  # other fields are fine
+
+
+def test_set_dynamic_to_static_changes_world_bodies() -> None:
+    before = simroom_program()
+    after = _apply(before, [{"op": "set", "id": 7, "mobility": "static"}])
+    assert len(World.from_program(before).obj_body) == 3
+    bodies = World.from_program(after).obj_body
+    assert len(bodies) == 2 and 7 not in bodies
 
 
 # ---- strict validation (S3-A2) -----------------------------------------------------------------

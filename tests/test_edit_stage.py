@@ -10,9 +10,11 @@ from typing import Any
 
 import numpy as np
 import pytest
+from typer.testing import CliRunner
 
 from world2 import stages
 from world2.capture.synthetic import SimRoomSpec, make_simroom
+from world2.cli import app
 from world2.common.budget import TimeBudget
 from world2.common.camera import load_cameras
 from world2.common.io import load_json, sha256_file
@@ -589,3 +591,31 @@ def test_e2e_crate_at_clearance_maximising_cell() -> None:
     add = build_e2e_edits(program, SCENE).ops[2].object  # type: ignore[union-attr]
     assert add.pose.pos[:2] == pytest.approx(centres[best[1], best[2]].tolist())
     assert grid.cell_to_world((best[1], best[2]))[:2] == pytest.approx(centres[best[1], best[2]])
+
+
+def test_set_only_file_writes_no_clips(tmp_path: Path, src: Src) -> None:
+    """S3-R10, ruling 27: a set-only file has no edit site, so no clip; `world2 edit` exits 0."""
+    program, splats, write = src
+    write(tmp_path, program, splats, SCENE)
+    ops = [
+        {"op": "set", "id": 7, "name": "crate", "color": [0.9, 0.1, 0.1]},
+        {"op": "set", "id": 6, "mobility": "static"},
+    ]
+    path = tmp_path / "edits" / "r.json"
+    _file(program, "r", ops).save(path)
+    cli = CliRunner().invoke(app, ["edit", "--scene", SCENE, "--edits", str(path), "--workspace", str(tmp_path)])
+    assert cli.exit_code == 0, cli.output
+    d = tmp_path / "artifacts" / "edit" / SCENE / "r"
+    m = load_json(d / "metrics.json")
+    assert m["site"] is None and m["clips"] is None and m["locality_psnr_db"] is None
+    assert m["clips_skipped_reason"] == "no_edit_site"
+    assert m["complete"] is True and m["incomplete_reason"] == []
+    assert m["gates"]["source_unchanged"] is True
+    assert {"locality_psnr_min_db", "settle_penetration_m", "determinism"} <= set(m["gates"]["not_measured"])
+    assert [(o["kind"], o["appearance"]) for o in m["ops"]] == [("set", None), ("set", None)]
+    assert not (d / "orbit").exists() and not (d / "drive").exists() and not (d / "compare.mp4").exists()
+    assert sorted(p.name for p in d.iterdir()) == sorted([*stages.EDIT_SOURCE_FILES, "scene.xml", "metrics.json"])
+    assert GaussianSet.load_pt(d / "splats_after.pt").means.equal(splats.means)
+    after = SceneProgram.load(d / "program_after.json")
+    assert (after.object_by_id(7).name, after.object_by_id(6).mobility) == ("crate", "static")
+    assert m["placement"]["objects"] == {}

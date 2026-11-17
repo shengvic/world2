@@ -4,6 +4,7 @@ Works on net per-object geometry: the before and after programs and ``after.meta
 ``transient``), never on a replay of the ops. Rows keep their input order: moved rows are rewritten in
 place by index, removed rows are dropped, and created survivors are appended in ascending new-ID order.
 Untouched and background rows are taken by index, never recomputed, so they stay bit-identical.
+A ``set`` op (S3-R10) changes no Gaussian: its report entry has ``appearance: None`` and the ID's row count.
 """
 
 from __future__ import annotations

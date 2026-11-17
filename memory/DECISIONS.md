@@ -870,3 +870,27 @@ no path.
   `placement_report`; tests in `tests/test_edit_program.py`.
 - S3 §5.1–§5.4, `docs/01` §6.6 and the glossary row "Edit file" describe this format.
 - Thresholds stay `[estimate]`; the S3 gates are not changed by this ADR.
+
+## ADR-031 — `set` op in `world2.edits/1` (proposed, 2026-11-17)
+
+**Context.** ADR-029 announced a fifth op of `world2.edits/1`, `set` (S3-R10, P1): change named fields
+of one object without moving it. S3 Task 8 builds it.
+
+**Decision.**
+- **Op.** `{op: "set", id, name?, cls?, mobility?, mass?, color?}`. At least one field is given
+  (`op <i> set: nothing to set`); `mobility` is `static` or `dynamic`; `mass` > 0; `color` is 3 numbers
+  in [0, 1]; unknown keys are errors. Setting the `mobility` of an articulated object is an error.
+  The format version stays `world2.edits/1` (an op kind is added, nothing else changes).
+- **Program.** `apply_edits` writes the named fields only. A `cls` set also records
+  `cls_source: "manual"` and clears `cls_confidence`, because the class is now decided by hand
+  (ADR-015). `meta.edit.ops` gets `{index, kind: "set", id, new_id: null, fields: [names]}`.
+- **Splat.** A `set` changes no Gaussian. `color` changes the program field only: `proxy` mode ignores
+  `obj.color` and the photographic splat is never recoloured. The op report has `appearance: null`.
+- **Stage.** A set-only file has no edit site, so it takes the no-site branch of S3 §5.4 (g): no clip,
+  `site: null`, `clips: null`, `locality_psnr_db: null`, `clips_skipped_reason: "no_edit_site"`,
+  complete, `world2 edit` exits 0.
+
+**Consequences.**
+- `src/world2/proxy/edit.py` (`SetOp`), `src/world2/render/edit.py` (docstring only) and the tests in
+  `tests/test_edit_program.py`, `tests/test_edit_splats.py` and `tests/test_edit_stage.py`.
+- `docs/01` §6.6, S3 §5.1 and the glossary row "Edit file" describe it. No gate or threshold changes.

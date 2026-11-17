@@ -256,6 +256,21 @@ def test_move_undone_is_bit_identical(edit_room: EditRoom) -> None:
     _assert_all_equal(out, edit_room[2])
 
 
+def test_set_leaves_splat_bit_identical(edit_room: EditRoom) -> None:
+    ops = [
+        {"op": "set", "id": 7, "name": "crate", "cls": "crate", "mass": 3.0, "color": [0.9, 0.1, 0.1]},
+        {"op": "set", "id": 4, "mobility": "dynamic"},
+    ]
+    _, after, out, report = _edit(edit_room, ops)
+    _assert_all_equal(out, edit_room[2])
+    assert report["n_before"] == report["n_after"] == len(edit_room[2])
+    for entry, oid in zip(report["ops"], (7, 4), strict=True):
+        assert (entry["kind"], entry["id"], entry["appearance"]) == ("set", oid, None)
+        assert entry["n_gaussians"] == int((edit_room[2].object_ids == oid).sum()) > 0
+        assert entry["sh_rotated"] is None and entry["transient"] is False
+    assert after.object_by_id(7).color == [0.9, 0.1, 0.1]
+
+
 def test_input_splat_not_mutated(edit_room: EditRoom) -> None:
     gs = edit_room[2]
     copy = gs.clone()
