@@ -1,0 +1,24 @@
+{
+  "base_program_sha": "0f19c3cd9b414909760c1cedda137db2326e21de3a2bc15fc1d265418e697172",
+  "name": "viewer-site",
+  "ops": [
+    {
+      "id": 6,
+      "op": "remove"
+    },
+    {
+      "by": {
+        "dpos": [
+          0.6,
+          -0.6
+        ],
+        "dyaw_deg": 0.0
+      },
+      "id": 7,
+      "op": "move",
+      "to": null
+    }
+  ],
+  "scene": "simroom",
+  "schema": "world2.edits/1"
+}

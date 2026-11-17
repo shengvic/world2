@@ -2,7 +2,7 @@
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
 - **Last updated:** 2026-11-18
-- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
 
@@ -478,6 +478,80 @@ config `configs/kaggle/blocked_motion.yaml`, T4) runs the closed-loop planning e
 - Pulls and decisions live under `out/s2/<kernel-slug>-v<N>[-decision]/` (never committed). The room result is in
   `docs/03` §4.5.1 (ADR-035).
 
+### 6.7 Viewer bundle (S5, ADR-032)
+(ADR-032 names this section §6.6; it was renumbered when S3's §6.6 arrived by merge.)
+
+`world2 viewer export` reads proxy, rollouts and (optionally) name_objects through `find_input` and
+writes one folder, never in git (`docs/specs/S5-browser-viewer.md` §5.1):
+- Layout: `bundle.json`, `program.json` (byte copy of the proxy `scene_program.json`), `labels.json`
+  (only when the label overlay applies), `pieces/background.ply` (every Gaussian not owned by a
+  program object, world frame), `pieces/obj_<id>.ply` (the object's Gaussians after the cap, in its own
+  frame: `by_object(id).transformed(T⁻¹)`), `tracks/<name>.json`, `media/<name>.mp4` (optional),
+  `before/…` (only with `--edit NAME --with-before`: the before world's `program.json`, `labels.json`,
+  `pieces/`, `tracks/`, `media/`), and the built viewer (`index.html`, `assets/`, `build-info.json`) unless
+  `--data-only`.
+- `bundle.json` (`world2.viewer-bundle/1`): `schema`, `scene`, `program`, `program_sha`, `labels`
+  (`{file, labels_program_sha}` or null), `labels_status` (`applied` | `no_naming_stage` |
+  `refused: <path>`), `splat {source_count, count, max_gaussians, sh_degree, sh_degree_source}`,
+  `pieces [{id, file, count}]` (background first), `objects [{id, name, cls, cls_source,
+  cls_confidence, mobility, source_count, count, drawn, movable, not_movable_reason}]`, `rollouts
+  [{name, file, frames, blocked_steps, program_sha_recorded, program_sha_form, media, origin}]`,
+  `rollouts_note`, `edit_enabled`, `edit_disabled_reason`, `files {relpath: sha256}` (data files),
+  `viewer` (null, or `{files, lock_sha256, build_commit, build_dirty}`), `source {proxy_manifest_sha,
+  rollouts_manifest_sha, name_objects_manifest_sha, edit, commit}`, `worlds` (null, or `{before, after}`;
+  see the two-world bundle below). No timestamp, no absolute path. `origin` is `rollouts`, `edit-drive-before`
+  or `edit-drive-after`; `media` is the clip's path in the bundle (`media/<name>.mp4`) or null.
+- **Bundle hash** = `sha256(bundle.json)`; `bundle.json` is written last and the folder is renamed
+  into place from a sibling `.<name>.tmp-<pid>`.
+- Track (`world2.viewer-track/1`): `t`, `object_ids`, `obj_pose`, `robot_base`, `action`, `blocked`,
+  `cameras` (`Camera.to_dict` per frame), `events`, `meta`; floats are the float64 values of the
+  recorded float32 numbers, nothing resampled.
+- Matching: a rollout attaches when `meta.program_sha` equals an accepted hash of the proxy program,
+  `current` or a named legacy form whose object defaults hold (today `pre-adr015`: without
+  `cls_source` / `cls_confidence`, when every object holds `prior` / null). Otherwise the export is
+  refused before any write.
+- Label overlay: the name_objects program supplies `name`, `cls`, `cls_source`, `cls_confidence`
+  only when it equals the proxy program without those object fields; tracks still match the proxy.
+- `source.rollouts_manifest_sha` is a string for a plain bundle and null for an edited bundle, which
+  reads no rollouts stage, except a `--with-before` bundle whose before world attaches proxy rollouts (then it
+  names the rollouts manifest that world read). `source.edit` is null for a plain bundle.
+- **Edited world** (`world2 viewer export --edit NAME`, `src/world2/viewer/edited.py`): reads
+  `artifacts/edit/<scene>/<NAME>/` (§6.6) through `find_input("edit", …)` without `require_done` (the
+  stage manifest is `partial` when any edit is). The stage index `metrics.json` must hold
+  `edits[NAME]` with `complete` and `source_unchanged` true, and `NAME` must match `EditFile`'s name
+  rule. Same layout as above, with `program.json` = byte copy of `program_after.json` and the pieces
+  cut from `splats_after.pt` (`--max-gaussians`, `--sh-degree` apply to it). `source.edit` =
+  `{name, edits_sha, base_program_sha, program_before_sha, program_after_sha,
+  program_after_sha_recorded}`: `edits_sha` is `EditFile.load(edits.json).sha()` and must equal the
+  recorded one, the two `program_*_sha` are today's `sha()` of the files, and the last is the edit
+  metrics' `edit.program_after_sha`. `source.proxy_manifest_sha` is the edit metrics'
+  `inputs.proxy.manifest_sha256`. `edit_enabled` is false.
+- Edited-world tracks: proxy rollouts never attach (they were recorded under the before world). The
+  only track is `drive/after/` as `edit-<NAME>-drive-after` (origin `edit-drive-after`), matched to
+  `program_after` by the rule above. Its `media` is the clip's `rgb.mp4`, copied to `media/<track>.mp4`
+  (null with `--no-media` or when the file is absent). A complete edit whose `drive/after/` is absent, lacks
+  a rollout file, or records a hash that `program_after` does not accept is refused; an edit with
+  `clips_skipped_reason: "no_edit_site"` and no `drive/after/` exports no track, with
+  `rollouts_note` "this edit has no edit site, so S3 recorded no drive clip". `orbit/` is never a
+  track. Labels apply when the name_objects program matches `program_before`; they attach by ID, and
+  objects the edit created keep their `program_after` names.
+- **Two-world bundle** (`--edit NAME --with-before`; `--with-before` without `--edit` exits 2): the top level
+  is the after world and `worlds.after` equals its world fields (`program`, `program_sha`, `labels`,
+  `labels_status`, `splat`, `pieces`, `objects`, `rollouts`, `rollouts_note`); `worlds.before` is the same block
+  for the before world, written under `before/`: the proxy program and splat, refused (`BundleError`) unless
+  the proxy program's `sha()` equals that of `program_before.json`. Its tracks are `drive/before/` first
+  (`edit-<NAME>-drive-before`, origin `edit-drive-before`, media as above) and then the first `--rollouts N`
+  proxy rollouts; each world's tracks match only that world's program. A before piece byte-equal to the after
+  piece of the same file name is not copied: its entry names the top-level file. `edit_enabled` is false. A
+  bundle without `worlds` (`null`) loads as before. `"before"` is a reserved data name.
+- **Viewer side.** The page opens the after world; a bundle with `worlds` shows a Before / After toggle that
+  swaps worlds in place and keeps the camera. The swap goes through `RenderBackend.removePiece(id)` (ADR-033's
+  backend protocol gains it: the piece leaves the scene and the count, is disposed, and its id is free again);
+  pieces whose id and file are the same in both worlds stay loaded (`viewer/src/scene/swap.ts`, `planSwap`).
+  A drive clip gives way to the other world's drive clip at the same frame (clamped); any other track to the new
+  world's first track at frame 0. A track's `media` is shown beside the replay, frame-stepped from a Blob object
+  URL of type `video/mp4` (the page CSP allows `media-src blob:` only; the video is never played).
+
 ## 7. One-call compositor (ADR-002)
 
 Per frame the compositor concatenates three Gaussian sets and rasterizes once:
@@ -648,3 +722,33 @@ included, `budget_reserve_s` kept back), shortens the cosine schedule to that co
 `val/meta.json` at the dataset root; the signature must match, so a cache of another rollouts version or
 context rule is skipped with a warning) and spends the whole budget on training instead of the ≈ 27 min
 fp32 VAE encode.
+
+## 10. Browser viewer
+
+A static page, built once (`make viewer-build`), that opens a *bundle* exported from a finished scene and
+shows it in WebGL: the Gaussian splat, the scene program's objects, and the rollouts' robot tracks.
+
+- **Bundle** (`world2 viewer export`): `bundle.json` lists every file with its sha256 hash; data files
+  (splat, `program.json`, tracks, optional `media/`) sit beside the built viewer files. The viewer reads
+  only the bundle; it never reads `artifacts/` or `cameras.json` directly. A bundle is an image of the
+  place: it is not hosted, committed or shared (ADR-025, ADR-026).
+- **Serve** (`world2 viewer serve`): a loopback-only static server on `127.0.0.1`.
+- **Viewer** (`viewer/`): TypeScript, one canvas; replay of rollouts, preview-only edits with undo
+  (a notice says they are not simulated), and the test hook `window.__world2`, which exists only with
+  `?test=1`.
+- **Edit and export** (`viewer/src/edit/`): `state.ts` keeps the pending moves (last move per object, undo,
+  a draft in local storage keyed by scene and program hash), `ui.ts` binds the panel and the drag and turn
+  gestures, `export.ts` writes `world2.edits/1` (§6.6) in the exact form `EditFile.save` writes and validates
+  it first with the ajv validator compiled from `viewer/src/generated/edits.schema.json`. That schema is
+  generated from the Python `EditFile` model (`world2 viewer schema`), committed, and kept equal by a CPU test.
+- **Corners check** (`world2 viewer corners`): the CPU projects the program's object corners, at the
+  rollout's recorded poses, into a few of its recorded cameras and writes the expected pixels; the browser
+  test (`viewer/e2e/corners.spec.ts`) then compares the corners the viewer draws with them, within 2 px
+  (`make viewer-e2e` on SimRoom, `make viewer-e2e-room` on a real bundle). The guarantee comes from that
+  browser comparison, not from a CPU test.
+- **Bench mode** (`?bench=1`): a 10 s orbit at 1280 x 720 CSS px, pixel ratio 1; the record
+  `world2.viewer-bench/1` goes to `window.__world2Bench`, `#bench-result` and a download.
+  `world2 viewer bench-record` merges it into `docs/results/viewer.json`; `world2 viewer results`
+  renders `docs/results/viewer.md`. Procedure: `docs/runbooks/viewer.md`.
+- **Tests**: Python tests (`tests/viewer`) need no Node, and `make check` stays Node-free. Node tests,
+  lint, types and the Playwright smoke run under `make viewer-check` and `make viewer-e2e`.

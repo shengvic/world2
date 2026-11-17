@@ -629,6 +629,223 @@ def kaggle_render_all(user: User = None, source: str = "dataset") -> None:
         typer.echo(str(p))
 
 
+# ---- S5 browser viewer: the bundle exporter (ADR-032) --------------------------------------------
+viewer_app = typer.Typer(help="Browser viewer: export a world as a viewer bundle", no_args_is_help=True)
+app.add_typer(viewer_app, name="viewer")
+
+
+@viewer_app.command("export")
+def viewer_export(
+    scene: Scene,
+    out: Annotated[
+        Path | None,
+        typer.Option(
+            "--out",
+            help="bundle folder (default: out/viewer/<scene>, or out/viewer/<scene>-edit-<NAME>, under the repo root)",
+        ),
+    ] = None,
+    workspace: Workspace_ = None,
+    rollouts: Annotated[
+        int,
+        typer.Option("--rollouts", help="export the first N rollouts (with --edit, only --with-before uses it)"),
+    ] = 3,
+    max_gaussians: Annotated[
+        int | None, typer.Option("--max-gaussians", help="keep the N highest-opacity Gaussians")
+    ] = None,
+    sh_degree: Annotated[int, typer.Option("--sh-degree", help="SH bands to keep (<= the source degree)")] = 0,
+    data_only: Annotated[bool, typer.Option("--data-only", help="write the data without the built viewer")] = False,
+    no_media: Annotated[
+        bool, typer.Option("--no-media", help="do not copy rgb.mp4 files (rollouts and edit drive clips)")
+    ] = False,
+    force: Annotated[bool, typer.Option("--force", help="replace an existing bundle folder")] = False,
+    edit: Annotated[
+        str | None,
+        typer.Option(
+            "--edit",
+            help="export the after world of this `world2 edit` output; its only track is the edit's own drive "
+            "clip, and proxy rollouts are never attached to it",
+        ),
+    ] = None,
+    with_before: Annotated[
+        bool,
+        typer.Option(
+            "--with-before",
+            help="with --edit: also put the before world (proxy program and splat, drive/before, the first "
+            "--rollouts proxy rollouts) in the bundle, so the viewer can switch between the two",
+        ),
+    ] = False,
+) -> None:
+    """Export proxy + rollouts (+ name_objects labels) as a world2.viewer-bundle/1 folder; with --edit NAME, the
+    after world of that edit instead, and with --with-before both worlds of it."""
+    from world2.common.io import load_json, sha256_file
+    from world2.common.paths import repo_root
+    from world2.viewer.bundle import BundleError, export_bundle
+
+    ws = Workspace(workspace) if workspace else Workspace.default()
+    default_out = repo_root() / "out" / "viewer" / (scene if edit is None else f"{scene}-edit-{edit}")
+    try:
+        path = export_bundle(
+            scene,
+            ws,
+            out if out is not None else default_out,
+            rollouts=rollouts,
+            max_gaussians=max_gaussians,
+            sh_degree=sh_degree,
+            data_only=data_only,
+            media=not no_media,
+            force=force,
+            edit=edit,
+            with_before=with_before,
+        )
+    except BundleError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from e
+    status = load_json(path / "bundle.json")["labels_status"]
+    if status.startswith("refused:"):
+        typer.echo(f"label overlay {status}", err=True)
+    typer.echo(f"{path}  bundle sha256 {sha256_file(path / 'bundle.json')}")
+
+
+@viewer_app.command("synth-workspace", hidden=True)
+def viewer_synth_workspace(
+    out: Annotated[Path, typer.Option("--out", help="workspace root to create")],
+    image_w: Annotated[int, typer.Option("--image-w")] = 32,
+    image_h: Annotated[int, typer.Option("--image-h")] = 24,
+) -> None:
+    """Write a small SimRoom workspace (proxy + 2 rollouts) for viewer tests and demos."""
+    from world2.viewer.workspace import make_simroom_workspace
+
+    ws = make_simroom_workspace(out, image_w=image_w, image_h=image_h)
+    typer.echo(str(ws.root))
+
+
+@viewer_app.command("conventions")
+def viewer_conventions(
+    out: Annotated[Path, typer.Option("--out", help="fixture file to write")],
+) -> None:
+    """Write the golden conventions fixture (asymmetric SimRoom; read by the viewer's tests, S5-A4)."""
+    from world2.common.io import save_json
+    from world2.viewer.conventions import make_conventions_fixture
+
+    save_json(out, make_conventions_fixture())
+    typer.echo(str(out))
+
+
+# ---- S5 browser viewer: loopback serve (ruling 18, S5-R8) ----------------------------------------
+@viewer_app.command("serve")
+def viewer_serve(
+    scene: Annotated[str | None, typer.Option("--scene", help="serve out/viewer/<scene> under the repo root")] = None,
+    directory: Annotated[Path | None, typer.Option("--dir", help="bundle folder to serve")] = None,
+    port: Annotated[int, typer.Option("--port", help="port on 127.0.0.1")] = 8080,
+) -> None:
+    """Serve a viewer bundle on 127.0.0.1 only (no host option); Ctrl-C stops."""
+    from world2.common.paths import repo_root
+    from world2.viewer.serve import ServeError, serve_dir
+
+    if (scene is None) == (directory is None):
+        typer.echo("refused: give exactly one of --scene or --dir", err=True)
+        raise typer.Exit(2)
+    target = directory if directory is not None else repo_root() / "out" / "viewer" / str(scene)
+    try:
+        serve_dir(target, port)
+    except ServeError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from e
+
+
+# ---- S5 browser viewer: expected box-corner pixels for the geometry check (ruling 20, S5-A9) ------
+@viewer_app.command("corners")
+def viewer_corners(
+    bundle: Annotated[Path, typer.Option("--bundle", help="viewer bundle folder")],
+    rollout: Annotated[str, typer.Option("--rollout", help="rollout name in bundle.json")],
+    out: Annotated[Path, typer.Option("--out", help="report file to write")],
+    frames: Annotated[int, typer.Option("--frames", min=1, help="distinct frames to check")] = 5,
+) -> None:
+    """Project each program box at the recorded pose through the recorded camera; exit 1 if too few frames."""
+    from world2.common.io import save_json
+    from world2.viewer.corners import CornersError, UnknownRolloutError, corners_report
+
+    try:
+        report = corners_report(bundle, rollout, frames)
+    except UnknownRolloutError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from e
+    except CornersError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(1) from e
+    save_json(out, report)
+    n = sum(len(f["corners"]) for f in report["frames"])
+    picked = [f["frame"] for f in report["frames"]]
+    typer.echo(f"{out}  frames {picked}  corners {n}  excluded {len(report['excluded'])}")
+
+
+# ---- S5 browser viewer: bench record and the generated results page (S5-A10, ruling 27) --------------
+@viewer_app.command("bench-record")
+def viewer_bench_record(
+    bench: Annotated[Path, typer.Option("--bench", help="bench-<hash>.json downloaded from ?bench=1")],
+    bundle: Annotated[Path, typer.Option("--bundle", help="the bundle folder that was benched")],
+    out: Annotated[
+        Path | None,
+        typer.Option(
+            "--out", help="results JSON to create or update (default: docs/results/viewer.json at the repo root)"
+        ),
+    ] = None,
+) -> None:
+    """Merge a bench record with this machine and the bundle's sizes into the results JSON (run it on the device)."""
+    from world2.common.paths import repo_root
+    from world2.viewer.results import BenchError, bench_record
+
+    out = out if out is not None else repo_root() / "docs" / "results" / "viewer.json"
+    try:
+        doc = bench_record(bench, bundle, out)
+    except BenchError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from e
+    typer.echo(f"{out}  entries {len(doc['entries'])}")
+
+
+@viewer_app.command("results")
+def viewer_results(
+    json_path: Annotated[
+        Path | None, typer.Option("--json", help="results JSON (default: docs/results/viewer.json at the repo root)")
+    ] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="results page to write (default: docs/results/viewer.md at the repo root)"),
+    ] = None,
+) -> None:
+    """Render the results JSON as the results page (never edited by hand). Exit 2 on a file it cannot read."""
+    from world2.common.paths import repo_root
+    from world2.viewer.results import BenchError, read_results, render_results, write_text
+
+    json_path = json_path if json_path is not None else repo_root() / "docs" / "results" / "viewer.json"
+    out = out if out is not None else repo_root() / "docs" / "results" / "viewer.md"
+
+    try:
+        page = render_results(read_results(json_path), name=json_path.name)
+    except BenchError as e:
+        typer.echo(f"refused: {e}", err=True)
+        raise typer.Exit(2) from e
+    write_text(out, page)
+    typer.echo(str(out))
+
+
+# ---- S5 browser viewer: the edit-file schema the viewer validates its export against (S5-R6) ------------
+@viewer_app.command("schema")
+def viewer_schema(
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="schema file to write (default: viewer/src/generated/ at the repo root)"),
+    ] = None,
+) -> None:
+    """Write the JSON schema of world2.edits/1, generated from the EditFile model (committed in viewer/)."""
+    from world2.common.paths import repo_root
+    from world2.viewer.schema import write_schema
+
+    target = out if out is not None else repo_root() / "viewer" / "src" / "generated" / "edits.schema.json"
+    typer.echo(str(write_schema(target)))
+
+
 @app.command("edit")
 def edit(
     scene: Annotated[str, typer.Option("--scene", "-s", help="scene name")],

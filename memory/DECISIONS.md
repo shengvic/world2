@@ -1017,3 +1017,129 @@ owner's to confirm.
 - Paths out of `open`, each a new plan and the owner's choice: a larger evaluation set to resolve the
   one-goal difference; a change of the retire condition from "not worse" to a paired interval; or a fix to
   the head (fix C, or more reverse-action training data) followed by a new evaluation.
+
+## ADR-032 — Viewer bundle format `world2.viewer-bundle/1`, track matching by accepted hashes with named legacy forms, and the label overlay (proposed, 2026-11-16)
+
+**Context.** S5 §5.1 sketched a bundle layout and a rule that refuses a rollout whose
+`meta.program_sha` differs from the program's hash. Building the exporter (S5 build slice 1)
+showed three gaps. The sketch did not say what makes two bundles the same, so a bundle could not
+be cited. Rollouts recorded before ADR-015 hash a program whose objects had no `cls_source` /
+`cls_confidence`; the current model fills those keys, so the plain rule would refuse rollouts
+that were recorded in exactly this world. The CLIP names of the name_objects stage live in a
+second program whose hash differs from the proxy's, so the names and the tracks could not both
+attach. The exporter also needed a rule for where it may write, so it can never overwrite an
+input, an artifact, `data/` or a tracked file.
+
+**Decision.**
+- **Format.** A bundle is one folder: `bundle.json`, `program.json` (byte copy of the proxy
+  program), `labels.json` (only when the overlay applies), `pieces/background.ply` and
+  `pieces/obj_<id>.ply` (3DGS binary `.ply`; objects in their own frame), `tracks/<name>.json`
+  (`world2.viewer-track/1`, an exact float64 copy of the float32 rollout), `media/<name>.mp4`
+  (optional) and, unless `--data-only`, the built viewer. `bundle.json` lists every data file with
+  its sha256 in `files` and every viewer file in `viewer.files`, and holds no timestamp and no
+  absolute path. The **bundle hash** is `sha256` of `bundle.json`; it is written last, after the
+  folder is assembled beside the destination and renamed into place.
+- **Matching.** A rollout attaches when its recorded `program_sha` equals one accepted hash of the
+  proxy program: `current` (`SceneProgram.sha()`) first, then each named **legacy hash form**
+  whose object defaults hold. The one form today is `pre-adr015`: drop `cls_source` and
+  `cls_confidence` from every object, accepted only when every object holds `cls_source: "prior"`
+  and `cls_confidence: null`. Each track records the hash it carried and the form that matched.
+  A rollout with no match or no `program_sha` refuses the whole export before any write; the
+  message names the rollout, the recorded hash and every accepted hash with its form. A new
+  legacy form is added only by name, with its defaults, in `world2.viewer.programs.LEGACY_FORMS`.
+- **Label overlay.** The name_objects program supplies `name`, `cls`, `cls_source` and
+  `cls_confidence` only when it equals the proxy program after those four object fields are
+  removed. Then `labels_status` is `applied` and `labels.json` carries the names; otherwise it is
+  `refused: <first differing path>`, the proxy names stay and the export still succeeds. Tracks
+  always match the proxy program.
+- **Output guard.** The exporter refuses a destination that is, contains or lies inside a folder
+  it reads, the workspace `artifacts/`, an input root (and the folder of a root named
+  `artifacts`), or a `data/` folder; inside a git repository the destination must be ignored by
+  git, and any git failure refuses. `--force` replaces only an empty folder or a bundle.
+
+**Alternatives.** Re-hashing every rollout against the program at export time (rejected: it
+would hide a real mismatch). Rewriting old rollouts' `meta.json` (rejected: upstream artifacts
+are read only). Accepting any hash that matches after dropping arbitrary keys (rejected: it would
+attach a rollout to a world that differs in a field the drop hides). Exporting the name_objects
+program as the bundle program (rejected: the tracks would no longer match it).
+
+**Consequences.**
+- S5 §5.1 is amended to this layout, `docs/01-architecture.md` gains §6.6 and the glossary the
+  terms "Bundle hash", "Legacy hash form" and "Label overlay".
+- The exporter, its CLI (`world2 viewer export`, hidden `world2 viewer synth-workspace`) and CPU
+  tests land in build slice 1; edited-world bundles (`EditSource`) arrive with a later slice.
+- Proposed: the owner may still change the format before v1.0; a change bumps the schema name.
+
+## ADR-033 — Browser splat library: Spark (proposed, 2026-11-17)
+
+**Context.** S5 needs one WebGL Gaussian-splat library for the browser viewer: it must draw the
+room bundle (600,000 Gaussians) and SimRoom, move one object piece every frame, blend Gaussians of
+different pieces in one depth order, draw in a headless browser for the CI e2e, work offline under
+the ruling-17 CSP, and come under a licence that permits private use. Three candidates were
+measured with a throwaway harness (`viewer/bakeoff/`, git-ignored, not committed) on the
+`world2.viewer-bundle/1` pieces: Spark (`@sparkjsdev/spark` 2.4.0, MIT, released 2026-10-20),
+GaussianSplats3D (`@mkkellogg/gaussian-splats-3d` 0.4.7, MIT, last release 2025-01-25) and
+PlayCanvas (`playcanvas` 2.23.3, MIT, released 2026-10-15). Each run was a 10 s orbit at
+1280×720 in headed Chromium 156 (Playwright 1.64.1), paced by vsync. The candidates were
+interleaved, three repetitions per cell. "move 7" also rewrites the matrix of piece 7 every frame
+(room `object_7`, 6,457 Gaussians; SimRoom `trash_bin_7`).
+
+| Candidate | Scene | Path | Runs ok | Median fps | Slowest 1 % fps | First frame (ms) | Load (1 min) |
+|---|---|---|---|---|---|---|---|
+| Spark | SimRoom | orbit | 3/3 | 59.9 | 53.8 | 248 | 6.2–26.1 |
+| Spark | SimRoom | move 7 | 3/3 | 59.9 | 53.5 | 231 | 6.8–23.9 |
+| Spark | room | orbit | 3/3 | 59.9 | 53.5 | 417 | 12.4–31.2 |
+| Spark | room | move 7 | 3/3 | 59.9 | 53.8 | 388 | 5.3–11.0 |
+| GaussianSplats3D | SimRoom | orbit | 3/3 | 59.9 | 53.8 | 271 | 6.4–24.9 |
+| GaussianSplats3D | SimRoom | move 7 | 3/3 | 59.9 | 53.5 | 340 | 13.2–24.3 |
+| GaussianSplats3D | room | orbit | 0/3 | — | — | — (loader `RangeError`) | — |
+| GaussianSplats3D | room | move 7 | 0/3 | — | — | — (loader `RangeError`) | — |
+| PlayCanvas | SimRoom | orbit | 3/3 | 59.9 | 53.5 | 188 | 6.4–25.4 |
+| PlayCanvas | SimRoom | move 7 | 3/3 | 59.9 | 53.8 | 232 | 13.7–28.1 |
+| PlayCanvas | room | orbit | 3/3 | 59.9 | 53.5 | 502 | 5.6–12.0 |
+| PlayCanvas | room | move 7 | 3/3 | 59.9 | 53.8 | 538 | 6.5–10.0 |
+
+*The figures compare the candidates; they do not measure the reference device. They are medians
+of three runs on a shared development Mac (Apple silicon, 60 Hz display) under other people's
+load, with a 1-minute load average of 5.3–31.2 across runs (often above 8). Every candidate that
+drew held the 60 Hz vsync cap, so fps does not separate them; first-frame times move with load
+by up to ±30 % [estimate].*
+
+| Check | Spark | GaussianSplats3D | PlayCanvas |
+|---|---|---|---|
+| Blending across pieces (three overlapping α = 0.5 pieces, expected centre colour (128, 64, 32)) | correct: (128, 64, 32), still and moving | fails: (86, 0, 44), middle piece missing, clipped diagonally | correct: (128, 64, 32), still and moving |
+| Headless draw (SwiftShader) | yes, 3.2 s (load ≈ 21) | partial, 2.8 s, 66 % of frame drawn (load ≈ 21) | yes, 1.8 s (load ≈ 20) |
+| Room bundle (600,000 Gaussians) | loads | does not load (`RangeError: offset is out of bounds`) | loads |
+| Licence / last release | MIT / 2026-10-20 | MIT / 2025-01-25 | MIT / 2026-10-15 |
+| Offline under the ruling-17 CSP | yes (0 external requests, 0 violations) | yes | yes |
+| Shares the three.js scene graph | yes | yes | no (own engine) |
+
+**Decision.** The viewer renders with **Spark** (`@sparkjsdev/spark`, pinned exactly at 2.4.0,
+with `three` 0.187.0). The viewer reaches it only through `viewer/src/render/backend.ts`
+(`loadPiece`, `setPieceMatrix`, `render`, `gaussianCount`), and `viewer/src/render/spark.ts` is the
+only file that imports it. One `SparkRenderer` in the scene sorts all pieces together. Pieces are
+`SplatMesh` children of the z-up root with `matrixAutoUpdate = false`. Before each draw the adapter
+disables `updateProjectionMatrix` on the camera, so the off-centre OpenCV projection set by
+`applyOpenCvCamera` is never overwritten. The CSP is unchanged.
+
+**Alternatives.**
+- **PlayCanvas** (runner-up): correct and fast to a first frame, but it is a second engine with
+  its own scene graph. The camera and projection would need a bridge through a private field
+  (`_projMatDirty`), and it renders only on demand.
+- **GaussianSplats3D**: rejected. It cannot load the room bundle, fails the blending test across
+  pieces and has had no release since January 2025.
+
+**Consequences.**
+- `viewer/package.json` pins `@sparkjsdev/spark` 2.4.0 and `@playwright/test` 1.64.1 (dev);
+  packages install with `--ignore-scripts`, and `npm audit` reports 0 vulnerabilities.
+- The fps comparison is not a performance claim. Any S5 frame-rate criterion is measured separately on
+  the reference device.
+- Swapping the library means rewriting one adapter file against `RenderBackend` and rerunning
+  this bake-off.
+- Proposed: the owner may overrule it before v1.0.
+
+> Note 2026-11-17 (S5 final review): two runner-up claims above were not measured in the bake-off and are
+> `[verify]`: that PlayCanvas "renders only on demand" and that its camera would need a bridge through
+> `_projMatDirty`. The `.ply` criterion of S5 §5.2 is met from the evidence above: every candidate was run on
+> the bundle's plain 3DGS `.ply` pieces; Spark and PlayCanvas loaded both bundles, and GaussianSplats3D failed
+> on the room (`RangeError`). This note adds no decision; the ADR stays proposed.

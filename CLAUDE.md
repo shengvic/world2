@@ -95,6 +95,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 | `docs/05-prd.md` | Product requirements: goals, personas, scope by release (v1.0 / v1.1 / v2.0), roadmap steps 1–8, requirements, definition of done per release, success metrics, open questions (proposed) |
 | `docs/specs/S1…S8-*.md` | One buildable spec per roadmap step (S1–S5 = v1.0, S6 = v1.1, S7–S8 = v2.0): requirements, contracts, acceptance criteria, build order (proposed) |
 | `docs/runbooks/kaggle-run.md` | Step-by-step: token, smoke, stages, pulling outputs |
+| `docs/runbooks/viewer.md` | Browser viewer: build, export, serve, bench, what a bundle may not be used for |
 
 ## Conventions
 - Specs are the source of truth; when code diverges, update the doc in the same commit.
@@ -137,6 +138,8 @@ uv run world2 kaggle push --stage … --scene … --suffix -vN --upstream-suffix
 uv run world2 edit --scene … --edits configs/edits/<scene>/<name>.json   # object edit (or --scan; S3)
 uv run world2 report --json <pulled report.json> --scene … --out docs/results/<scene>.md   # results page
 SLI_DATA_ROOT=<data root> python -m world2.capture.sli_sources scan|verify|record|report   # shared capture registry (ADR-020)
+make viewer-install viewer-check viewer-build viewer-e2e   # browser viewer (Node >= 22.12; not in make check)
+uv run world2 viewer export|serve|corners|bench-record|results|schema   # bundle, server, checks, bench page, edit schema
 ```
 
 ## Invariants the code relies on

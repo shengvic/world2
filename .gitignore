@@ -28,3 +28,10 @@ kaggle/build/
 # secrets
 .env
 kaggle.json
+# browser viewer (S5): dependencies, browser-run folders, generated code, bake-off scratch
+viewer/node_modules/
+viewer/.e2e/
+viewer/test-results/
+viewer/playwright-report/
+viewer/src/generated/*.js
+viewer/bakeoff/

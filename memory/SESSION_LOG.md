@@ -1343,6 +1343,32 @@ Newest first. Each entry: date, what changed, what's next, open threads.
   `M0.check_green`), the `M1.ply_opens` attestation, a decision on `M3.silhouette_alignment`; garden resume and
   throughput runs; re-review Minor 2 (`outside_evidence` table) and Minor 3 (ADR-023 conditions) are owner items.
 
+## 2026-11-17 — S5 browser viewer built and closed on `s5/browser-viewer` (not merged, not pushed)
+
+- Built S5 (roadmap step 5) by subagent tasks with a review after each: `world2 viewer export` writes a
+  viewer bundle `world2.viewer-bundle/1` (per-object splat pieces, program, labels overlay, rollout tracks
+  matched by accepted program hashes; ADR-032, proposed); the web app under `viewer/` (three + Spark 2.4.0,
+  ADR-033, proposed) shows the splat, object boxes and names, replays rollout tracks, previews and exports
+  an edit file `world2.edits/1`, loads an edit file, and switches between the before and after world of an
+  edited bundle (`--edit NAME --with-before`); `world2 viewer serve` binds `127.0.0.1` only; bench mode and
+  `viewer bench-record` exist for the owner's bench.
+- Final whole-branch review in two seats, one fix wave (`99ce156..9132b8c`), one re-review: 48 findings
+  addressed, none open, no Critical or Important left; six new minors are parked in the S5 ledger.
+- Acceptance (S5 §6.1): A1–A9 met; A10 pending (owner bench on the reference device); A11 pending (INT-1,
+  timed `make check` on the merged branch); A12 partly met (ADR-033 proposed, two runner-up claims `[verify]`).
+- S5-A9 on the room: bundle exported after the fix wave with the viewer built at `9132b8c` (`bundle.json`
+  sha256 `98e1b273…35ea`), `make viewer-e2e-room`: 592 corners on frames [0, 14, 29, 44, 59], largest error
+  2.571e-6 px (limit 2 px); the 5 cm fault gives 9.75 px and fails. The bundle is under `out/` and not in git.
+- Checks at the closing commit: `make check` exits 0 (652 passed, 1 deselected, generated blocks current;
+  a plain run with Node on the PATH, the Node-free run is repeated at INT-1); the fix wave recorded
+  `make viewer-check` (166 tests), `make viewer-e2e` (9 browser tests) and `make e2e-cpu` green at `9132b8c`.
+- No gate threshold changed. `docs/results/viewer.json` has no bench entry. Nothing pushed, merged or published.
+- Next: integration of the v1.0 branches (INT-1 timing and the Node-free run, INT-2 goldens), the owner's
+  bench for A10, the owner's review of the CI viewer job (`.github/`, commit `99ce156`).
+- Open: ADR-032 and ADR-033 are proposed; the S5 thresholds stay `[estimate]`; the reference device is this
+  Mac, provisional; CI runs `make viewer-check` only (no browser test); the parked minors and every
+  controller ruling are listed in the S5 report to the owner.
+
 ## 2026-11-18 — S3 object edit: built, final review and fix wave, not merged
 
 - Done: S3 is built on branch `s3/object-edit` (33 commits on S1's head 01e54fe, which is merged in; nothing
