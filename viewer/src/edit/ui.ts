@@ -15,6 +15,8 @@ export interface EditView {
   pick(u: number, v: number): number | null;
   floorHit(u: number, v: number, z: number): [number, number] | null;
   handleTipPx(): [number, number] | null;
+  /** The world height the yaw handle is drawn at (the box top), or null when it is hidden. */
+  handleTipZ(): number | null;
   showHandle(id: number | null): void;
   setPreview(poses: ReadonlyMap<number, Pose>): void;
 }
@@ -47,6 +49,8 @@ interface Gesture {
   kind: "move" | "turn";
   id: number;
   z: number;
+  /** The height of the plane the pointer is read on: the object's centre for a move, the handle's for a turn. */
+  planeZ: number;
   /** Grab offset (object centre minus the floor hit) for a move. */
   off: [number, number];
   x: number;
@@ -55,6 +59,18 @@ interface Gesture {
   travel: number;
   lastU: number;
   lastV: number;
+}
+
+/** A file's text, or the reason it could not be read (deferred 232: an unreadable file is not an unhandled error). */
+export async function readFileText(f: {
+  name: string;
+  text(): Promise<string>;
+}): Promise<{ text: string } | { error: string }> {
+  try {
+    return { text: await f.text() };
+  } catch (e) {
+    return { error: `could not read ${f.name}: ${e instanceof Error ? e.message : String(e)}` };
+  }
 }
 
 export class EditPanel {
@@ -89,7 +105,15 @@ export class EditPanel {
     el.file.disabled = !state.editEnabled;
     el.file.addEventListener("change", () => {
       const f = el.file.files?.[0];
-      if (f !== undefined) void f.text().then((text) => this.loadFile(f.name, text));
+      if (f === undefined) return;
+      void readFileText(f).then((r) => {
+        if ("text" in r) {
+          this.loadFile(f.name, r.text);
+          return;
+        }
+        el.file.value = "";
+        this.refresh(r.error, true);
+      });
     });
     el.clear.addEventListener("click", () => {
       this.state.clearPreview();
@@ -118,9 +142,10 @@ export class EditPanel {
     const [x, y, z] = pose.pos;
     const yaw = yawDegOf(pose);
     const tip = this.view.handleTipPx();
-    const base = { id, z, x, y, yaw, travel: 0, lastU: u, lastV: v, off: [0, 0] as [number, number] };
+    const base = { id, z, planeZ: z, x, y, yaw, travel: 0, lastU: u, lastV: v, off: [0, 0] as [number, number] };
     if (tip !== null && Math.hypot(tip[0] - u, tip[1] - v) <= HANDLE_PX) {
-      this.gesture = { ...base, kind: "turn" };
+      // read the pointer on the plane the handle is drawn in, so pressing on its tip does not turn the object (C-4)
+      this.gesture = { ...base, kind: "turn", planeZ: this.view.handleTipZ() ?? z };
       return true;
     }
     if (this.view.pick(u, v) !== id) return false;
@@ -142,8 +167,8 @@ export class EditPanel {
       g.x = hit[0] + g.off[0];
       g.y = hit[1] + g.off[1];
     } else {
-      // the object's centre and the pointer, both on the plane at the object's height
-      const hit = this.view.floorHit(u, v, g.z);
+      // the object's centre (x, y) and the pointer on the handle's plane: the turn is about z, so heights do not count
+      const hit = this.view.floorHit(u, v, g.planeZ);
       if (hit === null) return;
       g.yaw = (Math.atan2(hit[1] - g.y, hit[0] - g.x) * 180) / Math.PI;
     }

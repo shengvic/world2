@@ -91,6 +91,8 @@ const KIND_REASON: Record<string, string> = {
 };
 
 /** Parse, check and bind an edit file to `state`'s bundle; the moves to preview and the operations it cannot show. */
+const LATER_UNSHOWN = "a later operation on this object is not previewed here";
+
 export function previewEditFile(text: string, state: EditState): EditFilePreview {
   if (!state.editEnabled) {
     throw new EditFileRefused(state.editDisabledReason ?? "editing is disabled for this bundle");
@@ -115,7 +117,9 @@ export function previewEditFile(text: string, state: EditState): EditFilePreview
   const shown = new Map<number, Shown>();
   /** Objects an operation the viewer cannot show has touched: their later moves cannot be shown either. */
   const tainted = new Set<number>();
-  const unpreviewed: string[] = [];
+  const unpreviewed: [number, string][] = [];
+  /** The operation indices of each object's moves the preview showed (listed if the object is tainted later). */
+  const shownOps = new Map<number, number[]>();
   /** Show one operation (a move the preview can show), or the reason it cannot. */
   const show = (op: Op, id: number | null): string | null => {
     if (op.op !== "move" || id === null) return KIND_REASON[op.op] ?? `${op.op} is not previewed here`;
@@ -137,15 +141,25 @@ export function previewEditFile(text: string, state: EditState): EditFilePreview
   for (const [i, op] of file.ops.entries()) {
     const id = typeof op.id === "number" ? op.id : null;
     const why = show(op, id);
-    if (why === null) continue;
-    unpreviewed.push(`op ${i}: ${id === null ? op.op : `${op.op} ${state.objectName(id)} (${id})`} — ${why}`);
+    if (why === null) {
+      if (id !== null) shownOps.set(id, [...(shownOps.get(id) ?? []), i]);
+      continue;
+    }
+    unpreviewed.push([i, `op ${i}: ${id === null ? op.op : `${op.op} ${state.objectName(id)} (${id})`} — ${why}`]);
     // a duplicate leaves its source where it is; any other operation the preview cannot show leaves the object's
     // shown pose unknown
     if (id !== null && op.op !== "duplicate") tainted.add(id);
   }
+  // a move shown before a later operation the preview cannot show on the same object drops out; say so
+  for (const id of tainted) {
+    for (const i of shownOps.get(id) ?? []) {
+      unpreviewed.push([i, `op ${i}: move ${state.objectName(id)} (${id}) — ${LATER_UNSHOWN}`]);
+    }
+  }
+  unpreviewed.sort(([a], [b]) => a - b);
   const moves = [...shown]
     .filter(([id]) => !tainted.has(id))
     .sort(([a], [b]) => a - b)
     .map(([id, s]): PendingMove => ({ id, pos: [roundPos(s.x), roundPos(s.y)], yaw_deg: roundYaw(s.yaw) }));
-  return { name: file.name, moves, unpreviewed };
+  return { name: file.name, moves, unpreviewed: unpreviewed.map(([, text]) => text) };
 }

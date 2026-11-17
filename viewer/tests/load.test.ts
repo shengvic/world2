@@ -154,6 +154,71 @@ describe("loadBundle", () => {
   });
 });
 
+describe("loadBundle refuses a malformed file by file and field (deferred 92, B-M2)", () => {
+  async function refusal(files: Record<string, unknown>): Promise<string> {
+    const err = await loadBundle(BASE, serve(files)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BundleLoadError);
+    return (err as Error).message;
+  }
+
+  it("refuses a program object without a pose", async () => {
+    const prog = program() as unknown as { objects: Record<string, unknown>[] };
+    delete prog.objects[0]?.pose;
+    const msg = await refusal({ "bundle.json": bundle(), "program.json": prog });
+    expect(msg).toMatch(/program\.json/);
+    expect(msg).toMatch(/objects\[0\]\.pose/);
+  });
+
+  it("refuses a program without a room, or a room without a floor polygon", async () => {
+    const noRoom = { ...program(), room: undefined };
+    expect(await refusal({ "bundle.json": bundle(), "program.json": noRoom })).toMatch(/program\.json.*room/);
+    const noFloor = { ...program(), room: { walls: [] } };
+    expect(await refusal({ "bundle.json": bundle(), "program.json": noFloor })).toMatch(
+      /program\.json.*room\.floor_polygon/,
+    );
+  });
+
+  it("refuses a robot without a pose", async () => {
+    const prog = program() as unknown as { robots: Record<string, unknown>[] };
+    delete prog.robots[0]?.pose;
+    expect(await refusal({ "bundle.json": bundle(), "program.json": prog })).toMatch(
+      /program\.json.*robots\[0\]\.pose/,
+    );
+  });
+
+  it("refuses a bundle that holds two worlds and enables editing (B-M2)", async () => {
+    const top = bundle({ edit_enabled: true, worlds: { before: {}, after: {} } });
+    const msg = await refusal({ "bundle.json": top, "program.json": program() });
+    expect(msg).toMatch(/bundle\.json/);
+    expect(msg).toMatch(/worlds/);
+    expect(msg).toMatch(/edit_enabled/);
+  });
+});
+
+describe("loadTrack refuses a malformed track by file and field (deferred 92)", () => {
+  async function refusal(over: Record<string, unknown>): Promise<string> {
+    const files = { "bundle.json": bundle(), "program.json": program(), "tracks/r00000.json": { ...track(), ...over } };
+    const loaded = await loadBundle(BASE, serve(files));
+    const entry = loaded.bundle.rollouts[0];
+    if (entry === undefined) throw new Error("no rollout entry");
+    const err = await loadTrack(BASE, entry, serve(files)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BundleLoadError);
+    return (err as Error).message;
+  }
+
+  it("names the file and the missing field", async () => {
+    expect(await refusal({ robot_base: undefined })).toMatch(/tracks\/r00000\.json.*robot_base/);
+    expect(await refusal({ obj_pose: undefined })).toMatch(/tracks\/r00000\.json.*obj_pose/);
+    expect(await refusal({ t: "0" })).toMatch(/tracks\/r00000\.json.*\bt\b/);
+  });
+
+  it("refuses frame lists whose lengths differ from t", async () => {
+    const p7 = [0.5, -0.25, 0.2, ...WXYZ];
+    expect(await refusal({ robot_base: [[...p7]] })).toMatch(/tracks\/r00000\.json.*robot_base.*1.*2/);
+    expect(await refusal({ obj_pose: [[[...p7]], []] })).toMatch(/tracks\/r00000\.json.*obj_pose\[1\]/);
+  });
+});
+
 describe("loadWorld (a --with-before bundle, S5 Task 10)", () => {
   function worldBlock(b: Record<string, unknown>, over: Record<string, unknown> = {}): Record<string, unknown> {
     const keys = ["program", "program_sha", "labels", "labels_status", "splat", "pieces", "objects", "rollouts"];

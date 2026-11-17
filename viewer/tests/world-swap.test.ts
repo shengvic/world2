@@ -232,3 +232,22 @@ describe("World.load and World.swap", () => {
     );
   });
 });
+
+describe("World.applyTime in the robot camera (B-M3)", () => {
+  it("draws the poses of the frame the recorded camera shows, and interpolated poses in a free camera", async () => {
+    const { world } = await loadedWorld();
+    world.setTrack(track());
+    world.applyTime(0.5);
+    expect(world.shownPose(1)?.pos[0]).toBeCloseTo(1.5, 12); // orbit: between frames
+    world.setMode("robot");
+    expect(world.shownPose(1)?.pos[0]).toBe(1); // robot: snapped to frame 0, as its camera is
+    expect(world.boxes.get(1)?.poseNode.matrix.elements[12]).toBe(1); // the drawn box, too
+    world.applyTime(0.75);
+    expect(world.shownPose(1)?.pos[0]).toBe(1);
+    world.applyTime(1);
+    expect(world.shownPose(1)?.pos[0]).toBe(2);
+    world.applyTime(0.5);
+    world.setMode("orbit");
+    expect(world.shownPose(1)?.pos[0]).toBeCloseTo(1.5, 12);
+  });
+});

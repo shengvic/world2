@@ -3,15 +3,19 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
+// Global patterns over the whole file, so an access split over lines (el[\n "innerHTML"\n]) is found too.
 const SINKS = [
-  /\.innerHTML\b/,
-  /\.outerHTML\b/,
-  /\binsertAdjacentHTML\b/,
-  /\bdocument\.write(ln)?\b/,
-  /\bcreateContextualFragment\b/,
-  /\bDOMParser\b/,
-  /\bsrcdoc\b/,
-  /\bdangerouslySetInnerHTML\b/,
+  /\.innerHTML\b/g,
+  /\.outerHTML\b/g,
+  /\binsertAdjacentHTML\b/g,
+  /\[\s*["'`](innerHTML|outerHTML|insertAdjacentHTML)["'`]\s*\]/g,
+  /\bsetHTMLUnsafe\b/g,
+  /\bparseHTMLUnsafe\b/g,
+  /\bdocument\.write(ln)?\b/g,
+  /\bcreateContextualFragment\b/g,
+  /\bDOMParser\b/g,
+  /\bsrcdoc\b/g,
+  /\bdangerouslySetInnerHTML\b/g,
 ];
 const EXT = /\.(ts|tsx|js|mjs|cjs)$/;
 
@@ -20,11 +24,14 @@ const hits = [];
 for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
   if (!entry.isFile() || !EXT.test(entry.name)) continue;
   const path = join(entry.parentPath, entry.name);
-  readFileSync(path, "utf8")
-    .split("\n")
-    .forEach((line, i) => {
-      for (const sink of SINKS) if (sink.test(line)) hits.push(`${relative(".", path)}:${i + 1}: ${line.trim()}`);
-    });
+  const text = readFileSync(path, "utf8");
+  const lines = text.split("\n");
+  for (const sink of SINKS) {
+    for (const m of text.matchAll(sink)) {
+      const line = text.slice(0, m.index).split("\n").length;
+      hits.push(`${relative(".", path)}:${line}: ${(lines[line - 1] ?? "").trim()}`);
+    }
+  }
 }
 if (hits.length > 0) {
   console.error(`HTML sinks found (insert text with textContent instead):\n${hits.join("\n")}`);

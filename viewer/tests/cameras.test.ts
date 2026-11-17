@@ -134,3 +134,12 @@ describe("fly camera", () => {
     expect(world.camera.projectionMatrix.equals(projectionFromIntrinsics(freeIntrinsics(55, 640, 480)))).toBe(true);
   });
 });
+
+describe("FlyControl.from with the eye on the target (B-M7)", () => {
+  it("keeps a finite pitch and yaw", () => {
+    const fly = FlyControl.from([1, 2, 3], [1, 2, 3], 50);
+    expect(Number.isFinite(fly.pitch)).toBe(true);
+    expect(Number.isFinite(fly.yaw)).toBe(true);
+    expect(fly.forward().every(Number.isFinite)).toBe(true);
+  });
+});

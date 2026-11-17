@@ -173,6 +173,15 @@ describe("what a loaded file previews", () => {
     expect(p.moves).toEqual([]);
     expect(p.unpreviewed).toHaveLength(2);
   });
+
+  it("lists an earlier shown move of an object a later operation it cannot show touches (deferred 233)", () => {
+    const ops = [move(7, { to: { pos: [0.3, 1.2], yaw_deg: 10 } }), move(2, { by: { dpos: [0.1, 0] } })];
+    const p = previewEditFile(file([...ops, { op: "remove", id: 7 }]), makeState());
+    expect(p.moves.map((m) => m.id)).toEqual([2]);
+    expect(p.unpreviewed).toHaveLength(2);
+    expect(p.unpreviewed[0]).toMatch(/^op 0: move box \(7\) — a later operation on this object is not previewed here/);
+    expect(p.unpreviewed[1]).toMatch(/^op 2: remove box \(7\)/);
+  });
 });
 
 describe("the preview in the edit state", () => {

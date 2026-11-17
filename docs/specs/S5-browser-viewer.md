@@ -298,7 +298,8 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
   replay time. Its `w × h` image is fitted into the canvas with one scale `s = min(W/w, H/h)`,
   centred with offsets `o`; the intrinsics are scaled by `s` and shifted by `o`, so a canvas pixel
   `p` is recorded pixel `(p − o) / s`. Dragging and the wheel do nothing in it. The robot marker is
-  hidden in it.
+  hidden in it. The boxes, pieces and robot are drawn at frame k's poses too, so the scene and the
+  camera come from one frame (`viewer/tests/world-swap.test.ts`).
 
 **Edit**
 
@@ -323,14 +324,18 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
 
 **Safety and access**
 
-- Names from the program are inserted as text, never as markup.
+- Names from the program are inserted as text, never as markup. `viewer/scripts/check-no-html-sinks.mjs`
+  (part of `make viewer-check`) refuses the HTML sinks in `viewer/src`, bracket access to them and
+  `setHTMLUnsafe`/`parseHTMLUnsafe` included (`viewer/tests/sinks.test.ts`).
 - A loaded edit file (P1, S5-R10) is validated before use: it must parse, pass the generated
   `world2.edits/1` validator, and name this bundle's scene and program hash (a foreign hash is
   refused with both hashes). It is offered only on an edit-enabled bundle. Its moves that keep an
   object upright and on its height become a preview of pending moves; every other operation
   (remove, duplicate, add, a height change, a tilt, an articulated object, and any later move of
   an object such an operation touched) is listed as "not previewed here", with a hint to run
-  `world2 edit` and export with `--edit`. Export is blocked only while the loaded file holds an operation
+  `world2 edit` and export with `--edit`. An earlier shown move of an object that a later unpreviewed
+  operation touches is listed too, as "a later operation on this object is not previewed here".
+  Export is blocked only while the loaded file holds an operation
   that is not previewed here (`viewer/src/edit/state.ts` `exportBlockedReason`; `viewer/tests/edit-load.test.ts`);
   *Clear loaded file* drops the preview and unblocks it.
 - Play, pause, step and scrub work from the keyboard; controls have visible focus.

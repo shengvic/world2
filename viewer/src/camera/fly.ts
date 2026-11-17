@@ -37,7 +37,9 @@ export class FlyControl implements FreeControl {
   static from(eye: Vec3, target: Vec3, fovDeg: number): FlyControl {
     const d = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
     const n = Math.hypot(d[0] as number, d[1] as number, d[2] as number);
-    return new FlyControl(eye, Math.atan2(d[1] as number, d[0] as number), Math.asin((d[2] as number) / n), fovDeg);
+    // the eye on the target has no direction: look level along +x rather than take NaN from 0 / 0
+    const pitch = n < 1e-9 ? 0 : Math.asin((d[2] as number) / n);
+    return new FlyControl(eye, Math.atan2(d[1] as number, d[0] as number), pitch, fovDeg);
   }
 
   forward(): Vec3 {

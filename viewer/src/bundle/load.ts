@@ -83,11 +83,33 @@ function checkBundle(raw: unknown): BundleJson {
     if (!Array.isArray(raw[key])) throw new BundleLoadError(`bundle.json: ${key} is not a list`);
   }
   if (typeof raw.program !== "string") throw new BundleLoadError("bundle.json: program is not a file name");
+  // a two-world bundle shows an edited world, which is not edited again in the page (export sets it false)
+  if (raw.worlds !== undefined && raw.worlds !== null && raw.edit_enabled === true) {
+    throw new BundleLoadError(
+      "bundle.json: worlds holds two worlds, but edit_enabled is true; a two-world bundle is not edited",
+    );
+  }
   return raw as unknown as BundleJson;
 }
 
-function toProgram(raw: unknown): Program {
-  if (!isObject(raw) || !Array.isArray(raw.objects)) throw new BundleLoadError("program.json has no objects list");
+function checkPose(p: unknown, rel: string, where: string): void {
+  if (!isObject(p) || !Array.isArray(p.pos) || !Array.isArray(p.quat)) {
+    throw new BundleLoadError(`${rel}: ${where}.pose is missing or lacks the pos and quat lists`);
+  }
+}
+
+/** The program file `rel`: every pose the viewer reorders, and the room it draws, are there. */
+function toProgram(raw: unknown, rel: string): Program {
+  if (!isObject(raw) || !Array.isArray(raw.objects)) throw new BundleLoadError(`${rel} has no objects list`);
+  for (const [i, o] of raw.objects.entries()) checkPose(isObject(o) ? o.pose : undefined, rel, `objects[${i}]`);
+  if (raw.robots !== undefined && raw.robots !== null) {
+    if (!Array.isArray(raw.robots)) throw new BundleLoadError(`${rel}: robots is not a list`);
+    for (const [i, r] of raw.robots.entries()) checkPose(isObject(r) ? r.pose : undefined, rel, `robots[${i}]`);
+  }
+  if (!isObject(raw.room)) throw new BundleLoadError(`${rel}: room is missing or not an object`);
+  for (const key of ["floor_polygon", "walls"]) {
+    if (!Array.isArray(raw.room[key])) throw new BundleLoadError(`${rel}: room.${key} is missing or not a list`);
+  }
   const p = raw as unknown as RawProgram;
   return {
     version: p.version,
@@ -106,7 +128,7 @@ function directory(base: string | URL): string {
 export async function loadBundle(base: string | URL, fetcher: Fetcher = (u) => fetch(u)): Promise<LoadedBundle> {
   const dir = directory(base);
   const bundle = checkBundle(await fetchJson(dir, "bundle.json", fetcher));
-  const program = toProgram(await fetchJson(dir, bundle.program, fetcher));
+  const program = toProgram(await fetchJson(dir, bundle.program, fetcher), bundle.program);
   const notes: string[] = [];
   if (bundle.rollouts_note !== null) notes.push(bundle.rollouts_note);
   if (!bundle.edit_enabled && bundle.edit_disabled_reason !== null) notes.push(bundle.edit_disabled_reason);
@@ -129,7 +151,7 @@ export async function loadWorld(
     throw new BundleLoadError(`bundle.json: worlds.${side} is not a world block`);
   }
   const bundle = { ...loaded.bundle, ...block };
-  const program = toProgram(await fetchJson(loaded.base, block.program, fetcher));
+  const program = toProgram(await fetchJson(loaded.base, block.program, fetcher), block.program);
   return { base: loaded.base, bundle, program, notes: loaded.notes };
 }
 
@@ -144,6 +166,21 @@ export async function loadTrack(
     const got = isObject(raw) ? JSON.stringify(raw.schema) : "no object";
     throw new BundleLoadError(`${entry.file} has schema ${got}; this viewer reads ${TRACK_SCHEMA}`);
   }
+  const rel = entry.file;
+  for (const key of ["t", "object_ids", "obj_pose", "robot_base", "cameras"]) {
+    if (!Array.isArray(raw[key])) throw new BundleLoadError(`${rel}: ${key} is missing or not a list`);
+  }
+  const n = (raw.t as unknown[]).length;
+  for (const key of ["obj_pose", "robot_base"]) {
+    const got = (raw[key] as unknown[]).length;
+    if (got !== n) throw new BundleLoadError(`${rel}: ${key} has ${got} frames, but t has ${n}`);
+  }
+  const ids = (raw.object_ids as unknown[]).length;
+  (raw.obj_pose as unknown[]).forEach((frame, k) => {
+    if (!Array.isArray(frame) || frame.length !== ids) {
+      throw new BundleLoadError(`${rel}: obj_pose[${k}] is not a list of ${ids} poses (one per object_ids entry)`);
+    }
+  });
   const tr = raw as unknown as RawTrack;
   return {
     name: entry.name,

@@ -39,7 +39,7 @@ function percentile(sorted: number[], p: number): number {
  * duration). Fewer than two frames give 0, so a stalled run cannot look fast. */
 export function summarize(frameMs: readonly number[]): BenchSummary {
   const ms = frameMs.filter((d) => d > 0).sort((a, b) => a - b);
-  if (ms.length === 0) return { median_fps: 0, p1_low_fps: 0 };
+  if (ms.length < 2) return { median_fps: 0, p1_low_fps: 0 };
   return { median_fps: 1000 / percentile(ms, 50), p1_low_fps: 1000 / percentile(ms, 99) };
 }
 

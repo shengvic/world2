@@ -120,3 +120,10 @@ describe("webglRenderer", () => {
     expect(webglRenderer(gl(false))).toBe("Masked");
   });
 });
+
+describe("summarize with fewer than two frames (B-M6)", () => {
+  it("gives zeros for one frame or none, not a figure from a single duration", () => {
+    expect(summarize([16])).toEqual({ median_fps: 0, p1_low_fps: 0 });
+    expect(summarize([])).toEqual({ median_fps: 0, p1_low_fps: 0 });
+  });
+});

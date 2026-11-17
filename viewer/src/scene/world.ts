@@ -34,7 +34,7 @@ import {
 } from "../math/conventions";
 import type { RenderBackend } from "../render/backend";
 import { makeRobotMarker } from "../replay/robot";
-import { sampleTrack, type TrackSample } from "../replay/track";
+import { frameIndex, sampleTrack, type TrackSample } from "../replay/track";
 import {
   type BoxOverlay,
   labelAnchor,
@@ -101,6 +101,8 @@ export class World {
   /** The rollout being replayed, and its poses at the current time. */
   track: Track | null = null;
   sample: TrackSample | null = null;
+  /** The time last applied (the robot camera snaps it to a frame; a switch back to a free camera restores it). */
+  private tau = 0;
   robotMarker: Group;
   /** The robot camera's fit into the canvas (null in the free cameras). */
   fit: ViewFit | null = null;
@@ -302,10 +304,16 @@ export class World {
     this.applyTime(track.t[0] as number);
   }
 
-  /** Pose every box, tracked splat piece and the robot at time τ of the track (ruling 21). */
+  /**
+   * Pose every box, tracked splat piece and the robot at time τ of the track (ruling 21). In the robot camera the
+   * poses snap to the frame at or before τ, the frame whose recorded camera is shown (B-M3): the recorded cameras
+   * are whole frames, so the boxes and pieces must not move between them while the view stays still.
+   */
   applyTime(tau: number): void {
     if (this.track === null) return;
-    this.sample = sampleTrack(this.track, tau);
+    this.tau = tau;
+    const t = this.track.t;
+    this.sample = sampleTrack(this.track, this.mode === "robot" ? (t[frameIndex(t, tau)] as number) : tau);
     this.applyPoses();
     this.applyCamera();
   }
@@ -379,7 +387,11 @@ export class World {
       this.orbit.fovDeg = this.fly.fovDeg;
     }
     this.mode = mode;
-    if (this.sample !== null) this.robotMarker.visible = mode !== "robot";
+    // the robot camera snaps the poses to a frame and a free camera interpolates them: sample τ again
+    if (this.track !== null && this.sample !== null) {
+      this.applyTime(this.tau);
+      return;
+    }
     this.applyCamera();
   }
 
@@ -485,13 +497,24 @@ export class World {
 
   /** The canvas pixel of the yaw handle's tip, or null when it is hidden or behind the camera. */
   handleTipPx(): [number, number] | null {
-    if (this.handleOn === null || this.fit !== null) return null;
+    if (this.fit !== null) return null;
+    const tip = this.handleTip();
+    return tip === null ? null : this.toPixel(tip);
+  }
+
+  /** The world height of the yaw handle (the box top, where it is drawn), or null when it is hidden. */
+  handleTipZ(): number | null {
+    return this.handleTip()?.z ?? null;
+  }
+
+  /** The yaw handle's tip, a z-up world point, or null when it is hidden. */
+  private handleTip(): Vector3 | null {
+    if (this.handleOn === null) return null;
     const box = this.boxes.get(this.handleOn);
     if (box === undefined) return null;
     this.scene.updateMatrixWorld();
     const pos = this.handle.geometry.getAttribute("position");
-    const tip = new Vector3(pos.getX(1), pos.getY(1), pos.getZ(1)).applyMatrix4(box.poseNode.matrix);
-    return this.toPixel(tip);
+    return new Vector3(pos.getX(1), pos.getY(1), pos.getZ(1)).applyMatrix4(box.poseNode.matrix);
   }
 
   /** The object whose box is first under pixel (u, v), or null. */
