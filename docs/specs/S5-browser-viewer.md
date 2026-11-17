@@ -1,6 +1,6 @@
 # S5 — Browser viewer (roadmap step 5)
 
-- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S5-R12 in v1.1 (ADR-022); in progress (build slice 1, the exporter, ADR-032). Hosting is bounded by the owner's decisions of 2026-11-14 (ADR-025, ADR-026). Thresholds tagged `[estimate]` await the owner
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S5-R12 in v1.1 (ADR-022); built 2026-11-17 (slices 1–6; final-review fix wave): acceptance S5-A1 … A9 met, A12 partly met, A10 pending (owner bench), A11 pending (INT-1); see §6.1. Hosting is bounded by the owner's decisions of 2026-11-14 (ADR-025, ADR-026). Thresholds tagged `[estimate]` await the owner
 - **Last updated:** 2026-11-17
 - **Related:** `docs/05-prd.md` (FR-G1 … FR-G5, NFR-2, NFR-4), `docs/01-architecture.md` (§5 conventions, §6 contracts, §7 compositor), `docs/specs/S3-object-edit.md` (edit file `world2.edits/1`), `docs/specs/S8-single-image-worlds.md` (provenance view, v2.0), `memory/DECISIONS.md` (ADR-025, ADR-026), `src/world2/recon/gaussians.py`, `src/world2/sim/rollout.py`, `src/world2/proxy/program.py`
 
@@ -146,7 +146,7 @@ Pieces are binary little-endian 3DGS `.ply` as `GaussianSet.save_ply` writes the
                 "program_sha_recorded": "<meta.program_sha>", "program_sha_form": "current",
                 "media": "media/r00000.mp4", "origin": "rollouts"}],
   "rollouts_note": null,
-"  "edit_enabled": true, "edit_disabled_reason": null,
+  "edit_enabled": true, "edit_disabled_reason": null,
   "worlds": null,
   "files": {"program.json": "<sha256>", "pieces/background.ply": "<sha256>"},
   "viewer": {"files": {"index.html": "<sha256>"}, "lock_sha256": "<sha256>",
@@ -290,7 +290,7 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
   `frame k / T` (1-based).
 - The clip (S5-R11, P1): a track with `media` shows its video beside the replay, frame-stepped to
   the replay's frame (the middle of frame k), never played: paused, muted, no controls. The clip
-  is fetched whole and shown from a Blob URL of type `video/mp4` (the server has no Range
+  is fetched whole and shown from a Blob URL of type `video/mp4` (the server, `world2 viewer serve`, has no Range
   support; the page's CSP allows `media-src blob:` only); the URL is revoked on a track change. A
   track without media hides the panel; a clip that cannot be fetched or decoded leaves a note and
   no console error.
@@ -303,11 +303,11 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
 **Edit**
 
 - Select an object; drag it on the floor plane; turn it about the vertical axis; or type numbers.
-- A list of pending moves, each with undo. A notice stays visible: "Preview only — not simulated.
+- The pending moves, with one Undo that takes back the last move. A notice stays visible: "Preview only — not simulated.
   Apply with `world2 edit`."
 - The hole an object leaves behind is shown as it is. That is what the pipeline will produce too
   (S3 reports it as `hole_fraction`).
-- "Export edit file" downloads `edits.json`:
+- "Export edit file" downloads `<name>.json` (the name is given below):
   `schema: world2.edits/1`, `base_program_sha` from the bundle, one `move` per object with
   `to: {pos: [x, y], yaw_deg}`.
 - The JSON schema has one owner, the Python `EditFile` model:
@@ -330,7 +330,9 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
   object upright and on its height become a preview of pending moves; every other operation
   (remove, duplicate, add, a height change, a tilt, an articulated object, and any later move of
   an object such an operation touched) is listed as "not previewed here", with a hint to run
-  `world2 edit` and export with `--edit`. Export stays disabled until the preview is cleared.
+  `world2 edit` and export with `--edit`. Export is blocked only while the loaded file holds an operation
+  that is not previewed here (`viewer/src/edit/state.ts` `exportBlockedReason`; `viewer/tests/edit-load.test.ts`);
+  *Clear loaded file* drops the preview and unblocks it.
 - Play, pause, step and scrub work from the keyboard; controls have visible focus.
 
 ### 5.5 Performance
@@ -343,6 +345,8 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
   the `userAgentData` brands), the WebGL renderer, the window size and the device pixel ratio.
   `bench_s=<n>` shortens the run only together with `test=1` (the smoke test); a recorded run is always
   10 s, and `viewer bench-record` refuses any other `duration_s`.
+- `first_frame_s` is the time in seconds from the start of navigation (the page's `performance` time
+  origin) to the first frame the viewer draws; it includes fetching and parsing the bundle and its pieces.
 - The acceptance figure is taken on the reference device (PRD §11 Q8) and recorded in
   `docs/results/viewer.md` with the device, browser and bundle hash. The page is generated, never
   typed: `world2 viewer bench-record --bench FILE --bundle DIR --out docs/results/viewer.json` merges
@@ -385,26 +389,26 @@ make viewer-e2e       # browser smoke test on a SimRoom bundle
 
 ## 6. Acceptance criteria
 
-- [ ] **S5-A1** CPU, Python: export on SimRoom writes the bundle; `bundle.json` validates;
+- [x] **S5-A1** CPU, Python: export on SimRoom writes the bundle; `bundle.json` validates;
       `program_sha` equals `SceneProgram.sha()`; upstream artifact hashes are unchanged.
-- [ ] **S5-A2** CPU, Python: the pieces, put back at their program poses, equal the source splat
+- [x] **S5-A2** CPU, Python: the pieces, put back at their program poses, equal the source splat
       (centres within 1e-5, same count unless `--max-gaussians` is set).
-- [ ] **S5-A3** CPU, Python: given a rollout recorded on a different program hash, export fails
+- [x] **S5-A3** CPU, Python: given a rollout recorded on a different program hash, export fails
       and names both hashes.
-- [ ] **S5-A4** Viewer unit test: every point in the golden fixture projects within 0.5 px of the
+- [x] **S5-A4** Viewer unit test: every point in the golden fixture projects within 0.5 px of the
       Python pixel.
-- [ ] **S5-A5** Viewer unit test: track sampling returns the recorded pose at each frame time and
+- [x] **S5-A5** Viewer unit test: track sampling returns the recorded pose at each frame time and
       a unit quaternion between frames.
-- [ ] **S5-A6** Viewer unit test: a move of one object exports a file that validates against the
+- [x] **S5-A6** Viewer unit test: a move of one object exports a file that validates against the
       generated schema, carries the bundle's hash, and is accepted by the Python `EditFile` loader.
-- [ ] **S5-A7** Browser smoke test on SimRoom: no console error; the canvas is not blank; the
+- [x] **S5-A7** Browser smoke test on SimRoom: no console error; the canvas is not blank; the
       object list shows the program's names; play advances the frame counter; export downloads a
       valid file; no request goes to another origin.
-- [ ] **S5-A8** Round trip: an edit file exported from the viewer, run through `world2 edit`,
+- [x] **S5-A8** Round trip: an edit file exported from the viewer, run through `world2 edit`,
       puts the object where the viewer showed it (within 1 mm and 0.1°).
       Checked by `viewer/e2e/roundtrip.spec.ts` in `make viewer-e2e` on SimRoom's bin (object 6), not the
       box (object 7): no typed pose of the box gives a complete edit (0 of 81 on the scan grid; the bin 76 of 81).
-- [ ] **S5-A9** Room bundle: for five frames of one rollout with the robot's camera, box corners
+- [x] **S5-A9** Room bundle: for five frames of one rollout with the robot's camera, box corners
       drawn by the viewer are within 2 px of their projection through `cameras.json`.
 - [ ] **S5-A10** Room bundle on the reference device: median ≥ 30 frames/s at 1280 × 720, first
       frame ≤ 10 s from a local server, bundle ≤ 100 MB `[estimate]` (every file `bundle.json` lists,
@@ -415,6 +419,28 @@ make viewer-e2e       # browser smoke test on a SimRoom bundle
       `make viewer-check` passes.
 - [ ] **S5-A12** `docs/01` has a viewer section; a runbook covers export, serve and bench; ADRs
       record the library choice and the bundle format; the glossary has the terms.
+
+### 6.1 Build state (2026-11-17)
+
+A box is ticked only when the test or recorded run named here exists at the commit that ticks it.
+Python tests are in `tests/viewer/`, viewer unit tests in `viewer/tests/` (`make viewer-check`), browser tests in
+`viewer/e2e/` (`make viewer-e2e` on a SimRoom bundle it exports itself). Numbers and hashes only; the room
+bundle is not in git (ADR-025, ADR-026).
+
+| Criterion | State | Evidence, or what it waits on |
+|---|---|---|
+| S5-A1 | met | `test_viewer_bundle.py::test_export_writes_bundle_and_validates` (schema, every listed hash, `program_sha` equals `SceneProgram.sha()`, byte-identical `bundle.json` on a second export), `::test_export_leaves_upstream_unchanged` |
+| S5-A2 | met | `test_viewer_bundle.py::test_pieces_reassemble_source` (centres within 1e-5, same count), `::test_max_gaussians_export_counts`, `::test_cap_indices_exact` |
+| S5-A3 | met | `test_viewer_bundle.py::test_unrelated_hash_refused` (names the recorded and the accepted hashes), `::test_missing_program_sha_refused`; accepted forms: `::test_match_current_hash`, `::test_match_pre_adr015_hash` |
+| S5-A4 | met | `conventions.test.ts` "projects every camera × world point within 0.5 px, at the fixture's depth" against `tests/fixtures/viewer_conventions.json`; the fixture is pinned to `Camera.project` by `test_viewer_conventions.py` |
+| S5-A5 | met | `track.test.ts` "returns the recorded poses bit for bit at every t[k]", "keeps \|q\| = 1 within 1e-6 between frames and lerps the position" |
+| S5-A6 | met | `edit.test.ts` "the golden move": validates against the generated schema, carries the fixture's program hash, equals the committed golden edit file; Python side `test_viewer_edit_schema.py::test_viewer_edit_file_loads`, `::test_committed_schema_matches_model` |
+| S5-A7 | met | `smoke.spec.ts` (no console error, canvas not blank, object names, play advances, export validates, no request to another origin) in `make viewer-e2e`, 9 of 9 browser tests passing on the fix wave. Local runs only: CI runs `make viewer-check`, not the browser tests |
+| S5-A8 | met | `roundtrip.spec.ts` on SimRoom's bin (object 6) in `make viewer-e2e`, within 1 mm and 0.1°; function-level twin `test_viewer_edit_schema.py::test_viewer_edit_applies_where_previewed` |
+| S5-A9 | met | `corners.spec.ts` via `make viewer-e2e-room` on the room bundle (`bundle.json` sha256 `fad18da4ffb7d60c8249d3b79e7f763a0383a3f178565f0d71a3516e613eaf95`), run on the fix-wave viewer build: frames [0, 14, 29, 44, 59], 592 corners compared, largest per-frame error 2.571e-6 px (limit 2 px); the `offset-5cm` fault gives 9.75 px and fails the same check. On SimRoom (`make viewer-e2e`): frames [0, 1, 3, 5, 7], 156 corners, largest 1.65e-6 px, fault 7.89 px |
+| S5-A10 | pending (owner bench) | the bench on the reference device (`docs/runbooks/viewer.md`); `docs/results/viewer.json` has no entry. Informational, not the criterion: the room bundle lists 47,015,433 bytes (data only 42,332,465) |
+| S5-A11 | pending (INT-1) | `test_viewer_make.py::test_make_check_needs_no_node` walks `make check`'s targets for Node; `make check` and `make viewer-check` pass locally on the fix wave. The time limit is judged at integration (INT-1) |
+| S5-A12 | partly met | Met: `docs/01` §10 (corrected 2026-11-17), the runbook `docs/runbooks/viewer.md` (export, serve, bench), ADR-032 (bundle format) and the glossary rows (viewer bundle, bundle hash, piece, bench mode, test hook, `first_frame_s`). Not met: ADR-033 records the library choice but is still `proposed`, and two of its runner-up claims are unmeasured (`[verify]`, note of 2026-11-17) |
 
 ## 7. Build order
 

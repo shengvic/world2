@@ -990,3 +990,9 @@ disables `updateProjectionMatrix` on the camera, so the off-centre OpenCV projec
 - Swapping the library means rewriting one adapter file against `RenderBackend` and rerunning
   this bake-off.
 - Proposed: the owner may overrule it before v1.0.
+
+> Note 2026-11-17 (S5 final review): two runner-up claims above were not measured in the bake-off and are
+> `[verify]`: that PlayCanvas "renders only on demand" and that its camera would need a bridge through
+> `_projMatDirty`. The `.ply` criterion of S5 §5.2 is met from the evidence above: every candidate was run on
+> the bundle's plain 3DGS `.ply` pieces; Spark and PlayCanvas loaded both bundles, and GaussianSplats3D failed
+> on the room (`RangeError`). This note adds no decision; the ADR stays proposed.

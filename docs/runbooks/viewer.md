@@ -72,7 +72,8 @@ stderr are in the failure message (for example `drive_no_route`).
 Loading an edit file: on a bundle with editing enabled, *Load an edit file* reads a `world2.edits/1` file. It is
 refused when it fails the schema or was made for another scene or program (both hashes are in the message). Its
 moves become a preview of pending moves; every operation the page cannot show (remove, duplicate, add, a height
-change, a tilt, …) is listed as "not previewed here", and Export stays disabled until *Clear loaded file* drops the preview.
+change, a tilt, …) is listed as "not previewed here", and Export is blocked while such an operation is loaded, until *Clear loaded file*
+drops the preview.
 To see such operations, run `world2 edit` on the file and export with `--edit NAME [--with-before]`.
 
 Toggle (`viewer/e2e/toggle.spec.ts`, part of `make viewer-e2e`): the target builds `ws-pair`, runs the fixture
@@ -125,3 +126,5 @@ env -i HOME="$HOME" PATH="$UVDIR:/usr/bin:/bin" sh -c '
 
 - Take the bench on the reference device and confirm the device (S5-A7, PRD §11 Q8).
 - CI does not run `make docs-check`; adding it means editing `.github/` (owner).
+- CI runs `make viewer-check` only (no browser e2e, no docs-check), so S5-A7, A8 and A9 rest on local runs
+  (`make viewer-e2e`, `make viewer-e2e-room`).

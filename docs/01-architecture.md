@@ -2,7 +2,7 @@
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
 - **Last updated:** 2026-11-17
-- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015), `CLAUDE.md`
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015, ADR-025, ADR-026, ADR-032, ADR-033), `CLAUDE.md`
 
 ## 1. One-paragraph summary
 
@@ -577,7 +577,7 @@ fp32 VAE encode.
 A static page, built once (`make viewer-build`), that opens a *bundle* exported from a finished scene and
 shows it in WebGL: the Gaussian splat, the scene program's objects, and the rollouts' robot tracks.
 
-- **Bundle** (`world2 viewer export`): `bundle.json` lists every file with its size and hash; data files
+- **Bundle** (`world2 viewer export`): `bundle.json` lists every file with its sha256 hash; data files
   (splat, `program.json`, tracks, optional `media/`) sit beside the built viewer files. The viewer reads
   only the bundle; it never reads `artifacts/` or `cameras.json` directly. A bundle is an image of the
   place: it is not hosted, committed or shared (ADR-025, ADR-026).
@@ -590,9 +590,11 @@ shows it in WebGL: the Gaussian splat, the scene program's objects, and the roll
   gestures, `export.ts` writes `world2.edits/1` (§6.6) in the exact form `EditFile.save` writes and validates
   it first with the ajv validator compiled from `viewer/src/generated/edits.schema.json`. That schema is
   generated from the Python `EditFile` model (`world2 viewer schema`), committed, and kept equal by a CPU test.
-- **Corners check** (`world2 viewer corners`): projects the program's object corners into a rollout's
-  frames and compares them with the recorded track, so an export that disagrees with the renderer is
-  caught on the CPU.
+- **Corners check** (`world2 viewer corners`): the CPU projects the program's object corners, at the
+  rollout's recorded poses, into a few of its recorded cameras and writes the expected pixels; the browser
+  test (`viewer/e2e/corners.spec.ts`) then compares the corners the viewer draws with them, within 2 px
+  (`make viewer-e2e` on SimRoom, `make viewer-e2e-room` on a real bundle). The guarantee comes from that
+  browser comparison, not from a CPU test.
 - **Bench mode** (`?bench=1`): a 10 s orbit at 1280 x 720 CSS px, pixel ratio 1; the record
   `world2.viewer-bench/1` goes to `window.__world2Bench`, `#bench-result` and a download.
   `world2 viewer bench-record` merges it into `docs/results/viewer.json`; `world2 viewer results`
