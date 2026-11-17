@@ -311,6 +311,19 @@
   learned_model: true
   evidence: {source: jepa_metrics, key: blocked_auroc}
 
+- id: M4.blocked_motion
+  milestone: M4
+  text: "S2 decision: the blocked-motion step is closed, the head kept or retired by the S2 §6.6 rule on
+    evaluation episodes; logged, not binding, until the owner accepts ADR-035"
+  scope: scene
+  requires_stage: blocked_motion
+  comparator: "=="
+  threshold: true
+  binding: false
+  # closed (S2 §6.6): true = head kept or retired; false = the step stays open with the probe measured;
+  # null = open because the probe is pending or an input is missing. A missing file or a null reads pending
+  evidence: {source: blocked_decision, key: closed}
+
 # --- M5 ---------------------------------------------------------------------------------------------
 - id: M5.probe_memory
   milestone: M5

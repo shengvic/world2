@@ -669,8 +669,7 @@ def test_docs03_table_and_committed_register_list_the_same_gates() -> None:
 def test_committed_register_and_exceptions_load() -> None:
     register = load_register(ROOT / "configs" / "gates.yaml")
     by_id = {g.id: g for g in register}
-    assert by_id["M4.blocked_auroc"].binding is False
-    assert all(g.binding for g in register if g.id != "M4.blocked_auroc")
+    assert {g.id for g in register if not g.binding} == {"M4.blocked_auroc", "M4.blocked_motion"}
     assert by_id["M1.psnr"].threshold == 24.0
     exceptions = load_exceptions(ROOT / "configs" / "gate_exceptions.yaml", register)
     check_exceptions(exceptions, accepted_adrs(ROOT / "memory" / "DECISIONS.md"))
@@ -916,5 +915,6 @@ def test_docs03_thresholds_match_the_register() -> None:
         )  # fmt: skip
     assert sorted(not_comparable) == [
         "M0.check_green", "M0.smoke_ok", "M1.ply_opens", "M1.resume_steps", "M2.mjcf_settles",
-        "M3.determinism", "M3.silhouette_alignment", "M5.lpips", "M6.report_regenerated",
+        "M3.determinism", "M3.silhouette_alignment", "M4.blocked_motion", "M5.lpips",
+        "M6.report_regenerated",
     ]  # fmt: skip

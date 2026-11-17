@@ -24,7 +24,7 @@
 scene: mipnerf360_room
 kind: real
 stages: [recon, name_objects, proxy, rollouts, jepa_features, jepa_train, jepa_plan_eval, refiner_probe,
-         refiner_train, refiner_eval, eval]
+         refiner_train, refiner_eval, blocked_motion, eval]
 synthetic: simroom
 sources:
   # --- M0 (repo gates) ---
@@ -95,6 +95,13 @@ sources:
     path: kaggle/refiner_probe/mipnerf360_room/artifacts/refiner_probe/mipnerf360_room/probe.json
     base: evidence
     kernel: shengruan/world2-refiner-probe-mipnerf360-room
+  blocked_decision:
+    # S2 decision (`python -m world2.eval.blocked_motion decide`, blocked-decision.json, key `closed`).
+    # Placeholder: no decision exists yet. The S2 closing step (C1) replaces this path with
+    # s2/<kernel-slug>-v<N>-decision/blocked-decision.json and adds the kernel. Until then the file is
+    # missing and M4.blocked_motion reads pending.
+    path: s2/no-decision-yet/blocked-decision.json
+    base: evidence
 overrides:
   M1.psnr: {source: recon_metrics, key: stages.recon.psnr}
   M1.ssim: {source: recon_metrics, key: stages.recon.ssim}
