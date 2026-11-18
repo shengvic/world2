@@ -25,7 +25,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   after a push lets CI run), garden `M1.resume_*` and `M3.throughput` (no garden run). Room blocked motion
   fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013; measured
   again by S2, below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass; garden
-  M4 gates are split `legacy`. Latest checks (branch `int/v1.0`, 2026-11-18): 982 CPU tests pass in
+  M4 gates are split `legacy`. Latest checks (branch `int/v1.0`, 2026-11-18): 986 CPU tests pass in
   `make check`, and full CPU e2e passes.
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are merged locally on
   `int/v1.0` (below); S4 waits on the owner in `.worktrees/s4-phone-capture`. Nothing is pushed.
@@ -54,6 +54,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   and S5 are merged on top of S1. The merge re-recorded S2's three value goldens after S3's stable tie order in
   the CPU renderer (428 floats moved, no discrete value) and regenerated the viewer's edit schema from S3's final
   `EditFile` model. S4 (phone capture) is not in the merge: its Tasks 5–6 wait on the owner's drive and clip.
+  A whole-branch review (0 Critical, 3 Important, 7 Minor) and one fix wave followed; the re-review reads every
+  finding addressed. Record: the last entry of `memory/SESSION_LOG.md`.
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
   (≈ 21 T4 GPU-h; `docs/04`), then the clean rollout-split room retraining (predictor 35.01 %, pose
   6.52 cm, planning 20/20 vs executed A* 16/20, critic 0.8578 on 30 unseen rollouts), the throughput

@@ -1461,3 +1461,56 @@ Oldest first; the latest entry is the last one. Each entry: date, what changed, 
   Darwin/arm64 only; the deferred minors are in the workspace ledger. The re-review's notes (a second `yaw_noise`
   default in `planning_success`, list-length checks in the golden structure test, a private import across the split)
   are ruled on there and go to integration.
+
+## 2026-11-18 — Local integration `int/v1.0`: S2 + S3 + S5 merged on S1, final review and fix wave, not pushed
+
+- Done: the closed spec branches are merged locally on branch `int/v1.0` (worktree `.worktrees/int-v1`), which
+  starts at S2's head 3e1afa6 (S1's head 01e54fe is in it). Six commits before the review: merge 7f14970
+  (`s3/object-edit` at 6f46829), d259723 (S2's three value goldens re-recorded), ef713af (wording of the golden
+  recorder), merge 3ea9af0 (`s5/browser-viewer` at 2e3df3b), 9500cff (the viewer's edit schema regenerated),
+  fbedec9 (acceptance reports regenerated on the merged tree, counts and phase note). S4 (phone capture) is not
+  in the merge: its Tasks 5–6 wait on the owner's drive and clip. Nothing is pushed; no spec is accepted.
+- Goldens (INT-2): S3's stable tie order in the CPU renderer (`src/world2/render/backend.py`) moves S2's value
+  goldens. They were recorded again from S2's base 1d4d1d7 with only that one line applied, and the result is
+  byte-equal to a recording on the merged tree without S2's three keys. 428 floats differ (plain 18, weighted
+  20, stage 390), 19 NaN-to-NaN pairs are unchanged, no integer, boolean, string, null or list length differs;
+  the largest shift is 17 % in the SimRoom drift after re-localisation. The message of d259723 says 447
+  (19 / 21 / 407): it counted the NaN pairs. The message is not rewritten; 428 is the count.
+- Viewer schema: `viewer/src/generated/edits.schema.json` predated S3's `set` operation and `AddObject.mass` > 0
+  (S5 had merged an early S3 state). It is regenerated with `uv run world2 viewer schema`, never hand-edited; a
+  test keeps it equal to the model.
+- Rulings that stand: the ADR headings in `memory/DECISIONS.md` read 029, 031, 030, 035, 032, 033 (each
+  branch's own append order, then merge order; ADR-034 is unused); `.github/workflows/ci.yml` is S5's file
+  unchanged and still awaits owner review before any push.
+- Final review (whole branch, 3e1afa6..fbedec9): 0 Critical, 3 Important, 7 Minor. One fix wave (d6e5782):
+  a home-directory path in the S5 plan document is made relative and a test now refuses such a path in any
+  tracked file; S3's `set` operation in the viewer gets its own reason text, a pinned test and its place in the
+  spec and the runbook (a `set` still holds back the preview of its object's moves, because it may change
+  mobility and the page's export writes moves only); a damaged `edits.json` makes `world2 viewer export --edit`
+  refuse instead of ending in a traceback; a test exports an edited world whose edit holds a `set`; `CLAUDE.md`
+  (ADR range, repo layout), `docs/05-prd.md` §5, the S3 spec status, the `docs/03` Related line, one test
+  docstring and this file's header line are brought up to the merged tree.
+  The re-review of the wave reads all ten findings addressed and no new breakage. The review's second Important
+  finding (I2), that the integration had no entry in this file, is closed by this entry.
+- Audited state (reports made from a clean tree at 9500cff, committed in fbedec9; not regenerated after the fix
+  wave, which touches no gate, evidence map or generated block; `acceptance --verify` passes on the closing
+  head): room `pending` (22 pass · 0 fail · 3 pending · 2 exception; six logged gates: `M4.blocked_auroc` pass,
+  `M4.blocked_motion` pending, `S3.source_unchanged` pass, `S3.locality_psnr` fail, `S3.settle_penetration`
+  pass, `S3.determinism` pass); garden `pending` (17 pass · 6 pending · 1 exception · 8 not in scope); simroom
+  `pending` (3 pass · 1 pending · 1 exception · 28 not in scope). No gate changed status against its branch.
+- Checks: `make check` passes on the closing tree (986 CPU tests, 1 deselected); on d6e5782 `make viewer-check`
+  passes (168 Vitest tests) and `make viewer-e2e` passes (9 Playwright tests); `make e2e-cpu` passed on fbedec9.
+- Next: owner decisions (below); S4 Tasks 5–6 when the drive is mounted and the clip exists; then S4 joins
+  `int/v1.0` and the v1.0 definition of done is read against the merged branch.
+- Open: push, pull request or merge of `int/v1.0` (the owner's call; nothing is pushed); owner review of
+  `ci.yml`, with the `npm audit` report of `viewer/` (5 high-severity advisories in S5's lockfile) and the
+  bundle-size warning; INT-1, the timing of `make check` (one run takes about 340 s on the loaded machine; the
+  median of three idle runs and a slow-tier split by ADR are still to do, and S5-A11 stays pending on it);
+  `S3.locality_psnr` fails on the room (logged, 37.81 dB against 40 `[estimate]`); ADR-029 … 033 and ADR-035 are
+  proposed; S2's goldens are compared on Darwin/arm64 only (the first Linux CI run is the test); the status
+  columns of the PRD requirement tables are out of date (a sweep at v1.0 acceptance); the deferred minors are
+  in the workspace ledger. Four statements in `docs/05-prd.md` §5 are still out of date and go
+  to the same sweep (reports "generated 2026-11-16"; "Edit, own capture, viewer — not built"; "489 CPU tests" on
+  `codex/new-approach`; blocked motion "subject of S2"). The message of d6e5782 labels the export refusal (I4) and
+  the `set` export test (T1); the review calls them M3 and M7, and the message is not rewritten. S3's amendments
+  (q), (r), (s) stay open to veto, as S3's own entry says; (m)–(p) await the owner.
