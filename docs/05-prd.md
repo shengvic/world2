@@ -1,7 +1,7 @@
 # 05 — Product requirements (PRD)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release plan v1.0 / v1.1 / v2.0 proposed 2026-11-14 (ADR-022). Gates quoted from `docs/03-eval-plan.md` are accepted and unchanged. Every number tagged `[estimate]` is a first proposal the owner has not confirmed (§11). The owner's answers of 2026-11-14 to §11 Q3, Q4, Q5 and Q9 are accepted decisions (ADR-023 … ADR-026), and so are the answers of 2026-11-16 on the paid GPU and on who records the step-4 clip (ADR-027, ADR-028; Q16 and the rest of Q4)
-- **Last updated:** 2026-11-17
+- **Last updated:** 2026-11-18
 - **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`, `docs/03-eval-plan.md` (gates, audited numbers), `docs/04-roadmap-and-risks.md` (milestones, risks), `docs/specs/S1-audited-baseline.md` … `S8-single-image-worlds.md`, `memory/DECISIONS.md` (ADR-016, ADR-021, ADR-022, ADR-023 … ADR-028)
 
 ## How to read this
@@ -151,7 +151,7 @@ scoreboard is generated from them.
 
 | Capability | Audited evidence | State |
 |---|---|---|
-| Acceptance reports (2026-11-17, UTC `generated.when`) | room 22 pass · 0 fail · 3 pending · 2 exception (plus 5 logged: `M4.blocked_auroc` and the four S3 gates, `S3.locality_psnr` reads fail); garden 17 pass · 0 fail · 6 pending · 1 exception · 7 not in scope (no refiner, no edit stage); simroom 3 pass · 0 fail · 1 pending · 1 exception · 27 not in scope | room, garden and simroom **`pending`** (room `M6.report_regenerated` passes since the S1 closure: eval `-clean` v3 mounts `refiner_probe`). Waits on the owner: `M1.ply_opens` (attestation, room and garden), `M3.silhouette_alignment` (decision, every scene), the push that lets CI run for `M0.check_green` (`make check-record`). Waits on a GPU run: garden `M1.resume_steps`, `M1.resume_psnr`, `M3.throughput` |
+| Acceptance reports (2026-11-18, UTC `generated.when`; integration branch `int/v1.0`) | room 22 pass · 0 fail · 3 pending · 2 exception (plus 6 logged: `M4.blocked_auroc` reads pass, `M4.blocked_motion` reads pending, and of the four S3 gates `S3.locality_psnr` reads fail); garden 17 pass · 0 fail · 6 pending · 1 exception · 8 not in scope (no refiner, no edit stage, no blocked-motion evaluation); simroom 3 pass · 0 fail · 1 pending · 1 exception · 28 not in scope | room, garden and simroom **`pending`** (room `M6.report_regenerated` passes since the S1 closure: eval `-clean` v3 mounts `refiner_probe`). Waits on the owner: `M1.ply_opens` (attestation, room and garden), `M3.silhouette_alignment` (decision, every scene), the push that lets CI run for `M0.check_green` (`make check-record`). Waits on a GPU run: garden `M1.resume_steps`, `M1.resume_psnr`, `M3.throughput` |
 | Reconstruction quality | room 31.87 dB / 0.937, garden 25.08 dB / 0.802 (gate 24 / 0.80) | met |
 | Camera poses from COLMAP | 52/52 views, 0.98 mm / 0.017° median on the textured reference | met |
 | Reconstruction resume | 0.1535 dB on independent prefixes (gate 0.1); 0.0108 / 0.0746 dB on a shared prefix | room `exception` (ADR-023, shared-prefix: 0.0746 dB; default 0.1535 dB fails as written, reported beside it); garden `pending` (no garden run) |

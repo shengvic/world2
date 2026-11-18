@@ -611,11 +611,15 @@
     }
   ],
   "generated": {
-    "commit": "2afb2ed8061962404d10d2b52c1d0cdd0feaf9ad",
+    "commit": "9500cff128b9788b557ac2a8d48279a847c1936b",
     "dirty": false,
-    "when": "2026-11-17T17:51:41+00:00"
+    "when": "2026-11-18T00:05:59+00:00"
   },
   "not_in_scope": [
+    {
+      "id": "M4.blocked_motion",
+      "reason": "scene declares no blocked_motion stage"
+    },
     {
       "id": "M5.probe_memory",
       "reason": "scene declares no refiner_probe stage"

@@ -580,6 +580,26 @@
       "status": "pass"
     },
     {
+      "binding": false,
+      "default": {
+        "comparator": "==",
+        "evidence": {
+          "kernel": "shengruan/world2-blocked-motion-mipnerf360-room-s2-eval",
+          "key": "closed",
+          "sha256": "a35bec086601ed38ce5c82055c78031e190a44aabaa06a66e2a75e25237a74a7",
+          "source": "blocked_decision"
+        },
+        "passes": null,
+        "reason": "s2/world2-blocked-motion-mipnerf360-room-s2-eval-v1-decision/blocked-decision.json: key closed holds a null value",
+        "threshold": true,
+        "value": null
+      },
+      "exception": null,
+      "id": "M4.blocked_motion",
+      "split": null,
+      "status": "pending"
+    },
+    {
       "binding": true,
       "default": {
         "comparator": "<",
@@ -743,9 +763,9 @@
     }
   ],
   "generated": {
-    "commit": "2afb2ed8061962404d10d2b52c1d0cdd0feaf9ad",
+    "commit": "9500cff128b9788b557ac2a8d48279a847c1936b",
     "dirty": false,
-    "when": "2026-11-17T17:51:40+00:00"
+    "when": "2026-11-18T00:05:59+00:00"
   },
   "not_in_scope": [],
   "scene": "mipnerf360_room",

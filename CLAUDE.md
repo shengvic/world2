@@ -12,39 +12,48 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **Audited baseline (S1 built, 2026-11-16; not accepted):** the gate register `configs/gates.yaml`
   and `world2 acceptance` give one report per scene, `docs/results/<scene>.acceptance.json`; the README
   scoreboard and the results-page gate blocks are generated from them (`make docs-check`). Since the
-  S1 closure (2026-11-17; reports regenerated 2026-11-17 UTC with the S3 gates, from a clean tree) all three scenes
-  read `pending`:
+  S1 closure (2026-11-17; reports regenerated 2026-11-18 UTC on the integration branch `int/v1.0`, with the S2
+  and S3 gates, from a clean tree) all three scenes read `pending`:
   room 22 pass · 0 fail · 3 pending · 2 exception (its page is built from the clean eval kernel
   `shengruan/world2-eval-mipnerf360-room-clean` v3, which mounts `refiner_probe`; `M6.report_regenerated`
-  passes; 5 logged gates: `M4.blocked_auroc` and the four S3 gates, `S3.locality_psnr` fails); garden 17 pass ·
-  6 pending · 1 exception · 7 not in scope (no refiner, no edit stage); simroom 3 pass · 1 pending · 1 exception ·
-  27 not in scope. Exceptions:
+  passes; 6 logged gates: `M4.blocked_auroc` passes, `M4.blocked_motion` is pending, and of the four S3 gates
+  `S3.locality_psnr` fails); garden 17 pass · 6 pending · 1 exception · 8 not in scope (no refiner, no edit
+  stage, no blocked-motion evaluation); simroom 3 pass · 1 pending · 1 exception · 28 not in scope. Exceptions:
   `M1.resume_psnr` (ADR-023, shared-prefix, 0.0746 dB vs default 0.1535 dB) and `M3.depth_alignment`
   (ADR-024, dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). Open: `M1.ply_opens`
   (owner attestation), `M3.silhouette_alignment` (owner decision), `M0.check_green` (`make check-record`
   after a push lets CI run), garden `M1.resume_*` and `M3.throughput` (no garden run). Room blocked motion
   fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013; measured
   again by S2, below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass; garden
-  M4 gates are split `legacy`. Latest checks (branch `s2/blocked-motion`, 2026-11-18): 667 CPU tests pass in
+  M4 gates are split `legacy`. Latest checks (branch `int/v1.0`, 2026-11-18): 982 CPU tests pass in
   `make check`, and full CPU e2e passes.
-  Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2–S5 are being built in
-  `.worktrees/` (nothing pushed or merged).
-- **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; not merged, not accepted):**
+  Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are merged locally on
+  `int/v1.0` (below); S4 waits on the owner in `.worktrees/s4-phone-capture`. Nothing is pushed.
+- **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; merged locally, not accepted):**
   plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10, F1–F4, C1, final review, one fix
   wave, re-review clean. The room evaluation (80 goals, frozen profile) ended with the exit `open`,
   `closed: null`: `head` 79/80, `nohead` 78/80, executed A* 73/80; the head's probe is far below the keep
   limits (pooled recall 0.2741, precision 0.0851; reverse recall 0.0) and `nohead` reaches one goal fewer, so
   the head is neither kept nor retired and no default changed (`docs/03` §4.5.1). The logged gate
-  `M4.blocked_motion` reads `pending` (not binding); on this branch garden reads 4 not in scope. ADR-035 is
+  `M4.blocked_motion` reads `pending` on the room (not binding) and is not in scope elsewhere. ADR-035 is
   proposed. GPU: 2.2444 session wall hours of the 4.0 h ceiling (4.4889 allocated hours on two T4s; the unit
   awaits the owner).
-- **S3 object edit (built and reviewed 2026-11-18, branch `s3/object-edit`; not merged, not accepted):** plan
+- **S3 object edit (built and reviewed 2026-11-18, branch `s3/object-edit`; merged locally, not accepted):** plan
   `docs/superpowers/plans/2026-11-16-s3-object-edit.md`, Tasks 1–9, final review, one fix wave, re-review
   approved. The four S3 gates are in the register, logged (not binding until an ADR), and read the demo edit
   by name (`edits.demo.gates.*`). Room demo `-s3demo-v2` (move 26, remove 18): locality 37.81 dB fails 40 dB
   `[estimate]`; the critic on impossible edits is negative (AUROC 0.573, interval 0.454–0.684, 23 valid
   pairs; `docs/03` §4.7). ADR-029, ADR-030 and ADR-031 are proposed; spec amendments (m)–(p) await the owner.
   GPU: 0.989 allocated T4 hours of the 2.0 h ceiling.
+- **S5 browser viewer (built and reviewed 2026-11-17, branch `s5/browser-viewer`; merged locally, not accepted):**
+  `world2 viewer export` writes a viewer bundle `world2.viewer-bundle/1`, the web app under `viewer/` shows the
+  splat, object boxes and names, replays rollout tracks, previews and exports an edit file `world2.edits/1`, and
+  `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 and ADR-033 are proposed.
+  S5-A10 awaits the owner's bench on the reference device; the CI viewer job in `.github/` awaits owner review.
+- **Local integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`; not pushed, not accepted):** S2, S3
+  and S5 are merged on top of S1. The merge re-recorded S2's three value goldens after S3's stable tie order in
+  the CPU renderer (428 floats moved, no discrete value) and regenerated the viewer's edit schema from S3's final
+  `EditFile` model. S4 (phone capture) is not in the merge: its Tasks 5–6 wait on the owner's drive and clip.
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
   (≈ 21 T4 GPU-h; `docs/04`), then the clean rollout-split room retraining (predictor 35.01 %, pose
   6.52 cm, planning 20/20 vs executed A* 16/20, critic 0.8578 on 30 unseen rollouts), the throughput
