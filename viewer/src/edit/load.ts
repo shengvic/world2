@@ -2,8 +2,8 @@
 // bound to the bundle's scene and program hash, then its moves become a preview of pending moves. The preview
 // follows S3's `apply_edits` for moves that keep an object upright and on its height: `to` sets x, y and the yaw
 // (`yaw_deg`, a yaw-only `quat`, or neither: the old yaw); `by` adds `dpos` and `dyaw_deg`. Every other operation
-// (remove, duplicate, add, a height change, a tilt, an articulated object, a malformed move) is listed as "not
-// previewed here", and so is any later move of an object such an operation touched.
+// (remove, duplicate, add, set, a height change, a tilt, an articulated object, a malformed move) is listed as "not
+// previewed here", and so is any move of an object such an operation touched (except a duplicate's source).
 import { validateEdits } from "./export";
 import { type EditState, type PendingMove, roundPos, roundYaw, yawDegOf } from "./state";
 
@@ -88,6 +88,7 @@ const KIND_REASON: Record<string, string> = {
   remove: "removing an object is not previewed here",
   duplicate: "duplicating an object is not previewed here",
   add: "adding an object is not previewed here",
+  set: "changing an object's name, class, mobility, mass or colour is not previewed here",
 };
 
 /** Parse, check and bind an edit file to `state`'s bundle; the moves to preview and the operations it cannot show. */
@@ -147,7 +148,8 @@ export function previewEditFile(text: string, state: EditState): EditFilePreview
     }
     unpreviewed.push([i, `op ${i}: ${id === null ? op.op : `${op.op} ${state.objectName(id)} (${id})`} — ${why}`]);
     // a duplicate leaves its source where it is; any other operation the preview cannot show leaves the object's
-    // shown pose unknown
+    // shown pose unknown, or (a `set`) keeps the pose but may change the mobility the preview reads from the
+    // bundle's program, and the page's export (moves only) would drop it: the object's moves are held back too
     if (id !== null && op.op !== "duplicate") tainted.add(id);
   }
   // a move shown before a later operation the preview cannot show on the same object drops out; say so

@@ -182,6 +182,25 @@ describe("what a loaded file previews", () => {
     expect(p.unpreviewed[0]).toMatch(/^op 0: move box \(7\) — a later operation on this object is not previewed here/);
     expect(p.unpreviewed[1]).toMatch(/^op 2: remove box \(7\)/);
   });
+
+  it("a set holds back the moves of its object, before or after it (it may change mobility; final review I3)", () => {
+    const set = { op: "set", id: 7, name: "crate", mobility: "static" };
+    const SET_WHY = "changing an object's name, class, mobility, mass or colour is not previewed here";
+    const other = move(2, { by: { dpos: [0.1, 0] } });
+    const before = previewEditFile(file([set, move(7, { by: { dpos: [0.1, 0] } }), other]), makeState());
+    expect(before.moves.map((m) => m.id)).toEqual([2]);
+    expect(before.unpreviewed).toEqual([
+      `op 0: set box (7) — ${SET_WHY}`,
+      "op 1: move box (7) — it follows an operation on this object that is not previewed here",
+    ]);
+    const after = previewEditFile(file([move(7, { by: { dpos: [0.1, 0] } }), set, other]), makeState());
+    expect(after.moves.map((m) => m.id)).toEqual([2]);
+    expect(after.moves[0]).toEqual(before.moves[0]);
+    expect(after.unpreviewed).toEqual([
+      "op 0: move box (7) — a later operation on this object is not previewed here",
+      `op 1: set box (7) — ${SET_WHY}`,
+    ]);
+  });
 });
 
 describe("the preview in the edit state", () => {
@@ -215,5 +234,17 @@ describe("the preview in the edit state", () => {
     state.clearPreview();
     expect(state.exportBlockedReason()).toBeNull();
     expect(state.pending).toEqual([]);
+  });
+
+  it("blocks Export while a loaded set is not previewed (the page's export writes moves only)", () => {
+    const state = makeState();
+    const p = previewEditFile(
+      file([{ op: "set", id: 7, color: [0.1, 0.2, 0.3] }, move(2, { by: { dpos: [0.1, 0] } })]),
+      state,
+    );
+    state.loadPreview(p.name, p.moves, p.unpreviewed);
+    expect(state.pending.map((m) => m.id)).toEqual([2]);
+    expect(state.exportBlockedReason()).toMatch(/1 operation.*not previewed.*clear/);
+    expect(() => exportEdits(state, NOW, "UTC")).toThrow(ExportRefused);
   });
 });

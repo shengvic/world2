@@ -23,7 +23,7 @@ from typing import Any, Literal
 from world2.common.io import load_json, sha256_file
 from world2.common.paths import Workspace
 from world2.kaggle.artifacts import find_input
-from world2.proxy.edit import EditFile
+from world2.proxy.edit import EditError, EditFile
 from world2.proxy.program import SceneProgram
 from world2.recon.gaussians import GaussianSet
 from world2.viewer.bundle import (
@@ -161,7 +161,10 @@ def export_edited(
     for f in ("edits.json", "program_before.json", "program_after.json", "splats_after.pt"):
         if not (d / f).is_file():
             raise BundleError(f"edit {name!r}: {d / f} is missing")
-    edits_sha = EditFile.load(d / "edits.json").sha()
+    try:
+        edits_sha = EditFile.load(d / "edits.json").sha()
+    except EditError as e:  # damaged JSON or not the world2.edits/1 schema; the message names the path
+        raise BundleError(f"edit {name!r}: edits.json is not a valid edit file: {e}") from e
     if edits_sha != rec["edits_sha"]:
         raise BundleError(
             f"edit {name!r}: edits.json hashes to {edits_sha}, but metrics.json records edits_sha {rec['edits_sha']}"

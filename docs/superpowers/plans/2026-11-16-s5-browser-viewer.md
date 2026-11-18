@@ -59,7 +59,7 @@ The sizes are 149 MB, 7.2 MB and 23 MB.
 Every room command sets this exact value (one line, `:`-separated):
 
 ```
-WORLD2_INPUT_ROOTS=/Users/Sheng/2026VibeCode/Nov/World2/out/s5/room-inputs/proxy-v2/artifacts:/Users/Sheng/2026VibeCode/Nov/World2/out/s5/room-inputs/name_objects-v3/artifacts:/Users/Sheng/2026VibeCode/Nov/World2/out/s5/room-inputs/rollouts-v6-v2/artifacts
+WORLD2_INPUT_ROOTS=$(pwd)/out/s5/room-inputs/proxy-v2/artifacts:$(pwd)/out/s5/room-inputs/name_objects-v3/artifacts:$(pwd)/out/s5/room-inputs/rollouts-v6-v2/artifacts
 ```
 
 It also passes `--workspace out/s5/room-ws`, a fresh empty folder.

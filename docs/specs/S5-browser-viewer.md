@@ -1,7 +1,7 @@
 # S5 — Browser viewer (roadmap step 5)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S5-R12 in v1.1 (ADR-022); built 2026-11-17 (slices 1–6; final-review fix wave): acceptance S5-A1 … A9 met, A12 partly met, A10 pending (owner bench), A11 pending (INT-1); see §6.1. Hosting is bounded by the owner's decisions of 2026-11-14 (ADR-025, ADR-026). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-17
+- **Last updated:** 2026-11-18
 - **Related:** `docs/05-prd.md` (FR-G1 … FR-G5, NFR-2, NFR-4), `docs/01-architecture.md` (§5 conventions, §6 contracts, §7 compositor), `docs/specs/S3-object-edit.md` (edit file `world2.edits/1`), `docs/specs/S8-single-image-worlds.md` (provenance view, v2.0), `memory/DECISIONS.md` (ADR-025, ADR-026), `src/world2/recon/gaussians.py`, `src/world2/sim/rollout.py`, `src/world2/proxy/program.py`
 
 ## 1. Intent
@@ -331,10 +331,12 @@ renderers (for example Spark, GaussianSplats3D) and the PlayCanvas engine.
   `world2.edits/1` validator, and name this bundle's scene and program hash (a foreign hash is
   refused with both hashes). It is offered only on an edit-enabled bundle. Its moves that keep an
   object upright and on its height become a preview of pending moves; every other operation
-  (remove, duplicate, add, a height change, a tilt, an articulated object, and any later move of
+  (remove, duplicate, add, set, a height change, a tilt, an articulated object, and any later move of
   an object such an operation touched) is listed as "not previewed here", with a hint to run
   `world2 edit` and export with `--edit`. An earlier shown move of an object that a later unpreviewed
   operation touches is listed too, as "a later operation on this object is not previewed here".
+  A `set` also holds back the moves of its object, before and after it, because it may change the
+  object's mobility, which the preview reads from the bundle's program before the edit.
   Export is blocked only while the loaded file holds an operation
   that is not previewed here (`viewer/src/edit/state.ts` `exportBlockedReason`; `viewer/tests/edit-load.test.ts`);
   *Clear loaded file* drops the preview and unblocks it.

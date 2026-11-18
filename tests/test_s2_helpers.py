@@ -1,6 +1,7 @@
 """S2 shared helpers (B13, B16): the episode sampler, the context encoder and ``plan_protocol`` are
 extracted from the closed-loop planning eval without changing its output (goldens recorded at base
-``1d4d1d7``, see ``tests/s2_golden.py``), and ``replay-check`` re-draws a recorded run's episodes."""
+``1d4d1d7`` with S3's stable tie-order line in the CPU renderer applied, see ``tests/s2_golden.py``), and
+``replay-check`` re-draws a recorded run's episodes."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 # Session log — world2
 
-Newest first. Each entry: date, what changed, what's next, open threads.
+Oldest first; the latest entry is the last one. Each entry: date, what changed, what's next, open threads.
 
 ## 2026-11-09 — Validation-first implementation, preparatory changes
 - **Done:** Added class-aware recovery, Sim(3) camera accuracy, an explicit synthetic acceptance command,

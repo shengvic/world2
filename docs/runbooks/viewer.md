@@ -1,7 +1,7 @@
 # Runbook — browser viewer (build, export, serve, bench)
 
 - **Status:** written with S5 Task 9; the room bench is not taken yet (owner step; reference device provisional)
-- **Last updated:** 2026-11-17
+- **Last updated:** 2026-11-18
 - **Related:** `docs/specs/S5-browser-viewer.md`, `docs/01-architecture.md` §10, `docs/results/viewer.md`, `Makefile`
 
 All commands run from the repo root. The viewer is served from `127.0.0.1` only. The default paths of
@@ -73,8 +73,8 @@ stderr are in the failure message (for example `drive_no_route`).
 
 Loading an edit file: on a bundle with editing enabled, *Load an edit file* reads a `world2.edits/1` file. It is
 refused when it fails the schema or was made for another scene or program (both hashes are in the message). Its
-moves become a preview of pending moves; every operation the page cannot show (remove, duplicate, add, a height
-change, a tilt, …) is listed as "not previewed here", and Export is blocked while such an operation is loaded, until *Clear loaded file*
+moves become a preview of pending moves; every operation the page cannot show (remove, duplicate, add, set, a
+height change, a tilt, …) is listed as "not previewed here", and Export is blocked while such an operation is loaded, until *Clear loaded file*
 drops the preview.
 To see such operations, run `world2 edit` on the file and export with `--edit NAME [--with-before]`.
 

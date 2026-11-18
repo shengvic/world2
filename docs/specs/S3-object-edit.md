@@ -1,7 +1,7 @@
 # S3 — Object-edit demo (roadmap step 3)
 
-- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); in progress (the four S3 gates are in the register, logged). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-17 (amendments (m)–(s), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged; (s) the S3 gates read the demo edit by name; first critic result and ADR-030, proposed)
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); built and reviewed 2026-11-18, merged locally on `int/v1.0`, not accepted: the four S3 gates are in the register, logged (not binding until an ADR) and read the demo edit by name; on the room demo `-s3demo-v2` (move 26, remove 18) `S3.locality_psnr` fails (37.81 dB) and the critic on impossible edits is negative (AUROC 0.573, interval 0.454–0.684, 23 valid pairs); ADR-029, ADR-030 and ADR-031 are proposed; amendments (m)–(p) await the owner. Thresholds tagged `[estimate]` await the owner
+- **Last updated:** 2026-11-18 (Status: built and merged locally); 2026-11-17 (amendments (m)–(s), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged; (s) the S3 gates read the demo edit by name; first critic result and ADR-030, proposed)
 - **Related:** `docs/05-prd.md` (FR-E1 … FR-E7), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
 
 ## 1. Intent

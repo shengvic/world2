@@ -143,7 +143,7 @@ Out of every release: the second non-goals table in §2; real-robot execution (p
 granted (ADR-025). No release is a public release, and no licence is chosen, until an ADR changes
 that (ADR-026). Re-training the predictor after an edit is not scheduled.
 
-## 5. Where the product stands (2026-11-16)
+## 5. Where the product stands (2026-11-18)
 
 The acceptance reports `docs/results/<scene>.acceptance.json` (S1, generated 2026-11-16 from the gate
 register `configs/gates.yaml`) are the audited state; the counts below are theirs, and the README
@@ -180,9 +180,9 @@ on 2026-11-14 (ADR-022, proposed). A spec carries the number of its step.
 |---|---|---|---|---|---|---|---|
 | 1 | v1.0 | Audited baseline | `docs/specs/S1-audited-baseline.md` | built 2026-11-16, not accepted (S1-A10 CI, S1-A11 pending gates open); exceptions decided 2026-11-14 | acceptance report generated; the two failing gates shown as exceptions under ADR-023 and ADR-024, the second after one passing run from the committed dense profile; README and results pages regenerated; work committed, CI green | owner: attestation, silhouette decision, the push for CI | 0–0.5 |
 | 2 | v1.0 | Scene reliability | `docs/specs/S2-blocked-motion.md` | naming and re-localisation audited; blocked motion open | detection meets its thresholds on untouched episodes, **or** the head is retired by ADR after a bounded attempt | step 1 | ≤ 4 |
-| 3 | v1.0 | Object-edit demo | `docs/specs/S3-object-edit.md` | not started | move / remove / add from an edit file; one command; locality, physics and critic measured | step 1 | ≤ 2 |
+| 3 | v1.0 | Object-edit demo | `docs/specs/S3-object-edit.md` | built 2026-11-18, merged locally on `int/v1.0`, not accepted (the four S3 gates are logged; room demo `-s3demo-v2`: `S3.locality_psnr` fails at 37.81 dB, the critic on impossible edits is negative at AUROC 0.573 over 23 valid pairs); ADR-029 … ADR-031 proposed, amendments (m)–(p) await the owner | move / remove / add from an edit file; one command; locality, physics and critic measured | step 1 | ≤ 2 |
 | 4 | v1.0 | Own-place capture | `docs/specs/S4-phone-capture.md` | capture path exists, never run on a real capture; source and privacy decided 2026-11-14 (ADR-025); the owner records the clip (ADR-027) | one team capture passes M1–M4 with only a new scene YAML; real-photo re-localisation measured | the owner's clip, recorded to the guide (S4 §5) | ≤ 6 |
-| 5 | v1.0 | Browser viewer | `docs/specs/S5-browser-viewer.md` | not started | bundle export; view, replay, move-edit export; frame-rate target met | step 3 (edit file format) | 0 |
+| 5 | v1.0 | Browser viewer | `docs/specs/S5-browser-viewer.md` | built 2026-11-17, merged locally on `int/v1.0`, not accepted (S5-A1 … A9 met, A12 partly met, A10 pending: owner bench, A11 pending: INT-1); ADR-032 and ADR-033 proposed; the CI viewer job awaits owner review | bundle export; view, replay, move-edit export; frame-rate target met | step 3 (edit file format) | 0 |
 | 6 | v1.1 | 360 footage input | `docs/specs/S6-360-footage.md` | not started; `.insv` refused at capture | a registered 360 capture passes M1–M4 with only a new scene YAML; hold-out by panorama frame; operator masked out | step 4 (capture path, pre-flight, registration gate); owner: which capture and export (§11 Q11) | ≤ 6 |
 | 7 | v2.0 | Few-view worlds | `docs/specs/S7-few-view-worlds.md` | pose stub only (`capture/vggt.py`) | a world from ≤ 8 photos `[estimate]` withheld from each benchmark scene; coverage map; unknown floor blocked; quality reported against the dense reference; backend chosen by a T4 probe | steps 1 and 4; owner: §11 Q12, Q14 | ≤ 8 |
 | 8 | v2.0 | Single-image worlds and completion | `docs/specs/S8-single-image-worlds.md` | not started | a world from one photo runs end to end on a T4; provenance on every Gaussian and object; structural gates pass; generated fraction reported; probe go/no-go by ADR | step 7; step 3 (hole measurement); owner: §11 Q13, Q14 | ≤ 12 |

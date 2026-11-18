@@ -91,7 +91,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   contract and after a licence check on its models and datasets. A place with something
   sensitive in view is not captured during development. The free T4 stays the default and the
   reference.
-- Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001..028).
+- Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033
+  and ADR-035; ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |
@@ -128,9 +129,13 @@ src/world2/jepa      encoder (V-JEPA 2 HF / TinyEncoder), features, data, predic
 src/world2/eval      recon/proxy/sim/jepa/planning/video metrics, relocalize, report (= the results page)
 src/world2/refiner   Wan2.1 LoRA refiner: backend, conditioning, flow, data/latent cache, train, eval, probe
 src/world2/kaggle    stage runner (budget, resume, manifests), artifacts, bootstrap, push CLI
+src/world2/viewer    viewer bundle export (proxy and edited worlds, tracks, output guard), edit-file schema
+                     generation, loopback serve, bench record, corner checks, SimRoom test workspace
 configs/             scene/*.yaml recon/ proxy/ sim/ render/ jepa/ refiner/ kaggle/<stage>.yaml
 kaggle/              templates/run.py.j2, kernels/<stage>/ (generated kernel-metadata.json + run.py)
 tests/               CPU-only; SimRoom fixture; tests/gpu/ marked `gpu` run only inside Kaggle
+viewer/              browser viewer (TypeScript, Vite): src/, tests/ (Vitest), e2e/ (Playwright); Node only via
+                     the `viewer-*` Make targets
 ```
 
 ## Dev commands

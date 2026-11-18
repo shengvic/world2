@@ -133,6 +133,36 @@ def test_edit_bundle_attaches_drive_after(viewer_edit_ws: Workspace, tmp_path: P
     assert b.rollouts_note is None
 
 
+def test_edit_bundle_shows_set_fields_next_to_a_move(viewer_ws: Workspace, tmp_path: Path) -> None:
+    """Final integration review M7: an edit whose `set` changes name, class and colour of the object it also
+    moves; the bundle shows the object as the edit left it (S3 × S5 seam on the Python side)."""
+    from world2.viewer.workspace import make_simroom_edit
+
+    ws = _copy_ws(viewer_ws, tmp_path)
+    site = load_json(Path(__file__).resolve().parents[1] / "fixtures" / "viewer_edit_site.json")
+    name, color = "viewer-site-set", [0.1, 0.2, 0.3]
+    remove, move = site["ops"]
+    site["name"] = name
+    site["ops"] = [remove, {"op": "set", "id": 7, "name": "crate_set", "cls": "crate", "color": color}, move]
+    edits = tmp_path / "edits.json"
+    save_json(edits, site)
+    d = make_simroom_edit(ws, edits)
+    before = SceneProgram.load(d / "program_before.json")
+    after = SceneProgram.load(d / "program_after.json")
+    assert before.object_by_id(7).name != "crate_set" and before.object_by_id(7).color != color
+
+    out = export_bundle(SCENE, ws, tmp_path / "bundle", edit=name, data_only=True)
+    b = _bundle(out)
+    assert b.labels_status == "no_naming_stage"
+    o = next(e for e in b.objects if e.id == 7)
+    assert (o.name, o.cls, o.cls_source, o.cls_confidence) == ("crate_set", "crate", "manual", None)
+    shown = SceneProgram.load(out / b.program).object_by_id(7)
+    assert shown.color == color
+    assert shown.pose == after.object_by_id(7).pose != before.object_by_id(7).pose
+    assert b.program_sha == after.sha()
+    assert b.source.edit is not None and b.source.edit.name == name
+
+
 def test_proxy_rollout_refused_against_edited_program(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     after = SceneProgram.load(_edit_dir(viewer_edit_ws) / "program_after.json")
     r0 = viewer_edit_ws.artifacts / "rollouts" / SCENE / "rollouts" / "r00000"
@@ -262,6 +292,26 @@ def test_edit_whose_program_after_differs_from_its_record_refused(viewer_edit_ws
     after_sha = SceneProgram.load(d / "program_after.json").sha()
     out = tmp_path / "bundle"
     _assert_refused(_cli(ws, out), out, "program_after.json hashes to", after_sha, "0" * 64)
+
+
+@pytest.mark.parametrize("case", ["not_json", "not_schema"])
+def test_edit_whose_edits_json_is_damaged_refused(viewer_edit_ws: Workspace, tmp_path: Path, case: str) -> None:
+    """Final integration review M3: a damaged edits.json is a refusal (exit 2), not a traceback."""
+    ws = _copy_ws(viewer_edit_ws, tmp_path)
+    p = _edit_dir(ws) / "edits.json"
+    if case == "not_json":
+        p.write_text("{ not json", encoding="utf-8")
+        needle = "not valid JSON"
+    else:
+        raw = load_json(p)
+        raw["schema"] = "world2.edits/0"
+        save_json(p, raw)
+        needle = "schema"
+    out = tmp_path / "bundle"
+    with pytest.raises(BundleError, match=f"edit {NAME!r}: .*edits.json"):
+        _export(ws, out)
+    assert not out.exists()
+    _assert_refused(_cli(ws, out), out, f"edit {NAME!r}", "edits.json", needle)
 
 
 def test_edit_bundle_guard_rejects_edit_dir(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
