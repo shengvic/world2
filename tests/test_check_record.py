@@ -193,8 +193,12 @@ def test_check_fast_runs_the_fast_tier_and_no_record() -> None:
         'pytest -m "not gpu and not slow"',
         "world2 docs-sync --check",
     ]
-    at = [next(i for i, line in enumerate(lines) if command in line) for command in commands]
-    assert at == sorted(at) and len(set(at)) == len(at), (commands, lines)
+    found = [next((i for i, line in enumerate(lines) if command in line), None) for command in commands]
+    missing = [command for command, i in zip(commands, found, strict=True) if i is None]
+    assert not missing, f"make check-fast lacks the step(s) {missing}: {lines}"
+    assert found == sorted(found) and len(set(found)) == len(found), (commands, lines)
+    pytest_lines = [line for line in lines if "pytest" in line]
+    assert len(pytest_lines) == 1, f"check-fast must run pytest exactly once (not also the full suite): {pytest_lines}"
     assert not any("check-record" in line for line in lines)
 
 
