@@ -1143,3 +1143,76 @@ disables `updateProjectionMatrix` on the camera, so the off-centre OpenCV projec
 > `_projMatDirty`. The `.ply` criterion of S5 §5.2 is met from the evidence above: every candidate was run on
 > the bundle's plain 3DGS `.ply` pieces; Spark and PlayCanvas loaded both bundles, and GaussianSplats3D failed
 > on the room (`RangeError`). This note adds no decision; the ADR stays proposed.
+
+## ADR-036 — `main` merged into `int/v1.0` with the v1.0 tree kept; Part H is not carried (proposed, 2026-11-23)
+
+**Context.** Two lines grew from the same base, `9b7b603` (the session log's Part G commit, 2026-11-09):
+
+- `main` (`07bb421`) is 37 commits past the base. 32 of them are "Part H", committed on 2026-11-09 (`362ef3c` …
+  `a76ac0d`). Then came the shared capture registry (`97ca03b`, `cb87f21`; PR #1, merge `883003f`, 2026-11-13)
+  and `.github/CODEOWNERS` (`38c7e2b`; PR #2, merge `07bb421`, 2026-11-13). Part H reached `main` without a pull
+  request: PR #1 lists only the two registry commits.
+- `int/v1.0` (`1ffc050`, 2026-11-18) is 120 commits past the base, from `e1f80ee` (2026-11-16) on: the
+  validation-first line (S1 audited baseline, then S2, S3 and S5). It never held Part H. `e1f80ee` committed the
+  capture registry again; its five files are byte-identical on both lines, and ADR-020 reads the same on both.
+
+`int/v1.0` was pushed on 2026-11-18 and opened as PR #3 against `main`. The PR conflicts with `main` in 21 files
+(`CLAUDE.md`, `README.md`, `docs/01`–`docs/04`, `docs/runbooks/kaggle-run.md`, four files under `docs/results/`,
+`memory/DECISIONS.md`, `configs/jepa_plan_eval.yaml`, `configs/name_objects.yaml`, six source files and
+`tests/test_jepa.py`), so it cannot be merged and its CI run does not start.
+
+Why the v1.0 line began at Part G, as far as the records say: the first session-log entry of 2026-11-09
+("Validation-first implementation, preparatory changes") records source changes with "no commits, pushes, GPU
+jobs or deployments performed in this session"; the second ("Contributor guide for Codex checkout") names as its
+next step "Define the new approach before implementation"; `docs/runbooks/validation-first.md` gives the source
+of the prepared clean room experiment as `9b7b603…+worktree.754ab8c5d3ed0519`, the working source on the base
+with uncommitted changes. None of the three mentions Part H or says why it was not taken in.
+
+**Decision (proposed).**
+- Part H is not carried into the v1.0 line. Merge `f850d03` (parents `1ffc050`, then `07bb421`) keeps the tree
+  of `1ffc050` and adds two self-contained records of `main` (below). `main` becomes an ancestor of `int/v1.0`, so
+  a merge of PR #3 has no conflicts.
+- This is the orchestrating session's ruling of 2026-11-23, taken because the owner's answer could not be
+  collected. It takes effect on `main` only if the owner merges PR #3; not merging overturns it.
+
+**What is carried.**
+- `.github/CODEOWNERS`, byte for byte as on `main` (PR #2).
+- The session-log entry "2026-11-09 (Part H)", word for word, between the second 2026-11-09 entry and the Part G
+  entry, with a dated note under its heading that its code, kernels and pages are not in this tree.
+
+**What is not carried.** Main's commits from `git log 9b7b603..07bb421`. The third column names what this tree
+holds for the same question, as read in this tree, or `none`; where both lines hold an answer, both exist and this
+ADR does not rank them.
+
+| Group | Commits on `main` | Counterpart in this tree |
+|---|---|---|
+| 1. Plan evaluation over `seeds` with Wilson 95 % intervals and per-seed rows; (protocol, seed) jobs sharded over the GPUs; top-up seeding from a mounted earlier run; stop between goals when the budget is spent; the critic on held-out rollouts; blocked-head diagnostics and the transition metric; their report rows; main's plan-eval defaults (`n_gpus: auto`, `cem.blocked_weight: 0.0`, `blocked_head_rule: false`) | `573daaa`, `0e7f2ea`, `750e2f9` | One `seed` (default 0) with `n_goals: 20` and three `protocol_ablations` (`configs/jepa_plan_eval.yaml`); an ablation is skipped when the budget is spent (`src/world2/stages.py`); the critic scores recorded validation trajectories only (ADR-018); S2's `blocked_motion` evaluation reports goal-cluster bootstrap intervals (ADR-035). Defaults: `blocked_correction: head`, `cem.blocked_weight: 2.0` |
+| 2. `jepa_train` names its held-out rollouts in metrics and checkpoint and asserts that the rollout split leaks no training window | `362ef3c` | `split_provenance` (`src/world2/jepa/splits.py`) records `train_rollouts`, `val_rollouts`, `overlap_rollouts` and `data_sha256` in checkpoint and metrics (ADR-016); the plan eval reports `independence_verified` (`src/world2/stages.py`) |
+| 3. Naming: size prior (`SIZE_PRIORS`, `size_prior`), minimum real-segment views (`min_views`), crop modes (`mask_only: false \| true \| both`), the garden override `mask_only: both` (`configs/scene/mipnerf360_garden.yaml`), the name_objects rounds | `5342e33`, `36bf92a`, `31af190`, `573daaa`; renders in group 5 | Crops with `background: original \| mean` (ADR-017; `configs/name_objects.yaml`, default `original`); no size prior and no minimum views. The room evidence map reads the Kaggle output `name_objects` v7 (`configs/evidence/mipnerf360_room.yaml`), which the Part H entry of the session log lists as a Part H round ("v7 (committed config)"); `docs/results/mipnerf360_room.md` shows it as "size prior on, min views 2" |
+| 4. Main's text inside existing ADRs: ADR-012 garden outcome; ADR-013 verdict and closed-loop reading on the blocked head; ADR-014 outcome over three seeds; ADR-015 naming outcome | `f4afb1b`; `26ae23f`, `b933934`; `0398844`; `7ac8efa` | ADR-012 … ADR-015 read as at the base. On the blocked head, ADR-035 (proposed) records S2's decision by another method: exit `open`, `blocked_correction: head` and `cem.blocked_weight: 2.0` kept; main's ADR-013 verdict takes the head out of the dead-reckoning rule and the CEM cost |
+| 5. Kernel renders under `kaggle/kernels/`: new `world2-eval-mipnerf360-garden-final2`, `world2-eval-mipnerf360-room-final2`, `world2-jepa-plan-eval-mipnerf360-garden-v9`, `world2-jepa-plan-eval-mipnerf360-room-v10`, `world2-jepa-plan-eval-mipnerf360-room-v10b`, `world2-jepa-train-mipnerf360-room-v10`, `world2-name-objects-mipnerf360-garden-nomask`, `world2-name-objects-mipnerf360-room-nomask`; changed `world2-name-objects-mipnerf360-garden`, `world2-name-objects-mipnerf360-room`, `world2-refiner-train-mipnerf360-garden`, `world2-refiner-eval-mipnerf360-garden` | `573daaa`, `3e7835e`, `cefa2cf`, `4c3b4b8`, `aaf5623`, `50f458c`, `403d3a6`, `8bd8ffd`, `8fc90e3`, `8d719dc`, `946518f` | None for the eight new directories. The four changed directories stay at their render of the base. The eval kernels of this tree are `world2-eval-mipnerf360-room-clean` and `world2-eval-mipnerf360-garden-final` |
+| 6. Result pages and json of the `eval -final2` runs for room and garden, the Part H paragraphs of `docs/results/README.md`, the naming v7 sheets and the garden refiner grids (images) | `ef4a72d`, `403d3a6`, `c4dfc40`, `7f781f6`, `a76ac0d` | Room page from `world2-eval-mipnerf360-room-clean` v3 plus the S3 `edit` stage (`configs/evidence/mipnerf360_room.yaml`); garden page from `world2-eval-mipnerf360-garden-final` v1 (`configs/evidence/mipnerf360_garden.yaml`). The two room pages come from different predictor and plan-eval runs (`main`: `jepa_train -v10`, `jepa_plan_eval -v10b`, per the Part H entry; this tree: `jepa_train -clean-20261109`, `jepa_plan_eval -clean-1111`) |
+| 7. Garden refiner train + eval (M5 on the second scene): kernels, grids, docs rows and page | `573daaa`, `aaf5623`, `8615b94`, `403d3a6`, `f4afb1b`, `7f781f6`, `c4dfc40` | None. The garden evidence map declares no refiner stage, so `docs/results/mipnerf360_garden.acceptance.json` reads `M5.lpips`, `M5.probe_memory` and `M5.probe_step_time` `not in scope`; the garden refiner kernel directories exist here at their render of the base |
+| 8. Part H rows and text in `docs/02`, `docs/03`, `docs/04`, `docs/runbooks/kaggle-run.md` and `README.md`; the Part H tests in `tests/test_jepa.py`, `tests/test_naming.py` and `tests/test_stages_and_kaggle.py` | docs: `84ad8e6`, `8615b94`, `50f458c`, `75cb61f`, `f4afb1b`, `8bd8ffd`, `8fc90e3`, `da892af`, `5c170c1`, `d16c339`, `a76ac0d`; tests: `362ef3c`, `573daaa`, `750e2f9`, `5342e33`, `0e7f2ea` | The same files hold the v1.0 line's own text and tests (S1 to S5; the gate register `configs/gates.yaml` and the acceptance reports in `docs/03` and `README.md`). `CLAUDE.md` and `docs/01` hold no Part H text on `main`: they changed there only in `97ca03b` (registry), whose lines are already in this tree except the `Last updated` date of `docs/01` |
+
+**Candidates for a later port** (each its own task with review; no promise):
+- Garden refiner evidence: no code; declare the refiner stages in `configs/evidence/mipnerf360_garden.yaml`, take
+  the pulled garden `refiner_train` / `refiner_eval` outputs into a garden report, then regenerate the page, the
+  acceptance report and the goldens.
+- Seeded plan evaluation with Wilson intervals: port `573daaa`, `0e7f2ea` and `750e2f9` with their tests onto the
+  S2 planner (`blocked_correction`, the budget stop), settle the conflicting defaults against ADR-035, and run it
+  on a GPU before any number enters an evidence file.
+- Naming crop modes and size prior: port `SIZE_PRIORS`, `min_views` and `mask_only` (`5342e33`, `36bf92a`,
+  `31af190`, part of `573daaa`) beside ADR-017's `background` option, with tests, configs and the garden
+  override; a CPU re-run and a spot check before any evidence changes.
+
+**Consequences.**
+- After a merge of PR #3 the tip of `main` no longer holds the Part H code, configs, kernel renders, pages or ADR
+  text. They stay in history: `07bb421`, `883003f` and the branch `feat/shared-capture-registry`.
+- Kaggle kernels and their outputs are untouched.
+- No gate, threshold, default or evidence file of the v1.0 line changes.
+- The room evidence already reads one Part H output, `name_objects` v7 (group 3). The naming code that made it
+  (size prior, minimum views) is not in this tree, so a re-run of `name_objects` from this tree would not use
+  those settings. This ADR does not change that evidence.
+- To undo: decline the merge of PR #3, or port a group as its own reviewed task (candidates above).
+- For the owner: accept or veto this ADR.

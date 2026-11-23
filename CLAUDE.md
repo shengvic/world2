@@ -25,10 +25,12 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   after a push lets CI run), garden `M1.resume_*` and `M3.throughput` (no garden run). Room blocked motion
   fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013; measured
   again by S2, below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass; garden
-  M4 gates are split `legacy`. Latest checks (branch `int/v1.0`, 2026-11-18): 986 CPU tests pass in
-  `make check`, and full CPU e2e passes.
+  M4 gates are split `legacy`. Latest checks (branch `int/v1.0`): 986 CPU tests pass in `make check`
+  (2026-11-23), and full CPU e2e passes (2026-11-18).
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are merged locally on
-  `int/v1.0` (below); S4 waits on the owner in `.worktrees/s4-phone-capture`. Nothing is pushed.
+  `int/v1.0` (below); S4 waits on the owner in `.worktrees/s4-phone-capture`. `int/v1.0` is pushed
+  (2026-11-18) and is PR #3 against `main`, not merged, not accepted; the spec branches and
+  `codex/new-approach` are not pushed.
 - **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; merged locally, not accepted):**
   plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10, F1–F4, C1, final review, one fix
   wave, re-review clean. The room evaluation (80 goals, frozen profile) ended with the exit `open`,
@@ -50,12 +52,14 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   splat, object boxes and names, replays rollout tracks, previews and exports an edit file `world2.edits/1`, and
   `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 and ADR-033 are proposed.
   S5-A10 awaits the owner's bench on the reference device; the CI viewer job in `.github/` awaits owner review.
-- **Local integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`; not pushed, not accepted):** S2, S3
-  and S5 are merged on top of S1. The merge re-recorded S2's three value goldens after S3's stable tie order in
-  the CPU renderer (428 floats moved, no discrete value) and regenerated the viewer's edit schema from S3's final
-  `EditFile` model. S4 (phone capture) is not in the merge: its Tasks 5–6 wait on the owner's drive and clip.
-  A whole-branch review (0 Critical, 3 Important, 7 Minor) and one fix wave followed; the re-review reads every
-  finding addressed. Record: the last entry of `memory/SESSION_LOG.md`.
+- **Local integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`; pushed 2026-11-18 as PR #3 against
+  `main`, not merged, not accepted):** S2, S3 and S5 are merged on top of S1. The merge re-recorded S2's three
+  value goldens after S3's stable tie order in the CPU renderer (428 floats moved, no discrete value) and
+  regenerated the viewer's edit schema from S3's final `EditFile` model. S4 (phone capture) is not in the merge:
+  its Tasks 5–6 wait on the owner's drive and clip. A whole-branch review (0 Critical, 3 Important, 7 Minor) and
+  one fix wave followed; the re-review reads every finding addressed. On 2026-11-23 `main` was merged in with the
+  v1.0 tree kept: Part H of `main` is not carried (ADR-036, proposed). Record: the last two entries of
+  `memory/SESSION_LOG.md`.
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
   (≈ 21 T4 GPU-h; `docs/04`), then the clean rollout-split room retraining (predictor 35.01 %, pose
   6.52 cm, planning 20/20 vs executed A* 16/20, critic 0.8578 on 30 unseen rollouts), the throughput
@@ -93,8 +97,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   contract and after a licence check on its models and datasets. A place with something
   sensitive in view is not captured during development. The free T4 stays the default and the
   reference.
-- Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033
-  and ADR-035; ADR-034 is unused).
+- Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033,
+  ADR-035 and ADR-036; ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |

@@ -23,6 +23,8 @@ Oldest first; the latest entry is the last one. Each entry: date, what changed, 
 - **Open threads:** Development dependencies and baseline tests have not been run in this checkout.
 
 ## 2026-11-09 (Part H) — Defensible numbers: clean rollout-split retrain (room), 3-seed planning with Wilson intervals on both scenes, blocked-head verdict, garden refiner (M5 on the second scene), garden names at ≈ 90 % precision
+[Note 2026-11-23: entry carried over from main at the merge of 07bb421; its code, kernels and pages are not
+in this tree (ADR-036).]
 - **Code (CPU first; 101 tests, `make check` green; commits 362ef3c, 573daaa, 5342e33, 36bf92a, 31af190, 0e7f2ea, 750e2f9 + docs / renders):**
   (1) `jepa_train` names its held-out rollouts (`val_rollouts` in metrics and checkpoint) and asserts that the rollout
   split leaks no training window. (2) `jepa_plan_eval` runs every protocol over `seeds: [0, 1, 2]` (one start / goal
@@ -1549,3 +1551,30 @@ Oldest first; the latest entry is the last one. Each entry: date, what changed, 
   `codex/new-approach`; blocked motion "subject of S2"). The message of d6e5782 labels the export refusal (I4) and
   the `set` export test (T1); the review calls them M3 and M7, and the message is not rewritten. S3's amendments
   (q), (r), (s) stay open to veto, as S3's own entry says; (m)–(p) await the owner.
+
+## 2026-11-23 — `int/v1.0` pushed as PR #3; `main` merged in with the v1.0 tree kept, Part H not carried
+
+- Done: `int/v1.0` (1ffc050) was pushed on 2026-11-18 and PR #3 was opened against `main`. The PR conflicts with
+  `main` in 21 files, so it cannot be merged and its CI run does not start. The cause: the two are parallel lines
+  from the base 9b7b603 (Part G). `main` is 37 commits past it: Part H of 2026-11-09 (32 commits, which reached
+  `main` without a pull request), the shared capture registry (PR #1) and `.github/CODEOWNERS` (PR #2).
+  `int/v1.0` is 120 commits past it and never held Part H; its five registry files are byte-identical to main's.
+  Ruling of the orchestrating session (2026-11-23, taken because the owner's answer could not be collected):
+  Part H is not carried. Merge f850d03 (parents 1ffc050, 07bb421) keeps the tree of 1ffc050 and carries only
+  `.github/CODEOWNERS` and main's Part H entry of this file, word for word, between the second 2026-11-09 entry
+  and the Part G entry, with a dated note under its heading. ADR-036 (proposed) lists the eight groups that are
+  not carried, each with its counterpart in this tree, and three candidates for a later port (garden refiner
+  evidence, seeded plan evaluation, naming crop modes and size prior). Found while writing it: the room evidence
+  map already reads the Part H output `name_objects` v7, whose naming code (size prior, minimum views) is not in
+  this tree; no evidence file changes. `CLAUDE.md` now states the push, PR #3 and the merge.
+- Validation (final tree): `git diff --quiet 1ffc050 HEAD -- src tests configs viewer kaggle docs/results Makefile
+  pyproject.toml uv.lock` exit 0; `make check` exit 0 (986 passed, 1 deselected); `uv run world2 docs-sync
+  --check` exit 0; acceptance dry runs into a scratch folder exit 2 (`pending`) for room (22 pass · 0 fail ·
+  3 pending · 2 exception), garden (17 pass · 6 pending · 1 exception · 8 not in scope) and simroom (3 pass ·
+  1 pending · 1 exception · 28 not in scope), equal to the committed reports except the `generated` block, and
+  `--verify` exit 0 for each. Before the merge commit, `make lint docs-check` exit 0. The viewer is not re-run
+  (`viewer/` is byte-identical to the tree checked on d6e5782).
+- Next: the controller pushes `int/v1.0` to update PR #3; the first CI run on Linux (also the first comparison
+  of S2's goldens off Darwin/arm64); the owner reviews `.github/workflows/ci.yml` and ADR-036.
+- Open threads: S4 Tasks 5–6 wait on the owner's drive and clip; INT-1, the timing of `make check`; the Part H
+  port candidates of ADR-036, each its own reviewed task.
