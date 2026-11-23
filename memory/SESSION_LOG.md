@@ -1630,3 +1630,54 @@ in this tree (ADR-036).]
   033 and ADR-035; S3's amendments; S5-A10 (the frame-rate bench on the reference device); INT-1 (the timing of
   `make check`); the room evidence reads `name_objects` v7, made with Part H naming code that is not in the tree
   (ADR-036); the PRD sweep named in the entry of 2026-11-18.
+
+## 2026-11-23 — PR #4 merged by the owner; CI green on `main`; `M0.check_green` recorded at `8f177d4`
+
+- Done: the branch `fix/ci-linux-tests` (head `003cd30`: test fix `c5a27c5` + docs commit `003cd30`) was pushed on the
+  owner's go-ahead on 2026-11-23 and opened as PR #4 against `main`. CI run 45109703263 (pull request, head `003cd30`)
+  concluded success: `viewer` success; `check (3.11)` and `check (3.13)` each `981 passed, 5 skipped, 1 deselected`
+  (1071.43 s and 1178.40 s); the step "CPU end-to-end" ran on CI for the first time and passed in both jobs. The
+  5 skips are the S2 value goldens, which compare only on the recording platform (Darwin/arm64) by design. The owner
+  merged PR #4 at 04:32:12 UTC: merge commit `8f177d4`, parents `173bfb5` and `003cd30`, its tree identical to that of
+  `003cd30` (`git diff --quiet 003cd30 8f177d4` exits 0). The merge accepts no spec and no ADR. CI run 45112444538
+  (push to `main`, `8f177d4`) concluded success: `viewer`, `check (3.11)` and `check (3.13)` success, each check job
+  `981 passed, 5 skipped, 1 deselected` (782.83 s and 1329.53 s), "CPU end-to-end" success in both. `main` is green on
+  CI at `8f177d4`; at `173bfb5` it was red (run 45105149588).
+- The record: on the clean tree at `8f177d4` (branch `eval/check-green`) `make check-record` ran `make check` and wrote
+  `out/validation/check-record.json`: commit `8f177d413f6fb49008bc4410eb45eec197e3c911`, `dirty: false`, local green,
+  CI run 45112444538 with `check (3.11)`, `check (3.13)` and `viewer` success, `all_green: true`. The first attempt
+  was stopped by its own 25-minute timeout at 43 % of pytest (the machine was loaded); the second ran to the end.
+  I copied the record (not moved) to the evidence root, the main checkout's `out/validation/check-record.json`, the
+  only write outside the work tree; both files have sha256
+  `ca0a2b6e8092bfc0f31076c8d6d1fa22b013fedb44f0cac5dbeb98378b855be4`.
+- The reports (regenerated on the clean tree at `8f177d4`, `generated.when` 2026-11-23 UTC, each `pending`, exit 2):
+  room 22 pass · 0 fail · 3 pending · 2 exception → 23 · 0 · 2 · 2; garden 17 · 0 · 6 · 1 (8 not in scope) →
+  18 · 0 · 5 · 1 (8); simroom 3 · 0 · 1 · 1 (28) unchanged. `M0.check_green` reads `pass` on room and garden and is not
+  in scope on simroom. The gate counts only while `8f177d4` is HEAD at report time; a report regenerated at a later
+  commit needs a new record for that commit. The room page was re-rendered with `world2 report --acceptance …`
+  (its header names the new report; `docs/results/mipnerf360_room.json` is byte-identical).
+- By hand: the README paragraph above "Quick start", the Status line and date of `docs/03`, the acceptance-reports
+  row, the step-1 roadmap row, the owner-dependencies paragraph, the repository row and the date of `docs/05`, §7.1
+  of S1 (rows S1-A10 and S1-A11) and the date, and "Current phase" of `CLAUDE.md`. S1-A10 moves to `met`: its text
+  ("`make check` and `make e2e-cpu` green on a committed revision; CI green on 3.11 and 3.13") is covered by `make
+  check` and `make e2e-cpu` on `8f177d4` and CI run 45112444538. S1-A11 stays `open` (pending: room
+  `M1.ply_opens`, `M3.silhouette_alignment`; garden those two and `M1.resume_steps`, `M1.resume_psnr`,
+  `M3.throughput`; simroom `M3.silhouette_alignment`). S1 stays built, not accepted.
+- Correction of the record: the claim that a CI run would be "the first Linux run of S2's value goldens" (corrected in
+  the entry before this one) also stands in the entry of 2026-11-23 "`int/v1.0` pushed as PR #3; `main` merged in with
+  the v1.0 tree kept, Part H not carried": its "Open" ("the first Linux CI run is the test") and its "Next" ("also the
+  first comparison of S2's goldens off Darwin/arm64"). Both are wrong for the reason given there: the values compare
+  only on Darwin/arm64, and the 5 skips on CI are those comparisons. Those entries are not edited; this is the
+  correction.
+- Checks: `make check` on `8f177d4`: 986 passed, 1 deselected in 389.29 s (0:06:29), exit 0 (inside `make
+  check-record`); `make e2e-cpu` exits 0 (acceptance simroom pass, 1 pass, 32 not in scope); `acceptance --verify`
+  exits 0 on the three scenes; `docs-sync --check` current.
+- Next: push `eval/check-green` and its pull request on the owner's go-ahead; S4 Tasks 5–6 when the drive is mounted
+  and the clip exists.
+- Open: the owner's `M1.ply_opens` attestation and a decision on `M3.silhouette_alignment`; the garden runs (resume,
+  throughput) are unmade; the review of `.github/workflows/ci.yml` (the viewer job; the bundle-size warning);
+  `S3.locality_psnr` 37.81 dB against 40 dB `[estimate]` (logged, not binding); ADR-029 … 033 and ADR-035 stay
+  proposed; S3's amendments; S5-A10 (the frame-rate bench on the reference device); INT-1 (the timing of `make
+  check`); the room evidence reads `name_objects` v7, made with Part H naming code that is not in the tree
+  (ADR-036); the PRD sweep named in the entry of 2026-11-18. The spec branches and `codex/new-approach` are not
+  pushed; `eval/check-green` is local.

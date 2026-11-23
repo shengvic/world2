@@ -1,7 +1,7 @@
 # 05 — Product requirements (PRD)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release plan v1.0 / v1.1 / v2.0 proposed 2026-11-14 (ADR-022). Gates quoted from `docs/03-eval-plan.md` are accepted and unchanged. Every number tagged `[estimate]` is a first proposal the owner has not confirmed (§11). The owner's answers of 2026-11-14 to §11 Q3, Q4, Q5 and Q9 are accepted decisions (ADR-023 … ADR-026), and so are the answers of 2026-11-16 on the paid GPU and on who records the step-4 clip (ADR-027, ADR-028; Q16 and the rest of Q4)
-- **Last updated:** 2026-11-18
+- **Last updated:** 2026-11-23
 - **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`, `docs/03-eval-plan.md` (gates, audited numbers), `docs/04-roadmap-and-risks.md` (milestones, risks), `docs/specs/S1-audited-baseline.md` … `S8-single-image-worlds.md`, `memory/DECISIONS.md` (ADR-016, ADR-021, ADR-022, ADR-023 … ADR-028)
 
 ## How to read this
@@ -151,7 +151,7 @@ scoreboard is generated from them.
 
 | Capability | Audited evidence | State |
 |---|---|---|
-| Acceptance reports (2026-11-18, UTC `generated.when`; integration branch `int/v1.0`) | room 22 pass · 0 fail · 3 pending · 2 exception (plus 6 logged: `M4.blocked_auroc` reads pass, `M4.blocked_motion` reads pending, and of the four S3 gates `S3.locality_psnr` reads fail); garden 17 pass · 0 fail · 6 pending · 1 exception · 8 not in scope (no refiner, no edit stage, no blocked-motion evaluation); simroom 3 pass · 0 fail · 1 pending · 1 exception · 28 not in scope | room, garden and simroom **`pending`** (room `M6.report_regenerated` passes since the S1 closure: eval `-clean` v3 mounts `refiner_probe`). Waits on the owner: `M1.ply_opens` (attestation, room and garden), `M3.silhouette_alignment` (decision, every scene), the push that lets CI run for `M0.check_green` (`make check-record`). Waits on a GPU run: garden `M1.resume_steps`, `M1.resume_psnr`, `M3.throughput` |
+| Acceptance reports (2026-11-23, UTC `generated.when`; commit `8f177d4`, branch `eval/check-green`) | room 23 pass · 0 fail · 2 pending · 2 exception (plus 6 logged: `M4.blocked_auroc` reads pass, `M4.blocked_motion` reads pending, and of the four S3 gates `S3.locality_psnr` reads fail); garden 18 pass · 0 fail · 5 pending · 1 exception · 8 not in scope (no refiner, no edit stage, no blocked-motion evaluation); simroom 3 pass · 0 fail · 1 pending · 1 exception · 28 not in scope | room, garden and simroom **`pending`** (room `M6.report_regenerated` passes since the S1 closure: eval `-clean` v3 mounts `refiner_probe`). Waits on the owner: `M1.ply_opens` (attestation, room and garden), `M3.silhouette_alignment` (decision, every scene). `M0.check_green` passes on room and garden for `8f177d4` (CI run 45112444538 green, `make check-record`) and counts only while that commit is HEAD at report time. Waits on a GPU run: garden `M1.resume_steps`, `M1.resume_psnr`, `M3.throughput` |
 | Reconstruction quality | room 31.87 dB / 0.937, garden 25.08 dB / 0.802 (gate 24 / 0.80) | met |
 | Camera poses from COLMAP | 52/52 views, 0.98 mm / 0.017° median on the textured reference | met |
 | Reconstruction resume | 0.1535 dB on independent prefixes (gate 0.1); 0.0108 / 0.0746 dB on a shared prefix | room `exception` (ADR-023, shared-prefix: 0.0746 dB; default 0.1535 dB fails as written, reported beside it); garden `pending` (no garden run) |
@@ -168,7 +168,7 @@ scoreboard is generated from them.
 | Edit, own capture, viewer | — | not built (v1.0) |
 | 360 footage input | `.insv` is refused at capture; an equirectangular `.mp4` would be read as a flat video | not built (v1.1) |
 | Few-view and single-image input | `capture/vggt.py` is a stub that raises `NotImplementedError` (ADR-006); no completion step, no provenance field | not built (v2.0) |
-| Repository | `make check` green locally: Ruff, mypy, 489 CPU tests (one GPU test deselected) and `docs-check`; `make e2e-cpu` green; S1 work committed on `codex/new-approach` | local half done; CI waits on the owner's go-ahead to push, and CI has no `docs-check` step of its own yet, though `make test`, which CI runs, covers the same check through `tests/test_docs_sync.py` |
+| Repository | `make check` green locally: Ruff, mypy, 489 CPU tests (one GPU test deselected) and `docs-check`; `make e2e-cpu` green; S1 work committed on `codex/new-approach` | local half done; CI green on `main` at `8f177d4` (run 45112444538, Python 3.11 and 3.13), and CI has no `docs-check` step of its own yet, though `make test`, which CI runs, covers the same check through `tests/test_docs_sync.py` |
 
 ## 6. Roadmap
 
@@ -178,7 +178,7 @@ on 2026-11-14 (ADR-022, proposed). A spec carries the number of its step.
 
 | Step | Release | Outcome | Spec | State | Exit (short form; the spec is binding) | Needs | GPU-h `[estimate]` |
 |---|---|---|---|---|---|---|---|
-| 1 | v1.0 | Audited baseline | `docs/specs/S1-audited-baseline.md` | built 2026-11-16, not accepted (S1-A10 CI, S1-A11 pending gates open); exceptions decided 2026-11-14 | acceptance report generated; the two failing gates shown as exceptions under ADR-023 and ADR-024, the second after one passing run from the committed dense profile; README and results pages regenerated; work committed, CI green | owner: attestation, silhouette decision, the push for CI | 0–0.5 |
+| 1 | v1.0 | Audited baseline | `docs/specs/S1-audited-baseline.md` | built 2026-11-16, not accepted (S1-A11 pending gates open; S1-A10 met at `8f177d4`); exceptions decided 2026-11-14 | acceptance report generated; the two failing gates shown as exceptions under ADR-023 and ADR-024, the second after one passing run from the committed dense profile; README and results pages regenerated; work committed, CI green | owner: attestation, silhouette decision | 0–0.5 |
 | 2 | v1.0 | Scene reliability | `docs/specs/S2-blocked-motion.md` | naming and re-localisation audited; blocked motion open | detection meets its thresholds on untouched episodes, **or** the head is retired by ADR after a bounded attempt | step 1 | ≤ 4 |
 | 3 | v1.0 | Object-edit demo | `docs/specs/S3-object-edit.md` | built 2026-11-18, merged locally on `int/v1.0`, not accepted (the four S3 gates are logged; room demo `-s3demo-v2`: `S3.locality_psnr` fails at 37.81 dB, the critic on impossible edits is negative at AUROC 0.573 over 23 valid pairs); ADR-029 … ADR-031 proposed, amendments (m)–(p) await the owner | move / remove / add from an edit file; one command; locality, physics and critic measured | step 1 | ≤ 2 |
 | 4 | v1.0 | Own-place capture | `docs/specs/S4-phone-capture.md` | capture path exists, never run on a real capture; source and privacy decided 2026-11-14 (ADR-025); the owner records the clip (ADR-027) | one team capture passes M1–M4 with only a new scene YAML; real-photo re-localisation measured | the owner's clip, recorded to the guide (S4 §5) | ≤ 6 |
@@ -523,8 +523,7 @@ Technical risks of the pipeline are in `docs/04` §3. These are the product risk
 | v2.0 is research-heavy and absorbs the schedule | v1.0 and v1.1 never close | Releases exit in order; steps 7 and 8 are time-boxed; their targets are set after the first measurement |
 | The spinoff pulls requirements into the main line | Scope grows without a release owning it | §6 rule: no requirement is justified by the spinoff alone |
 
-Dependencies on the owner: the push that lets CI run on the committed step 1 (S1-A10; the exception
-decisions were given on 2026-11-14); the step-4 clip, which the owner records in a room with nothing sensitive in view
+Dependencies on the owner: the step-4 clip, which the owner records in a room with nothing sensitive in view
 (the source and the private upload were decided on 2026-11-14, who records on 2026-11-16); a
 reference device (step 5); the choice of 360 capture and an `.insv` export (step 6); the compute
 rule and the stance on model licences (steps 7–8). A public demo of any scene would first need an
