@@ -92,10 +92,13 @@ def match_objects(pred: SceneProgram, gt: SceneProgram, iou_thresh: float = 0.5)
         pid, iou = (hit[0], hit[1]) if hit is not None else (None, 0.0)
         cls_ok = pred.object_by_id(pid).cls == g.cls if pid is not None else False
         rows.append({"gt_id": g.id, "gt_name": g.name, "pred_id": pid, "iou": iou, "class_match": cls_ok})
-    recovered = sum(1 for r in rows if float(r["iou"]) >= iou_thresh)
+    geometry_recovered = sum(1 for r in rows if float(r["iou"]) >= iou_thresh)
+    recovered = sum(1 for r in rows if float(r["iou"]) >= iou_thresh and r["class_match"])
     return {
         "n_gt": len(gt.objects),
         "n_pred": len(pred.objects),
+        "geometry_recovered": geometry_recovered,
+        "geometry_recovered_frac": geometry_recovered / max(len(gt.objects), 1),
         "recovered": recovered,
         "recovered_frac": recovered / max(len(gt.objects), 1),
         "mean_iou": float(np.mean([float(r["iou"]) for r in rows])) if rows else 0.0,

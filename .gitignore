@@ -8,11 +8,16 @@ dist/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+# linked git worktrees (one per spec built in parallel)
+.worktrees/
 # data and run outputs never go in git
 data/
 artifacts/
 out/
 *.mp4
+*.mov
+*.MOV
+*.insv
 *.ply
 *.pt
 *.npz
@@ -23,3 +28,10 @@ kaggle/build/
 # secrets
 .env
 kaggle.json
+# browser viewer (S5): dependencies, browser-run folders, generated code, bake-off scratch
+viewer/node_modules/
+viewer/.e2e/
+viewer/test-results/
+viewer/playwright-report/
+viewer/src/generated/*.js
+viewer/bakeoff/

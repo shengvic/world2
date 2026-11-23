@@ -1,8 +1,30 @@
 # Session log — world2
 
-Newest first. Each entry: date, what changed, what's next, open threads.
+Oldest first; the latest entry is the last one. Each entry: date, what changed, what's next, open threads.
+
+## 2026-11-09 — Validation-first implementation, preparatory changes
+- **Done:** Added class-aware recovery, Sim(3) camera accuracy, an explicit synthetic acceptance command,
+  strict rollout splits, training-frame normalization, checkpoint data/split provenance and resume checks,
+  checkpoint normalization in evaluation, and visible report caveats for historical holdouts/A* reachability.
+  Added focused regression tests and a five-step execution plan/runbook; independent review identified
+  normalization-resume and test-preprocessing issues, both addressed in source.
+- **Validation:** 22 focused metric/split/report tests pass without Torch; Ruff lint/format pass.
+  Acceptance CLI returns pending/exit 2 for missing camera evidence. Full pytest collection is blocked
+  by missing Torch. Locked dependency install failed on package-host DNS. Full integration, e2e,
+  synthetic acceptance, measured A* baseline and GPU retraining have not completed.
+- **Next:** Install dependencies locally with `uv sync --frozen`, run full checks, then complete step 1
+  before advancing to scene reliability, edit demo, phone capture and viewer.
+- **Open threads:** Need a real phone capture path for step 4. Earlier AGENTS.md changes preserved;
+  no commits, pushes, GPU jobs or deployments performed in this session.
+
+## 2026-11-09 — Contributor guide for Codex checkout
+- **Done:** Confirmed no root `AGENTS.md` existed, then added a concise contributor guide based on the Makefile, project configuration, CI, Git history, and existing project instructions. Documentation only; no runtime changes.
+- **Next:** Define the new approach before implementation.
+- **Open threads:** Development dependencies and baseline tests have not been run in this checkout.
 
 ## 2026-11-09 (Part H) — Defensible numbers: clean rollout-split retrain (room), 3-seed planning with Wilson intervals on both scenes, blocked-head verdict, garden refiner (M5 on the second scene), garden names at ≈ 90 % precision
+[Note 2026-11-23: entry carried over from main at the merge of 07bb421; its code, kernels and pages are not
+in this tree (ADR-036).]
 - **Code (CPU first; 101 tests, `make check` green; commits 362ef3c, 573daaa, 5342e33, 36bf92a, 31af190, 0e7f2ea, 750e2f9 + docs / renders):**
   (1) `jepa_train` names its held-out rollouts (`val_rollouts` in metrics and checkpoint) and asserts that the rollout
   split leaks no training window. (2) `jepa_plan_eval` runs every protocol over `seeds: [0, 1, 2]` (one start / goal
@@ -764,3 +786,795 @@ Newest first. Each entry: date, what changed, what's next, open threads.
 - **Next:** user adds the Kaggle token as an environment secret and allows `www.kaggle.com` (+
   `storage.googleapis.com`); then `make kaggle-src && make kaggle-smoke`.
 - **Open threads:** unchanged (GPU paths `[verify]`).
+
+## 2026-11-09 — Dependencies installed; CPU validation and reference-pose checks executed
+- **Done:** Continued authorized step 1 after the user installed 54 packages. Added executed A* with
+  equal frame budgets, per-frame CEM goal scoring, CPU reconstruction state/metadata preservation,
+  synthetic recovery settings and optional masked naming. Preserved the existing AGENTS.md.
+- **Validation:** `out/validation/full-check-final.log`: Ruff, mypy, 129 passed / 1 GPU deselected;
+  one existing undefined-AUROC warning on a tiny fixture. Full fresh e2e in
+  `out/validation/e2e-audited/` records source identity
+  `9b7b60364150440fb60ba530627e389aab4ab7c2+worktree.754ab8c5d3ed0519`.
+  Proxy recovery 7/8 (87.5%); A* 1/2 vs tiny CEM 0/2. CPU resume regression passes.
+  COLMAP independently estimates all 52 textured ray-box reference views: median 0.98 mm / 0.017°.
+  Combined camera/object acceptance JSON passes. Coarse splat registration fails and the preliminary
+  exact-surface depth comparison is 0.181 m, above 0.02 m. GPU resume remains untested.
+- **Review:** Reviewer caught goal crossings within a tubelet; fixed and regression-tested. Follow-up
+  review found no important issues in scoring, naming, CPU resume or refinement-limit changes.
+- **Next:** Run `zsh out/validation/launch_clean_training.sh` from a network-enabled terminal. It verifies
+  the prepared source archive, creates private dataset `shengruan/world2-validation-src-20261109`, waits
+  for version 1 and starts fresh T4 kernel `world2-jepa-train-mipnerf360-room-clean-20261109`. Source upload
+  failed here on api.kaggle.com DNS, so no GPU job was launched. Then pull/evaluate that checkpoint and
+  close dense render/GPU gates before steps 2–5. See docs/runbooks/validation-first.md.
+- **Open threads:** Actual phone capture path still required for step 4. Real masked CLIP naming, garden
+  re-localisation, edit demo and viewer remain queued. No commits, pushes or deployments. The slow
+  high-resolution CPU-splat diagnostic was stopped and replaced by the documented ray-box reference;
+  no background task needs monitoring from this session.
+
+## 2026-11-10 — Retried clean GPU launch at user request
+- Ran `zsh out/validation/launch_clean_training.sh`. Source archive verification passed.
+- Kaggle authentication failed resolving `api.kaggle.com`; script exited 1 before dataset upload or kernel push.
+- No training job was started. The prepared launch script requires a terminal with network access.
+
+## 2026-11-10 — Clean room training confirmed running
+- User ran the prepared launch script locally. Kaggle status now reports
+  `shengruan/world2-jepa-train-mipnerf360-room-clean-20261109` as `RUNNING`.
+- Prepared metadata pins validation source dataset version 1, uses T4 and mounts room rollouts/features
+  `-v6`, with no old predictor input. Runtime metrics and checkpoint provenance are not yet inspected.
+- Next: when complete, retrieve output, verify disjoint rollout identities and checkpoint normalization,
+  then run held-out metrics and executed-A* planning ablations. Do not count a running job as validation passed.
+
+## 2026-11-10 — Clean room kernel complete; artifact retrieval blocked
+- Live Kaggle status reports `world2-jepa-train-mipnerf360-room-clean-20261109` COMPLETE.
+- Output listing includes manifest.json, metrics.json, predictor.pt and state.json. Contents have not
+  been inspected, so training-step completion, split provenance and quality gates remain unverified.
+- `kaggle kernels output ... -p out/validation/clean-room-training` failed on api.kaggle.com DNS in this
+  session. Next: download from a network-enabled terminal, then inspect checkpoint and held-out metrics.
+
+## 2026-11-10 — Downloaded clean predictor inspected; evaluation prepared
+- Confirmed active repository is World2 via cwd, Git root and README before writing. User supplied the
+  downloaded training output under out/validation/clean-room-training/.
+- Checkpoint, state and metrics agree on 16,000 completed steps. Model loads with finite weights;
+  normalization is finite/positive and marked training_frames. Checkpoint/metrics provenance agrees:
+  270 training and 30 validation rollouts, zero overlap, source identity ending worktree.754ab8c5d3ed0519.
+- Reported held-out metrics: h4 error .579963 vs copy-last .892426 (35.01% improvement, ≥30% gate passes);
+  h6 position .065208 m (<.30 m gate passes), heading 2.036°; offline blocked AUROC .961420 (≥.80 passes),
+  precision .7811 / recall .7161. Training stage 4,189.6 s. No critic/planning results yet.
+- Saved checkpoint consistency audit to out/validation/clean-room-checkpoint-audit.json. Checkpoint SHA-256:
+  1bbad21fd3a0a9dd9edd998cfcb088befb66555da37295b83bfe4c682ccf6306. Upstream feature hash was not recomputed
+  locally (features not downloaded); the evaluation stage will verify against mounted features.
+- Prepared clean jepa_plan_eval kernel mounting validation source version 1, this predictor, proxy and
+  room rollouts/features -v6. Original 20-goal protocol and ablations retained. Direct push failed on
+  api.kaggle.com DNS. No evaluation job launched. Next command in network-enabled terminal:
+  zsh out/validation/launch_clean_evaluation.sh
+- Step 1 remains open for planning/critic and dense rendering/GPU resume evidence. No commits or pushes to Git.
+
+## 2026-11-11 — Investigating evaluation SaveKernel HTTP 400
+- User's local launch reached Kaggle but SaveKernel returned HTTP 400; no evaluation run confirmed.
+- Active repository verified as World2. Compared evaluation metadata against successful training;
+  inspected installed Kaggle 2.2.4 client and official kernel metadata documentation. Proxy and clean
+  predictor upstream kernels both remain accessible and COMPLETE. The 52-character evaluation name
+  is a hypothesis only; no confirmed kernel-name limit or server rejection reason was available.
+- Installed CLI catches HTTPError and prints only its generic text. Updated local audit launcher to
+  invoke the same installed Kaggle SDK with a safe response-message handler, without verbose request
+  logging. It also fails on structured push errors or omitted required inputs. Metadata is unchanged.
+- Diagnostic helper lives at out/validation/push_clean_evaluation.py; shell syntax, structured-message
+  extraction and credential redaction checks pass. Next user retry of the same launch command will
+  print/save server validation messages in out/validation/evaluation-submit-error.json.
+
+## 2026-11-11 — Confirmed and corrected evaluation title limit
+- Kaggle's detailed response confirmed HTTP 400 / INVALID_ARGUMENT: "The title cannot exceed 50 characters."
+  The previous evaluation title had 52 characters; this was a generated-launcher error, not a model failure.
+- Prepared `world2-jepa-plan-eval-mipnerf360-room-clean-1111` (48 characters), updating title/ID,
+  launcher and diagnostic helper together. Compared the old/new generated files: execution code and
+  all upstream/source/GPU settings are identical. No new source dataset or retraining is required.
+- Added a local render_kernel length guard before output writes. Regression reproduced the missing
+  rejection; boundary coverage accepts exactly 50 characters. Launcher also checks title/ID agreement.
+- Corrected launcher was attempted here; Kaggle authentication still fails on session DNS. No new
+  evaluation job confirmed. Same user command: zsh out/validation/launch_clean_evaluation.sh.
+- Final verification: make check passed Ruff, formatting, mypy and 131 CPU tests (one GPU test
+  deselected; existing empty-AUROC fixture warning). Log: out/validation/title-limit-check.log.
+
+## 2026-11-11 — Corrected clean evaluation accepted and running
+- User's local launch successfully pushed version 1 of
+  shengruan/world2-jepa-plan-eval-mipnerf360-room-clean-1111.
+- Independently queried Kaggle; status is RUNNING. The title-length fix resolved submission rejection.
+- Next: once complete, retrieve metrics/manifest/log, verify input fingerprint and independent holdout,
+  inspect 20-goal planning results, executed A*, ablations and critic AUROC. Results remain pending;
+  step 1 is not complete. Do not push a duplicate evaluation.
+
+## 2026-11-11 — Clean evaluation kernel complete; results pending retrieval
+- Live Kaggle status: shengruan/world2-jepa-plan-eval-mipnerf360-room-clean-1111 is COMPLETE.
+- Output listing contains manifest.json and metrics.json. No quality or planning gate is inferred
+  from kernel completion alone; contents remain uninspected.
+- Download attempt to out/validation/clean-room-evaluation failed resolving api.kaggle.com.
+  Next: user downloads the output locally, then inspect provenance, executed A*, ablations and critic.
+
+## 2026-11-11 — Clean evaluation artifacts audited
+- Verified active World2 repository against README and read contributor/project instructions; AGENTS.md unchanged.
+- User downloaded clean evaluation v1 metrics, manifest and log. Manifest matches frozen training source;
+  GPU reports feature-content provenance verified and independent rollout validation (30 rollouts / 630 windows).
+- Reconciled all four protocols against per-goal records: main 20/20, no-reloc 19/20, head 20/20, GT 20/20;
+  executed true-pose A* 16/20 each, failed goals 2/3/4/15. Identical goals and 80-frame baseline budget verified.
+- Independent prediction improvement 35.01%, h6 position 0.0652 m and offline blocked AUROC 0.9614 reproduced.
+  Closed-loop blocked AUROC 0.4652, recall zero (5/278 positives); all ablations also have zero recall.
+- Critic mean 0.8833, wrong actions 0.6511, shuffle/reverse near 0.999. Frozen source confirms sampling first
+  200 clips includes training rollouts: validation_independent does not certify critic independence.
+- Saved out/validation/clean-room-evaluation-audit.json with artifact hashes and consistency checks.
+  Updated evaluation plan, roadmap, implementation checklist and validation runbook. No source changes.
+- Stage time 2220.2 s; log stage exit 2305 s. Training + eval stage time about 1.78 T4-session hours;
+  this is measured runtime, not GPU billing. No tests rerun for artifact/docs-only changes.
+- Step 1 remains open: dense splat alignment, GPU interruption/resume, throughput and independent critic.
+  Step 2 remains queued for masked naming, blocked-head diagnosis, garden re-localisation. No Git commit/push.
+
+## 2026-11-11 — Remaining validation implemented and packaged; GPU upload blocked
+- Continued authorized Step 1 in confirmed World2 feature branch. Preserved AGENTS.md and earlier artifacts.
+- Added checkpoint-provenance critic sampling: only recorded validation rollouts, filtering before the clip cap,
+  rejecting missing/overlapping trajectories, mismatched contents or non-training normalization. Legacy scores
+  explicitly lack independence. Planning evaluation now supplies provenance for clean rollout-trained models.
+- GPU trainer persists Adam, LR schedule, strategy and NumPy/CPU/CUDA RNG. Legacy or changed-config training
+  resumes fail explicitly; completed reruns retain their step count. Added actual SIGKILL subprocess audit,
+  with unchanged schedule and full/resumed held-out PSNR comparison (CPU protocol passes; CUDA pending).
+- Independent box-surface depth/ID reference includes floor/walls/moved boxes and penalizes missing depth.
+  Prepared density sweep 0.20/0.08/0.03 m, accepting depth only at predefined 0.03 m; silhouettes await review.
+- New tests observed failing before implementation, then green. Fresh review found bootstrap time missing from
+  throughput gate; fixed kernel-T0 budget/report and added regression for 3h58 work + 8min bootstrap.
+- make check passes Ruff/format/mypy and 145 CPU tests, one GPU deselected, no warnings; log
+  out/validation/remaining-checks-final.log. Full CPU e2e completes (e2e-remaining.log); synthetic recovery 7/8,
+  tiny planner 0/2 remains a smoke diagnostic, not a model-quality gate pass. Critic sampling is independent.
+- E2E raw manifests use base HEAD; SOURCE_IDENTITY.json sidecar records the tested uncommitted snapshot.
+- Frozen source 9b7b60364150440fb60ba530627e389aab4ab7c2+worktree.7365454bcaf0e8f6 contains 151 source/config/test/payload files. Archive hashes, compiled
+  Python, <=50-character titles and pinned metadata verified. Private dataset world2-validation-src-20261111/1;
+  prepared kernels world2-validation-room-1111 and world2-throughput-room-1111. No source retraining requested.
+- Launch attempt failed at Kaggle authentication DNS for api.kaggle.com, before upload; neither new kernel launched.
+  User command: zsh out/validation/launch_remaining_validation.sh. After results inspection, throughput launcher
+  accepts the argument throughput (fresh 1000×64, includes bootstrap in four-hour session budget).
+- Updated runbook, roadmap, plan, current memory and ADR-018. No Git commit/push. Step 1 remains open for real GPU
+  evidence and silhouette review; later roadmap steps remain queued. No acceptance threshold weakened.
+
+## 2026-11-11 — GPU audit measured: critic passes, alignment/resume fail
+- Inspected user-downloaded world2-validation-room-1111 v1 outputs. Source identity matches
+  worktree.7365454bcaf0e8f6. Verified exact 30 held-out critic names against predictor provenance;
+  all disjoint from training. Independent mean AUROC 0.857778 passes; wrong actions 0.584444 remains weak.
+- Dense 0.03 m spacing: only 8/20 views have median depth error <0.02 m (range 0.010989–0.023625 m).
+  Depth coverage and proxy/seg pixel agreement are 1.0 throughout. Original RGB and moved proxy previews
+  inspected. Sampling errors decrease across 0.20/0.08/0.03 m; no production alignment pass claimed.
+- Full/resumed/completed-noop each finish at 7,000 steps; all six Adam steps and scheduler epochs match.
+  Full PSNR32.023209 vs resumed31.869753: delta0.153456 dB fails the unchanged0.1 dB gate.
+  Full/interrupted logs already differ at step100 (.1214 vs .1215 loss), before the2,000-step kill.
+  CUDA/run variability is a hypothesis; this comparison cannot isolate checkpoint restore as sole cause.
+- Saved remaining-gpu-audit.json with source/metric hash, holdout verification and checkpoint summaries.
+  Updated runbook, roadmap, evaluation plan, checklist and CLAUDE current phase. Throughput stays queued.
+- Prepared diagnostic-only world2-validation-diagnose-room-1111 using the existing pinned source dataset
+  and hashed embedded payload. It retains the continuous run's exact2,000-step checkpoint, continues it
+  to7,000, then compares two restarts from byte-identical copies, checking state immediately after restore.
+  Also measures0.015 m sampling on the same20 views. Original failed gates/defaults remain unchanged.
+- Shared-prefix CPU subprocess smoke initially exposed a missing CUDA-only state-report file; CPU mode
+  now explicitly reports that comparison unmeasured. Three CPU runs then match PSNR exactly; embedded
+  payload/source checks and shell syntax pass. Production src/tests unchanged, so full suite not rerun.
+- Diagnostic submission attempt failed at api.kaggle.com DNS before push; no diagnostic kernel launched.
+  User command: zsh out/validation/launch_gpu_diagnostics.sh. No new source dataset upload needed.
+- Step1 remains open. No Git commit/push; no acceptance thresholds weakened or historical metrics changed.
+
+## 2026-11-12 — Shared-checkpoint diagnostic verified; depth smoothing isolated on CPU
+- Confirmed World2 cwd/README and project context before updates. User downloaded diagnostic v1.
+- Verified payload/source hashes, actual shared-prefix checkpoint SHA-256, restart receipts, identical
+  eval cameras/configs and 7,000-step counts. Restore reports are exact before both continuations.
+  Full/restart-A/restart-B PSNR:31.9386/31.9494/32.0133 dB; differences0.0108/0.0746 dB, within0.1.
+  This supports variability in the earlier independent-prefix result; historical0.1535 failure preserved.
+- Finer0.015 m spacing improves depth pass views to16/20; original corner00/01/02 and moved corner00
+  still fail, maxima0.02167 m. Saved gpu-diagnostic-audit.json with verification and failed-view details.
+- Official gsplat1.5.3 source confirms default eps2d0.3 and +0.5 pixel-center rasterization (same as reference).
+  CPU slanted-plane experiment reproduces front-biased depth: spacing0.015/eps0.3 error0.03188 m,
+  eps0.05 error0.01307 m; alpha min>0.995. Density alone is insufficient; GPU confirmation still required.
+- Prepared world2-depth-filter-room-1112, using the same pinned source with hashed embedded payload,
+  no input data/training. Paired0.3/0.05 smoothing and0.03/0.015 spacing on same20 views; saves raw depth,
+  reference/seg arrays, corner previews and RGB change. Production defaults and thresholds untouched.
+- Launcher syntax, payload hashes/compilation and CPU diagnostic verified. Submission failed during
+  authentication on api.kaggle.com DNS; no new job launched. User command: zsh out/validation/launch_depth_filter.sh.
+- Updated current docs/checklist/runbook and memory. No production src/tests changed; previous145-test
+  result remains the latest suite run. No Git commit/push. Step1 open; throughput and steps2–5 queued.
+
+
+## 2026-11-12 — Depth-filter GPU pass verified and renderer option integrated
+- Inspected downloaded world2-depth-filter-room-1112 v1. Verified source/payload identity and
+  independently recomputed all 80 saved case/view depth metrics. At 0.03 m / eps2d=0.05,
+  all20 views pass unchanged2 cm gate (worst median1.7452 cm), coverage/proxy-seg agreement1.0.
+  Finer0.015 m /0.05 also passes20/20 (worst1.0020 cm). Original default failures retained.
+- Inspected original corner00 baseline/candidate RGB and moved corner00 proxy. Maximum per-frame
+  RGB MAE at0.03 m is0.00139. No blanket real-scene appearance claim.
+- Added explicit eps2d constructors/factory and renderer_eps2d stage configuration, default0.3
+  preserved. Eight new tests failed before implementation; focused14 then passed. Full make check
+  passes Ruff/format/mypy and153 CPU tests (one GPU deselected); full CPU e2e exits0.
+  Logs: smoothing-full-check.log, e2e-smoothing.log. GPU trial used a frozen-source override;
+  newly integrated API has CPU/adapter validation, not a fresh CUDA rerun.
+- Fresh narrow smoothing review approved without findings. Updated runbook, eval plan, roadmap,
+  task ledger, CLAUDE and ADR-019; AGENTS unchanged. No Git commit/push.
+- Throughput launcher verified pinned archive and existing upload identity, but dataset readiness
+  polling returned no status. Direct status command confirms api.kaggle.com DNS failure.
+  Interrupted launcher (exit130) before submission; no throughput receipt created.
+  Next local command: zsh out/validation/launch_remaining_validation.sh throughput.
+- Step1 remains open for throughput; controlled shared-prefix resume passes but earlier independent
+  comparison failure remains historical. Approved steps2–5 remain queued.
+
+
+## 2026-11-12 — Throughput verified; validation measurements complete
+- User downloaded throughput-audit.json and kernel log after CLI listing hit HTTP429.
+  Page size200 resolved retrieval. No repeat GPU job or source changes.
+- Verified audit equals logged report after JSON key normalization, stage metrics match,
+  manifest source matches frozen archive, all archive hashes match, both workers exit0.
+- Completed1,000 rollouts ×64 rendered frames; bootstrap60.460 s, workload2796.376 s,
+  measured session2856.836 s (47.61 min), two TeslaT4s,1.587 allocated GPU-hours. Gate passes.
+  Verification/hashes saved out/validation/throughput-verification.json. Remote audit counts
+  render metadata; individual media not downloaded/decoded locally. Platform publication
+  and later notebook HTML conversion are outside the measured workload interval.
+- Updated runbook, eval plan, roadmap, CLAUDE and checklist. Documentation-only turn;
+  no production code/test edits, no full suite rerun; latest prior suite153 passed.
+- Planned Step1 measurements complete with explicit limits: controlled shared-prefix resume
+  and opt-in dense synthetic depth pass; original failed configurations remain historical.
+  Next approved Step2: masked naming, closed-loop blocked-head diagnosis, garden re-localisation.
+  Phone input still needed for Step4. No Git commit/push; AGENTS unchanged.
+
+
+## 2026-11-12 — Step 2 diagnostic reporting and paired experiments prepared
+- Confirmed World2 cwd/README, feature branch codex/new-approach and existing uncommitted work.
+  Continued the approved incremental plan; AGENTS and historical GPU results unchanged.
+- Audited saved clean room blocked traces: main run5 majority-blocked +4 half-blocked steps;
+  all majority-blocked scores round to0. Thresholds0.05–0.5 give zero true positives in all
+  four protocols. Saved hashed diagnosis out/reliability/room-blocked-diagnosis.json. Rounding
+  prevents an exact-zero conclusion; no threshold-only fix or calibration improvement claimed.
+- Added unrounded blocked probabilities, normalized actions and context padding/RMS/max traces.
+  Added diagnostic confusion/sweep summaries and paired-navigation comparison that rejects
+  different starts/goals/headings. Original threshold/majority definition unchanged.
+- New tiny-probability test failed at rounded0 before implementation, then passed. Review found
+  missing coverage checks for equally truncated prediction/truth arrays. Four additional cases
+  failed then passed; headless legacy checkpoints explicitly unavailable. No other review findings.
+- Final make check166 passed,1 GPU deselected, Ruff/format/mypy clean; full CPU e2e exits0.
+  Both naming/planning payloads pass synthetic smoke checks against exact frozen-source overlays.
+  Logs out/reliability/final-check.log, frozen-naming-smoke.log, frozen-planning-smoke.log;
+  full pipeline out/validation/e2e-reliability.log. No remote quality claim from CPU stand-ins.
+- Prepared CPU paired original/mean naming on room+garden, T4 clean-room blocked diagnosis,
+  T4 legacy-garden re-localisation/no-reloc on20 matched goals. Training image resolution is
+  read from rollout manifest; garden holdout independence is not borrowed from room.
+- Reuse pinned source20261111/1 with hashed reporting overlays+payload. Full identity in
+  out/reliability/package.json ends reliability.b0a31d00ebb91644. No retraining or dataset upload.
+- Launch attempt failed on api.kaggle.com DNS before submission; no receipts/jobs. Ready command
+  zsh out/reliability/launch.sh submits naming (CPU), room and garden (T4); receipts prevent duplicates.
+- Step2 remains open for real crop-sheet precision review and raw blocked/garden results.
+  Updated runbook scene-reliability.md, roadmap, CLAUDE and plan. No Git commit/push.
+
+
+## 2026-11-13 — Naming and room Step2 outputs inspected
+- Naming and room v1 downloaded; garden queried COMPLETE. Garden download fails api.kaggle.com
+  DNS in session. No jobs relaunched or inputs overwritten.
+- Verified source identity, clean checkpoint hash, paired20 goals and all blocked diagnostic
+  summaries. Naming selected crops/views and non-label scene/physics fields match exactly.
+  Raw file hashes saved out/reliability/results-verification.json.
+- Visually reviewed fixed IDs0–9 on original/mean sheets. Garden counts right/wrong/undecidable/
+  abstained:3/4/2/1→5/0/1/4. Decidable named precision3/7→5/5 with coverage9/10→6/10.
+  Room counts2/0/2/6→1/0/1/8; masking loses clear sofa/armchair names. Assistant spot-check,
+  not independent full-scene truth; per-object notes in naming-visual-review.json. Defaults retained.
+- All-object label coverage:room24/67→19/67; garden28/39→11/39. No automatic adoption.
+- Room reloc20/20 vs19/20, recoveredgoal6, no regressions; mean drift0.1066 vs0.2469 m,
+  blocked moves14 vs79, mean extra runtime12.87 s/episode.
+- Raw blocked AUROC0.23663 (no-reloc0.11947), recall0/5 (0/37). Positive scores8.82e-14–2.06e-6.
+  Rounding exactly reproduces historical traces/AUROC0.46520 (0.46109); no new model regression.
+  Misses with padded/full history, reverse actions3/5 (35/37). Context RMSnear1 does not establish
+  feature equivalence. Action coverage/encoding remain hypotheses; no threshold/weight change.
+- Updated current docs/plan. No production changes/tests rerun; latest suite166 passed.
+  Next: download garden using runbook command, inspect pair, then decide remaining Step2 work.
+  No Git commit/push; AGENTS unchanged.
+
+
+## 2026-11-13 — Garden re-localisation verified
+- User downloaded garden v1. Recomputed matched20-goal comparison, no skipped goals,
+  blocked-head unavailable status, source identity and logged checkpoint hash. Saved
+  out/reliability/garden-verification.json with output hashes. Checkpoint bytes not downloaded.
+- Re-localisation20/20 vs19/20, recoveredgoal2, no regressions; mean final drift0.06656
+  vs0.16161 m, blockedmoves4 vs40, actions366 vs387. A* executed20/20 both arms.
+  Added runtime23.60 s/episode;66 corrections reduce immediate mean drift0.08376→0.04491 m.
+  Stage1774.43 s, matched training image256×192. Legacy window split, no blocked head,
+  validation_independent=false; rendered-observation comparison only.
+- All three Step2 experiments now audited. Naming stays opt-in, re-localisation supported
+  on both scenes; room blocked detector generalisation remains unresolved. No automatic
+  threshold tuning or new training claim. Updated runbook, eval plan, roadmap, CLAUDE and
+  checklist. Documentation-only turn; latest prior checks166 passed; no test rerun needed.
+- No Git commit/push; AGENTS and original experiment artifacts unchanged.
+
+
+## 2026-11-13 — Shared capture registry on the 6.SLI data root
+- Checked the data move to `/Volumes/WD Passport/6.SLI`: world2 reads nothing from it, so the
+  pipeline is unaffected. Owner then asked for one shared capture pool with per-product result
+  tracking and chose the index-only option (ADR-020). Spec and plan under `docs/superpowers/`.
+- Added `src/world2/capture/sli_sources.py` (registry, ingest records, CLI; stdlib only, Python 3.9+)
+  and `tests/test_sli_sources.py`. Capture stage accepts `source: {kind: video, capture: <id>}` via
+  `SLI_DATA_ROOT` and records a `world2` ingest; directory ingest skips `._*` sidecars.
+- Drive, additions only: `tools/sli_sources.py`, `sources/captures.json` (22 captures, 8.09 GB),
+  `products/{wldex,spatial-data-foundry,world2}/ingests.jsonl` (4 + 1 + 0 backfilled records),
+  new entries in `catalog.json` and `README.md`. `verify --full`: 0 problems.
+- Checks: ruff/format/mypy clean on src and tests; `make check` lint is red only because of the
+  unrelated `.claude/skills/diagram-design/scripts` folder.
+  Next: exclude that folder from ruff or remove it; have Foundry and WLdex call `record` on new
+  ingests; 360-footage reconstruction input remains separate work.
+- Review fix pass (one fresh reviewer, 0 critical, 6 important + 2 re-graded): `record` hashes by
+  default (`--skip-hash`); stage refuses non-mp4 and changed captures before writing frames, records
+  `failed` runs with frame counts, links re-runs with `supersedes`, and survives a record that cannot
+  be written; torn record lines and corrupt registries are reported by name; `report` flags orphaned
+  and mismatched records; the CLI no longer guesses a root without `sources/`; writes are fsynced.
+  24 registry tests. Deferred minors are listed in the session's final report.
+- No Git commit/push. Nothing on the drive moved, renamed or deleted.
+
+## 2026-11-14 — PRD, definition of done and specs for steps 1–5 (work spanned 13–14 Nov)
+- Owner asked for a status review against the PRD's definition of done. Neither existed. Reviewed
+  the implementation against `docs/03` §2 and the approved order instead: M1 resume and M3 depth
+  fail as written, the blocked-motion detector fails in closed loop, step 1 has evidence but is
+  not closed, step 2 is in progress, steps 3–5 are not started. README still says every gate is
+  met on room.
+- Owner then asked for a PRD and product specs. Added, docs only (ADR-021, proposed):
+  `docs/05-prd.md` (problem, goals, personas, v1.0 scope, roadmap, FR/NFR with acceptance
+  criteria, definition of done in §8, success metrics, risks, open questions Q1–Q9) and
+  `docs/specs/S1-audited-baseline.md`, `S2-blocked-motion.md`, `S3-object-edit.md`,
+  `S4-phone-capture.md`, `S5-browser-viewer.md`.
+- Updated: doc map and current phase in `CLAUDE.md`; Related lines in `docs/03` and `docs/04`
+  (plus a pointer in `docs/04`); eleven glossary terms; ADR-021.
+- No code, config, gate, threshold or result changed. Every new number is tagged `[estimate]`.
+- Found while writing, all recorded in the specs: capture keeps `fx fy cx cy` and drops the
+  distortion term with no undistortion (S4 §6.3); the registered captures are wide-angle or 360
+  footage, so S4 defaults to a fresh phone clip; `relocalize` is planar with 0.1 m / 5°
+  resolution, so the S4 real-photo target sits near the method's limit (S4 §6.7);
+  `GaussianSet.transformed` does not rotate colour coefficients (S3 §8).
+- Checks: none run; docs only. `make check` lint is still red from the untracked `.claude/skills`
+  folder (S1 specifies the ruff exclude).
+- Next: owner answers PRD §11, first Q3 (the two failing gates, S1 §6) and Q4/Q5 (which capture,
+  private upload). Then build S1 slices 1–2 (gate register, then the acceptance report on
+  SimRoom; CPU only). S3 slices 1–3 and S5 slice 1 also need no GPU and no owner input.
+- Open: work since the 9 Nov commit is uncommitted on `codex/new-approach`. No Git commit/push.
+
+## 2026-11-14 — Release plan v1.0 / v1.1 / v2.0, specs S6–S8, real-robot spinoff
+- Owner asked what version reaches the PRD's objective (v1.0 does), why 360 footage is left out
+  of reconstruction, and whether later versions could build worlds from one image, from 360
+  footage, and drive a real robot. Owner then decided: real-robot work is a potential spinoff
+  project, outside every definition of done; the PRD and specs carry v1.0, v1.1 and v2.0.
+- Rewrote `docs/05-prd.md` (ADR-022, proposed): scope by release (§4), roadmap steps 1–8 with a
+  spinoff section (§6), a Rel column on every requirement (§7), new groups H (360 footage),
+  I (few-view), J (single image and completion), NFR-8 provenance, NFR-9 model licences, a
+  definition of done per release (§8), goals G6–G8, open questions Q10–Q15. Section numbers are
+  unchanged. The v1.0 definition of done is unchanged.
+- Added `docs/specs/S6-360-footage.md` (v1.1), `S7-few-view-worlds.md` and
+  `S8-single-image-worlds.md` (v2.0). Tagged S1–S5 with their release; moved rows: S3-R9, S4-R10
+  and S4-R12 are P0 in v1.1; S5-R12 is P1 in v1.1; S3-R12 became S8-R5; S4-R13 became S6.
+- Updated: `CLAUDE.md` (current phase, doc map), `docs/04` (pointer, §4 mapping note), glossary
+  (16 terms), ADR-022.
+- No code, config, gate, threshold or result changed. New numbers are `[estimate]`; facts about
+  third-party models and pycolmap rig behaviour are `[verify]`.
+- Design calls recorded in the specs: 360 panoramas are cut into ideal pinhole views and grouped
+  in a sidecar `views.json`, so `cameras.json` is untouched, and the hold-out unit is the
+  panorama (S6); unknown floor is blocked, and few-view quality is measured by withholding views
+  from room and garden (S7); provenance needs `scene_program.json` v2, generation happens once
+  and is frozen, and the model-free `plane_patch` is both stand-in and baseline (S8).
+- Checks: none run; docs only.
+- Next: owner answers PRD §11 Q10–Q15, after Q3, Q4 and Q5, which still block steps 1 and 4.
+  Build order is unchanged: S1 slices 1–2 first. S6 slices 1–3 need nothing from step 4 and no
+  GPU; S7 slices 1–4 need no GPU and no owner decision.
+- Open: all work since the 9 Nov commit is uncommitted on `codex/new-approach`. No Git commit/push.
+
+## 2026-11-16 — Owner decisions on PRD §11 Q3, Q4, Q5, Q9 recorded (given 2026-11-14)
+- The owner answered four open questions on 2026-11-14. Each is now an accepted ADR.
+  - **Q3 → ADR-023, ADR-024.** Both gate exceptions accepted. M1 resume is measured on the
+    shared-prefix protocol; M3 depth is measured from the committed dense profile
+    `configs/validation/synthetic-dense.yaml`. Thresholds (0.1 dB, 2 cm) are unchanged and the
+    default-protocol result stays in the report. Per-asset smoothing is retrospective item RT-1.
+  - **Q4 → ADR-025.** A fresh phone clip is the step-4 source. A registered Insta360 clip in
+    flat form is the second option.
+  - **Q5 → ADR-025.** Private Kaggle upload is allowed. No image of the place goes in git. The
+    room is chosen with nothing sensitive in view while the free hosted GPU is used. Once the
+    hypothesis holds, a paid GPU on RunPod becomes an option beside the free T4.
+  - **Q9 → ADR-026.** No public licence. v1.0 is not a public release and the repo stays private.
+- Updated `docs/05-prd.md`: NFR-1 and NFR-4 wording, new NFR-10 (private compute option), a
+  "Retrospective: tuning after a release" list in §6 with RT-1, §8 note that the retrospective
+  list is outside every definition of done, §9 and §10 rows, §11 answers kept in place, new Q16.
+- Updated `docs/specs`: S1 (§6 rewritten as accepted decisions, example exception entries, new
+  S1-A12, build step 6), S4 (S4-R9 rewritten, new S4-R14 and S4-R15, capture-guide bullets, §6.5
+  source and privacy rules, new §6.8 private compute option, S4-A11 rewritten, new S4-A13),
+  S5 (hosting bounded by ADR-025 and ADR-026), S6 (privacy rule), S7 and S8 (Q14 note).
+- Updated `docs/03` (an "Accepted exceptions" block under the §2 table; no threshold changed),
+  `docs/04` (pointer), `CLAUDE.md` (current phase, ADR range), glossary (5 terms).
+- Readings of the owner's words that the owner should confirm: (1) the retrospective is a list
+  of tuning that refines released results, and RT-1 is judged on the refiner's result as well as
+  on depth; (2) "public hosting" is read as the free hosted GPU service, so public hosting of an
+  own-place world is recorded as not granted; (3) "no public license" is read as: not public, no
+  licence chosen, repo private. `README.md` and this project's `CLAUDE.md` still say
+  "open-source"; that wording states the aim and was left as is.
+- Evidence state: the 2026-11-13 shared-prefix file already satisfies ADR-023, so M1 needs no
+  new run. The 2026-11-13 depth result used a command-line override, so M3 stays `pending` until
+  one run from the committed profile passes (S1-A12; 0–0.5 GPU-hour allowance).
+- No code, config, gate threshold or result changed. `configs/gate_exceptions.yaml`,
+  `configs/validation/synthetic-dense.yaml` and any RunPod runner are specified, not built.
+  NFR-10 placement (v1.1, P1), the cost cap and the GPU choice are `[estimate]`; RunPod facts are
+  `[verify]`.
+- Checks: docs only; no test or pipeline run. A cross-reference check over the PRD, the eight
+  specs, `docs/03`, `docs/04`, `CLAUDE.md`, the ADRs, the glossary and this log found 0
+  unresolved references (26 ADRs, Q1–Q16, NFR-1…10, RT-1, every S-R and S-A ID, every cited spec
+  and PRD section).
+- Next: S1 slices 1–2 (gate register and acceptance report on SimRoom, CPU only), then the dense
+  profile file and its one run. S4 slices 1–4 need nothing from the owner.
+- Open: who records the step-4 clip and in which room (Q4, the one answer S4 slice 5 still
+  needs); Q16 (private compute option: release, cost cap, GPU, storage); Q1, Q2, Q6–Q8 and
+  Q10–Q15; whether `.claude/`, `AGENTS.md` and `skills-lock.json` are tracked; the go-ahead to
+  commit. All work since the 9 Nov commit is uncommitted on `codex/new-approach`. No Git
+  commit/push.
+
+## 2026-11-16 — Owner records the step-4 clip; paid GPU moved out of the development plan (ADR-027)
+
+- The owner said they can record the room clip and asked what format and procedure to follow.
+  The owner also said that RunPod is optional, for when the Kaggle T4 cannot satisfy the needs,
+  because it is an extra cost in the development plan, and that it could be used at production
+  time under a corresponding paid contract.
+- Recorded as **ADR-027** (accepted): development runs on the free T4; the paid GPU belongs to no
+  release, has no build slice and no spend; NFR-10 and S4-R14 are now P2. Two cases only: a
+  measured shortfall of the T4, started by its own ADR with a cost cap; or production under a
+  paid contract. The owner records the step-4 clip and chooses the room. ADR-027 supersedes the
+  "Privacy, later" clause of ADR-025 and its "v1.1, P1" placement. PRD §11 Q16 is answered and Q4
+  is answered in full. Q13 stays open.
+- The option is renamed from "private compute option" to "paid compute option" (PRD, S4, S6,
+  glossary). Consequence stated in the docs: a place with something sensitive in view is not
+  captured during development; it waits for production under a paid contract.
+- Updated: `docs/05-prd.md` (status, step-4 row, NFR-1, NFR-4, NFR-10, two risk rows, owner
+  dependencies, Q4, Q5, Q13, Q16), `docs/specs/S4-phone-capture.md` (status, §2 gaps, anti-goal,
+  S4-R14, §5 guide, §6.8 rewritten, §8 slices 5 and 8, §9 rows, §10), `docs/specs/S6` (privacy
+  line), `docs/04` (pointer), `CLAUDE.md` (current phase, ADR range), glossary (one term).
+- Capture guide (S4 §5) corrected against the code, read on 2026-11-16:
+  - The hand-over step named the shared registry, which does not take a phone clip:
+    `sli_sources scan` reads four fixed Insta360 folders and only `.mp4` / `.insv`, and a capture
+    named by ID must be an `.mp4`. Today the clip goes under `data/captures/` and the scene file
+    names it by `capture.source.path`. `ingest` reads `.mp4`, `.mov`, `.avi` and `.mkv`.
+  - Metric scale comes from the median camera height over the clip (`stages.py`), so the guide
+    now asks for four loops of similar length, a steady chest height on loops 1 and 4, and that
+    height written down as `proxy.camera_height_m`.
+  - One lens, no zoom (COLMAP fits a single camera). H.264 and standard dynamic range are a
+    precaution `[verify]`: decoding goes through OpenCV and nothing handles HDR.
+  - The scene file fixes the frame count (240 in the S4 example), so a longer clip spreads the
+    same frames thinner.
+- Gaps found and written into S4 §9, not fixed (docs only):
+  - No route takes an own clip into a Kaggle capture kernel: `configs/kaggle/capture.yaml` lists
+    `world2-src` only and takes `fetch_data` as upstream. Two routes for S4 slice 6: run the
+    capture stage on the development machine (CPU) and promote its output to the private
+    `world2-data` dataset, or attach a private dataset that holds the clip.
+  - `.gitignore` lists `*.mp4` but not `*.mov`, `*.MOV` or `*.insv`. Clips stay under `data/`.
+    Adding the patterns awaits the owner's word.
+  - The pre-flight check, lens handling and the registration gate are specified, not built.
+    Today the capture stage reports `ok` when one frame registers.
+- Readings the owner should confirm: (1) "cannot satisfy the needs" is read as a measured
+  shortfall of the T4 on a requirement of the release in hand, recorded by ADR with a cost cap
+  and the owner's approval of the spend; (2) "production" and "paid contract" are read as
+  conditions, not as a plan or a release; (3) work for a paying party is commercial use, so a
+  licence check on every model and dataset comes first (Q14) `[verify]`.
+- No code, config, gate threshold or result changed. No RunPod runner exists and none is planned.
+- Checks: docs only; no test or pipeline run. Cross-reference check re-run after the edits.
+- Next: the owner records the clip and a spare take. Then S4 slices 1–4 (pre-flight, lens,
+  registration gate), which need nothing more from the owner, and a CPU dry run of `ingest` and
+  COLMAP on the clip before any upload. S1 slices 1–2 are unchanged.
+- Open: the readings above and those of the previous entry; Q1, Q2, Q6–Q8 and Q10–Q15; the
+  `.gitignore` patterns; whether `.claude/`, `AGENTS.md` and `skills-lock.json` are tracked; the
+  go-ahead to commit. All work since the 9 Nov commit is uncommitted on `codex/new-approach`.
+  No Git commit/push.
+
+## 2026-11-16 — Owner defines the two paid-GPU cases (ADR-028)
+
+- The owner answered two readings left open by the previous entry. "Cannot satisfy the needs"
+  means that the specs and performance of the Kaggle T4 cannot satisfy the GPU needs of the
+  product. "Paid work" means the commercial projects that apply the product.
+- Recorded as **ADR-028** (accepted). It supersedes the wording of the two cases in ADR-027 and
+  the sentence that marked case 1 as the writer's reading. The procedure for case 1 is carried
+  over: the shortfall is shown on the T4 by a failed run or a measurement, and its own ADR names
+  the need, the evidence and a cost cap, with the owner's approval of the spend.
+- Updated: `docs/05-prd.md` (status, NFR-10, risk row, Q13 note, Q14 note, Q16),
+  `docs/specs/S4-phone-capture.md` (status, S4-R14, §6.8 cases, §9 row, §10), `docs/04`,
+  `CLAUDE.md` (current phase, ADR range), glossary (paid compute option; new term "production").
+- Consequences written down: commercial use is the owner's stated meaning of production, so a
+  licence check on every model and dataset is a precondition of that case `[verify]`; Q14 stays
+  open, and its default (research-only licences accepted while no release is public) would keep
+  a feature built on such a model out of a commercial project.
+- One reading left for the owner: a GPU need of the product is a requirement written in the PRD
+  or a spec, and a shorter wait for the developer is not one.
+- No code, config, gate threshold or result changed.
+- Checks: docs only; no test or pipeline run. Cross-reference check re-run after the edits.
+- Next: unchanged. The owner records the clip and a spare take; then a CPU dry run of `ingest`
+  and COLMAP on it, and S4 slices 1–4.
+- Open: Q1, Q2, Q6–Q8 and Q10–Q15 (Q14 now bears on commercial projects); the `.gitignore`
+  patterns for `*.mov` and `*.insv`; whether `.claude/`, `AGENTS.md` and `skills-lock.json` are
+  tracked; the go-ahead to commit. All work since the 9 Nov commit is uncommitted on
+  `codex/new-approach`. No Git commit/push.
+
+## 2026-11-16 — Video patterns added to `.gitignore`
+
+- The owner said yes to the question left open by the two previous entries. `.gitignore` now
+  lists `*.mov`, `*.MOV` and `*.insv` beside `*.mp4`.
+- Why: ADR-025 keeps every image of the place out of git. `data/` was already ignored whole; the
+  patterns guard a clip saved anywhere else in the repository. An iPhone writes `.MOV` and an
+  Insta360 writes `.insv`.
+- Updated: `.gitignore`; S4 §5 (hand-over step) and S4 §9 (the gap row now states the guard).
+- Checks: `git check-ignore` matches `clip.mov`, `clip.MOV`, `clip.insv` and `docs/take2.MOV`;
+  no tracked file matches the new patterns; no video file sits outside `data/`. No test or
+  pipeline run.
+- Not covered: `.avi` and `.mkv`, which `ingest` also reads, are not listed. `.MP4` is matched
+  on this Mac only because git ignores case here (`core.ignorecase=true`); on a case-sensitive
+  machine it would not be.
+- No other code, config, gate threshold or result changed.
+- Next: unchanged. The owner records the clip and a spare take; then a CPU dry run of `ingest`
+  and COLMAP on it, and S4 slices 1–4.
+- Open: Q1, Q2, Q6–Q8 and Q10–Q15; the reading of "a GPU need of the product" (previous entry);
+  whether `.claude/`, `AGENTS.md` and `skills-lock.json` are tracked; the go-ahead to commit.
+  All work since the 9 Nov commit is uncommitted on `codex/new-approach`. No Git commit/push.
+
+## 2026-11-16 — S1 closure: accepted exceptions, audited state, build-state note
+
+- Done: S1 build task 6 (docs only). The S1 work is committed on `codex/new-approach` (register,
+  evidence maps, acceptance reports, `docs-sync`, `check-record`, the dense-profile stage and its
+  kernel run v1, regenerated reports at b85e592); this entry closes it in the docs.
+- Audited state (`docs/results/<scene>.acceptance.json`): every scene `pending`, none `fail`.
+  Room 22 pass · 3 pending · 2 exception; garden 17 pass · 6 pending · 1 exception · 3 not in
+  scope; simroom 3 pass · 1 pending · 1 exception. `M1.resume_psnr` is `exception` (ADR-023,
+  0.0746 dB vs default 0.1535 dB); `M3.depth_alignment` is `exception` (ADR-024, dense-profile
+  run v1: 20/20, 1.745 cm vs default 8/20, 2.362 cm).
+- Updated: `docs/03` (header now states the audited state; "Accepted exceptions" gives status,
+  exception value and default value, "still owed" removed), PRD §5, §8 (annotation), §9, §11 Q3
+  and Q7, spec S1 (§7.1 build state, S1-A1…A12; not marked accepted), `docs/04`, `docs/01` (eval
+  contracts), both runbooks, `CLAUDE.md` (current phase, dev commands, register invariant),
+  README status (outside the markers), glossary (gate register, acceptance report, gate
+  exception, evidence map, attestation, legacy split).
+- Checks: `make check` 425 passed, 1 deselected, Ruff, mypy and `docs-check` clean; `make e2e-cpu`
+  green. No code, config, gate threshold, ADR status or result changed.
+- Next: S2–S5 are being built in `.worktrees/`: `s4/phone-capture` has build tasks 1–4 done, the last
+  two wait on the owner's capture drive and room clip; `s3/object-edit`, `s5/browser-viewer` and
+  `s2/blocked-motion` have plans committed and first build tasks in progress. Nothing is pushed or
+  merged.
+- Open: owner acceptance of S1; the go-ahead to push, so CI runs and `make check-record` can
+  record `M0.check_green` (S1-A10, S1-A11); CI (push to `main`, pull request; Python 3.11 and 3.13)
+  runs `make lint`, `make typecheck`, `make test` and `make e2e-cpu`, and covers docs-check only through
+  `make test` (`test_docs_sync.py`), with no step of its own; the `M1.ply_opens`
+  attestation; a decision on `M3.silhouette_alignment`; garden resume and throughput runs; room
+  closed-loop blocked motion fails (logged, not binding; S2); Q1, Q2, Q6–Q8, Q10–Q15; whether
+  `.claude/`, `AGENTS.md` and `skills-lock.json` are tracked.
+
+## 2026-11-17 — S1 final-review fix wave (A1–A16) and the room page from the clean chain
+
+- Done: the fix wave of the two whole-branch reviews of S1 (brief
+  `.superpowers/sdd/2026-11-16-s1-audited-baseline/final-fix-brief.md`), each behaviour change test-first.
+  Attestations name a file and its SHA-256 (else `pending`) and unknown gate or scene is exit 3; the
+  ADR-023 resume exception checks every protocol condition on its evidence; the dense exception needs the
+  profile's view count and `device: cuda`; `--verify` re-hashes every named file and fails on what it cannot
+  verify; `M0.check_green` counts only for the commit at HEAD and `world2 check-record` takes the local result
+  explicitly (`--local-green`); `M3.determinism` carries its proxy note; `M6.report_regenerated` requires every
+  declared stage in `sources`; `docs-check` fails on a page with markers and no report; the doc/register test
+  compares thresholds; `M5.lpips` split provenance reads `unknown` when the evidence names none.
+- Room page: `docs/results/mipnerf360_room.json` is now the byte copy of the clean CPU eval kernel
+  `world2-eval-mipnerf360-room-clean` v2 (name_objects v7, jepa_train -clean-20261109, jepa_plan_eval
+  -clean-1111); `world2 report` gained `--eval-kernel`, `--eval-version`, `--evidence-map` (status line names the
+  kernel; a section lists gate evidence read from other files; the critic row is labelled as this
+  evaluation's own figure).
+- Audited state after regeneration: room `fail` (21 pass · 1 fail · 3 pending · 2 exception;
+  `M6.report_regenerated` fails: no `refiner_probe` block in the clean eval report; `M2.named_objects` 23;
+  `M5.lpips` split `unknown`); garden and simroom unchanged (`pending`).
+- Checks: `make check` 488 passed, 1 deselected; Ruff, mypy, docs-check clean.
+- Open: room M6 (a clean eval run that mounts `refiner_probe`, or an owner ruling); everything open on
+  2026-11-16 stays open (S1-A10, S1-A11); docs/03 §2 prose for `M2.named_objects` ("24 named") and
+  `M6.report_regenerated` ("passed 2026-11-09") is gate wording and was left unchanged.
+
+## 2026-11-17 — S1 closure: room page from eval -clean v3, clean-tree acceptance reports
+
+- Done: the residuals of the S1 final re-review (brief
+  `.superpowers/sdd/2026-11-16-s1-audited-baseline/closure-brief.md`). The controller pushed the CPU eval kernel
+  `shengruan/world2-eval-mipnerf360-room-clean` v3 (`world2-src` v59 = d52fcfd) with `refiner_probe` in an explicit
+  `--upstream`; `docs/results/mipnerf360_room.json` is its byte-for-byte `report.json` (SHA-256 `3bf45831…`) and
+  the room page is rebuilt from it. `git_state` no longer counts the tracked `docs/results/*.acceptance.json`
+  copies as dirty (test first), so the three reports are made from a clean tree at commit 190e425 and record
+  `dirty: false`; `check_record.git_head` is unchanged. docs/03's M6 result note is marked historical; report
+  dates follow the UTC `generated.when` (2026-11-16).
+- Audited state after regeneration: room `pending` (22 pass · 0 fail · 3 pending · 2 exception;
+  `M6.report_regenerated` passes, the only gate that changed); garden (17 pass · 6 pending · 1 exception ·
+  3 not in scope) and simroom (3 pass · 1 pending · 1 exception) unchanged, both `pending`.
+- Checks: `make check` 489 passed, 1 deselected; Ruff, mypy, docs-check clean.
+- Next: owner review of S1; S2–S5 continue in `.worktrees/`.
+- Open: the owner items of S1 — the push that lets CI run (S1-A10, then `make check-record` for
+  `M0.check_green`), the `M1.ply_opens` attestation, a decision on `M3.silhouette_alignment`; garden resume and
+  throughput runs; re-review Minor 2 (`outside_evidence` table) and Minor 3 (ADR-023 conditions) are owner items.
+
+## 2026-11-17 — S5 browser viewer built and closed on `s5/browser-viewer` (not merged, not pushed)
+
+- Built S5 (roadmap step 5) by subagent tasks with a review after each: `world2 viewer export` writes a
+  viewer bundle `world2.viewer-bundle/1` (per-object splat pieces, program, labels overlay, rollout tracks
+  matched by accepted program hashes; ADR-032, proposed); the web app under `viewer/` (three + Spark 2.4.0,
+  ADR-033, proposed) shows the splat, object boxes and names, replays rollout tracks, previews and exports
+  an edit file `world2.edits/1`, loads an edit file, and switches between the before and after world of an
+  edited bundle (`--edit NAME --with-before`); `world2 viewer serve` binds `127.0.0.1` only; bench mode and
+  `viewer bench-record` exist for the owner's bench.
+- Final whole-branch review in two seats, one fix wave (`99ce156..9132b8c`), one re-review: 48 findings
+  addressed, none open, no Critical or Important left; six new minors are parked in the S5 ledger.
+- Acceptance (S5 §6.1): A1–A9 met; A10 pending (owner bench on the reference device); A11 pending (INT-1,
+  timed `make check` on the merged branch); A12 partly met (ADR-033 proposed, two runner-up claims `[verify]`).
+- S5-A9 on the room: bundle exported after the fix wave with the viewer built at `9132b8c` (`bundle.json`
+  sha256 `98e1b273…35ea`), `make viewer-e2e-room`: 592 corners on frames [0, 14, 29, 44, 59], largest error
+  2.571e-6 px (limit 2 px); the 5 cm fault gives 9.75 px and fails. The bundle is under `out/` and not in git.
+- Checks at the closing commit: `make check` exits 0 (652 passed, 1 deselected, generated blocks current;
+  a plain run with Node on the PATH, the Node-free run is repeated at INT-1); the fix wave recorded
+  `make viewer-check` (166 tests), `make viewer-e2e` (9 browser tests) and `make e2e-cpu` green at `9132b8c`.
+- No gate threshold changed. `docs/results/viewer.json` has no bench entry. Nothing pushed, merged or published.
+- Next: integration of the v1.0 branches (INT-1 timing and the Node-free run, INT-2 goldens), the owner's
+  bench for A10, the owner's review of the CI viewer job (`.github/`, commit `99ce156`).
+- Open: ADR-032 and ADR-033 are proposed; the S5 thresholds stay `[estimate]`; the reference device is this
+  Mac, provisional; CI runs `make viewer-check` only (no browser test); the parked minors and every
+  controller ruling are listed in the S5 report to the owner.
+
+## 2026-11-18 — S3 object edit: built, final review and fix wave, not merged
+
+- Done: S3 is built on branch `s3/object-edit` (33 commits on S1's head 01e54fe, which is merged in; nothing
+  pushed, not merged). Plan `docs/superpowers/plans/2026-11-16-s3-object-edit.md`, Tasks 1–9 plus the R2 fix,
+  M1 (merge of S1's head) and 6b, each with a task review: edit files and ops (`move`, `remove`, `add` of a box,
+  `set`; ADR-029, ADR-031), splat edit and residue, placement and settle, the `edit` stage with its merged index,
+  scan and `edit-pick` with a CPU dry plan, the critic on impossible edits, the four `S3.*` gates in the register
+  (logged, `binding: false`), the Edits section of the results page and `world2 report --add-artifacts`.
+  Room GPU runs on the free T4, 0.989 allocated GPU-h of the 2.0 h ceiling: R1 scan (`-s3scan-v1`, 0.595; 39 of
+  67 objects, all with at least 1,000 Gaussians), R2 demo (`-s3demo-v1`, 0.156; ended `partial`, clip planning
+  failed on the real room and was fixed on CPU), R2b demo (`-s3demo-v2`, 0.238; complete). Pulls are under the
+  main checkout's `out/s3/`.
+- Room demo (move 26, remove 18): source unchanged, determinism and settle (0.000106 m) pass; locality fails,
+  minimum 37.81 dB at view 8 against 40 dB `[estimate]` (median 66.86 dB; 3 of 24 views below 40); residue 0.894
+  for object 26 against the 0.1 warn level (reported, not gated). Critic, 23 valid pairs of 62 tried on 7 of 8
+  objects: AUROC 0.573 (95 % interval 0.454–0.684), embedded 0.469, floating 0.484, ghost 0.816; over the 21
+  distinct pairs 0.569 (0.433–0.692). The result is negative: the interval includes 0.5. ADR-030 (proposed)
+  records it and sets no threshold; 0.70 stays `[estimate]`.
+- Final review (whole branch): 0 Critical, 2 Important, 9 Minor. One fix wave (edeb66c, 7b02077, 2afb2ed): the
+  register reads the demo edit by name, `edits.demo.gates.*`, never the index's top-level copy (I1, spec
+  amendment (s)); absolute local paths removed from the runbook and the plan (I2); `add` mass must be positive;
+  `edit_splats` checks the program's base; an unreachable seed check removed from `pair_valid`; citations and
+  long lines. The scoped re-review approved all ten fixes. One Minor (`bootstrap_auroc` `paired` argument in the
+  shared `jepa/critic.py`) is deferred to integration.
+- Audited state after regeneration (reports made from a clean tree at 2afb2ed, commit 19ea842): room `pending`
+  (22 pass · 0 fail · 3 pending · 2 exception; five logged gates, `S3.locality_psnr` reads fail (logged));
+  garden `pending` (17 pass · 6 pending · 1 exception · 7 not in scope); simroom `pending` (3 pass · 1 pending ·
+  1 exception · 27 not in scope). The room report's four S3 rows name `edits.demo.gates.*`; values, statuses and
+  the evidence hash are unchanged. This commit also corrects the Edit index row of `memory/GLOSSARY.md`.
+- Checks: `make check` 705 passed, 1 deselected (124 s on an idle machine, 580 s on the closing run under
+  load); Ruff, mypy, docs-check clean. `make e2e-cpu` passes on 19ea842 (SimRoom acceptance: 1 pass, 31 not in
+  scope).
+- Next: owner review of S3; S2 closes after its evaluation kernel; then the integration of S1–S5 (INT-1: timed
+  `make check` on the merged branch, where S3 alone already reads about 124 s against the 120 s mark; INT-2: the
+  stable tie sort of the CPU renderer against S2's goldens).
+- Open: the locality failure on the room must be addressed before any ADR makes the S3 gates binding; ADR-029,
+  ADR-030 and ADR-031 are proposed, not accepted; spec amendments (m)–(p) await the owner (S3 §9), and (j), (k),
+  (q), (r), (s) are controller amendments open to veto; the critic does not see embedded or floating edits on
+  the room; the scan covered 39 of 67 objects and R1's locality ranks predate the camera fix; mesh `add` is
+  deferred; the deferred minors are in the workspace ledger. S3 counts GPU in allocated hours, S2 in session
+  wall hours; the owner confirms the unit.
+
+## 2026-11-18 — S2 blocked motion: built, evaluated (exit `open`), final review and fix wave, not merged
+
+- Done: S2 is built on branch `s2/blocked-motion` (32 commits on S1's head 01e54fe, this one included; S1's closure is
+  merged in; nothing pushed, not merged). Plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10,
+  the freeze follow-ups F1–F4 and the closing task C1, each with a task review: the shared episode sampler and
+  `plan_protocol`, the counterfactual probe of the blocked head (14-action panel) and `probe_metrics`, the four arms
+  (`head`, `nohead`, `posterior`, `costonly`) and the `blocked_correction` protocol key, fix B (posterior
+  moved-or-stayed check) and the fix D check, the stage `blocked_motion` with its kernel config, the frozen evaluation
+  profile with identity, pairing and disjointness checks, the decision CLI (`decide`, `closed` true / false / null)
+  and the S2 ledger, and the logged register entry `M4.blocked_motion` (`binding: false`).
+- Room runs on the free T4 (both kernel version 1): tuning `…-s2-tune` (code 035ddd9, `world2-src` v62, 20 goals, four
+  arms: all 20 / 20, executed A* 16 / 20; fix D did not fire, fix C did not qualify, retire candidate `nohead`), then
+  evaluation `…-s2-eval` (code 6ff5cc5, `world2-src` v64, 80 goals, frozen profile sha256 `96477dd2…`). Evaluation:
+  `head` 79 / 80 (drift 0.0831 m), `nohead` 78 / 80 (0.0782 m), executed A* 73 / 80; paired `nohead` − `head` success
+  −1 (95 % interval −4 to 2). Probe of the head, pooled: recall 0.2741, precision 0.0851, AUROC 0.6625 on 883
+  positives from 15 goals; reverse recall 0.0 on 237 positives (precision undefined). Exit `open`, `closed: null`: the
+  head is neither kept nor retired, no default changes (ADR-035, proposed; `docs/03` §4.5.1). Budget: 2.2444 session
+  wall hours of the 4.0 h ceiling (4.4889 allocated hours on two T4s); the unit awaits the owner.
+- Final review (whole branch): 0 Critical, 2 Important, 7 Minor, plus a triage of the 78 deferred ledger lines. One
+  fix wave (1acc5cc, a74ba59, 1077c46, c47c5f7, 20078fc): the spec's §6.6 states the probe rule as built and as frozen
+  before the evaluation (a class is `pending` when its support is unmet or a point metric is undefined; I1), the stale
+  `eval` lines of the spec (I2), a pool over different episode lists is refused, `choose_margin` refuses non-finite
+  distances, a `blocked` array of the wrong length raises, the eval manifest names the profile values that ran, the
+  non-JSON fallback nulls the rule block, the paired drift flag is named `paired_drift_slack_m`, ledger rows carry
+  `charged_s` and settle checks the version, refusal and test hardening, the doc items, and the move-only split of the
+  decision and the ledger into `eval/blocked_decision.py` and `eval/blocked_ledger.py`. After the wave `decide` on the
+  pulled evaluation gives a file byte-equal to the committed evidence (sha256 `a35bec08…`), and `ledger show` prints
+  the same totals. The scoped re-review found all 43 findings addressed and no new Critical or Important issue; its
+  one new Minor (the episode-list refusal does not reach rows rebuilt from `trace.npz`, so `decide` still relies on
+  the stage's pairing check) is parked with a ruling.
+- Audited state after regeneration (reports made from a clean tree at 20078fc, commit 6b22886): room `pending` (22
+  pass · 0 fail · 3 pending · 2 exception; logged gates `M4.blocked_auroc` pass 0.9614 offline and `M4.blocked_motion`
+  pending); garden `pending` (17 pass · 6 pending · 1 exception · 4 not in scope); simroom `pending` (3 pass · 1
+  pending · 1 exception · 24 not in scope). No gate changed status.
+- Checks: `make check` 667 passed, 1 deselected (312 s on the closing run; during the fix wave, under load, the
+  SimRoom stage fixture hit the 600 s test timeout twice and passed on rerun); Ruff, mypy, docs-check clean. `make
+  e2e-cpu` passes on 6b22886 (SimRoom acceptance: 1 pass, 28 not in scope; the run resumed the predictor checkpoint
+  already under `out/e2e`).
+- Next: owner review of S2; S4 Tasks 5–6 wait on the owner (capture drive, room clip); then the integration of S1–S5
+  (INT-1: timed `make check` on the merged branch, with the SimRoom stage fixture of
+  `tests/test_blocked_motion_stage.py` a first slow-tier candidate; INT-2: S3's stable tie sort against S2's macOS
+  goldens).
+- Open: the exit `open` itself (paths out: a larger evaluation set, a paired-interval retire condition, more reverse
+  data or fix C); whether an undefined precision at met support should read `measured`, which would turn `closed` from
+  `null` to `false` (`decide` can be re-run on the pull at no GPU cost, as a new rule version); the unit of the 4.0 h
+  ceiling; ADR-035 is proposed, not accepted; the keep limits and support minima are `[estimate]`; back-off still
+  reads simulator truth; S2-R9 (fix C) and S2-R10 (garden) were not run; the S2 value goldens are compared on
+  Darwin/arm64 only; the deferred minors are in the workspace ledger. The re-review's notes (a second `yaw_noise`
+  default in `planning_success`, list-length checks in the golden structure test, a private import across the split)
+  are ruled on there and go to integration.
+
+## 2026-11-18 — Local integration `int/v1.0`: S2 + S3 + S5 merged on S1, final review and fix wave, not pushed
+
+- Done: the closed spec branches are merged locally on branch `int/v1.0` (worktree `.worktrees/int-v1`), which
+  starts at S2's head 3e1afa6 (S1's head 01e54fe is in it). Six commits before the review: merge 7f14970
+  (`s3/object-edit` at 6f46829), d259723 (S2's three value goldens re-recorded), ef713af (wording of the golden
+  recorder), merge 3ea9af0 (`s5/browser-viewer` at 2e3df3b), 9500cff (the viewer's edit schema regenerated),
+  fbedec9 (acceptance reports regenerated on the merged tree, counts and phase note). S4 (phone capture) is not
+  in the merge: its Tasks 5–6 wait on the owner's drive and clip. Nothing is pushed; no spec is accepted.
+- Goldens (INT-2): S3's stable tie order in the CPU renderer (`src/world2/render/backend.py`) moves S2's value
+  goldens. They were recorded again from S2's base 1d4d1d7 with only that one line applied, and the result is
+  byte-equal to a recording on the merged tree without S2's three keys. 428 floats differ (plain 18, weighted
+  20, stage 390), 19 NaN-to-NaN pairs are unchanged, no integer, boolean, string, null or list length differs;
+  the largest shift is 17 % in the SimRoom drift after re-localisation. The message of d259723 says 447
+  (19 / 21 / 407): it counted the NaN pairs. The message is not rewritten; 428 is the count.
+- Viewer schema: `viewer/src/generated/edits.schema.json` predated S3's `set` operation and `AddObject.mass` > 0
+  (S5 had merged an early S3 state). It is regenerated with `uv run world2 viewer schema`, never hand-edited; a
+  test keeps it equal to the model.
+- Rulings that stand: the ADR headings in `memory/DECISIONS.md` read 029, 031, 030, 035, 032, 033 (each
+  branch's own append order, then merge order; ADR-034 is unused); `.github/workflows/ci.yml` is S5's file
+  unchanged and still awaits owner review before any push.
+- Final review (whole branch, 3e1afa6..fbedec9): 0 Critical, 3 Important, 7 Minor. One fix wave (d6e5782):
+  a home-directory path in the S5 plan document is made relative and a test now refuses such a path in any
+  tracked file; S3's `set` operation in the viewer gets its own reason text, a pinned test and its place in the
+  spec and the runbook (a `set` still holds back the preview of its object's moves, because it may change
+  mobility and the page's export writes moves only); a damaged `edits.json` makes `world2 viewer export --edit`
+  refuse instead of ending in a traceback; a test exports an edited world whose edit holds a `set`; `CLAUDE.md`
+  (ADR range, repo layout), `docs/05-prd.md` §5, the S3 spec status, the `docs/03` Related line, one test
+  docstring and this file's header line are brought up to the merged tree.
+  The re-review of the wave reads all ten findings addressed and no new breakage. The review's second Important
+  finding (I2), that the integration had no entry in this file, is closed by this entry.
+- Audited state (reports made from a clean tree at 9500cff, committed in fbedec9; not regenerated after the fix
+  wave, which touches no gate, evidence map or generated block; `acceptance --verify` passes on the closing
+  head): room `pending` (22 pass · 0 fail · 3 pending · 2 exception; six logged gates: `M4.blocked_auroc` pass,
+  `M4.blocked_motion` pending, `S3.source_unchanged` pass, `S3.locality_psnr` fail, `S3.settle_penetration`
+  pass, `S3.determinism` pass); garden `pending` (17 pass · 6 pending · 1 exception · 8 not in scope); simroom
+  `pending` (3 pass · 1 pending · 1 exception · 28 not in scope). No gate changed status against its branch.
+- Checks: `make check` passes on the closing tree (986 CPU tests, 1 deselected); on d6e5782 `make viewer-check`
+  passes (168 Vitest tests) and `make viewer-e2e` passes (9 Playwright tests); `make e2e-cpu` passed on fbedec9.
+- Next: owner decisions (below); S4 Tasks 5–6 when the drive is mounted and the clip exists; then S4 joins
+  `int/v1.0` and the v1.0 definition of done is read against the merged branch.
+- Open: push, pull request or merge of `int/v1.0` (the owner's call; nothing is pushed); owner review of
+  `ci.yml`, with the `npm audit` report of `viewer/` (5 high-severity advisories in S5's lockfile) and the
+  bundle-size warning; INT-1, the timing of `make check` (one run takes about 340 s on the loaded machine; the
+  median of three idle runs and a slow-tier split by ADR are still to do, and S5-A11 stays pending on it);
+  `S3.locality_psnr` fails on the room (logged, 37.81 dB against 40 `[estimate]`); ADR-029 … 033 and ADR-035 are
+  proposed; S2's goldens are compared on Darwin/arm64 only (the first Linux CI run is the test); the status
+  columns of the PRD requirement tables are out of date (a sweep at v1.0 acceptance); the deferred minors are
+  in the workspace ledger. Four statements in `docs/05-prd.md` §5 are still out of date and go
+  to the same sweep (reports "generated 2026-11-16"; "Edit, own capture, viewer — not built"; "489 CPU tests" on
+  `codex/new-approach`; blocked motion "subject of S2"). The message of d6e5782 labels the export refusal (I4) and
+  the `set` export test (T1); the review calls them M3 and M7, and the message is not rewritten. S3's amendments
+  (q), (r), (s) stay open to veto, as S3's own entry says; (m)–(p) await the owner.
+
+## 2026-11-23 — `int/v1.0` pushed as PR #3; `main` merged in with the v1.0 tree kept, Part H not carried
+
+- Done: `int/v1.0` (1ffc050) was pushed on 2026-11-18 and PR #3 was opened against `main`. The PR conflicts with
+  `main` in 21 files, so it cannot be merged and its CI run does not start. The cause: the two are parallel lines
+  from the base 9b7b603 (Part G). `main` is 37 commits past it: Part H of 2026-11-09 (32 commits, which reached
+  `main` without a pull request), the shared capture registry (PR #1) and `.github/CODEOWNERS` (PR #2).
+  `int/v1.0` is 120 commits past it and never held Part H; its five registry files are byte-identical to main's.
+  Ruling of the orchestrating session (2026-11-23, taken because the owner's answer could not be collected):
+  Part H is not carried. Merge f850d03 (parents 1ffc050, 07bb421) keeps the tree of 1ffc050 and carries only
+  `.github/CODEOWNERS` and main's Part H entry of this file, word for word, between the second 2026-11-09 entry
+  and the Part G entry, with a dated note under its heading. ADR-036 (proposed) lists the eight groups that are
+  not carried, each with its counterpart in this tree, and three candidates for a later port (garden refiner
+  evidence, seeded plan evaluation, naming crop modes and size prior). Found while writing it: the room evidence
+  map already reads the Part H output `name_objects` v7, whose naming code (size prior, minimum views) is not in
+  this tree; no evidence file changes. `CLAUDE.md` now states the push, PR #3 and the merge.
+- Validation (final tree): `git diff --quiet 1ffc050 HEAD -- src tests configs viewer kaggle docs/results Makefile
+  pyproject.toml uv.lock` exit 0; `make check` exit 0 (986 passed, 1 deselected); `uv run world2 docs-sync
+  --check` exit 0; acceptance dry runs into a scratch folder exit 2 (`pending`) for room (22 pass · 0 fail ·
+  3 pending · 2 exception), garden (17 pass · 6 pending · 1 exception · 8 not in scope) and simroom (3 pass ·
+  1 pending · 1 exception · 28 not in scope), equal to the committed reports except the `generated` block, and
+  `--verify` exit 0 for each. Before the merge commit, `make lint docs-check` exit 0. The viewer is not re-run
+  (`viewer/` is byte-identical to the tree checked on d6e5782).
+- Next: the controller pushes `int/v1.0` to update PR #3; the first CI run on Linux (also the first comparison
+  of S2's goldens off Darwin/arm64); the owner reviews `.github/workflows/ci.yml` and ADR-036.
+- Open threads: S4 Tasks 5–6 wait on the owner's drive and clip; INT-1, the timing of `make check`; the Part H
+  port candidates of ADR-036, each its own reviewed task.

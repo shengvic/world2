@@ -34,7 +34,31 @@ def test_recon_cpu_fit_improves_psnr(capture_dir: Path, tmp_path: Path) -> None:
     )
     after = evaluate_nvs(out, ds, r, max_views=2)["psnr"]
     assert after > before
+    assert out.meta["spacing"] == init.meta["spacing"]
     assert (tmp_path / "run" / "ckpt_latest.pt").exists() and load_json(tmp_path / "run" / "state.json")["step"] == 25
+
+
+def test_recon_resume_matches_uninterrupted(capture_dir: Path, tmp_path: Path) -> None:
+    from world2.recon.eval import evaluate_nvs
+    from world2.recon.train import steps_done
+    from world2.render.backend import CpuSplatRenderer
+
+    ds = ColmapDataset(capture_dir / "cameras.json", capture_dir / "frames" / "images", "train", val_every=4)
+    init = GaussianSet.load_pt(capture_dir / "gt" / "splats.pt")
+    cfg = ReconConfig(max_steps=8, checkpoint_every=4, log_every=100, ssim_weight=0.0)
+    full = train_cpu(cfg, ds, init, tmp_path / "full")
+    train_cpu(cfg, ds, init, tmp_path / "resumed", steps=4)
+    resumed = train_cpu(cfg, ds, init, tmp_path / "resumed")
+    renderer = CpuSplatRenderer()
+    delta = abs(
+        evaluate_nvs(full, ds, renderer, max_views=2)["psnr"] - evaluate_nvs(resumed, ds, renderer, max_views=2)["psnr"]
+    )
+    assert delta < 0.1
+    np.testing.assert_allclose(full.means.numpy(), resumed.means.numpy(), atol=1e-7)
+    # Calling a completed run is a no-op, including its persisted step counter.
+    repeated = train_cpu(cfg, ds, init, tmp_path / "resumed")
+    assert steps_done(tmp_path / "resumed") == 8
+    np.testing.assert_array_equal(repeated.means.numpy(), resumed.means.numpy())
 
 
 def torch_randn_like(t):  # type: ignore[no-untyped-def]
@@ -227,6 +251,21 @@ def test_capture_and_proxy_stages_end_to_end(tmp_path: Path, monkeypatch: pytest
         TimeBudget(deadline=0.0),
     )
     assert jf2["encoded"] == 0 and not jf2["complete"]
+
+
+def test_render_kernel_rejects_oversized_title_before_writing(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="50 characters"):
+        render_kernel("jepa_plan_eval", "mipnerf360_room", user="tester", suffix="-clean-20261109", out_root=tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_render_kernel_accepts_exactly_50_character_title(tmp_path: Path) -> None:
+    base = kernel_slug("jepa_plan_eval", "mipnerf360_room")
+    suffix = "-" + "x" * (49 - len(base))
+    folder = render_kernel("jepa_plan_eval", "mipnerf360_room", user="tester", suffix=suffix, out_root=tmp_path)
+    metadata = json.loads((folder / "kernel-metadata.json").read_text())
+    assert len(metadata["title"]) == 50
+    assert metadata["id"] == "tester/" + metadata["title"]
 
 
 def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -427,7 +466,7 @@ def test_report_sources_versions_and_summary_tables(tmp_path: Path, monkeypatch)
         "| headline | true pose |",
         "**20 / 20** dead-reckoned",
         "re-localisation every 5 steps",
-        "| success (Wilson 95 %) | 20 / 20 | 19 / 20 |",
+        "| success | 20 / 20 | 19 / 20 |",
         "## Refiner (M5)",
         "refined (nocfg)",
         "| LPIPS | 0.364 | 0.365 | 0.792 | 0.044 |",
@@ -467,32 +506,3 @@ def test_report_sources_versions_and_summary_tables(tmp_path: Path, monkeypatch)
         "tester/world2-refiner-eval-mipnerf360-room"
         in json.loads((full / "kernel-metadata.json").read_text())["kernel_sources"]
     )
-
-
-def test_plan_eval_seeds_job_files_from_an_input_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A plan-eval kernel mounted as an input root hands its finished (protocol, seed) jobs to a
-    re-run, which then plans only the missing ones (Part H top-up kernels)."""
-    from world2 import stages
-
-    prev = tmp_path / "prev" / "jepa_plan_eval" / "simroom" / "plans"
-    prev.mkdir(parents=True)
-    (prev / "planning_s0.json").write_text(json.dumps({"n_goals": 2, "success_rate": 1.0, "seed": 0}))
-    (prev / "planning_gt_s1.json").write_text(json.dumps({"n_goals": 2, "success_rate": 0.5, "seed": 1}))
-    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(tmp_path / "prev"))
-    ws = Workspace(tmp_path / "ws")
-    ctx = stages.StageContext("jepa_plan_eval", "simroom", {}, ws, TimeBudget.unlimited())
-    (ctx.out / "plans").mkdir(parents=True)
-    kept = json.dumps({"n_goals": 2, "success_rate": 0.0, "seed": 1})
-    (ctx.out / "plans" / "planning_gt_s1.json").write_text(kept)  # already there: kept, not overwritten
-    assert stages._seed_plans(ctx) == 1
-    assert json.loads((ctx.out / "plans" / "planning_s0.json").read_text())["seed"] == 0
-    assert (ctx.out / "plans" / "planning_gt_s1.json").read_text() == kept
-    assert stages._seed_plans(ctx) == 0
-    jobs = stages._plan_eval_jobs({"a": 1}, {"gt": {"a": 2}}, [0, 1])
-    assert [(k, s) for k, _o, s in jobs] == [("planning", 0), ("planning", 1), ("planning_gt", 0), ("planning_gt", 1)]
-    out: dict = {}  # type: ignore[type-arg]
-    done, missing = stages._merge_plans(
-        ctx, jobs, out, lambda runs: {"success_rate": runs[0]["success_rate"], "n": len(runs)}
-    )
-    assert done == ["planning_s0", "planning_gt_s1"] and missing == ["planning_s1", "planning_gt_s0"]
-    assert out["planning"]["n"] == 1 and out["success_rate_gt"] == 0.0

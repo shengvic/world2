@@ -133,7 +133,9 @@ def test_open_layout_planning_eval_runs() -> None:
         context=2,
         clip_len=4,
     )
-    assert out["n_goals"] == 2 and out["astar_success_rate"] == 1.0
+    assert out["n_goals"] == 2 and out["astar_reachable_rate"] == 1.0
+    assert out["astar_baseline_kind"] == "executed"
+    assert out["astar_success_rate"] == sum(g["astar_execution"]["success"] for g in out["per_goal"]) / 2
     for g in out["per_goal"]:
         assert 1.0 <= g["start_dist"] <= 3.0 and g["astar_path_m"] >= g["start_dist"] - 1e-6
 

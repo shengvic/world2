@@ -1,0 +1,26 @@
+edits: null                # path of the edit file; required unless scan: true
+renderer: auto             # as configs/rollouts.yaml:16; Kaggle runs pass -o renderer=gsplat (ruling 21)
+renderer_eps2d: 0.3        # the renderer's own default; never null
+settle_s: 2.0              # spec §5.5
+settle_gate_m: 0.02        # spec §5.5
+locality_min_db: 40.0      # [estimate]
+dilate_frac: 0.03          # [estimate]
+residue_warn: 0.10         # [estimate]
+orbit_views: 24            # [estimate]
+image_w: 256
+image_h: 192
+fov_x_deg: 70.0
+drive_frames: 64
+fps: 12
+seed: 0
+compare: true
+scan: false                # Task 5
+scan_views: 8
+scan_w: 128
+scan_h: 96
+scan_candidates: 64        # Task 5: 4 rings x 16 angles per object
+critic_enabled: false      # Task 6
+critic_pairs: 24           # [estimate]
+critic_max_tries: 72       # 3 seeds per pair slot
+critic_ranked: null        # Task 6 fix 1: the `world2 edit-pick` sidecar <edit stem>.ranked.json (repo-relative)
+critic_objects_ids: null   # R2-fix: an explicit list of object IDs for the critic pairs (objects_source "config")

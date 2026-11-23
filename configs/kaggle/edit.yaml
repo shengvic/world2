@@ -1,0 +1,6 @@
+accelerator: NvidiaTeslaT4
+timeout_s: 1200              # R1's value; R1 and R2 pass --timeout 1200 / 2160 explicitly [review 3, I5]
+margin_s: 120
+dataset_sources: [world2-src, world2-wheels, world2-models]
+upstream: [proxy]            # R2 replaces it with --upstream
+gpu_stack: true

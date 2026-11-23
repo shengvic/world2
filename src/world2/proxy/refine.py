@@ -77,6 +77,7 @@ class GeometricRefiner:
         max_scale: float = 0.5,
         max_views: int | None = 16,
         max_fev: int | None = 400,
+        max_yaw: float = np.pi / 4,
     ) -> None:
         self.max_iter = max_iter
         self.min_views = min_views
@@ -84,6 +85,7 @@ class GeometricRefiner:
         self.max_scale = max_scale
         self.max_views = max_views
         self.max_fev = max_fev
+        self.max_yaw = max_yaw
 
     def _targets(
         self, obj_members: list[tuple[str, int]], views: dict[str, ViewMasks], max_views: int | None = None
@@ -145,10 +147,10 @@ class GeometricRefiner:
             p0 = np.array([obj.pose.pos[0], obj.pose.pos[1], obj.pose.yaw, *size0])
             before = self._score(p0, obj, targets, cmap)
             lo = np.array(
-                [p0[0] - self.max_shift, p0[1] - self.max_shift, p0[2] - np.pi / 4, *(size0 * (1 - self.max_scale))]
+                [p0[0] - self.max_shift, p0[1] - self.max_shift, p0[2] - self.max_yaw, *(size0 * (1 - self.max_scale))]
             )
             hi = np.array(
-                [p0[0] + self.max_shift, p0[1] + self.max_shift, p0[2] + np.pi / 4, *(size0 * (1 + self.max_scale))]
+                [p0[0] + self.max_shift, p0[1] + self.max_shift, p0[2] + self.max_yaw, *(size0 * (1 + self.max_scale))]
             )
             objective = functools.partial(self._neg_score, obj=obj, targets=targets, cams=cmap, lo=lo, hi=hi)
             options: dict[str, float] = {"maxiter": self.max_iter, "xtol": 1e-2, "ftol": 1e-3}

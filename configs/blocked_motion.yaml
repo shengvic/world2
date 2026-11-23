@@ -1,0 +1,84 @@
+# S2 blocked motion (docs/specs/S2-blocked-motion.md): the probe panel, fix D, the arms and the tune / eval stage.
+probe:
+  # the counterfactual panel (S2 §6.1, plan ruling D4): K = 14 actions [v, w] in the planner's normalised
+  # action space, scored by the blocked head from the current context and labelled by the executor's grid at
+  # every planner step. Class by v: > 0 forward, = 0 turn, < 0 reverse (eval.planning_eval.probe_classes).
+  actions:
+    - [0.33, 0.0]   # forward: v ∈ {0.33, 0.67, 1.0} × w ∈ {0, +0.5, -0.5}
+    - [0.33, 0.5]
+    - [0.33, -0.5]
+    - [0.67, 0.0]
+    - [0.67, 0.5]
+    - [0.67, -0.5]
+    - [1.0, 0.0]
+    - [1.0, 0.5]
+    - [1.0, -0.5]
+    - [0.0, 1.0]    # turn in place, left and right
+    - [0.0, -1.0]
+    - [-0.5, 0.0]   # reverse at the back-off speed: w ∈ {0, +0.5, -0.5}
+    - [-0.5, 0.5]
+    - [-0.5, -0.5]
+
+# fix D (S2 §6.4 D, plan D7): is the back-off speed inside the training range of reverse actions?
+# A training reverse frame is near it when |v - backoff_speed| <= near; fix D fires when the near share of
+# reverse frames is below min_frac, and the back-off becomes minus the p90 of |v| of the reverse frames.
+# `eval.blocked_motion.backoff_coverage` computes it; the back-off speed itself stays in the stage config.
+fix_d:
+  near: 0.05
+  min_frac: 0.01   # [estimate]
+  replacement: p90
+
+# stage `blocked_motion` (S2 §6.3, plan Task 7). mode: tune runs the arms on seed-0 tuning goals. mode: eval
+# (S2 §6.1/§6.2, plan Task 8) reads every setting from the frozen profile configs/validation/blocked-motion-eval.yaml
+# (`python -m world2.eval.blocked_motion freeze` writes it); only mode and budget_s may be launched.
+mode: tune
+# budget_s: optional cap (s) on the stage's own work, checked before each arm and episode; null = the runner's only
+budget_s: null
+seed: 0                 # tuning episodes (sample_episodes seed)
+n_goals: 20
+# arms run in priority order (eval.blocked_motion.ARM_PRIORITY); each sets blocked_weight, blocked_correction and
+# posterior_margin (eval.blocked_motion.ARMS)
+arms: [head, nohead, posterior, costonly]
+# fix B (S2 §6.4 B, plan D8): causal calibration on the checkpoint's val_rollouts, every blocked step plus
+# `subsample` others
+fix_b:
+  subsample: 300
+# planner keys: equal to configs/jepa_plan_eval.yaml (a test keeps them equal); the arms set blocked_correction and
+# posterior_margin, so neither is a key here
+encoder: auto
+renderer: auto
+max_steps: 40
+image: [256, 192]
+cem:
+  horizon: 6
+  n_samples: 96
+  n_elite: 8
+  n_iter: 4
+  latent_weight: 1.0
+  pose_weight: 2.0
+  heading_weight: 0.3
+  collision_weight: 4.0
+  pose_anchor: current
+  blocked_weight: 2.0
+  blocked_threshold: 0.5
+waypoints: true
+lookahead_m: 0.9
+collision_margin_m: 0.1
+localization: deadreckon
+yaw_source: command
+backoff_after: 3
+backoff_steps: 2
+backoff_speed: -0.5     # fix D may replace it for every tuning arm (recorded in fix_d.backoff_speed_used)
+reloc_every: 5
+reloc:
+  xy_m: 0.3
+  yaw_deg: 15.0
+  steps: 3
+  refine: true
+  downsample: 2
+goal_radius: 0.5
+yaw_noise: 0.8
+coverage_mask: true
+context: auto
+goal_clip: true
+clip_len: 16

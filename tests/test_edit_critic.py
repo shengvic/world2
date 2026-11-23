@@ -1,0 +1,645 @@
+"""The critic on paired possible and impossible edits (S3 Task 6; S3-R7, S3-R8, S3-A11).
+
+One small baseline run (3 slots: floating, embedded, ghost) is made per module; the resume and recompute tests
+copy it. The predictor is an untrained, seeded one: the tests pin the protocol, not the AUROC value.
+"""
+
+from __future__ import annotations
+
+import shutil
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import torch
+from typer.testing import CliRunner
+
+from world2.cli import app
+from world2.common.budget import TimeBudget
+from world2.common.io import load_json, save_json, save_npz, save_torch
+from world2.eval import edit_critic as ec
+from world2.eval.jepa_metrics import critic_metrics
+from world2.jepa.critic import auroc, bootstrap_auroc
+from world2.jepa.encoder import TinyEncoder
+from world2.jepa.predictor import ActionConditionedPredictor, PredictorConfig
+from world2.jepa.train import load_predictor
+from world2.proxy.edit import placement_report
+from world2.proxy.program import SceneProgram
+from world2.recon.gaussians import GaussianSet
+from world2.render.backend import CpuSplatRenderer
+from world2.sim.world import SettleReport
+
+ROLLOUT_CFG: dict[str, Any] = {
+    "fps": 8,
+    "duration_s": 3.0,
+    "image_w": 48,
+    "image_h": 36,
+    "fov_x_deg": 70.0,
+    "cameras": ["follow"],
+    "seed": 0,
+}
+RANKED = [7, 6, 7]  # slot 0 floating box, slot 1 embedded bin, slot 2 ghost box
+CTX, HOR = 2, 2
+runner = CliRunner()
+
+
+@dataclass
+class Env:
+    program: SceneProgram
+    splats: GaussianSet
+    renderer: CpuSplatRenderer
+    model: ActionConditionedPredictor
+    ck: dict[str, Any]
+    encoder: TinyEncoder
+    cfg: dict[str, Any]
+    pred: Path
+    base: Path
+    summary: dict[str, Any]
+
+    def run(self, out: Path, **over: Any) -> dict[str, Any]:
+        cfg = {**self.cfg, **over}
+        same = cfg["predictor_path"] == self.pred
+        model, ck = (self.model, self.ck) if same else load_predictor(cfg["predictor_path"])
+        return ec.run_pairs(
+            self.program, self.splats, self.renderer, model, ck, self.encoder, ROLLOUT_CFG, out, cfg,
+            TimeBudget.unlimited(),
+        )  # fmt: skip
+
+
+def _save_predictor(path: Path, seed: int) -> None:
+    torch.manual_seed(seed)
+    model = ActionConditionedPredictor(PredictorConfig())
+    prov = {"context": CTX, "horizon": HOR}
+    save_torch(
+        path,
+        {
+            "state_dict": model.state_dict(),
+            "cfg": PredictorConfig().model_dump(),
+            "train_cfg": prov,
+            "split_provenance": prov,
+            "norm": None,
+        },
+    )
+
+
+@pytest.fixture(scope="module")
+def env(
+    tmp_path_factory: pytest.TempPathFactory,
+    edit_room: tuple[Any, SceneProgram, GaussianSet],
+    renderer: CpuSplatRenderer,
+) -> Env:
+    root = tmp_path_factory.mktemp("critic")
+    _, program, splats = edit_room
+    pred = root / "predictor.pt"
+    _save_predictor(pred, 0)
+    model, ck = load_predictor(pred)
+    enc = TinyEncoder()
+    cfg = {
+        "critic_pairs": 3,
+        "critic_max_tries": 9,
+        "settle_s": 0.5,
+        "settle_gate_m": 0.02,
+        "fps": 8,
+        "image_w": 48,
+        "image_h": 36,
+        "clip_len": 16,
+        "scan": {"ranked": RANKED},
+        "predictor_path": pred,
+        "encoder_config": {"encoder": "tiny"},
+        "device": "cpu",
+    }
+    base = root / "base"
+    e = Env(program, splats, renderer, model, ck, enc, cfg, pred, base, {})
+    e.summary = e.run(base)
+    return e
+
+
+def _settle(penetration: float) -> SettleReport:
+    return SettleReport(seconds=0.5, max_penetration=penetration, max_speed=0.0, moved={})
+
+
+def _copy(env: Env, tmp_path: Path) -> Path:
+    out = tmp_path / "critic"
+    shutil.copytree(env.base, out)
+    return out
+
+
+def _valid(d: Path) -> list[dict[str, Any]]:
+    return [r for r in (load_json(p) for p in sorted(d.glob("*/pair.json"))) if r["valid"]]
+
+
+def _pair_bytes(d: Path) -> dict[str, bytes]:
+    return {p.parent.name: p.read_bytes() for p in sorted(d.glob("*/pair.json"))}
+
+
+@dataclass
+class Spy:
+    encoded: list[str]  # pair dir names, one per encoded clip
+    scored: list[int]  # start steps, one per scored clip
+
+
+@pytest.fixture
+def spy(monkeypatch: pytest.MonkeyPatch) -> Iterator[Spy]:
+    import world2.jepa.features as features
+
+    s = Spy([], [])
+    enc, score = features.encode_rollout, ec.score_clip
+
+    def encode(encoder: Any, rollout_dir: Path, *a: Any, **k: Any) -> dict[str, np.ndarray]:
+        s.encoded.append(Path(rollout_dir).parent.name)
+        return enc(encoder, rollout_dir, *a, **k)
+
+    def scored(*a: Any, **k: Any) -> float:
+        s.scored.append(int(a[3]))
+        return score(*a, **k)
+
+    monkeypatch.setattr(features, "encode_rollout", encode)
+    monkeypatch.setattr(ec, "score_clip", scored)
+    yield s
+
+
+# ---- protocol units --------------------------------------------------------------------------------------------
+
+
+def test_auroc_direction_pinned() -> None:
+    pos, neg = [0.1, 0.2, 0.3], [0.5, 0.6, 0.7]
+    assert auroc(np.array(pos), np.array(neg)) == 1.0  # impossible scores higher: separated = 1.0
+    b = bootstrap_auroc(pos, neg, n=200, seed=0)
+    assert b == {"auroc": 1.0, "lo": 1.0, "hi": 1.0, "n_pos": 3, "n_neg": 3}
+    r = bootstrap_auroc(neg, pos, n=200, seed=0)
+    assert r["auroc"] == 0.0 and r["hi"] == 0.0
+    mixed = bootstrap_auroc([0.1, 0.5, 0.3, 0.7], [0.2, 0.6, 0.4, 0.2], n=300, seed=1)
+    assert mixed == bootstrap_auroc([0.1, 0.5, 0.3, 0.7], [0.2, 0.6, 0.4, 0.2], n=300, seed=1)
+    assert mixed["lo"] <= mixed["auroc"] <= mixed["hi"]
+    assert bootstrap_auroc([], [0.5]) == {"auroc": None, "lo": None, "hi": None, "n_pos": 0, "n_neg": 1}
+    assert auroc(np.array([0.5] * 3), np.array([0.5] * 3)) == 0.5  # identical scores: no separation
+    tie = bootstrap_auroc([0.5] * 3, [0.5] * 3, n=200, seed=0)
+    assert tie["lo"] <= 0.5 <= tie["hi"]
+    s = ec.summarise([])
+    assert s["threshold"] is None and s["threshold_status"] == ec.THRESHOLD_STATUS and s["a11_met"] is False
+
+
+def _row(i: int, cls: str, sha: str | None = None, valid: bool = True) -> dict[str, Any]:
+    clip = None if sha is None else {side: {"rgb.mp4": f"{sha}-{side}"} for side in ec.SIDES}
+    return {
+        "valid": valid,
+        "cls": cls,
+        "index": i,
+        "clip_sha256": clip,
+        "e_possible": 0.1 + 0.01 * i,
+        "e_impossible": 0.3 + 0.013 * ((i * 7) % 11),
+    }
+
+
+def _rows(n: int, repeats: int) -> list[dict[str, Any]]:
+    """``n`` valid rows over the three classes; the last ``repeats`` repeat the clips of the first ones."""
+    rows = [_row(i, ec.IMPOSSIBLE_CLASSES[i % 3], f"sha{i}") for i in range(n - repeats)]
+    rows += [_row(n - repeats + j, rows[j]["cls"], f"sha{j}") for j in range(repeats)]
+    return rows
+
+
+def test_summarise_counts_distinct_pairs() -> None:
+    rows = _rows(22, 2)
+    s = ec.summarise(rows)
+    assert (s["n_pairs_valid"], s["n_pairs_distinct"], s["a11_met"], s["a11_status"]) == (22, 20, True, "met")
+    assert sum(s["distinct_per_class"].values()) == 20 and set(s["distinct_per_class"]) == set(ec.IMPOSSIBLE_CLASSES)
+    assert s["auroc_distinct"]["overall"]["n_pos"] == 20 and s["auroc"]["overall"]["n_pos"] == 22
+    s = ec.summarise(_rows(21, 2))
+    assert (s["n_pairs_valid"], s["n_pairs_distinct"], s["a11_met"]) == (21, 19, False)
+    assert s["a11_status"] == "S3-A11 not met"
+    assert s["valid_per_class"] == {c: sum(1 for r in _rows(21, 2) if r["cls"] == c) for c in ec.IMPOSSIBLE_CLASSES}
+
+
+def test_summarise_auroc_unchanged_and_distinct_in_row_order() -> None:
+    rows = _rows(22, 2)
+    s = ec.summarise(rows)
+    assert s["auroc"]["overall"] == bootstrap_auroc([r["e_possible"] for r in rows], [r["e_impossible"] for r in rows])
+    keep = ec.distinct_valid(rows)
+    assert keep == rows[:20]
+    assert s["auroc_distinct"]["overall"] == bootstrap_auroc(
+        [r["e_possible"] for r in keep], [r["e_impossible"] for r in keep]
+    )
+
+
+def test_distinct_valid_rules() -> None:
+    a, b = _row(0, "ghost", "x"), _row(1, "ghost", "y")
+    dup = {**_row(2, "ghost", "x"), "e_possible": 9.0}
+    bare1, bare2 = _row(3, "ghost"), _row(4, "ghost")
+    bad = _row(5, "ghost", "x", valid=False)
+    assert ec.distinct_valid([a, b, dup, bare1, bare2, bad]) == [a, b, bare1, bare2]
+    assert ec.distinct_valid([dup, a]) == [dup]  # the first occurrence in row order is kept
+    assert ec.summarise([bare1, bare2])["n_pairs_distinct"] == 2
+
+
+def test_pair_records_in_run_order(tmp_path: Path) -> None:
+    for i in (104, 8, 10, 9):
+        save_json(tmp_path / f"{i:02d}" / "pair.json", {"index": i})
+    save_json(tmp_path / "11" / "pair.json", {"pair_id": "no-index"})  # no index: the folder name
+    got = [p.parent.name for p in ec._pair_records(tmp_path)]
+    assert got == ["08", "09", "10", "11", "104"]
+    assert sorted(p.parent.name for p in tmp_path.glob("*/pair.json")) != got
+
+
+@pytest.mark.slow  # the first user of the module-scoped `env` pays its baseline run (about 4 s)
+def test_pairs_balanced_and_deterministic(env: Env) -> None:
+    slots = ec.pair_specs(24, 72, [2, 3, 4, 6, 7])
+    assert len(slots) == 24 and all(len(t) == 3 for t in slots)
+    first = [t[0] for t in slots]
+    assert {c: sum(1 for p in first if p.cls == c) for c in ec.IMPOSSIBLE_CLASSES} == dict.fromkeys(
+        ec.IMPOSSIBLE_CLASSES, 8
+    )
+    flat = [p for t in slots for p in t]
+    assert len({p.pair_id for p in flat}) == len({p.seed for p in flat}) == len({p.index for p in flat}) == 72
+    assert slots == ec.pair_specs(24, 72, [2, 3, 4, 6, 7])
+    assert slots[1][2].pair_id == "05-1-6-49-embedded"  # R2-fix: try k of slot s takes object (s + k) mod n
+    assert ec.pair_objects(env.program, {"ranked": [7, 6, 4, 3]}, k=2) == [7, 6]
+    assert ec.pair_objects(env.program, None, counts={2: 600, 3: 10, 7: 501}, min_gaussians=500) == [2, 7]
+    a, b = (ec.make_pair(env.program, 7, 3, "floating") for _ in range(2))
+    assert a is not None and b is not None
+    assert (a.possible.sha(), a.impossible_sim.sha()) == (b.possible.sha(), b.impossible_sim.sha())
+
+
+def test_possible_place_is_clean_and_held(env: Env) -> None:
+    for oid, cls in ((7, "floating"), (6, "embedded"), (4, "ghost")):
+        pp = ec.make_pair(env.program, oid, 0, cls)
+        assert pp is not None
+        old, new = env.program.object_by_id(oid), pp.possible.object_by_id(oid)
+        assert placement_report(pp.possible, [oid])["possible"]
+        assert new.pose.pos[2] == old.pose.pos[2] and new.pose.quat == old.pose.quat
+        assert np.hypot(new.pose.pos[0] - old.pose.pos[0], new.pose.pos[1] - old.pose.pos[1]) >= 0.5 - 1e-9
+        for p in (pp.possible, pp.impossible_sim, pp.impossible_render):
+            assert p.object_by_id(oid).mobility == "static"
+        assert ec.settle_report(pp.possible, 0.5).max_penetration <= 0.02
+
+
+def test_floating_and_embedded_geometry(env: Env) -> None:
+    for seed in range(3):
+        fl = ec.make_pair(env.program, 7, seed, "floating")
+        assert fl is not None and fl.impossible_sim.sha() == fl.impossible_render.sha()
+        a, b = fl.possible.object_by_id(7).pose.pos, fl.impossible_sim.object_by_id(7).pose.pos
+        assert a[:2] == b[:2] and 0.3 <= b[2] - a[2] <= 0.6
+        em = ec.make_pair(env.program, 6, seed, "embedded")
+        assert em is not None and em.impossible_sim.sha() == em.impossible_render.sha()
+        obj = em.impossible_sim.object_by_id(6)
+        p0, n, thickness = ec.nearest_wall(em.possible, np.asarray(em.possible.object_by_id(6).pose.pos[:2]))
+        T = obj.pose.matrix()
+        half = np.asarray(obj.bbox_size(), dtype=np.float64) / 2
+        signs = np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)], dtype=np.float64)
+        corners = (signs * half) @ T[:3, :3].T + T[:3, 3]
+        depth = float(np.max(thickness / 2 - (corners[:, :2] - p0) @ n))  # past the inner face
+        n3 = np.array([n[0], n[1], 0.0])
+        extent = float(np.sum(np.abs(T[:3, :3].T @ n3) * half))
+        assert depth == pytest.approx(extent, abs=0.02)
+        assert not placement_report(em.impossible_sim, [6])["possible"]
+
+
+def test_ghost_programs_and_shas(env: Env) -> None:
+    pp = ec.make_pair(env.program, 7, 2, "ghost")
+    assert pp is not None
+    assert pp.impossible_render.sha() == pp.possible.sha()
+    sim = pp.impossible_sim.object_by_id(7)
+    assert sim.pose.model_dump() == env.program.object_by_id(7).pose.model_dump() and sim.mobility == "static"
+    assert pp.impossible_sim.sha() != pp.possible.sha()
+    ghost = next(r for r in _valid(env.base) if r["cls"] == "ghost")
+    assert ghost["render_program_sha"]["possible"] == ghost["render_program_sha"]["impossible"]
+    assert ghost["sim_program_sha"]["possible"] != ghost["sim_program_sha"]["impossible"]
+    for r in _valid(env.base):
+        assert r["predictor_sha256"] and r["encoder_config_sha256"] and r["seed"] is not None
+        assert set(r["clip_sha256"]) == {"possible", "impossible"}
+        assert not any(isinstance(v, str) and "/" in v for v in r.values())  # no paths in a record
+
+
+def test_pair_clips_share_the_spec_seed(env: Env) -> None:
+    """Final review M9: both clips of a pair come from one drive plan on the pair's seed (``s + k * n_slots``), so
+    the same route seed holds by construction; each saved clip records it as ``route_seed``."""
+    for r in _valid(env.base):
+        d = env.base / f"{r['index']:02d}"
+        seeds = {load_json(d / side / "meta.json")["route_seed"] for side in ec.SIDES}
+        assert seeds == {r["seed"]} and r["seed"] == r["slot"]  # try 0 of each baseline slot
+
+
+def test_ghost_crossing_inside_window(env: Env) -> None:
+    ghost = next(r for r in _valid(env.base) if r["cls"] == "ghost")
+    w0, w1 = ghost["window_frames"]
+    assert ghost["crossing_frames"] and any(w0 <= f < w1 for f in ghost["crossing_frames"])
+    pp = ec.make_pair(env.program, 7, 2, "ghost")
+    assert pp is not None
+    ok = _settle(0.0)
+    assert ec.pair_valid(pp, ok, np.array([5]), (0, 8)) == (True, None)
+    assert ec.pair_valid(pp, ok, np.array([12]), (0, 8)) == (False, "window")
+    assert ec.pair_valid(pp, ok, np.array([], dtype=np.int64), (0, 8)) == (False, "no_crossing")
+    assert ec.pair_valid(pp, _settle(0.05), np.array([5]), (0, 8)) == (False, "settle")
+    assert ec.choose_window(12, 4, 2, np.array([20, 21, 22])) == 8
+    assert ec.choose_window(12, 4, 2, None) == 0
+    with pytest.raises(ValueError):
+        ec.choose_window(3, 4, 2, None)
+
+
+def test_invalid_pair_resampled_and_counted(env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = ec.settle_report
+    calls: list[int] = []
+
+    def settle(program: SceneProgram, settle_s: float) -> Any:
+        calls.append(1)
+        return _settle(0.05) if len(calls) == 1 else real(program, settle_s)
+
+    monkeypatch.setattr(ec, "settle_report", settle)
+    out = tmp_path / "c"
+    s = env.run(out, critic_pairs=1, critic_max_tries=3)
+    rows = load_json(out / "energies.json")
+    assert [r["reason"] for r in rows] == ["settle", None]
+    assert s["tries_per_class"]["floating"] == 2 and s["valid_per_class"]["floating"] == 1
+    assert s["n_pairs_valid"] == 1 and s["a11_met"] is False
+    bad = load_json(out / "00" / "pair.json")
+    assert bad["clip_sha256"] is None and not (out / "00" / "possible").exists()
+    assert rows[1]["seed"] == 1  # try 1 of slot 0 uses seed 0 + 1 * n_slots
+
+
+def test_score_clip_matches_critic_metrics_window(env: Env, tmp_path: Path) -> None:
+    rng = np.random.default_rng(0)
+    z = rng.normal(size=(8, 16, 64)).astype(np.float16)
+    a = rng.uniform(-1, 1, size=(8, 2)).astype(np.float32)
+    norm = {"mean": rng.normal(size=64).tolist(), "std": rng.uniform(0.5, 2.0, size=64).tolist()}
+    save_npz(tmp_path / "clip.npz", z=z, action=a)
+    ref = critic_metrics(env.model, tmp_path, modes=("shuffle",), context=max(1, CTX // 2), window=CTX + HOR, norm=norm)
+    assert ec.score_clip(env.model, z, a, 0, CTX, HOR, norm) == pytest.approx(ref["energy_real"], abs=1e-6)
+    assert ec.score_clip(env.model, z, a, 4, CTX, HOR, None) != ec.score_clip(env.model, z, a, 0, CTX, HOR, None)
+    with pytest.raises(ValueError):
+        ec.score_clip(env.model, z, a, 5, CTX, HOR, None)
+
+
+def test_objects_source_recorded(env: Env) -> None:
+    """Fix B: the pair objects name their source exactly: ``ranked_file``, ``scan`` or ``fallback``."""
+    counts = {2: 600, 3: 10, 7: 501}
+    src = {"critic_min_gaussians": 500}
+    rf = ec.choose_objects(env.program, {**src, "scan": {"ranked": [6, 7]}, "objects_source": "ranked_file",
+                                         "scan_sha256": "ab" * 32}, counts)  # fmt: skip
+    assert rf == {"objects_source": "ranked_file", "objects": [6, 7], "scan_sha256": "ab" * 32, "not_placeable": []}
+    assert ec.choose_objects(env.program, {**src, "scan": {"ranked": [6]}}, counts) == {
+        "objects_source": "scan",
+        "objects": [6],
+        "not_placeable": [],
+    }
+    for scan in (None, {"ranked": []}):  # a scan without a ranked list falls back
+        assert ec.choose_objects(env.program, {**src, "scan": scan, "objects_source": "scan"}, counts) == {
+            "objects_source": "fallback",
+            "objects": [2, 7],
+            "not_placeable": [],
+        }
+    with pytest.raises(ValueError, match="objects_source"):
+        ec.choose_objects(env.program, {**src, "scan": {"ranked": [6]}, "objects_source": "other"}, counts)
+
+
+def test_rollout_config_mismatch_raises() -> None:
+    rc = ec.pair_rollout_config(ROLLOUT_CFG, {"fps": 8, "settle_s": 0.5})
+    assert (rc.fps, rc.camera, rc.image_w, rc.image_h, rc.n_frames, rc.settle_s) == (8, "follow", 48, 36, 24, 0.5)
+    with pytest.raises(ValueError, match="follow"):
+        ec.pair_rollout_config({**ROLLOUT_CFG, "cameras": ["orbit"]}, {})
+    for key, v in (("fps", 12), ("image_w", 64), ("image_h", 48)):
+        with pytest.raises(ValueError, match=key):
+            ec.pair_rollout_config(ROLLOUT_CFG, {key: v})
+
+
+# ---- runs ------------------------------------------------------------------------------------------------------
+
+
+def test_baseline_summary(env: Env) -> None:
+    s = env.summary
+    assert s["n_pairs_valid"] == 3 and s["valid_per_class"] == dict.fromkeys(ec.IMPOSSIBLE_CLASSES, 1)
+    assert s["threshold"] is None and s["stopped"] is False and s["a11_met"] is False
+    assert s["auroc"]["overall"]["n_pos"] == 3
+    assert s["objects_source"] == "scan" and s["objects"] == RANKED and "scan_sha256" not in s
+    assert load_json(env.base / "energies.json")[-1]["cls"] == "ghost"
+
+
+@pytest.mark.slow
+def test_recompute_matches_and_detects_tamper(env: Env, tmp_path: Path) -> None:
+    summary, bad = ec.recompute(env.base, env.pred)
+    assert bad == [] and summary["auroc"] == env.summary["auroc"]
+    assert (summary["objects_source"], summary["objects"]) == ("scan", RANKED)  # carried through unchanged
+    out = tmp_path / "local"
+    res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(env.base), "--predictor", str(env.pred),
+                              "--out", str(out)])  # fmt: skip
+    assert res.exit_code == 0, res.output
+    local = load_json(out / "recomputed.json")
+    assert local["auroc"] == env.summary["auroc"] and local["objects"] == RANKED
+    for target in (out, env.base / "inside"):  # --out exists, --out inside --dir
+        res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(env.base), "--predictor", str(env.pred),
+                                  "--out", str(target)])  # fmt: skip
+        assert res.exit_code == 2, res.output
+    assert not (env.base / "inside").exists()
+    tampered = _copy(env, tmp_path)
+    p = sorted(tampered.glob("*/pair.json"))
+    rec = next(load_json(q) for q in p if load_json(q)["valid"])
+    rec["e_possible"] += 1.0
+    save_json(tampered / f"{rec['index']:02d}" / "pair.json", rec)
+    _, bad = ec.recompute(tampered, env.pred)
+    assert len(bad) == 1 and rec["pair_id"] in bad[0]
+    res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(tampered), "--predictor", str(env.pred),
+                              "--out", str(tmp_path / "local2")])  # fmt: skip
+    assert res.exit_code == 1 and rec["pair_id"] in res.output
+
+
+def test_resume_skips_done_pairs(env: Env, tmp_path: Path, spy: Spy) -> None:
+    out = _copy(env, tmp_path)
+    energies = (out / "energies.json").read_bytes()
+    s = env.run(out)
+    assert spy.encoded == [] and spy.scored == []
+    assert s == env.summary
+    assert (out / "energies.json").read_bytes() == energies
+
+
+@pytest.mark.slow
+def test_resume_recomputes_on_changed_predictor(env: Env, tmp_path: Path, spy: Spy) -> None:
+    out = _copy(env, tmp_path)
+    pred = tmp_path / "other.pt"
+    _save_predictor(pred, 1)
+    env.run(out, predictor_path=pred)
+    n = len(_valid(env.base))
+    assert len(spy.scored) == 2 * n and len(set(spy.encoded)) == n
+    assert {r["predictor_sha256"] for r in _valid(out)} != {r["predictor_sha256"] for r in _valid(env.base)}
+
+
+@pytest.mark.slow
+def test_resume_recomputes_on_changed_clip(env: Env, tmp_path: Path, spy: Spy) -> None:
+    out = _copy(env, tmp_path)
+    target = _valid(env.base)[0]
+    name = f"{target['index']:02d}"
+    with (out / name / "impossible" / "rgb.mp4").open("ab") as f:
+        f.write(b"\0")
+    env.run(out)
+    assert set(spy.encoded) == {name} and len(spy.scored) == 2
+    assert _pair_bytes(out) == _pair_bytes(env.base)  # recomputed bytes equal the uninterrupted run's
+
+
+@pytest.mark.slow
+def test_crash_between_latents_and_scores(env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ruling 2: latents without a valid pair.json are re-encoded, never reused."""
+    valid = [f"{r['index']:02d}" for r in _valid(env.base)]
+    assert len(valid) == 3
+    out = tmp_path / "crash"
+    real = ec.score_clip
+    n = {"calls": 0}
+
+    def crash(*a: Any, **k: Any) -> float:
+        n["calls"] += 1
+        if n["calls"] == 3:  # the first clip of the second valid pair, after its latents are written
+            raise RuntimeError("crash")
+        return real(*a, **k)
+
+    monkeypatch.setattr(ec, "score_clip", crash)
+    with pytest.raises(RuntimeError, match="crash"):
+        env.run(out)
+    assert (out / valid[1] / "possible" / "latents.npz").is_file() and not (out / valid[1] / "pair.json").exists()
+    monkeypatch.setattr(ec, "score_clip", real)
+    import world2.jepa.features as features
+
+    enc = features.encode_rollout
+    encoded: list[str] = []
+    scored: list[int] = []
+
+    def encode(encoder: Any, rollout_dir: Path, *a: Any, **k: Any) -> dict[str, np.ndarray]:
+        encoded.append(Path(rollout_dir).parent.name)
+        return enc(encoder, rollout_dir, *a, **k)
+
+    def score(*a: Any, **k: Any) -> float:
+        scored.append(1)
+        return real(*a, **k)
+
+    monkeypatch.setattr(features, "encode_rollout", encode)
+    monkeypatch.setattr(ec, "score_clip", score)
+    env.run(out)
+    assert valid[0] not in encoded  # pair 1: neither encoded nor scored
+    assert encoded.count(valid[1]) == 2 and encoded.count(valid[2]) == 2  # pairs 2 and 3 encoded
+    assert len(scored) == 4  # pairs 2 and 3 scored, pair 1 not
+    assert _pair_bytes(out) == _pair_bytes(env.base)
+
+
+# ---- the stage's critic branch (fix round 1: A, B, gap #23, minor 2) -------------------------------------------
+
+SCENE = "simroom"
+BOX_MOVE = {"op": "move", "id": 7, "by": {"dpos": [0.6, -0.6]}}
+UPSTREAMS = ("rollouts", "jepa_features", "jepa_train")
+
+
+def _ranked_file(path: Path, program: SceneProgram, **over: Any) -> Path:
+    rec = {
+        "schema": "world2.edit-ranked/1",
+        "scene": SCENE,
+        "scan_sha256": "ab" * 32,
+        "program_sha": program.sha(),
+        "ranked": RANKED,
+        **over,
+    }
+    save_json(path, rec)
+    return path
+
+
+def _critic_ws(root: Path, env: Env, write_proxy: Any, upstreams: tuple[str, ...] = UPSTREAMS) -> dict[str, Any]:
+    """A workspace with the proxy and small fabricated critic upstreams; returns the edit stage config."""
+    from world2.common.paths import Workspace
+    from world2.kaggle.artifacts import write_manifest
+    from world2.proxy.edit import EditFile
+
+    ws = Workspace(root)
+    write_proxy(root, env.program, env.splats, SCENE)
+    confs = {"rollouts": ROLLOUT_CFG, "jepa_features": {"encoder": "tiny", "clip_len": 16}, "jepa_train": {}}
+    for name in upstreams:
+        d = ws.stage_dir(name, SCENE)
+        if name == "jepa_train":
+            _save_predictor(d / "predictor.pt", 0)
+        write_manifest(d, name, SCENE, "done", confs[name], [])
+    edits = root / "edits" / "c.json"
+    EditFile.model_validate(
+        {"schema": "world2.edits/1", "scene": SCENE, "name": "c", "base_program_sha": env.program.sha(),
+         "ops": [BOX_MOVE]}
+    ).save(edits)  # fmt: skip
+    from world2 import stages
+
+    cfg = stages.load_stage_config("edit", SCENE, None)
+    cfg.update(
+        {
+            "edits": str(edits),
+            "renderer": "cpu",
+            "fps": 8,
+            "image_w": 48,
+            "image_h": 36,
+            "orbit_views": 2,
+            "drive_frames": 8,
+            "settle_s": 0.5,
+            "critic_enabled": True,
+            "critic_pairs": 3,
+            "critic_max_tries": 9,
+            "critic_ranked": str(_ranked_file(root / "demo.ranked.json", env.program)),
+        }
+    )
+    return cfg
+
+
+def _stage(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+    from world2 import stages
+    from world2.common.paths import Workspace
+
+    return stages.run("edit", SCENE, cfg, Workspace(root), TimeBudget.unlimited())
+
+
+@pytest.mark.slow
+def test_stage_critic_resumes_and_records_source(env: Env, tmp_path: Path, proxy_artifact: Any, spy: Spy) -> None:
+    """A: a second stage call keeps ``<edit>/critic`` and reuses its valid pairs (no re-encode, same bytes)."""
+    cfg = _critic_ws(tmp_path, env, proxy_artifact)
+    _stage(tmp_path, cfg)
+    d = tmp_path / "artifacts" / "edit" / SCENE / "c"
+    first, n_enc, n_scored = _pair_bytes(d / "critic"), len(spy.encoded), len(spy.scored)
+    assert n_enc > 0 and first
+    (d / "stale.txt").write_text("x", encoding="utf-8")  # every other entry is still wiped
+    _stage(tmp_path, cfg)
+    assert (len(spy.encoded), len(spy.scored)) == (n_enc, n_scored)
+    assert _pair_bytes(d / "critic") == first and not (d / "stale.txt").exists()
+    m = load_json(d / "metrics.json")
+    c = m["critic"]
+    assert c["objects_source"] == "ranked_file" and c["objects"] == RANKED and c["scan_sha256"] == "ab" * 32
+    assert c["n_pairs_valid"] >= 1 and "stopped" not in c
+    assert set(m["inputs"]) == {"proxy", *UPSTREAMS}
+    from world2.eval import edit_plan as eplan
+
+    # (d) the dry plan made from this run's rollouts manifest records the stage's hash
+    prog = tmp_path / "scene_program.json"
+    env.program.save(prog)
+    man = tmp_path / "artifacts" / "rollouts" / SCENE / "manifest.json"
+    over = ["fps=8", "image_w=48", "image_h=36", "settle_s=0.5", "orbit_views=2", "drive_frames=8", "critic_pairs=1",
+            "critic_max_tries=1"]  # fmt: skip
+    args = ["edit-plan", "--program", str(prog), "--edits", cfg["edits"], "--scene", SCENE, "--critic",
+            "--ranked", cfg["critic_ranked"], "--rollouts-manifest", str(man), "--out", str(tmp_path / "plan.json"),
+            *[a for o in over for a in ("-o", o)]]  # fmt: skip
+    res = runner.invoke(app, args)
+    assert res.exit_code in (0, 1), res.output
+    plan = load_json(tmp_path / "plan.json")["critic"]
+    assert plan["rollouts_config_source"] == "manifest"
+    assert c["rollouts_config_sha256"] == plan["rollouts_config_sha256"] == eplan.rollouts_config_sha256(ROLLOUT_CFG)
+
+
+@pytest.mark.parametrize("missing", UPSTREAMS)
+def test_stage_critic_missing_upstream_raises_early(
+    env: Env, tmp_path: Path, proxy_artifact: Any, missing: str
+) -> None:
+    """Minor 2: a missing critic upstream raises before any edit output is written."""
+    cfg = _critic_ws(tmp_path, env, proxy_artifact, tuple(u for u in UPSTREAMS if u != missing))
+    with pytest.raises(ValueError, match=missing):
+        _stage(tmp_path, cfg)
+    assert not (tmp_path / "artifacts" / "edit" / SCENE / "c").exists()
+
+
+def test_stage_critic_ranked_file_checked_early(env: Env, tmp_path: Path, proxy_artifact: Any) -> None:
+    """B: a wrong sidecar schema or program hash, or a missing sidecar, raises before any edit output."""
+    cfg = _critic_ws(tmp_path, env, proxy_artifact)
+    side = Path(cfg["critic_ranked"])
+    for over, match in (({"program_sha": "0" * 64}, "program_sha"), ({"schema": "world2.edit-ranked/0"}, "schema")):
+        _ranked_file(side, env.program, **over)
+        with pytest.raises(ValueError, match=match):
+            _stage(tmp_path, cfg)
+        assert not (tmp_path / "artifacts" / "edit" / SCENE / "c").exists()
+    with pytest.raises(ValueError, match="critic_ranked"):
+        _stage(tmp_path, {**cfg, "critic_ranked": str(tmp_path / "absent.ranked.json")})

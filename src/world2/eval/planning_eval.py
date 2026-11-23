@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
+from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
 
@@ -12,10 +13,11 @@ import torch
 
 from world2.common.io import to_uint8
 from world2.common.log import get_logger
+from world2.eval.navigation_baseline import execute_astar
 from world2.eval.relocalize import RelocConfig, relocalize
 from world2.jepa.encoder import VideoEncoder
 from world2.jepa.features import frames_to_tensor
-from world2.jepa.planner import CemConfig, cem_plan, evaluate_sequence
+from world2.jepa.planner import CemConfig, cem_plan, evaluate_sequence, posterior_check, probe_first_step
 from world2.jepa.predictor import ActionConditionedPredictor
 from world2.jepa.train import binary_scores
 from world2.proxy.program import SceneProgram
@@ -31,6 +33,56 @@ from world2.sim.world import World
 log = get_logger("world2.eval")
 
 LOCALIZATIONS = ("deadreckon", "gt")
+PROBE_CLASSES = ("forward", "turn", "reverse")
+# what corrects the dead-reckoning step of a blocked move (S2 plan D6): the blocked head before the fact (the
+# default), nothing (re-localisation alone), or the moved-or-stayed check on the observed frame (fix B, Task 5)
+BLOCKED_CORRECTIONS = ("head", "none", "posterior")
+
+
+def probe_classes(panel: np.ndarray | Sequence[Sequence[float]]) -> list[str]:
+    """The class of each probe action [v, w] (S2 §6.1, plan ruling D4): ``forward`` for v > 0, ``turn``
+    for v = 0 (in place), ``reverse`` for v < 0."""
+    return [PROBE_CLASSES[0] if v > 0 else PROBE_CLASSES[1] if v == 0 else PROBE_CLASSES[2] for v, _w in panel]
+
+
+def probe_panel(probe: dict[str, Any]) -> np.ndarray:
+    """``probe["actions"]`` as a (K, 2) float64 panel of normalised actions in [-1, 1]."""
+    panel = np.asarray(probe.get("actions"), np.float64)
+    if panel.ndim != 2 or panel.shape[0] == 0 or panel.shape[1] != 2:
+        raise ValueError(f"probe.actions must be a non-empty list of [v, w] pairs, got shape {panel.shape}")
+    if not np.isfinite(panel).all() or (np.abs(panel) > 1).any():
+        raise ValueError("probe.actions must be finite and inside the normalised range [-1, 1]")
+    return panel
+
+
+def step_blocked_fraction(
+    grid: OccupancyGrid,
+    pos: np.ndarray,
+    yaw: float,
+    v: float,
+    w: float,
+    tb: int,
+    dt: float,
+    ctrl: DiffDriveController | None = None,
+) -> float:
+    """Simulator truth for one planner step of the normalised action (``v``, ``w``) from the true pose
+    (``pos``, ``yaw``): the executor of ``planning_success`` repeated without the world (scale by
+    ``max_v`` / ``max_w``, ``tb`` sub-steps of ``integrate(pos, yaw, v, w, dt)``, a sub-step whose end
+    is not ``grid.is_free`` keeps the position and applies the rotation). Returns the fraction of the
+    sub-steps refused; ``> 0.5`` is the majority label, ``> 0`` the any-blocked label (plan ruling D5)."""
+    c = ctrl or DiffDriveController()
+    vv, ww = float(v) * c.max_v, float(w) * c.max_w
+    p = np.array([float(pos[0]), float(pos[1]), float(pos[2]) if len(pos) > 2 else 0.0], np.float64)
+    y = float(yaw)
+    refused = 0
+    for _ in range(tb):
+        p2, y2 = DiffDriveController.integrate(p, y, vv, ww, dt)
+        if grid.is_free(p2[:2]):
+            p = p2
+        else:
+            refused += 1
+        y = y2
+    return refused / tb
 
 
 def _observe_at(
@@ -162,166 +214,173 @@ def carrot(path: Sequence[np.ndarray], xy: np.ndarray, lookahead_m: float) -> tu
     return pts[-1], float(np.arctan2(last[1], last[0])), True
 
 
-def wilson_interval(k: int, n: int, z: float = 1.959964) -> tuple[float, float]:
-    """Wilson score interval (95 % at the default ``z``) for ``k`` successes in ``n`` trials."""
-    if n <= 0:
-        return (0.0, 1.0)
-    p = k / n
-    denom = 1.0 + z * z / n
-    centre = (p + z * z / (2 * n)) / denom
-    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
-    return (max(0.0, float(centre - half)), min(1.0, float(centre + half)))
-
-
-def blocked_head_diagnostics(results: Sequence[dict[str, Any]], threshold: float = 0.5) -> dict[str, Any]:
-    """The blocked head on the executed steps the grid refused (truth > 0.5), split by what the
-    planner's context window held — a frame the grid refused (``ctx_blocked``) or a commanded stop
-    (``ctx_stop``) — against free steps, plus the head's highest probability over all CEM samples on
-    those steps (``p_max``): if even the best sample never crosses the threshold the head is blind,
-    if some do while the chosen action does not the CEM is selecting around it (ADR-013)."""
-    p, t, cb, cs, pm = [], [], [], [], []
-    for r in results:
-        pr, tr = r.get("blocked_pred_trace") or [], r.get("blocked_true_trace") or []
-        n = min(len(pr), len(tr))
-        if n == 0:
-            continue
-        p += [float(x) for x in pr[:n]]
-        t += [float(x) for x in tr[:n]]
-        cb += [bool(x) for x in (r.get("blocked_ctx_blocked_trace") or [False] * n)[:n]]
-        cs += [bool(x) for x in (r.get("blocked_ctx_stop_trace") or [False] * n)[:n]]
-        pm += [(None if x is None else float(x)) for x in (r.get("blocked_max_trace") or [None] * n)[:n]]
-    if not p:
-        return {"available": False}
-    pa, ta = np.asarray(p), np.asarray(t) > 0.5
-    cba, csa = np.asarray(cb, bool), np.asarray(cs, bool)
-    pma = np.asarray([np.nan if x is None else x for x in pm], np.float64)
-
-    def _mean(mask: np.ndarray, arr: np.ndarray = pa) -> float | None:
-        sel = arr[mask]
-        sel = sel[np.isfinite(sel)]
-        return float(sel.mean()) if sel.size else None
-
-    def _au(mask: np.ndarray) -> float:
-        return binary_scores(pa[mask], ta[mask], threshold)["auroc"] if mask.any() else float("nan")
-
-    free_ctx = ~cba
-    return {
-        "available": True,
-        "n_steps": int(ta.size),
-        "n_refused": int(ta.sum()),
-        "p_refused_mean": _mean(ta),
-        "p_refused_median": float(np.median(pa[ta])) if ta.any() else None,
-        "p_free_mean": _mean(~ta),
-        "n_refused_above": int((pa[ta] > threshold).sum()),
-        # the context window of the refused step held a refused frame / a commanded stop
-        "n_refused_ctx_blocked": int((ta & cba).sum()),
-        "n_refused_ctx_stop": int((ta & csa).sum()),
-        "p_refused_ctx_blocked_mean": _mean(ta & cba),
-        "p_refused_ctx_free_mean": _mean(ta & free_ctx),
-        "p_refused_ctx_stop_mean": _mean(ta & csa),
-        # transition: refused steps whose context held no refused frame vs free steps with such a context
-        "auroc_all": _au(np.ones_like(ta)),
-        "auroc_ctx_free": _au(free_ctx),
-        "auroc_ctx_blocked": _au(cba),
-        # the head over every CEM sample (first action) on the refused steps
-        "p_max_refused_mean": _mean(ta, pma),
-        "n_refused_any_sample_above": int(np.sum(pma[ta] > threshold)) if ta.any() else 0,
-        "n_refused_with_samples": int(np.isfinite(pma[ta]).sum()) if ta.any() else 0,
-        "threshold": threshold,
-    }
-
-
-POOL_TOTALS = ("total_blocked_moves", "total_replans", "total_backoffs", "total_est_blocked", "total_relocs")
-POOL_MEANS = ("mean_final_dist", "mean_closest", "mean_start_dist", "mean_drift_m", "mean_drift_deg")
-
-
-def pool_planning(runs: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """One protocol run per seed → the pooled result: successes over every goal with a Wilson 95 %
-    interval, goal-weighted means, summed totals, the blocked head scored over every executed step
-    and ``per_seed`` with each run's own numbers. Protocol fields come from the first run."""
-    runs = [r for r in runs if r.get("n_goals")]
-    if not runs:
-        return {"n_goals": 0, "successes": 0, "success_rate": 0.0, "wilson95": None, "per_seed": []}
-    n = int(sum(int(r["n_goals"]) for r in runs))
-    k = int(sum(int(r.get("successes", round(float(r["success_rate"]) * int(r["n_goals"])))) for r in runs))
-    out: dict[str, Any] = {
-        k_: v
-        for k_, v in runs[0].items()
-        if k_
-        not in {
-            "n_goals",
-            "n_goals_requested",
-            "stopped_early",
-            "seconds",
-            "overrides",
-            "seed",
-            "successes",
-            "wilson95",
-            "success_rate",
-            "per_goal",
-            "blocked_head",
-            "blocked_head_diag",
-            "mean_pose_err_1step_m",
-            "mean_reloc_shift_m",
-            "mean_drift_before_reloc_m",
-            "mean_drift_after_reloc_m",
-            *POOL_TOTALS,
-            *POOL_MEANS,
-        }
-    }
-    out.update(
-        {
-            "n_goals": n,
-            "successes": k,
-            "success_rate": k / n,
-            "wilson95": list(wilson_interval(k, n)),
-            "seeds": [r.get("seed") for r in runs],
-            "n_seeds": len(runs),
-            "n_goals_requested": int(sum(int(r.get("n_goals_requested", r["n_goals"])) for r in runs)),
-            "stopped_early": any(bool(r.get("stopped_early")) for r in runs),
-        }
+def planning_grid(program: SceneProgram, blocked: OccupancyGrid | None = None) -> OccupancyGrid:
+    """The robot's inflated planning grid (0.1 m cells, robot radius + 5 cm, ``blocked`` cells such as
+    the ``coverage_grid`` added): the grid ``planning_success`` samples episodes and plans A* on."""
+    return occupancy_from_program(
+        program, 0.1, inflate=(program.robots[0].radius if program.robots else 0.3) + 0.05, blocked=blocked
     )
-    w = np.asarray([int(r["n_goals"]) for r in runs], np.float64)
-    for key in POOL_MEANS:
-        vals = np.asarray([float(r.get(key, np.nan)) for r in runs])
-        ok = np.isfinite(vals)
-        out[key] = float((vals[ok] * w[ok]).sum() / w[ok].sum()) if ok.any() else float("nan")
-    for key in POOL_TOTALS:
-        out[key] = int(sum(int(r.get(key, 0) or 0) for r in runs))
-    pe = [(float(r["mean_pose_err_1step_m"]), int(r["n_goals"])) for r in runs if r.get("mean_pose_err_1step_m")]
-    out["mean_pose_err_1step_m"] = float(sum(v * c for v, c in pe) / sum(c for _, c in pe)) if pe else None
-    for key in ("mean_reloc_shift_m", "mean_drift_before_reloc_m", "mean_drift_after_reloc_m"):
-        rl = [(float(r[key]), int(r.get("total_relocs", 0))) for r in runs if r.get(key) is not None]
-        tot = sum(c for _, c in rl)
-        out[key] = float(sum(v * c for v, c in rl) / tot) if rl and tot else None
-    goals = [g for r in runs for g in r.get("per_goal", [])]
-    thr = float(runs[0].get("cem", {}).get("blocked_threshold", 0.5))
-    out["blocked_head"] = (
-        binary_scores(
-            np.concatenate([np.asarray(g["blocked_pred_trace"], np.float64) for g in goals]),
-            np.concatenate([np.asarray(g["blocked_true_trace"], np.float64) for g in goals]),
-            thr,
-        )
-        if any(g.get("blocked_pred_trace") for g in goals)
-        else {"available": False}
-    )
-    out["blocked_head_diag"] = blocked_head_diagnostics(goals, thr)
-    out["per_seed"] = [
-        {
-            "seed": r.get("seed"),
-            "n_goals": int(r["n_goals"]),
-            "successes": int(r.get("successes", round(float(r["success_rate"]) * int(r["n_goals"])))),
-            "success_rate": float(r["success_rate"]),
-            "mean_closest": r.get("mean_closest"),
-            "mean_drift_m": r.get("mean_drift_m"),
-            "total_blocked_moves": r.get("total_blocked_moves"),
-            "total_relocs": r.get("total_relocs"),
-            "seconds": float(sum(float(g.get("seconds", 0.0)) for g in r.get("per_goal", []))),
-        }
-        for r in runs
-    ]
-    out["per_goal"] = goals
+
+
+@dataclass(frozen=True)
+class Episode:
+    """One start/goal pair of the planning eval: ``path`` is the A* path on the planning grid,
+    ``heading`` the bearing from start to goal and ``yaw0`` the start yaw (``heading`` + noise)."""
+
+    goal: int
+    start: np.ndarray
+    goal_xy: np.ndarray
+    path: list[Any]
+    heading: float
+    yaw0: float
+
+
+def episode_key(start: Any, goal_xy: Any) -> tuple[float, ...]:
+    """The identity of an episode's positions: the floats of ``start`` then ``goal_xy`` (never the goal index).
+    ``sample_episodes(exclude=...)`` and ``blocked_motion.check_disjoint`` both compare these keys."""
+    return (*(float(x) for x in start), *(float(x) for x in goal_xy))
+
+
+def episode_keys(episodes: Iterable[Episode | None]) -> frozenset[tuple[float, ...]]:
+    """The ``episode_key`` of every episode of ``episodes`` (``None`` entries are skipped)."""
+    return frozenset(episode_key(e.start, e.goal_xy) for e in episodes if e is not None)
+
+
+def sample_episodes(
+    grid: OccupancyGrid,
+    n_goals: int,
+    seed: int,
+    yaw_noise: float,
+    min_dist: float,
+    max_dist: float,
+    goals: Sequence[tuple[np.ndarray, np.ndarray]] | None = None,
+    *,
+    exclude: Collection[tuple[float, ...]] | None = None,
+) -> list[Episode | None]:
+    """The episodes of ``planning_success`` in its rng order: per goal up to 50 tries of two
+    ``random_free_point`` draws (``min_dist``–``max_dist`` apart, A* reachable), then one yaw draw
+    ``uniform(-yaw_noise, yaw_noise)``. With ``goals`` only the yaw is drawn; a pair without an A*
+    path is skipped without a draw. ``None`` marks a goal index that produced no episode.
+
+    ``exclude`` (``episode_key`` tuples; default ``None`` = the draw above, draw for draw) names ``(start, goal)``
+    pairs that must not be drawn: a candidate that passed the distance test and whose key is in ``exclude`` is
+    rejected before ``plan_path`` is called and uses up one of the goal's 50 tries, like a pair at the wrong
+    distance; each rejection is logged at ``info``. Goal indices stay ``0 … n_goals - 1`` and the draw stays
+    deterministic for (grid, seed, n_goals, exclude). Start and goal are cell centres of the grid, so two seeds
+    can draw the same pair: the S2 evaluation draw uses ``exclude`` to stay disjoint from the tuning episodes.
+    ``exclude`` together with ``goals`` raises ``ValueError`` (fixed pairs are not drawn)."""
+    if exclude is not None and goals is not None:
+        raise ValueError("exclude and goals together: fixed pairs are not drawn, so there is nothing to reject")
+    rng = np.random.default_rng(seed)
+    out: list[Episode | None] = []
+    for g in range(len(goals) if goals is not None else n_goals):
+        path = None
+        if goals is not None:
+            start, goal = np.asarray(goals[g][0], np.float64)[:2], np.asarray(goals[g][1], np.float64)[:2]
+            path = plan_path(grid, start, goal)
+            if path is None:
+                log.warning("goal %d: no A* path from %s to %s, skipped", g, start, goal)
+                out.append(None)
+                continue
+        else:
+            for _ in range(50):
+                start, goal = random_free_point(grid, rng), random_free_point(grid, rng)
+                dist = float(np.linalg.norm(goal - start))
+                if min_dist <= dist <= max_dist:
+                    if exclude is not None and episode_key(start, goal) in exclude:
+                        log.info("goal %d: pair %s -> %s repeats an excluded episode, rejected", g, start, goal)
+                        continue
+                    path = plan_path(grid, start, goal)
+                    if path is not None:
+                        break
+            else:
+                out.append(None)
+                continue
+        assert path is not None
+        heading = float(np.arctan2(goal[1] - start[1], goal[0] - start[0]))
+        yaw0 = heading + float(rng.uniform(-yaw_noise, yaw_noise))
+        out.append(Episode(g, start, goal, list(path), heading, yaw0))
     return out
+
+
+@dataclass(frozen=True)
+class ContextOut:
+    """The planner's context at one step: ``z_ctx`` the last ``context`` normalised latents, ``past``
+    the per-step actions between them (``None`` for ``context`` 1), ``info`` the ``context_trace`` row."""
+
+    z_ctx: torch.Tensor
+    past: torch.Tensor | None
+    info: dict[str, Any]
+
+
+def _normalizer(norm: dict[str, Any] | None) -> Callable[[torch.Tensor], torch.Tensor]:
+    mean = torch.tensor(norm["mean"]) if norm and norm.get("mean") else None
+    std = torch.tensor(norm["std"]) if norm and norm.get("std") else None
+
+    def _norm(z: torch.Tensor) -> torch.Tensor:
+        return (z - mean.to(z.device)) / std.to(z.device) if mean is not None and std is not None else z
+
+    return _norm
+
+
+def encode_context(
+    encoder: VideoEncoder,
+    frames: Sequence[np.ndarray],
+    actions: Sequence[np.ndarray],
+    context: int,
+    tb: int,
+    clip_len: int,
+    norm: dict[str, Any] | None,
+    *,
+    cache: dict[int, ContextOut] | None = None,
+) -> ContextOut:
+    """Encode the last ``max(context · tb, clip_len)`` observed ``frames`` as one clip (the first view
+    repeated in front while the history is short), keep its last ``context`` latents normalised with
+    ``norm``, and average the ``actions`` between the context frames over each tubelet (zeros in front
+    while the history is short), as ``jepa.features`` does. With a ``cache`` (one episode's, keyed on
+    ``len(frames)``) an entry is reused instead of re-encoded and a new one is stored."""
+    return _encode_context(encoder, frames, actions, context, tb, clip_len, _normalizer(norm), cache=cache)
+
+
+def _encode_context(
+    encoder: VideoEncoder,
+    frames: Sequence[np.ndarray],
+    acts: Sequence[np.ndarray],
+    context: int,
+    tb: int,
+    clip_len: int,
+    _norm: Callable[[torch.Tensor], torch.Tensor],
+    *,
+    cache: dict[int, ContextOut] | None = None,
+) -> ContextOut:
+    if cache is not None and len(frames) in cache:
+        return cache[len(frames)]
+    need = context * tb
+    n_clip = max(need, clip_len)
+    ctx_frames = np.stack(frames[-n_clip:])
+    hist = acts[-(need - 1) :] if need > 1 else []  # actions between the context frames
+    ctx_acts = np.stack(hist) if len(hist) else np.zeros((0, 2), np.float32)
+    if len(acts) < need - 1:  # not enough history yet: the first view at rest fills in
+        ctx_acts = np.concatenate([np.zeros((need - 1 - len(acts), 2), np.float32), ctx_acts])
+    if ctx_frames.shape[0] < n_clip:
+        ctx_frames = np.concatenate([np.repeat(ctx_frames[:1], n_clip - ctx_frames.shape[0], 0), ctx_frames])
+    assert ctx_acts.shape[0] == need - 1, (ctx_acts.shape, need)
+    z_ctx = _norm(encoder.encode(frames_to_tensor(ctx_frames)[None])[0][-context:])
+    info = {
+        "observed_frames": min(len(frames), n_clip),
+        "padded_frames": max(0, n_clip - len(frames)),
+        "normalized_rms": float(z_ctx.float().square().mean().sqrt()),
+        "normalized_abs_max": float(z_ctx.float().abs().max()),
+    }
+    # per-step action of the context transitions = mean over each tubelet (as in features.py)
+    past = torch.from_numpy(ctx_acts[: (context - 1) * tb].reshape(context - 1, tb, 2).mean(1)) if context > 1 else None
+    out = ContextOut(z_ctx, past, info)
+    if cache is not None:
+        cache[len(frames)] = out
+    return out
+
+
+MIN_DIST, MAX_DIST = 1.0, 3.0  # the start-goal distance band of every planning episode (m); one source
 
 
 def planning_success(
@@ -338,8 +397,8 @@ def planning_success(
     goal_radius: float = 0.5,
     cem: CemConfig | None = None,
     seed: int = 0,
-    min_dist: float = 1.0,
-    max_dist: float = 3.0,
+    min_dist: float = MIN_DIST,
+    max_dist: float = MAX_DIST,
     blocked: OccupancyGrid | None = None,
     yaw_noise: float = 0.8,
     context: int = 2,
@@ -355,14 +414,22 @@ def planning_success(
     backoff_steps: int = 2,
     backoff_speed: float = -0.5,
     reloc: RelocConfig | None = None,
-    blocked_head_rule: bool = True,
+    probe: dict[str, Any] | None = None,
+    blocked_correction: str = "head",
+    *,
+    posterior_margin: float | None = None,
     should_stop: Callable[[], bool] | None = None,
+    episodes: Sequence[Episode | None] | None = None,
 ) -> dict[str, Any]:
     """Closed-loop CEM navigation on ``n_goals`` random start/goal pairs (A* reachable, ``min_dist``–
     ``max_dist`` apart, outside ``blocked`` cells such as the ``coverage_grid``; ``goals`` fixes the
-    pairs instead). Success: the robot base comes within ``goal_radius`` of the goal within
-    ``max_steps`` planner steps (docs/03 M4). The A* baseline is the shortest path length on the same
-    grid, reported per goal. The robot starts facing the goal up to ``yaw_noise`` radians off (0 =
+    pairs instead; ``episodes`` hands in the drawn list: it is run as given, ``sample_episodes`` is not called and
+    ``n_goals``, ``seed``, ``min_dist``, ``max_dist`` and ``yaw_noise`` play no part in choosing episodes;
+    ``episodes`` together with ``goals`` raises ``ValueError``). Success: the robot base comes within ``goal_radius``
+    of the goal within ``max_steps`` planner steps (docs/03 M4). The A* baseline executes a path in a fresh world
+    with true-pose feedback, the same starting heading, collision grid, and maximum frame budget.
+    Reachability and path length are separate from measured execution success.
+    The robot starts facing the goal up to ``yaw_noise`` radians off (0 =
     facing it). Every executed frame is observed; the planner's context is the last ``context`` latent
     steps (the predictor's training context) with the actions that produced them, and the goal latent
     comes from a short clip approaching the goal at full speed (``goal_clip``) rather than a repeated
@@ -391,6 +458,19 @@ def planning_success(
     ``cem.blocked_weight`` adds the mean predicted blocked probability of a CEM sample to its cost.
     Per goal the eval records the head's probability for every executed step next to the truth
     (``blocked_pred_trace`` / ``blocked_true_trace``) and scores it (``blocked_head``).
+    ``blocked_correction`` (S2, one of ``BLOCKED_CORRECTIONS``) says what corrects the dead-reckoning
+    step: ``"head"`` (the default; the rotation-only rule above), ``"none"`` (the head's prediction is
+    recorded but never holds the estimate; ``cem.blocked_weight`` is independent of it) or ``"posterior"``
+    (fix B, S2 §6.4 B: after every executed step the post-step context is encoded, and ``posterior_check``
+    compares its last latent with the predictor's first-step predictions under the commanded action and under its
+    rotation only; when ``d_cmd - d_rot > posterior_margin`` the robot is taken to have stayed and the
+    dead-reckoning step is rotation-only, the head's probability playing no part; ``posterior_margin`` is
+    required, a ``None`` margin raises ``ValueError``; without a pose head the check runs and is recorded but
+    never corrects, the dead-reckoning step then being the commanded kinematics). Only under ``posterior`` the
+    per-goal row carries
+    ``posterior_trace``: one record per executed step, ``{"posterior_stayed", "d_cmd", "d_rot"}`` (floats
+    unrounded, as ``blocked_pred_trace``). Encoder calls per episode: 1 + S under ``head`` / ``none`` (goal
+    latent, one context per step), 2 + S under ``posterior`` (the post-step encode also follows the last step).
 
     ``yaw_source`` (dead reckoning only): ``"command"`` (the headline since ADR-014) integrates the
     commanded rotation of the executed frames (ω · max_w · dt, which the executor applies in full
@@ -415,73 +495,71 @@ def planning_success(
     photometric match is at its best case: the number measures what re-localisation does to the
     dead-reckoning drift, not camera-to-splat robustness.
 
-    **Blocked-head diagnostics (Part H).** ``blocked_head_rule`` False keeps the head out of the
-    dead-reckoning rule (its probability is still traced and scored, so it stays a reported
-    diagnostic). For every executed step the eval also records whether the planner's context window
-    held a blocked frame or a commanded stop (``blocked_ctx_blocked_trace`` / ``blocked_ctx_stop_trace``)
-    and the head's highest probability over all CEM samples' first action (``blocked_max_trace``);
-    ``blocked_head_diag`` summarises them over the steps the grid refused. ``should_stop`` (the kernel
-    budget) ends the run between goals; ``n_goals`` then counts the goals actually run."""
+    **Counterfactual probe (S2 §6.1).** With ``probe`` (``{"actions": [[v, w], …]}``, the K-action panel
+    of ``configs/blocked_motion.yaml``) every planner step, back-off steps included, scores each panel
+    action with the blocked head from the current context (``probe_first_step``, one batched call)
+    and labels it from the simulator's true pose (``step_blocked_fraction``). It runs after the plan
+    and before the executor, draws from no rng and writes only to the trace: per goal ``probe_panel``
+    (K, 2), ``probe_classes`` (K) and ``probe_trace``, one record per step with ``probe_p`` (K, float64,
+    unrounded), ``probe_blocked_frac`` (K), ``is_backoff`` and ``true_pose`` (x, y, yaw). Without
+    ``probe`` the output is unchanged.
+
+    ``should_stop`` (S2 stage ``blocked_motion``) is called before each episode starts; when it returns
+    true the loop ends and the output gains ``stopped_early: true`` (absent otherwise, so with ``None``
+    the output is unchanged)."""
+    if max_steps <= 0 or fps <= 0 or goal_radius <= 0:
+        raise ValueError("max_steps, fps and goal_radius must be positive")
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     if localization not in LOCALIZATIONS:
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")
     if yaw_source not in ("head", "command"):
         raise ValueError(f"yaw_source must be 'head' or 'command', got {yaw_source!r}")
+    if blocked_correction not in BLOCKED_CORRECTIONS:
+        raise ValueError(f"blocked_correction must be one of {BLOCKED_CORRECTIONS}, got {blocked_correction!r}")
+    if blocked_correction == "posterior" and posterior_margin is None:
+        raise ValueError("blocked_correction 'posterior' (fix B) needs a posterior_margin; got None")
+    use_posterior = blocked_correction == "posterior"
+    margin = 0.0 if posterior_margin is None else float(posterior_margin)  # used only when use_posterior
     deadreckon = localization == "deadreckon"
+    panel = probe_panel(probe) if probe is not None else None
+    if panel is not None and model.blocked_head is None:
+        raise ValueError("the probe needs a blocked head; this checkpoint has none")
+    panel_classes = probe_classes(panel) if panel is not None else None
     use_reloc = deadreckon and reloc is not None and reloc.every > 0
     use_pose = model.pose_head is not None and (cem.pose_weight > 0 or cem.heading_weight > 0)
     use_coll = model.pose_head is not None and cem.collision_weight > 0
-    rng = np.random.default_rng(seed)
-    grid = occupancy_from_program(
-        program, 0.1, inflate=(program.robots[0].radius if program.robots else 0.3) + 0.05, blocked=blocked
-    )
+    grid = planning_grid(program, blocked)
     coll_grid = grid.inflated(collision_margin_m) if collision_margin_m > 0 else grid
     anchor_current = cem.pose_anchor == "current"
-    mean = torch.tensor(norm["mean"]) if norm and norm.get("mean") else None
-    std = torch.tensor(norm["std"]) if norm and norm.get("std") else None
+    _norm = _normalizer(norm)
     ctrl = DiffDriveController()
     tb = encoder.tubelet
     context = max(1, int(context))
     clip_len = max(tb, (int(clip_len) // tb) * tb)
     results: list[dict[str, Any]] = []
 
-    def _norm(z: torch.Tensor) -> torch.Tensor:
-        return (z - mean.to(z.device)) / std.to(z.device) if mean is not None and std is not None else z
-
-    n_episodes = len(goals) if goals is not None else n_goals
+    # the only draws of the eval's rng: every episode is sampled up front in the same order
+    if episodes is not None and goals is not None:
+        raise ValueError("episodes and goals together: pass the drawn list or the fixed pairs, not both")
+    if episodes is None:
+        episodes = sample_episodes(grid, n_goals, seed, yaw_noise, min_dist, max_dist, goals=goals)
+    n_episodes = len(episodes)
     stopped_early = False
-    for g in range(n_episodes):
-        if should_stop is not None and g > 0 and should_stop():
-            # the kernel budget: stop between goals and report the goals actually run (``n_goals``),
-            # so a pooled k / N stays honest instead of overrunning the kernel's time limit
-            log.warning("budget spent after %d of %d goals; the run stops here", g, n_episodes)
+    for ep in episodes:
+        if should_stop is not None and should_stop():
             stopped_early = True
             break
+        if ep is None:
+            continue
+        g, start, goal, path, heading, yaw0 = ep.goal, ep.start, ep.goal_xy, ep.path, ep.heading, ep.yaw0
         world = World.from_program(program)
-        path = None
-        if goals is not None:
-            start, goal = np.asarray(goals[g][0], np.float64)[:2], np.asarray(goals[g][1], np.float64)[:2]
-            dist = float(np.linalg.norm(goal - start))
-            path = plan_path(grid, start, goal)
-            if path is None:
-                log.warning("goal %d: no A* path from %s to %s, skipped", g, start, goal)
-                continue
-        else:
-            for _ in range(50):
-                start, goal = random_free_point(grid, rng), random_free_point(grid, rng)
-                dist = float(np.linalg.norm(goal - start))
-                if min_dist <= dist <= max_dist:
-                    path = plan_path(grid, start, goal)
-                    if path is not None:
-                        break
-            else:
-                continue
-        assert path is not None
+        dist = float(np.linalg.norm(goal - start))
         pts = [np.asarray(q, dtype=np.float64) for q in path]
         astar_m = float(sum(np.linalg.norm(b - a) for a, b in pairwise(pts)))
         path_corners = max(0, len(pts) - 2)  # vertices of the simplified A* path besides start and goal
-        heading = float(np.arctan2(goal[1] - start[1], goal[0] - start[0]))
-        yaw0 = heading + float(rng.uniform(-yaw_noise, yaw_noise))
+        baseline = execute_astar(
+            program, grid, start, goal, yaw0, fps=fps, max_frames=max_steps * tb, goal_radius=goal_radius
+        )
         world.set_robot_pose(np.array([start[0], start[1], 0.0]), yaw0)
         # goal latent: a clip arriving at the goal pose facing the direction we approach from
         gframes = goal_frames(
@@ -500,6 +578,7 @@ def planning_success(
         poses: list[np.ndarray] = []  # robot (x, y, yaw) at each observed frame (simulator truth)
         est: list[np.ndarray] = []  # the planner's pose estimate per frame (= poses under ``gt``)
         acts: list[np.ndarray] = []  # normalised action executed after each observed frame
+        ctx_cache: dict[int, ContextOut] = {}  # this episode's context encodings, keyed on len(frames)
         success = False
         prev: torch.Tensor | None = None
         steps_used = 0
@@ -523,14 +602,14 @@ def planning_success(
         drift_trace: list[float] = []  # |estimate − truth| of the latest estimated frame per step
         target_trace: list[list[float]] = []  # world xy of the goal pose the metric terms aimed at per step
         coll_trace: list[float] = []  # collision term of the chosen sequence per step
+        action_trace: list[list[float]] = []
+        context_trace: list[dict[str, Any]] = []
         blk_pred_trace: list[float] = []  # blocked head: probability that the executed action is blocked
         blk_true_trace: list[float] = []  # fraction of the executed step's frames the grid refused
-        blk_ctx_blocked_trace: list[bool] = []  # the context window held a frame the grid refused
-        blk_ctx_stop_trace: list[bool] = []  # the context window held a commanded stop (|v|, |ω| < 0.1)
-        blk_max_trace: list[float | None] = []  # highest blocked probability over the CEM samples (None: back-off)
-        frame_blocked: list[bool] = []  # per executed frame: the grid refused the move
         n_est_blocked = 0  # dead-reckoning steps integrated as rotation-only on the head's say-so
         reloc_trace: list[dict[str, float]] = []  # re-localisation: drift before / after, shift, renders
+        probe_trace: list[dict[str, Any]] = []  # counterfactual probe (S2 §6.1): scores and truth per step
+        posterior_trace: list[dict[str, Any]] = []  # fix B (S2 §6.4 B): moved-or-stayed check per executed step
         last_est_frame = 0
         t_goal = time.time()
         pos, yaw = world.robot_pose()
@@ -541,27 +620,13 @@ def planning_success(
                 poses.append(np.array([pos[0], pos[1], yaw], np.float64))
                 est.append(poses[0].copy())  # the start pose is known
             closest = min(closest, float(np.linalg.norm(pos[:2] - goal)))
-            if np.linalg.norm(pos[:2] - goal) < goal_radius:
+            if success or np.linalg.norm(pos[:2] - goal) < goal_radius:
                 success = True
                 break
-            need = context * tb
-            n_clip = max(need, clip_len)
-            ctx_frames = np.stack(frames[-n_clip:])
-            hist = acts[-(need - 1) :] if need > 1 else []  # actions between the context frames
-            ctx_acts = np.stack(hist) if hist else np.zeros((0, 2), np.float32)
-            if len(acts) < need - 1:  # not enough history yet: the first view at rest fills in
-                ctx_acts = np.concatenate([np.zeros((need - 1 - len(acts), 2), np.float32), ctx_acts])
-            if ctx_frames.shape[0] < n_clip:
-                ctx_frames = np.concatenate([np.repeat(ctx_frames[:1], n_clip - ctx_frames.shape[0], 0), ctx_frames])
-            assert ctx_acts.shape[0] == need - 1, (ctx_acts.shape, need)
-            z_ctx = _norm(encoder.encode(frames_to_tensor(ctx_frames)[None])[0][-context:])
+            ctx = _encode_context(encoder, frames, acts, context, tb, clip_len, _norm, cache=ctx_cache)
+            z_ctx, past = ctx.z_ctx, ctx.past
+            context_trace.append(ctx.info)
             trace.append(round(float((z_ctx[-1] - z_goal).pow(2).mean()), 4))
-            # per-step action of the context transitions = mean over each tubelet (as in features.py)
-            past = (
-                torch.from_numpy(ctx_acts[: (context - 1) * tb].reshape(context - 1, tb, 2).mean(1))
-                if context > 1
-                else None
-            )
             # the pose head's reference: the first context step = the first frame of its tubelet
             ref_idx = max(0, len(frames) - context * tb)
             cur = est[last_est_frame]  # the latest estimate (the first frame of the last executed step)
@@ -595,6 +660,7 @@ def planning_success(
                 backoff_left = backoff_steps
                 n_backoffs += 1
                 consec_blocked = 0
+            is_backoff = backoff_left > 0
             if backoff_left > 0:  # back off: reverse straight, no planning this step
                 backoff_left -= 1
                 override = torch.tensor([[float(backoff_speed), 0.0]] * cem.horizon, dtype=torch.float32)
@@ -604,20 +670,29 @@ def planning_success(
                     force_replan = True
             else:
                 plan = cem_plan(model, z_ctx, z_goal, cem, prev, past, goal_pose=goal_pose, collision=collision)
+            if panel is not None:  # after the plan, before the executor; reads truth, writes the trace only
+                probe_p, _z1 = probe_first_step(model, z_ctx, panel, past)
+                probe_trace.append(
+                    {
+                        "step": step,
+                        "probe_p": [float(x) for x in probe_p],
+                        "probe_blocked_frac": [
+                            step_blocked_fraction(grid, pos, yaw, float(pa[0]), float(pa[1]), tb, 1.0 / fps, ctrl)
+                            for pa in panel
+                        ],
+                        "is_backoff": is_backoff,
+                        "true_pose": [float(pos[0]), float(pos[1]), float(yaw)],
+                    }
+                )
             seq = plan.actions
             if goal_pose is not None and plan.pose is not None:
                 plan_trace.append(round(float((plan.pose[-1, :2] - goal_pose[:2]).norm()), 3))
             coll_trace.append(round(plan.parts.get("collision", 0.0), 3))
             p_blk = float(plan.blocked[0]) if plan.blocked is not None else None
             if p_blk is not None:
-                blk_pred_trace.append(round(p_blk, 3))
-                n_ctx = need - 1  # executed frames inside the context window
-                blk_ctx_blocked_trace.append(
-                    bool(any(frame_blocked[-n_ctx:])) if n_ctx > 0 and frame_blocked else False
-                )
-                blk_ctx_stop_trace.append(bool(np.any(np.all(np.abs(ctx_acts) < 0.1, axis=1))) if n_ctx > 0 else False)
-                blk_max_trace.append(round(plan.blocked_max, 3) if plan.blocked_max is not None else None)
+                blk_pred_trace.append(p_blk)
             a = seq[0]
+            action_trace.append([float(x) for x in a])
             if backoff_left == 0 and not force_replan:
                 prev = torch.cat([seq[1:], seq[-1:]], 0)
             v, w = float(a[0]) * ctrl.max_v, float(a[1]) * ctrl.max_w
@@ -632,25 +707,37 @@ def planning_success(
                 else:
                     n_blocked += 1  # blocked: only the rotation is applied (as the rollout executor does)
                     last_step_blocked += 1
-                frame_blocked.append(not grid.is_free(p2[:2]))
                 yaw = y2
                 world.set_robot_pose(pos, yaw)
                 world.advance(1.0 / fps)
+                frame_distance = float(np.linalg.norm(world.robot_pose()[0][:2] - goal))
+                closest = min(closest, frame_distance)
+                success = success or frame_distance < goal_radius
                 acts.append(np.array([float(a[0]), float(a[1])], np.float32))
                 frames.append(_observe(world, assets, renderer, *image))
                 poses.append(np.array([pos[0], pos[1], yaw], np.float64))
                 k2, ky = DiffDriveController.integrate(kin, float(kin[2]), v, w, 1.0 / fps)
                 kin = np.array([k2[0], k2[1], ky], np.float64)
             pos, yaw = world.robot_pose()
+            stayed = False
+            if use_posterior:  # the post-step context after every executed step, reused as the next context
+                post = _encode_context(encoder, frames, acts, context, tb, clip_len, _norm, cache=ctx_cache)
+                stayed, d_cmd, d_rot = posterior_check(
+                    model, z_ctx, post.z_ctx[-1], a.detach().cpu().numpy(), past, margin
+                )
+                posterior_trace.append({"posterior_stayed": stayed, "d_cmd": d_cmd, "d_rot": d_rot})
+            elif not success and step + 1 < max_steps:  # the next iteration's context, encoded once and reused there
+                _encode_context(encoder, frames, acts, context, tb, clip_len, _norm, cache=ctx_cache)
             consec_blocked = consec_blocked + 1 if last_step_blocked > 0 else 0
             if p_blk is not None:
-                blk_true_trace.append(round(last_step_blocked / tb, 3))
+                blk_true_trace.append(last_step_blocked / tb)
             if deadreckon:
                 # the head's prediction for the first frame of the executed step, relative to ``ref``
                 # (its estimate), composed into the world: that is all the planner knows of its motion
                 if plan.pose is not None:
                     rel = plan.pose[0].numpy()
-                    if blocked_head_rule and p_blk is not None and p_blk > cem.blocked_threshold:
+                    head_holds = blocked_correction == "head" and p_blk is not None and p_blk > cem.blocked_threshold
+                    if head_holds or (use_posterior and stayed):
                         rel = np.array([0.0, 0.0, rel[2], rel[3]], np.float32)  # blocked: rotation only
                         n_est_blocked += 1
                     if yaw_source == "command":
@@ -704,20 +791,30 @@ def planning_success(
                 actual = relative_goal(ref_true, poses[first_new][:2], float(poses[first_new][2]))
                 pose_err.append(float(np.linalg.norm(plan.pose[0, :2].numpy() - actual[:2])))
         final = float(np.linalg.norm(world.robot_pose()[0][:2] - goal))
+        closest = min(closest, final)
+        success = success or final < goal_radius
         drift_m = float(np.linalg.norm(est[last_est_frame][:2] - poses[last_est_frame][:2]))
         drift_deg = float(
             np.degrees(abs((est[last_est_frame][2] - poses[last_est_frame][2] + np.pi) % (2 * np.pi) - np.pi))
         )
+        probe_rows: dict[str, Any] = (
+            {"probe_panel": panel.tolist(), "probe_classes": panel_classes, "probe_trace": probe_trace}
+            if panel is not None
+            else {}
+        )
+        if use_posterior:
+            probe_rows["posterior_trace"] = posterior_trace
         results.append(
             {
+                **probe_rows,
                 "goal": g,
-                "seed": seed,
                 "success": success,
                 "steps": steps_used,
                 "final_dist": final,
                 "start_dist": dist,
                 "closest": closest,
                 "astar_path_m": astar_m,
+                "astar_execution": baseline,
                 "path_corners": path_corners,
                 "travelled_m": travelled,
                 "n_blocked_moves": n_blocked,
@@ -731,11 +828,10 @@ def planning_success(
                 "pose_final": [round(float(v), 4) for v in poses[last_est_frame]],
                 "goal_pose_trace": target_trace,
                 "collision_trace": coll_trace,
+                "action_trace": action_trace,
+                "context_trace": context_trace,
                 "blocked_pred_trace": blk_pred_trace,
                 "blocked_true_trace": blk_true_trace,
-                "blocked_ctx_blocked_trace": blk_ctx_blocked_trace,
-                "blocked_ctx_stop_trace": blk_ctx_stop_trace,
-                "blocked_max_trace": blk_max_trace,
                 "n_est_blocked": n_est_blocked,
                 "blocked_head_acc": (
                     float(
@@ -760,6 +856,9 @@ def planning_success(
                 "start": [round(float(start[0]), 3), round(float(start[1]), 3)],
                 "goal_xy": [round(float(goal[0]), 3), round(float(goal[1]), 3)],
                 "yaw_off": round(yaw0 - heading, 3),
+                "start_full": [float(start[0]), float(start[1])],
+                "goal_full": [float(goal[0]), float(goal[1])],
+                "yaw0_full": float(yaw0),
                 "latent_dist_first": trace[0] if trace else None,
                 "latent_dist_min": min(trace) if trace else None,
                 "latent_dist_last": trace[-1] if trace else None,
@@ -794,16 +893,23 @@ def planning_success(
             time.time() - t_goal,
         )
     n = len(results)
-    k = int(sum(bool(r["success"]) for r in results))
+    probe_out: dict[str, Any] = (
+        {"probe": {"k": int(panel.shape[0]), "panel": panel.tolist(), "classes": panel_classes}}
+        if panel is not None
+        else {}
+    )
     return {
+        **probe_out,
+        **({"stopped_early": True} if stopped_early else {}),
+        "blocked_head_available": model.blocked_head is not None,
+        "blocked_trace_precision": "float32_unrounded",
         "n_goals": n,
-        "n_goals_requested": n_episodes,
-        "stopped_early": stopped_early,
-        "seed": seed,
-        "successes": k,
-        "wilson95": list(wilson_interval(k, n)) if n else None,
         "success_rate": float(np.mean([r["success"] for r in results])) if n else 0.0,
-        "astar_success_rate": 1.0 if n else 0.0,  # every sampled goal has an A* path by construction
+        "astar_success_rate": float(np.mean([r["astar_execution"]["success"] for r in results])) if n else 0.0,
+        "astar_baseline_kind": "executed",
+        "astar_reachable_rate": float(np.mean([r["astar_execution"]["reachable"] for r in results])) if n else 0.0,
+        "n_requested_goals": n_episodes,
+        "n_skipped_goals": n_episodes - n,
         "mean_final_dist": float(np.mean([r["final_dist"] for r in results])) if n else float("nan"),
         "mean_closest": float(np.mean([r["closest"] for r in results])) if n else float("nan"),
         "mean_start_dist": float(np.mean([r["start_dist"] for r in results])) if n else float("nan"),
@@ -849,8 +955,6 @@ def planning_success(
             if any(r["blocked_pred_trace"] for r in results)
             else {"available": False}
         ),
-        "blocked_head_rule": blocked_head_rule,
-        "blocked_head_diag": blocked_head_diagnostics(results, cem.blocked_threshold),
         "context": context,
         "goal_clip": goal_clip,
         "clip_len": clip_len,

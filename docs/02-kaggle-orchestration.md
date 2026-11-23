@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-11-09 (Part H)
+- **Last updated:** 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -129,19 +129,27 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
 ### Budget per stage: planned vs used
 
 GPU-hours are T4 session wall time; dual-T4 kernels count once. Used = every kernel version of that stage on both
-scenes through 2026-11-09 Part H (the per-round sums are in the sections below and in `memory/SESSION_LOG.md`).
+scenes through 2026-11-09 (the per-round sums are in the sections below and in `memory/SESSION_LOG.md`).
 
 | Stage | Kernel(s) | GPU-h planned | GPU-h used | Notes |
 |---|---|---|---|---|
 | smoke | `smoke` ×2–3 | 0.5 | 1.6 | 18 versions: mount layout, gsplat/torch combinations, wheel builds, three cu130 hunts |
 | recon | `recon` per scene | 4 | 0.6 | 7k MCMC steps, ≤ 1k px, cap 600k (room) / 800k (garden): 14–17 min per scene |
 | proxy | `proxy` per scene | 1.5 | 0.9 | SAM 2.1-small on `max_views` 120 (≈ 1.9 s/view on T4), lifting, OBBs, refinement; two kernels per scene |
-| name_objects | `name-objects` per scene (CPU) | 0 | 0 | CLIP ViT-B/32 over ≈ 350 mask crops (× 2 with the garden's combined crops), 2–3 min; mounts the proxy + capture kernels; seven versions per scene through Part H |
+| name_objects | `name-objects` per scene (CPU) | 0 | 0 | CLIP ViT-B/32 over ≈ 350 mask crops, ≈ 1 min; mounts the proxy + capture kernels |
 | rollouts | `rollouts` | 4 | 2.6 | room v1–v4 (1.3 h of fixes), v5 (diverse actions), v6 ×2 (press segments), garden v1; 300 × 60 frames in ≈ 19 min on 2 × T4 |
-| jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | 13.9 | features 5–6 min on 2 × T4, train 52–70 min, plan eval 17–47 min; nine rounds (room v1 → v10, garden v1 → v9) because planning took five protocol iterations (ADR-008 → ADR-014); Part H: the clean retrain 1.2 h, the 3-seed plan evals 0.7 h (room, + the top-up) and 0.8 h (garden) |
-| refiner (optional) | `refiner-probe`, `refiner-train`, `refiner-eval` | 12 | 5.4 | probe 0.2 h, train 1.7 + 1.8 h, eval 0.1 + 0.3 h on room; garden train 0.9 h + eval 0.3 h (Part H) |
+| jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | 11.0 | features 5–6 min on 2 × T4, train 52–70 min, plan eval 17–35 min; eight rounds (room v1 → v9-reloc, garden v1 → v8) because planning took five protocol iterations (ADR-008 → ADR-014) |
+| refiner (optional) | `refiner-probe`, `refiner-train`, `refiner-eval` | 12 | 4.2 | probe 0.2 h, train 1.7 + 1.8 h, eval 0.1 + 0.3 h; room only |
+| edit (S3) | `edit` per scene (`world2-edit-<scene>`) | — | 0 | not run yet; scan and demo, see below |
 | eval | `eval` per scene (CPU) | 2 | 0 | ≈ 1 min each; regenerates `eval/report.{json,md}` = the results page |
-| **total** | | **≈ 35** | **≈ 25** | one week instead of 3–4; ≤ 30 h in any week held; Part H ≈ 4.2 h of its 4.5 h budget |
+| **total** | | **≈ 35** | **≈ 21** | one week instead of 3–4; ≤ 30 h in any week held |
+| blocked_motion (S2, 2026-11-16; after the totals above) | `blocked-motion` -s2-tune, -s2-eval (room, dual T4) | 4.0 (S2 ceiling) | 2.2 | `configs/kaggle/blocked_motion.yaml`: `timeout_s` 3600, `margin_s` 300; tuning 0.8217 h (20 goals, four arms) + evaluation 1.4228 h (80 goals, two arms) from the S2 ledger, each the stage seconds plus a 180 s start-up; 4.4889 allocated GPU-h on the two T4s (docs/03 §4.5.1) |
+
+The `edit` kernel (S3, `configs/kaggle/edit.yaml`): T4, `gpu_stack: true`, timeout 1200 s, margin 120 s,
+`upstream: [proxy]`; the demo run with the critic replaces it with `--upstream proxy,rollouts,jepa_features,jepa_train`
+and `--timeout 2160`. Every push passes `-o renderer=gsplat`: the template forwards only overrides, so a missing GPU
+stack fails the run instead of falling back to the CPU renderer. The scan passes `-o scan=true`, the demo
+`-o edits=configs/edits/<scene>/<name>.json`; commands in `docs/runbooks/kaggle-run.md` §4a.
 
 ## 5. The smoke kernel
 
@@ -333,33 +341,6 @@ uv run world2 kaggle push --stage eval --scene mipnerf360_garden --suffix -final
 
 GPU: 0 (CPU kernels). Cumulative over the project ≈ **21 GPU-h** (the "≈ 17.1 h cumulative" of the Part E entry did not
 count the 1.84 h of the parallel refiner v1 session; the per-stage table in §4 is the reconciled sum).
-
-### Part H: defensible numbers — clean predictor, seeds, blocked-head verdict, garden refiner, garden names (2026-11-09)
-
-Budget ≤ 4.5 GPU-h. New since Part G: `jepa_plan_eval` runs every protocol over `seeds: [0, 1, 2]` (20 goals each, one
-start / goal draw per seed) and pools them to k / 60 with a Wilson 95 % interval and a per-seed row (`pool_planning`); on a
-dual-T4 kernel the (protocol, seed) jobs are sharded over one child process per GPU (`_spawn_shards`, `plans/<protocol>_s<seed>.json`,
-merged by the parent, which computes the metrics meanwhile), so a 4-protocol × 3-seed kernel costs about half its planning
-time in session wall-clock; the critic is scored on the predictor's held-out rollouts when the checkpoint names them
-(`val_rollouts`, a `split: rollout` retrain); the blocked head is traced on every executed step together with what the
-context held and the head's best CEM sample (`blocked_head_diag`), and `blocked_head_rule: false` keeps it out of the
-dead-reckoning rule (ADR-013 verdict). `name_objects` gains the size prior, the minimum of segment views and the
-mask-aware crops (ADR-015 outcome).
-
-| Kernel | Outcome |
-|---|---|
-| `refiner_train` garden v1 (362ef3c, T4, `world2-src` 52, `-t 3900`) | 3 197 s wall, stage 3 151 s: load 310 s, VAE encode of 20 val + 180 train clips (one per rollout of `rollouts` v1, native 256 × 192, first-frame context) 1 354 s at 5.0 s per clip, probe 1.37 s/step → **the schedule was fitted to the budget: 1 294 of 3 000 steps**, batch 2, 1.39 s/step, peak 3.49 GB; train loss 0.29 → 0.17, held-out velocity loss **0.324 → 0.128** (0.135 at 500, 0.130 at 1 000; room v2 reached 0.137 after 2 781 steps), `complete`, `lora.pt`; its `latents/` promoted as **`world2-refiner-latents-mipnerf360-garden` v1** |
-| `jepa_train` **-v10** room v1 (362ef3c, T4, `world2-src` 52, over `rollouts -v6` + `jepa_features -v6`) | 4 279 s wall, stage 4 196 s (**1.19 GPU-h**; `gsplat: ok(wheel cu130/, csrc=True)` — the promoted cu130 wheel works, closing the Part E open thread): the clean retrain — **`split: rollout`**, 5 670 training / 630 held-out windows from **30 held-out rollouts that contributed no training window** (`val_rollouts` in the checkpoint, `heldout_seen_in_training: false`), **16 000 steps** × 32, 0.26 s/step; held-out vs copy-last **−31 / −34 / −35 / −35 / −33 / −30 %** at h = 1–6 (0.479 / 0.581 vs 0.695 / 0.894 at h = 1 / 4; gate ≥ 30 % at h = 4 ✓ at 35 %); **pose head 0.063 m / 2.7°** at h = 6 (robot moved 0.38 m; 0.029 m at h = 1; gate < 0.3 m ✓) — the v8 numbers (0.025 m) were measured on windows whose neighbours had trained; **blocked head AUROC 0.967**, precision 0.79, recall 0.80 at 0.5 (positive rate 14.6 %; teacher-forced 0.966; gate ≥ 0.8 ✓) against the leaky 1.000 of v8 |
-| `jepa_plan_eval` **-v10** room v1 (75cb61f, 2 × T4, `world2-src` 56, over train `-v10`, `-t 3600`) | 2 578 s wall, stage 2 499 s (**0.72 GPU-h**; both shards 2 294 / 2 339 s of planning, `gsplat: ok(wheel cu130/)`): metrics on the clean checkpoint — critic on the **30 held-out rollouts 0.859** (shuffle 0.996, reverse 0.994, wrong actions 0.587); held-out by rollout **−35.0 %** at h = 4, pose 0.063 m, blocked AUROC 0.967, `seen_in_training: false`, held-out set = the checkpoint's (`clean: true`); by window (the leaky protocol, for the record) −40.5 % / 0.022 m / 0.998. Planning, 20 goals per seed, jobs in budget order: **headline 59 / 60** (Wilson 95 % 0.91–1.00; seeds 0 / 1 / 2: 19 / 20 / 20; the miss is seed 0's goal 6, wedged: 62 blocked moves, 9 back-offs, drift 0.05 m), mean closest 0.47 m from 1.57 m, drift at the end 0.05 m / 0.0°, 121 corrections 0.093 → 0.045 m, 81 blocked moves / 47 re-plans / 12 back-offs, 29 s per goal; **true pose 60 / 60** (0.94–1.00; 41 blocked moves); **head heading + re-localisation 39 / 40** (seeds 0, 1; 0.87–1.00; drift 0.13 m / 4.9°); **no re-localisation 18 / 20** (seed 0 only; misses 6 wedged and 7 with 1.13 m of drift — the v9 pair); 3 of 12 jobs (`noreloc` s1 / s2, `head` s2) hit the budget → finished by the `-v10b` top-up kernel below. **Blocked head** (diagnostic only, `blocked_head_rule: false`, `cem.blocked_weight: 0`): closed-loop AUROC 0.499 on 723 steps; of the 34 refused steps **33 followed a refused frame and there the head says 0.031** (median 0.000), the **one approach-then-block transition got 0.949**; the best CEM sample on a refused step averages 0.247 and only 5 of 19 refused steps had any sample above 0.5 → not selection: the head is blind in the wedged state, where the executed actions (the carrot's small forward + turn components after a back-off) are off the press-rollout distribution |
-| `jepa_plan_eval` **-v10b** room v1 (0e7f2ea, 2 × T4, `world2-src` 57, mounts `-v10` as an upstream, `-t 2400`) | 1 232 s wall, stage 1 150 s (**0.34 GPU-h**): **seeded the 9 finished jobs of `-v10`** (`plans_seeded: 9`), planned `noreloc` s1 / s2 and nothing else that fit (`head` s2 skipped by the job-start guard) → the room table over 3 seeds: **headline 59 / 60**, **no re-localisation 58 / 60** (Wilson 0.89–0.99; seeds 18 / 20 / 20; misses seed 0's goals 6 — wedged, 44 blocked moves — and 7 — 1.13 m of drift; 112 blocked moves, 14 back-offs, drift 0.13 m), **true pose 60 / 60**, head heading + re-localisation 39 / 40 (seeds 0–1); identical metrics otherwise (the same checkpoint) |
-| `jepa_plan_eval` **-v9** garden v1 (403d3a6, 2 × T4, `world2-src` 56, the v1 predictor, `-o protocol_ablations.head=null`, `-t 3600`) | ≈ 2 806 s wall, stage 2 732 s (**0.78 GPU-h**; shards 2 718 / 2 726 s; Kaggle's status display stayed `RUNNING` for over an hour after the script had exited): critic 0.903 (first 200 clips — the v1 checkpoint names no held-out rollouts; wrong actions 0.709), held-out −44 % (both splits `seen_in_training`: window-split checkpoint), pose 0.028 m. **Headline — the garden's first re-localisation column — 60 / 60** (Wilson 95 % 0.94–1.00; seeds 0 / 1 / 2 all 20 / 20), mean closest 0.44 m from 2.11 m, drift at the end 0.06 m / 0.2°, 176 corrections 0.080 → 0.047 m, **4 blocked moves**, 2 re-plans, 0 back-offs, 47 s per goal; **true pose 59 / 60** (0.91–1.00; seed 1 goal 6 ends 0.54 m from the goal, 0 blocked moves); **no re-localisation 20 / 20** (seed 0 only; `-v8` on the same seed: 19 / 20; drift 0.15 m, 16 blocked moves, 2 back-offs); `noreloc` seeds 1 / 2 hit the budget (a job is ≈ 15–18 min here; since 750e2f9 a run also stops between goals) |
-| `eval` **-final2** garden v1 (b933934, CPU, `world2-src` 57) | 53 s wall (stage 7.7 s): **8 / 9 stages found** — recon v1 · proxy v2 · name_objects v7 (31af190) · rollouts v1 · jepa_features v1 · jepa_train v1 · refiner_train v1 (362ef3c) · refiner_eval v1 (4c3b4b8); `jepa_plan_eval -v9` did **not** mount because Kaggle still listed that run as `RUNNING` two hours after `[run] stage exit code 0`; its pulled output was merged into `report.json` on the dev machine (`report_merged.json`) and `docs/results/mipnerf360_garden.md` rendered from that (the page says so in its header) |
-| `eval` **-final2** room v1 (946518f, CPU, `world2-src` 57) | 57 s wall (stage 4.9 s): **9 / 9 stages found** — recon v1 · proxy v2 · name_objects v7 (31af190) · rollouts -v6 v2 · jepa_features -v6 v1 · **jepa_train -v10** v1 (362ef3c) · **jepa_plan_eval -v10b** v1 (750e2f9, `partial`: the `head` s2 job) · refiner_train -v2 v1 (`partial`, 2 781 / 3 000) · refiner_eval -v2 v1 → `docs/results/mipnerf360_room.md` (`world2 report --json`) |
-| `refiner_eval` garden v1 (31af190, T4, `world2-src` 55, `-o n_clips=20 -o max_val_rollouts=20`) | 970 s wall, stage 901 s (**0.27 GPU-h**): load 222 s, the 1 294-step `lora.pt` from the mounted train kernel, **20 held-out clips** (every 10th rollout of `rollouts` v1, first-frame context), UniPC 20 steps + CFG 3: **LPIPS refined 0.397 vs proxy 0.818 (20 / 20 wins)**, PSNR 14.6 vs 9.2 dB, SSIM 0.264 vs 0.262, VAE round trip 0.076 / 26.7 dB (the garden's foliage costs the VAE 0.03 more than the room); no-CFG ablation 0.414 / 14.9 dB (20 / 20); 13.6 s per 17-frame clip (9.6 s sampling with CFG, 5.2 s without, 4.0 s decode), peak 4.42 GB; per clip 0.31–0.51 vs 0.76–0.92; grids `docs/results/mipnerf360_garden/refiner_eval_v1_r00059_*` and `_r00109_*` — **M5 quality gate passes on the second scene** (ADR-012 outcome) |
-| `name_objects` garden v4 / room v4 (573daaa, CPU, `world2-src` 53: mask-only crops + size prior v1 + `min_views` 2) | garden **10 / 39** named (bush 8, flower_pot, ball), spot check 10 / 10 right — but room **9 / 67** (24 in v3): the sofa, shelf and piano names vanish when CLIP sees a fragment on grey |
-| `name_objects` garden v5 / room v5 (5342e33, CPU, `world2-src` 54: combined crops `both`) | garden 13 / 39 (garden_table 5, 1 wrong), room 12 / 67 — still half of v3 on room: the first size prior's 1.2 m lower bound for `sofa` excluded the sofa fragments |
-| `name_objects` garden v6 / room v6, `-nomask` v1 each (36bf92a, CPU, `world2-src` 55: fragment-tolerant lower bounds) | garden `both` 13 / 39 vs plain crops 17 / 39 with **4 wrong `garden_table`** (the prior alone is not enough outdoors); room `both` 12 / 67 vs plain crops **23 / 67** (sofa 6, piano 4, shelf 3, plant 3, …) — decision: plain crops by default, `both` for garden (scene config) |
-| `name_objects` garden **v7** / room **v7** (31af190, CPU, `world2-src` 56; 209 s / 198 s) | the committed configuration: **garden 13 / 39** (bush 6, garden_table 5, flower_pot, ball; first ten by id 8 right, 1 wrong, 1 undecidable; over all 11 / 1 / 1 → precision ≈ 85–92 %, v3 ≈ 55 %), **room 23 / 67** (first ten 9 / 10, over all ≈ 20 right, 2 wrong, 1–2 undecidable) → `docs/results/<scene>/name_objects_v7_sheet_first10.png` |
 
 ## 6. Driving it from the dev environment
 

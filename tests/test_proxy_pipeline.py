@@ -34,11 +34,11 @@ def test_objects_match_ground_truth(rendered) -> None:  # type: ignore[no-untype
     room = rendered.room
     res, _ = _lift(rendered)
     objs, remap = objects_from_lift(
-        room.gaussians, res.object_ids, res.groups, room.program.bounds(), room.spec.height, spacing=0.2
+        room.gaussians, res.object_ids, res.groups, room.program.bounds(), room.spec.height, spacing=0.2, min_points=10
     )
     prog = room.program.copy_with(objects=objs)
     m = match_objects(prog, room.program)
-    assert m["recovered_frac"] >= 0.5 and m["class_acc"] >= 0.5
+    assert m["recovered_frac"] >= 0.8 and m["class_acc"] >= 0.5
     assert remap.max() == len(objs) - 1
 
 
@@ -56,6 +56,25 @@ def test_refiner_does_not_decrease_agreement(rendered) -> None:  # type: ignore[
     for oid in before:
         assert after[oid] >= before[oid] - 1e-6
     assert len(reports) == len(prog.objects)
+
+
+def test_refinement_respects_geometry_trust_region(rendered) -> None:  # type: ignore[no-untyped-def]
+    room = rendered.room
+    res, _ = _lift(rendered)
+    objs, remap = objects_from_lift(
+        room.gaussians, res.object_ids, res.groups, room.program.bounds(), room.spec.height, spacing=0.2, min_points=10
+    )
+    program = room.program.copy_with(objects=objs)
+    membership = {o.id: res.groups[int(np.unique(res.object_ids[remap == o.id])[0])].members for o in objs}
+    refined, reports = GeometricRefiner(max_iter=10, max_shift=0.05, max_scale=0.1, max_yaw=0.1).refine(
+        program, rendered.views, room.cameras, membership
+    )
+    for old, new in zip(objs, refined.objects, strict=True):
+        assert np.max(np.abs(np.array(old.pose.pos[:2]) - new.pose.pos[:2])) <= 0.05 + 1e-8
+        assert abs(old.pose.yaw - new.pose.yaw) <= 0.1 + 1e-8
+        ratios = np.array(new.bbox_size()) / old.bbox_size()
+        assert np.all((ratios >= 0.9 - 1e-8) & (ratios <= 1.1 + 1e-8))
+    assert all(r.iou_after >= r.iou_before for r in reports)
 
 
 def test_planes_and_room(simroom) -> None:  # type: ignore[no-untyped-def]

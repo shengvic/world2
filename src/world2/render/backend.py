@@ -71,7 +71,12 @@ def composite_background(rgb: torch.Tensor, alpha: torch.Tensor, bg: torch.Tenso
 class CpuSplatRenderer:
     """Exact (untiled) EWA splatting in torch; fine for ≤ ~20k Gaussians at ≤ ~200 px."""
 
-    def __init__(self, near: float = 0.05, max_elements: int = 4_000_000, device: str = "cpu") -> None:
+    def __init__(
+        self, near: float = 0.05, max_elements: int = 4_000_000, device: str = "cpu", *, eps2d: float = 0.3
+    ) -> None:
+        if not np.isfinite(eps2d) or eps2d < 0:
+            raise ValueError("eps2d must be finite and nonnegative")
+        self.eps2d = float(eps2d)
         self.near = near
         self.max_elements = max_elements
         self.device = torch.device(device)
@@ -114,9 +119,9 @@ class CpuSplatRenderer:
         J[:, 1, 1] = fy / zc
         J[:, 1, 2] = -fy * ty / zc**2
         cov2 = J @ covc @ J.transpose(1, 2)
-        a = cov2[:, 0, 0] + 0.3
+        a = cov2[:, 0, 0] + self.eps2d
         b = cov2[:, 0, 1]
-        c = cov2[:, 1, 1] + 0.3
+        c = cov2[:, 1, 1] + self.eps2d
         det = (a * c - b * b).clamp_min(1e-12)
         ca, cb, cc = c / det, -b / det, a / det
         mid = 0.5 * (a + c)
@@ -128,7 +133,7 @@ class CpuSplatRenderer:
         idx = torch.nonzero(valid, as_tuple=False).flatten()
         if idx.numel() == 0:
             return bg.expand(H, W, D).clone(), torch.zeros(H, W, device=dev), torch.zeros(H, W, device=dev)
-        order = idx[torch.argsort(z[idx])]
+        order = idx[torch.argsort(z[idx], stable=True)]
         u, v, z = u[order], v[order], z[order]
         ca, cb, cc, radius = ca[order], cb[order], cc[order], radius[order]
         opac = gs.opacities[order]
@@ -180,7 +185,10 @@ class CpuSplatRenderer:
 class GsplatRenderer:
     """gsplat.rasterization wrapper (CUDA). Imported lazily so CPU environments never need gsplat."""
 
-    def __init__(self, device: str = "cuda", packed: bool = True) -> None:
+    def __init__(self, device: str = "cuda", packed: bool = True, *, eps2d: float = 0.3) -> None:
+        if not np.isfinite(eps2d) or eps2d < 0:
+            raise ValueError("eps2d must be finite and nonnegative")
+        self.eps2d = float(eps2d)
         self.device = torch.device(device)
         self.packed = packed
 
@@ -220,6 +228,7 @@ class GsplatRenderer:
             sh_degree=sh_degree,
             render_mode="RGB+ED",
             packed=self.packed,
+            eps2d=self.eps2d,
         )
         alpha = alphas[0, ..., 0]
         rgb = composite_background(out[0, ..., :D], alpha, bg)
@@ -250,13 +259,13 @@ def gsplat_available() -> bool:
     return True
 
 
-def get_renderer(kind: str = "auto") -> SplatRenderer:
+def get_renderer(kind: str = "auto", *, eps2d: float = 0.3) -> SplatRenderer:
     if kind == "cpu":
-        return CpuSplatRenderer()
+        return CpuSplatRenderer(eps2d=eps2d)
     if kind == "gsplat" or (kind == "auto" and gsplat_available()):
-        return GsplatRenderer()
+        return GsplatRenderer(eps2d=eps2d)
     if kind == "auto":
-        return CpuSplatRenderer()
+        return CpuSplatRenderer(eps2d=eps2d)
     raise ValueError(f"unknown renderer kind {kind!r}")
 
 

@@ -54,7 +54,9 @@ def test_crops_and_colour_naming_on_simroom(rendered, tmp_path: Path) -> None:  
     means = room.gaussians.means.numpy()
     ids = room.gaussians.object_ids.numpy()
     images = {c.name: rgb for c, rgb in zip(room.cameras, rendered.rgbs, strict=True)}
-    crops = object_crops(anon, means, ids, rendered.views, room.cameras, images, n_views=4, margin=0.05)
+    crops = object_crops(
+        anon, means, ids, rendered.views, room.cameras, images, n_views=4, margin=0.05, background="mean"
+    )
     assert set(crops) == {o.id for o in anon.objects}
     for oc in crops.values():
         assert 1 <= len(oc.crops) <= 4 and all(c.dtype == np.uint8 and c.ndim == 3 for c in oc.crops)
@@ -126,6 +128,32 @@ def test_class_probabilities_and_vocabulary() -> None:
     assert "other" in VOCABULARY and {"sofa", "table", "tree", "bench"} <= set(VOCABULARY)
     full, full_cls = prompts_for(VOCABULARY)
     assert len(full) == len(full_cls) and len(set(full_cls)) == len(VOCABULARY)
+
+
+@pytest.mark.parametrize("mask_size", [8, 4])
+def test_masked_crops_preserve_foreground_and_source(simroom, mask_size: int) -> None:  # type: ignore[no-untyped-def]
+    from world2.common.camera import Camera
+    from world2.proxy.segment import ViewMasks
+
+    program = simroom.program.copy_with(objects=[simroom.program.objects[0]])
+    camera = Camera("view", 8, 8, 4, 4, 4, 4, np.eye(3), np.zeros(3))
+    points = np.tile([0, 0, 1], (10, 1))
+    labels = np.full((mask_size, mask_size), -1)
+    labels[mask_size // 4 : 3 * mask_size // 4, mask_size // 4 : 3 * mask_size // 4] = 7
+    image = np.full((8, 8, 3), [20, 30, 240], np.uint8)
+    image[2:6, 2:6] = [200, 100, 40]
+    image[3, 3] = [100, 20, 80]
+    original = image.copy()
+    args = (program, points, np.zeros(10, int), [ViewMasks("view", labels)], [camera], {"view": image})
+    plain = object_crops(*args)[0].crops[0]
+    masked = object_crops(*args, background="mean")[0].crops[0]
+    np.testing.assert_array_equal(plain, original)
+    np.testing.assert_array_equal(masked[2:6, 2:6], original[2:6, 2:6])
+    np.testing.assert_array_equal(masked[0, 0], np.rint(original[2:6, 2:6].mean((0, 1))).astype(np.uint8))
+    np.testing.assert_array_equal(image, original)
+    fallback = object_crops(*args[:3], [ViewMasks("view", np.full_like(labels, -1))], *args[4:], background="mean")[0]
+    assert fallback.fallback
+    np.testing.assert_array_equal(fallback.crops[0], original)
 
 
 def test_name_objects_stage_and_kernel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -211,73 +239,3 @@ def test_name_objects_stage_and_kernel(tmp_path: Path, monkeypatch: pytest.Monke
     compile(script, "run.py", "exec")
     f2 = render_kernel("fetch_models", "simroom", out_root=tmp_path)
     assert "fetch_models" in (f2 / "run.py").read_text()
-
-
-def test_mask_only_crops_size_prior_and_min_views(rendered) -> None:  # type: ignore[no-untyped-def]
-    """Part H fixes for the garden names: mask-only crops grey out everything outside the segment,
-    the size prior drops classes a box cannot be, and objects with too few segment views stay unnamed."""
-    from world2.proxy.naming import BACKGROUND_GREY, SIZE_PRIORS, grey_outside_mask, size_compatible
-
-    room = rendered.room
-    anon = room.program.copy_with(
-        objects=[o.model_copy(update={"cls": "object", "name": f"object_{o.id}"}) for o in room.program.objects]
-    )
-    means, ids = room.gaussians.means.numpy(), room.gaussians.object_ids.numpy()
-    images = {c.name: rgb for c, rgb in zip(room.cameras, rendered.rgbs, strict=True)}
-    plain = object_crops(anon, means, ids, rendered.views, room.cameras, images, n_views=3, margin=0.3)
-    masked = object_crops(anon, means, ids, rendered.views, room.cameras, images, n_views=3, margin=0.3, mask_only=True)
-    grey = np.array([BACKGROUND_GREY] * 3, np.uint8)
-    n_grey = 0
-    for oid, oc in masked.items():
-        assert oc.mask_only and oc.n_mask_views == len(oc.crops) and not oc.fallback
-        for a, b in zip(oc.crops, plain[oid].crops, strict=True):
-            assert a.shape == b.shape
-            is_grey = np.all(a == grey, axis=-1)
-            n_grey += int(is_grey.sum())
-            assert np.array_equal(a[~is_grey], b[~is_grey])  # inside the segment the pixels are untouched
-    assert n_grey > 0  # a padded box always holds some background
-    m = grey_outside_mask(np.full((4, 6, 3), 200, np.uint8), np.array([[True, False], [False, True]]))
-    assert m.shape == (4, 6, 3) and (m[:2, :3] == 200).all() and (m[:2, 3:] == BACKGROUND_GREY).all()
-    # the colour stand-in ignores the greyed background, so the masked crops still name the boxes
-    scorer = ColourLookupScorer(_sim_colours(room))
-    named, rows = name_objects(anon, masked, scorer, vocab=SIM_VOCAB, min_confidence=0.3, min_agreement=0.5)
-    truth = {o.id: o.cls for o in room.program.objects}
-    assert sum(1 for o in named.objects if o.cls == truth[o.id]) >= 6
-    assert all(r["mask_only"] and r["n_mask_views"] == r["n_views"] for r in rows)
-    # size prior: a class whose range excludes the box's longest side is dropped from the decision
-    assert size_compatible("garden_table", 1.2) and not size_compatible("garden_table", 0.3)
-    assert not size_compatible("garden_table", 7.7) and size_compatible("bush", 7.7) and size_compatible("unknown", 9)
-    assert SIZE_PRIORS["garden_table"][0] == 0.6 and not size_compatible("garden_table", 0.59)  # vase-sized boxes
-    big = {"bed": (10.0, 20.0), "desk": (10.0, 20.0), "sofa": (10.0, 20.0)}  # nothing in SimRoom is that large
-    _p, rows2 = name_objects(
-        anon, masked, scorer, vocab=SIM_VOCAB, min_confidence=0.0, size_prior=True, size_priors=big
-    )
-    assert all({"bed", "desk", "sofa"} <= set(r["size_excluded"]) for r in rows2)
-    assert not any(r["cls"] in ("bed", "desk", "sofa") for r in rows2 if r["named"])
-    assert any(r["named"] for r in rows2)
-    # minimum number of segment views
-    _p, rows3 = name_objects(anon, masked, scorer, vocab=SIM_VOCAB, min_confidence=0.0, min_views=99)
-    assert all(not r["named"] and r["reason"] == "too few mask views" for r in rows3)
-    assert naming_summary(rows3)["n_too_few_views"] == len(rows3)
-
-
-def test_both_crop_mode_averages_padded_and_masked_crops(rendered) -> None:  # type: ignore[no-untyped-def]
-    from world2.proxy.naming import _mask_mode
-
-    room = rendered.room
-    anon = room.program.copy_with(
-        objects=[o.model_copy(update={"cls": "object", "name": f"object_{o.id}"}) for o in room.program.objects]
-    )
-    means, ids = room.gaussians.means.numpy(), room.gaussians.object_ids.numpy()
-    images = {c.name: rgb for c, rgb in zip(room.cameras, rendered.rgbs, strict=True)}
-    both = object_crops(anon, means, ids, rendered.views, room.cameras, images, n_views=3, margin=0.3, mask_only="both")
-    plain = object_crops(anon, means, ids, rendered.views, room.cameras, images, n_views=3, margin=0.3)
-    for oid, oc in both.items():
-        assert not oc.mask_only and len(oc.crops_masked) == len(oc.crops) == len(plain[oid].crops)
-        assert all(np.array_equal(a, b) for a, b in zip(oc.crops, plain[oid].crops, strict=True))
-        assert any(not np.array_equal(a, b) for a, b in zip(oc.crops_masked, oc.crops, strict=True))
-    scorer = ColourLookupScorer(_sim_colours(room))
-    named, rows = name_objects(anon, both, scorer, vocab=SIM_VOCAB, min_confidence=0.3)
-    truth = {o.id: o.cls for o in room.program.objects}
-    assert sum(1 for o in named.objects if o.cls == truth[o.id]) >= 5 and all(r["mask_only"] == "both" for r in rows)
-    assert _mask_mode("both") == "both" and _mask_mode(True) is True and _mask_mode("false") is False

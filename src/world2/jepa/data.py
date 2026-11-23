@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -56,6 +57,15 @@ def rollout_blocked(rollout_dir: Path, n_steps: int) -> np.ndarray | None:
     if "blocked" not in d:
         return None
     return blocked_from_frames(d["blocked"], n_steps)
+
+
+def normalize_latents(z: torch.Tensor, norm: dict[str, Any] | None) -> torch.Tensor:
+    """``(z - mean) / std`` with ``norm``'s per-dimension statistics (lists or tensors); ``z`` if either is absent."""
+    if norm is None or norm.get("mean") is None or norm.get("std") is None:
+        return z
+    mean = torch.as_tensor(norm["mean"], dtype=torch.float32)
+    std = torch.as_tensor(norm["std"], dtype=torch.float32)
+    return (z - mean) / std
 
 
 class LatentWindowDataset(Dataset[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]):
@@ -133,10 +143,20 @@ class LatentWindowDataset(Dataset[tuple[torch.Tensor, torch.Tensor, torch.Tensor
         b = np.concatenate([c[3] for c in self.clips])
         return float((b > 0.5).mean()) if b.size else 0.0
 
+    def set_normalization(self, norm: dict[str, Any]) -> None:
+        """Apply training-checkpoint statistics instead of the feature-directory aggregate."""
+        self.mean = torch.tensor(norm["mean"], dtype=torch.float32) if norm.get("mean") is not None else None
+        self.std = torch.tensor(norm["std"], dtype=torch.float32) if norm.get("std") is not None else None
+        if (self.mean is None) != (self.std is None):
+            raise ValueError("normalization needs both mean and std")
+        if self.mean is not None and self.std is not None:
+            if self.mean.shape != (self.latent_dim,) or self.std.shape != (self.latent_dim,):
+                raise ValueError("normalization feature dimension does not match latents")
+            if not torch.isfinite(self.mean).all() or not torch.isfinite(self.std).all() or (self.std <= 0).any():
+                raise ValueError("normalization must be finite with positive std")
+
     def normalize(self, z: torch.Tensor) -> torch.Tensor:
-        if self.mean is None or self.std is None:
-            return z
-        return (z - self.mean) / self.std
+        return normalize_latents(z, {"mean": self.mean, "std": self.std})
 
     def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         ci, s = self.index[i]

@@ -1,0 +1,437 @@
+{
+  "$defs": {
+    "AddObject": {
+      "additionalProperties": false,
+      "properties": {
+        "cls": {
+          "title": "Cls",
+          "type": "string"
+        },
+        "friction": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Friction"
+        },
+        "mass": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Mass",
+          "type": "number"
+        },
+        "mobility": {
+          "default": "dynamic",
+          "enum": [
+            "static",
+            "dynamic"
+          ],
+          "title": "Mobility",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "pose": {
+          "$ref": "#/$defs/PoseSpec"
+        },
+        "shape": {
+          "$ref": "#/$defs/BoxSpec"
+        }
+      },
+      "required": [
+        "name",
+        "cls",
+        "shape",
+        "pose"
+      ],
+      "title": "AddObject",
+      "type": "object"
+    },
+    "AddOp": {
+      "additionalProperties": false,
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/AddObject"
+        },
+        "op": {
+          "const": "add",
+          "title": "Op",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "object"
+      ],
+      "title": "AddOp",
+      "type": "object"
+    },
+    "BoxSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "size": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Size",
+          "type": "array"
+        },
+        "type": {
+          "const": "box",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "size"
+      ],
+      "title": "BoxSpec",
+      "type": "object"
+    },
+    "DeltaSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "dpos": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Dpos",
+          "type": "array"
+        },
+        "dyaw_deg": {
+          "default": 0.0,
+          "title": "Dyaw Deg",
+          "type": "number"
+        }
+      },
+      "title": "DeltaSpec",
+      "type": "object"
+    },
+    "DuplicateOp": {
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeltaSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "op": {
+          "const": "duplicate",
+          "title": "Op",
+          "type": "string"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PoseSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "title": "DuplicateOp",
+      "type": "object"
+    },
+    "MoveOp": {
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeltaSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "op": {
+          "const": "move",
+          "title": "Op",
+          "type": "string"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PoseSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "title": "MoveOp",
+      "type": "object"
+    },
+    "PoseSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "pos": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Pos",
+          "type": "array"
+        },
+        "quat": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quat"
+        },
+        "yaw_deg": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Yaw Deg"
+        }
+      },
+      "required": [
+        "pos"
+      ],
+      "title": "PoseSpec",
+      "type": "object"
+    },
+    "RemoveOp": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "op": {
+          "const": "remove",
+          "title": "Op",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "title": "RemoveOp",
+      "type": "object"
+    },
+    "SetOp": {
+      "additionalProperties": false,
+      "description": "Change named fields of one object (S3-R10). The splat is untouched; ``color`` is a program field only.",
+      "properties": {
+        "cls": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cls"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "mass": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mass"
+        },
+        "mobility": {
+          "anyOf": [
+            {
+              "enum": [
+                "static",
+                "dynamic"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mobility"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "op": {
+          "const": "set",
+          "title": "Op",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "title": "SetOp",
+      "type": "object"
+    }
+  },
+  "$id": "world2.edits/1",
+  "additionalProperties": false,
+  "properties": {
+    "base_program_sha": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Base Program Sha",
+      "type": "string"
+    },
+    "name": {
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "title": "Name",
+      "type": "string"
+    },
+    "ops": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "add": "#/$defs/AddOp",
+            "duplicate": "#/$defs/DuplicateOp",
+            "move": "#/$defs/MoveOp",
+            "remove": "#/$defs/RemoveOp",
+            "set": "#/$defs/SetOp"
+          },
+          "propertyName": "op"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/MoveOp"
+          },
+          {
+            "$ref": "#/$defs/RemoveOp"
+          },
+          {
+            "$ref": "#/$defs/DuplicateOp"
+          },
+          {
+            "$ref": "#/$defs/AddOp"
+          },
+          {
+            "$ref": "#/$defs/SetOp"
+          }
+        ]
+      },
+      "minItems": 1,
+      "title": "Ops",
+      "type": "array"
+    },
+    "scene": {
+      "title": "Scene",
+      "type": "string"
+    },
+    "schema": {
+      "const": "world2.edits/1",
+      "title": "Schema",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "scene",
+    "name",
+    "base_program_sha",
+    "ops"
+  ],
+  "title": "EditFile",
+  "type": "object"
+}

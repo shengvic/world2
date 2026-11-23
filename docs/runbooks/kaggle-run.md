@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-11-09 (Part H)
+- **Last updated:** 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -132,23 +132,32 @@ uv run world2 kaggle push --stage eval --scene mipnerf360_garden --suffix -final
   --upstream recon,proxy,name_objects,rollouts,jepa_features,jepa_train,jepa_plan_eval --upstream-suffix jepa_plan_eval=-v8 \
   -o kernel_versions.recon=1 -o kernel_versions.proxy=2 -o kernel_versions.name_objects=3 -o kernel_versions.rollouts=1 \
   -o kernel_versions.jepa_features=1 -o kernel_versions.jepa_train=1 -o kernel_versions.jepa_plan_eval=1
-# Part H (2026-11-09): the -final2 pages mount the clean retrain, the 3-seed plan evals, name_objects v7 and the garden refiner
-uv run world2 kaggle push --stage eval --scene mipnerf360_room --suffix -final2 --pin world2-src=57 \
-  --upstream-suffix rollouts=-v6,jepa_features=-v6,jepa_train=-v10,jepa_plan_eval=-v10b,refiner_train=-v2,refiner_eval=-v2 \
-  -o kernel_versions.recon=1 -o kernel_versions.proxy=2 -o kernel_versions.name_objects=7 -o kernel_versions.rollouts=2 \
-  -o kernel_versions.jepa_features=1 -o kernel_versions.jepa_train=1 -o kernel_versions.jepa_plan_eval=1 \
-  -o kernel_versions.refiner_train=1 -o kernel_versions.refiner_eval=1
-uv run world2 kaggle push --stage eval --scene mipnerf360_garden --suffix -final2 --pin world2-src=57 \
-  --upstream-suffix jepa_plan_eval=-v9 \
-  -o kernel_versions.recon=1 -o kernel_versions.proxy=2 -o kernel_versions.name_objects=7 -o kernel_versions.rollouts=1 \
-  -o kernel_versions.jepa_features=1 -o kernel_versions.jepa_train=1 -o kernel_versions.jepa_plan_eval=1 \
-  -o kernel_versions.refiner_train=1 -o kernel_versions.refiner_eval=1
 uv run world2 kaggle status --stage eval --scene mipnerf360_room --suffix -final --poll 45
 uv run kaggle kernels output shengruan/world2-eval-mipnerf360-room-final -p out/kaggle/eval/mipnerf360_room-final -o \
   --file-pattern '.*\.(json|md|log)$'                                    # selective pull (regex), avoids the 429
 uv run world2 report --json out/kaggle/eval/mipnerf360_room-final/artifacts/eval/mipnerf360_room/report.json \
-  --scene mipnerf360_room --out docs/results/mipnerf360_room.md          # the page + its .json next to it
+  --scene mipnerf360_room --out docs/results/mipnerf360_room.md \
+  --acceptance docs/results/mipnerf360_room.acceptance.json              # the page + its .json next to it
+uv run world2 docs-sync                                                  # refresh the gate blocks and the README scoreboard
 ```
+
+`--acceptance` writes the marked gate block into the page; without it the regenerated page has no markers and
+`make docs-check` fails. `--eval-kernel <owner/slug> --eval-version N` name the eval kernel in the page's status line,
+and `--evidence-map configs/evidence/<scene>.yaml` (paths resolved under `--evidence-root`, default `out`) adds the
+section "Gate evidence outside this page": every gate whose evidence file is not this `report.json`, with its file,
+kernel and key, so a figure in the page is never mistaken for the one a gate reads. The room page today:
+`--eval-kernel shengruan/world2-eval-mipnerf360-room-clean --eval-version 3 --evidence-map
+configs/evidence/mipnerf360_room.yaml`.
+
+A stage the eval kernel did not mount is added to a committed page with `--add-artifacts <root>` (the pulled
+output of that stage's own kernel), `--add-kernel <stage>=<owner/slug>` and `--add-version <stage>=<N>`
+(`<stage>.<upstream>=…` names an upstream of the added stage). The source is marked `added_by` in the JSON and
+"added" on the page; a stage already in the report, or a root with no stage, exits 2 and writes nothing. The
+room page's `edit` stage (S3) was added this way on 2026-11-17, with `--json docs/results/mipnerf360_room.json`:
+`--add-artifacts out/s3/r2b-demo-20261117/artifacts --add-kernel
+edit=shengruan/world2-edit-mipnerf360-room-s3demo-v2 --add-version edit=1 --add-kernel
+edit.jepa_train=shengruan/world2-jepa-train-mipnerf360-room-clean-20261109 --add-version edit.jepa_train=1`.
+A later run of the same command needs a `--json` without the `edit` stage (the eval kernel's `report.json`).
 
 The kernel log lists `eval: <stage> ← <kernel> (<status>, commit …)` per stage; `n_stages` in its metrics must equal the
 number of upstream kernels, otherwise a mount is missing (check `kernel_sources` in the rendered `kernel-metadata.json`).
@@ -156,13 +165,74 @@ number of upstream kernels, otherwise a mount is missing (check `kernel_sources`
 
 Commit the regenerated page, update `docs/03-eval-plan.md` if a gate changed, and add a `memory/SESSION_LOG.md` entry.
 
+## 4a. Object edits (S3): the room scan (R1) and the demo with the critic (R2)
+
+`world2 edit` runs the `edit` stage locally (`uv run world2 edit --scene … --edits configs/edits/<scene>/<name>.json`
+or `--scan`); on Kaggle it is a GPU kernel with `upstream: [proxy]` (`configs/kaggle/edit.yaml`). Pass
+`-o renderer=gsplat` on every push. A suffix that starts with `-` is written with `=`; `<N>` is the `world2-src`
+version `make kaggle-src` prints, never typed from memory.
+
+R1, the scan (`scan.json`), then the demo file picked from it:
+
+```bash
+# pulls go to the main checkout's out/, also when run from a worktree
+OUT="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/out"
+make kaggle-src
+uv run world2 kaggle push --stage edit --scene mipnerf360_room --suffix=-s3scan-v1 --pin world2-src=<N> \
+  --timeout 1200 -o scan=true -o renderer=gsplat          # record "Kernel version <V>" from this output
+uv run world2 kaggle status --stage edit --scene mipnerf360_room --suffix=-s3scan-v1 --poll 60   # completion only
+uv run world2 kaggle output --stage edit --scene mipnerf360_room --suffix=-s3scan-v1 \
+  --dest $OUT/s3/r1-scan-<date>
+uv run world2 edit-pick --scan $OUT/s3/r1-scan-<date>/artifacts/edit/mipnerf360_room/scan.json \
+  --program $OUT/s5/room-inputs/proxy-v2/artifacts/proxy/mipnerf360_room/scene_program.json \
+  --scene mipnerf360_room --out configs/edits/mipnerf360_room/demo.json
+```
+
+`edit-pick` takes the first pair of ranked objects, in `(i + j, i)` order, whose file passes the dry plan, and prints
+the pairs it rejected. It exits 1 and writes nothing when fewer than two objects are evaluable or no pair passes: R2
+is then not pushed. When fewer than two objects pass 40 dB it prints the count; the owner may veto before R2.
+
+**Required before any `edit` push: the CPU dry plan.** It runs the stage's own planning (orbit, drive and, with
+`--critic`, the pair plans) with no render and no GPU, and exits 0 only when every part passes:
+
+```bash
+uv run world2 edit-plan --program $OUT/s5/room-inputs/proxy-v2/artifacts/proxy/mipnerf360_room/scene_program.json \
+  --edits configs/edits/mipnerf360_room/demo.json --scene mipnerf360_room --out <scratch>/room-plan.json \
+  --critic --ranked configs/edits/mipnerf360_room/demo.ranked.json \
+  --rollouts-manifest <pulled rollouts kernel>/artifacts/rollouts/mipnerf360_room/manifest.json   # + the push's -o
+```
+
+Exit 1 (a part fails; the JSON says which) or 2 (bad input) means the push does not go. With the critic on, the
+dry plan must pass `--rollouts-manifest` with the `manifest.json` pulled from the rollouts kernel the push will
+mount (the `--upstream-suffix rollouts=…` below), and the record's `critic.rollouts_config_source` must read
+`manifest`; a plan made from the local config (`local`, with a warning) does not clear the push.
+
+R2, the demo edit with the critic (commit `demo.json` and its `demo.ranked.json` sidecar first so
+`world2-src` carries them):
+
+```bash
+make kaggle-src     # world2-src now holds configs/edits/mipnerf360_room/demo{,.ranked}.json
+uv run world2 kaggle push --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 --pin world2-src=<N+1> \
+  --timeout 2160 \
+  --upstream proxy,rollouts,jepa_features,jepa_train \
+  --upstream-suffix rollouts=-v6,jepa_features=-v6,jepa_train=-clean-20261109 \
+  -o edits=configs/edits/mipnerf360_room/demo.json -o critic_enabled=true -o renderer=gsplat \
+  -o critic_ranked=configs/edits/mipnerf360_room/demo.ranked.json
+  # record "Kernel version <V>" from this output
+uv run world2 kaggle status --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 --poll 60   # completion only
+uv run world2 kaggle output --stage edit --scene mipnerf360_room --suffix=-s3demo-v1 \
+  --dest $OUT/s3/r2-demo-<date>
+```
+
+Both runs must report `renderer == "gsplat"` in their metrics. The Makefile targets forward no `-o` overrides, so
+these use `world2 kaggle push` directly.
+
 ## 5. Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
 | `429 too many concurrent transfers` / `Too Many Requests` on push or output | the CLI's per-repo concurrency cap and a rate limit on `kernels output` after a few calls in a row; wait ≥ 60 s and retry once, do not loop. Pull selectively: `kaggle kernels output <slug> -p <dest> -o --file-pattern '.*\.(json\|log)$'` (a **regex**, not a glob: `*.json` is rejected) |
 | a stage must be re-run under a new id and the chain below it re-run on top | `--suffix -v5` on the first stage, then `--suffix -v5 --upstream-suffix rollouts=-v5` (comma-separated `stage=suffix` pairs; upstream stages not named keep their plain ids, e.g. `proxy`) on each following stage; a bare `--upstream-suffix -v5` suffixes every upstream |
-| a plan-eval kernel ran out of budget before every (protocol, seed) job | since Part H the jobs are sharded over both T4s and a run stops between goals at the budget; the finished jobs are `plans/<protocol>_s<seed>.json` in the output — push a top-up under a new suffix that mounts the kernel as an upstream (`--upstream proxy,rollouts,jepa_features,jepa_train,jepa_plan_eval --upstream-suffix …,jepa_plan_eval=-v10`): the finished jobs are seeded and only the missing ones are planned (`-v10b` on room) |
 | a tuned re-run must not overwrite a kernel's result | push under another id: `uv run world2 kaggle push --stage jepa_plan_eval --scene <scene> --suffix -tuned -o key.sub=value …` (overrides are YAML values, lists included; `--suffix` goes on the status/output commands too) |
 | a `kaggle datasets version` must keep files of the previous version | a version replaces the whole file set; `world2 kaggle promote --merge` (used by `make kaggle-promote-data`) downloads the current version first and overlays the new output (Kaggle extracts the uploaded `artifacts.zip` at the dataset root, so the download comes back as `<stage>/<scene>/…` and is put back under `artifacts/`) |
 | `make report` prints `0 stages` | the per-stage kernel outputs are not under `out/kaggle/<stage>/<scene>` on this machine (fresh container, or pulls under suffixed folders); the eval kernel's own `artifacts/eval/<scene>/report.md` is the same page — pull it (`make kaggle-output STAGE=eval …` with the `-v…` suffix) and copy it to `docs/results/<scene>.md` |

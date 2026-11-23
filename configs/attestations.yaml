@@ -1,0 +1,15 @@
+# Attestations (spec S1 §5.2): a person's record that a gate without a number holds.
+# A gate whose evidence source is `attestations` passes only with an entry for that gate and scene.
+# Schema of one entry:
+#   - gate: M1.ply_opens          # gate id of the register (configs/gates.yaml)
+#     scene: mipnerf360_room      # scene the attestation is for; it must have configs/evidence/<scene>.yaml
+#     who: <name>                 # the person attesting
+#     when: 2026-11-16            # date
+#     source: recon_ply           # the evidence-map source whose file was checked
+#     sha256: <64 hex>            # the SHA-256 of that file when attested (lowercase hex);
+#                                 # a different hash today makes the gate pending ("attested file changed")
+# An entry without source and sha256 leaves the gate pending ("attestation names no file and SHA-256");
+# an unknown gate or scene, or a malformed hash, is a configuration error (exit 3). The report records
+# the attested source, path and hash, and `--verify` re-hashes the attested file.
+#     note: <free text>           # optional
+[]

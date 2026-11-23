@@ -47,11 +47,6 @@ class Plan:
     pose: torch.Tensor | None = None  # (H, 4) predicted relative poses along the best sequence (pose head)
     parts: dict[str, float] = field(default_factory=dict)  # cost terms of the best sequence
     blocked: torch.Tensor | None = None  # (H,) predicted probability that each action is blocked (blocked head)
-    # blocked head over *all* samples of the last CEM iteration, first action: the highest probability
-    # and the share above ``cfg.blocked_threshold`` (separates "the head never fires" from "the CEM
-    # only picks actions the head judged free"; ADR-013 diagnosis)
-    blocked_max: float | None = None
-    blocked_above: float | None = None
 
 
 def latent_distance(pred: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
@@ -196,9 +191,6 @@ def cem_plan(
                 },
                 blk[i0].clone() if blk is not None else None,
             )
-    if blk is not None:
-        best.blocked_max = float(blk[:, 0].max())
-        best.blocked_above = float((blk[:, 0] > cfg.blocked_threshold).float().mean())
     return best
 
 
@@ -229,6 +221,87 @@ def evaluate_sequence(
         {},
         torch.sigmoid(blk_logit[0].float()).cpu() if blk_logit is not None else None,
     )
+
+
+@torch.no_grad()
+def probe_first_step(
+    model: ActionConditionedPredictor,
+    z_ctx: torch.Tensor,
+    panel: np.ndarray,
+    past_actions: np.ndarray | torch.Tensor | None,
+) -> tuple[np.ndarray, torch.Tensor]:
+    """The blocked head's probability for the first step of each of the K actions of ``panel`` (K, A)
+    from the context ``z_ctx`` (C, N, D) and the C-1 context actions ``past_actions`` (zeros in front
+    when shorter, all zeros for ``None``, as ``evaluate_sequence``), in one batched model call (S2 §6.1,
+    plan ruling D3). The predictor is block-causal, so this equals ``evaluate_sequence(...).blocked[0]``
+    for each action at any horizon. Returns the probabilities (K,) float64 and the predicted first
+    latents (K, N, D). Draws from no rng."""
+    if model.blocked_head is None:
+        raise ValueError("the probe needs a blocked head; this checkpoint has none")
+    a_dim = model.cfg.action_dim
+    pan = torch.as_tensor(np.asarray(panel, np.float32))
+    if pan.ndim != 2 or pan.shape[1] != a_dim:
+        raise ValueError(f"panel must be (K, {a_dim}), got {tuple(pan.shape)}")
+    k = pan.shape[0]
+    c, n, d = z_ctx.shape
+    past_one = torch.zeros(c - 1, a_dim)
+    if past_actions is not None and c > 1:
+        pa = (
+            past_actions.detach().cpu().float()
+            if isinstance(past_actions, torch.Tensor)
+            else torch.as_tensor(np.asarray(past_actions, np.float32))
+        )[-(c - 1) :]
+        past_one[c - 1 - pa.shape[0] :] = pa
+    acts = torch.cat([past_one[None].expand(k, c - 1, a_dim), pan[:, None]], 1).to(z_ctx.device)
+    pred, _pose, blk_logit = model.rollout_heads(z_ctx[None].expand(k, c, n, d), acts)
+    assert blk_logit is not None
+    p = torch.sigmoid(blk_logit[:, 0].float()).cpu().numpy().astype(np.float64)
+    return p, pred[:, 0]
+
+
+@torch.no_grad()
+def posterior_check(
+    model: ActionConditionedPredictor,
+    z_ctx: torch.Tensor,
+    z_next_last: torch.Tensor,
+    action: np.ndarray | torch.Tensor,
+    past_actions: np.ndarray | torch.Tensor | None,
+    margin: float,
+) -> tuple[bool, float, float]:
+    """Fix B (S2 §6.4 B, plan D8 step 2): did the executed ``action`` (2,) move the robot or did it stay?
+
+    From the context ``z_ctx`` (C, N, D) and its C-1 context actions ``past_actions`` (zeros in front when
+    shorter, all zeros for ``None``, as ``probe_first_step``) the predictor predicts the first next latent twice in
+    one batched call: under the commanded ``action`` and under its rotation only ``(0, action[1])``. ``d_cmd`` and
+    ``d_rot`` are the mean squares over (N, D) between those predictions and the observed next latent
+    ``z_next_last`` (N, D), all in the predictor's normalised latent space. ``stayed`` is ``d_cmd - d_rot > margin``:
+    the observation looks more like turning in place than like the commanded move. Returns
+    ``(stayed, d_cmd, d_rot)``. Draws from no rng."""
+    a_dim = model.cfg.action_dim
+    a = (
+        action.detach().cpu().float().reshape(-1)
+        if isinstance(action, torch.Tensor)
+        else torch.as_tensor(np.asarray(action, np.float32)).reshape(-1)
+    )
+    if a.shape[0] != a_dim:
+        raise ValueError(f"action must be ({a_dim},), got {tuple(a.shape)}")
+    rot = a.clone()
+    rot[0] = 0.0
+    pair = torch.stack([a, rot])  # (2, A): the command and its rotation only
+    c, n, d = z_ctx.shape
+    past_one = torch.zeros(c - 1, a_dim)
+    if past_actions is not None and c > 1:
+        pa = (
+            past_actions.detach().cpu().float()
+            if isinstance(past_actions, torch.Tensor)
+            else torch.as_tensor(np.asarray(past_actions, np.float32))
+        )[-(c - 1) :]
+        past_one[c - 1 - pa.shape[0] :] = pa
+    acts = torch.cat([past_one[None].expand(2, c - 1, a_dim), pair[:, None]], 1).to(z_ctx.device)
+    pred, _pose, _blk = model.rollout_heads(z_ctx[None].expand(2, c, n, d), acts)
+    dist = (pred[:, 0].float() - z_next_last.to(pred.device).float()[None]).pow(2).mean((1, 2))
+    d_cmd, d_rot = float(dist[0]), float(dist[1])
+    return bool(d_cmd - d_rot > float(margin)), d_cmd, d_rot
 
 
 def to_numpy_actions(seq: torch.Tensor) -> np.ndarray:

@@ -234,17 +234,6 @@ second scene (garden) repeats train + eval before the recipe is called general.
 ≈ 2 GPU-h per scene. The honest limits stand in the eval: PSNR 17 dB against the splat (the refiner
 re-imagines, it does not reconstruct), no temporal metric yet, 12 clips. Open: the critic's AUROC on refined
 clips, longer training / 384 px, a proxy-edit demo (move an object, refine, compare), and the garden scene.
-**Outcome, garden (Part H, 2026-11-09; `refiner_train` / `refiner_eval` garden v1).** The recipe repeated on the
-second scene without a change: 180 training clips of the garden's `rollouts` v1, the budget-fitted schedule
-stopped at **1 294 of 3 000 LoRA steps** (3 900 s kernel, 0.89 GPU-h; held-out velocity loss 0.324 → 0.128,
-where room's v2 reached 0.137 after 2 781 steps), eval on the **20 held-out rollouts**: **LPIPS 0.397 refined vs
-0.818 proxy, 20 / 20 clips** (per clip 0.31–0.51 vs 0.76–0.92), PSNR 14.6 vs 9.2 dB, SSIM 0.264 vs 0.262, VAE
-round trip 0.076 (0.044 indoors — foliage), 13.6 s per clip, 0.27 GPU-h. The refined clips paint lawn, hedges,
-patio and the round table where the proxy's boxes stand; SSIM does not move because the texture is foliage.
-So (4) of the decision is met — the recipe is **general across the two scenes** at ≈ 1.2–2.2 GPU-h per scene —
-and the refiner stays what (1)–(3) say: optional, per scene, never a target or the renderer. The garden latent
-cache is promoted (`world2-refiner-latents-mipnerf360-garden` v1), so a longer garden run skips the 23 min
-encode. Still open: a temporal metric, the critic on refined clips, the proxy-edit demo.
 
 ## ADR-013 — Blocked-step supervision: rollouts with deliberate blocked segments and a blocked-step head on the predictor (accepted, 2026-11-08)
 **Context.** With the true pose the obstacle-aware waypoint planner (ADR-010) reaches 20/20 goals on
@@ -316,41 +305,6 @@ of obstacle awareness next to the explicit grid (ADR-010): the grid knows the mo
 knows what the view and the recent motion say, so an unmodelled obstacle can still be felt. Rollouts v5
 and the v6/v7 predictors carry no blocked labels: a `jepa_train` on them leaves the head untrained
 (`blocked_trained: false`) and the eval reports the head as unavailable.
-**Verdict (Part H, 2026-11-09) — the head leaves the dead-reckoning rule and stays a reported diagnostic.**
-Two cheap experiments, no retrain. (1) *Offline, CPU, the v8 predictor on the v6 latents*
-(`eval.jepa_metrics.blocked_transition_metrics`): at the planner's first horizon step the head is perfect
-whatever the context held — AUROC 1.000 on all 6 300 windows, **1.000 on the 5 532 windows whose context
-held no blocked step** (126 blocked steps there, mean p 0.9999), 1.000 on the 768 with an already-blocked
-context; on the 826 *first* blocked steps of a run (previous action free — the approach-then-block
-transition the planner meets) p = 0.995 on average, 99.5 % above 0.5; free steps p = 0.011. So the
-stop-segment / static-context hypothesis of the ADR-014 outcome is **refuted**: the head does not need to
-see the robot standing still, it recognises the transition from the view and the action in the rollout
-distribution. (2) *Closed loop* (the `-v9-reloc` traces): on the 24 executed steps the grid refused the
-head's probability for the executed action is 0.0001 on average and **0.003 at most** (277 steps, AUROC
-0.475), which leaves two readings — the CEM selects only actions the head calls free (and the grid then
-refuses them anyway: head and grid disagree about where the band is), or the eval's observation / action
-stream is outside the press-rollout distribution. The `-v10` plan-eval kernel separates them by logging the
-head's highest probability over *all* CEM samples on every refused step (`blocked_max_trace`,
-`blocked_head_diag`) with the head's cost term switched off (`cem.blocked_weight: 0`), so the executed
-action's probability is an unbiased reading. Either way the head has never changed an outcome (0–2 steps
-held in 20 episodes across v8 / v9 / v9-reloc), so the headline protocol no longer zeroes the translation on
-its say-so (`blocked_head_rule: false`); the grid collision term (ADR-010) stays, the head's probability is
-still traced and scored (closed-loop AUROC, `blocked_head_diag`) and its held-out AUROC remains an M4 row.
-**Closed-loop reading (`jepa_plan_eval -v10`, the clean v10 predictor, head without a cost term).** Over the
-723 executed steps of the 60 headline episodes the grid refused 34; **33 of them followed a frame the grid had
-already refused** (the wedged state after the carrot pulls back into the band) and there the head's probability
-for the executed action is **0.031** on average (median 0.000, 2 above 0.5); the **one approach-then-block
-transition got 0.949**, exactly as offline. The CEM population is not the explanation: the head's highest
-probability over all 96 samples' first action on a refused step averages 0.247 and only 5 of the 19 refused
-planning steps had any sample above 0.5 (the other 15 refused steps were back-off manoeuvres). So the head is
-**systematically blind in the wedged state** — the actions executed there (the carrot's small forward plus a
-turn after a back-off, the reverse of the back-off itself) are outside the press rollouts' distribution, where a
-blocked context always continues with a ≥ 0.4 forward command — and sharp on the transition it was trained for,
-which the planner almost never meets because the grid collision term already steers around visible boxes.
-Closed-loop AUROC 0.499 (0.535 / 0.516 / 0.554 under the ablations). Verdict confirmed: the head stays out of the
-dead-reckoning rule and out of the CEM cost; its held-out AUROC (0.967 clean) and these closed-loop diagnostics
-are reported per kernel. If it is ever to help, the press rollouts need blocked segments under the planner's own
-action mix (turn-and-push, reverse-then-push), not only straight presses.
 
 ## ADR-014 — Dead reckoning takes its heading from the commanded rotation; held-out splits by rollout; back-off after consecutive blocked steps; critic on the training window (accepted, 2026-11-08)
 **Context.** The v8 chain (ADR-013) left room at 13/20 dead-reckoned with the pose head's heading and reached 18/20
@@ -414,29 +368,6 @@ re-localisation is its complement, not a substitute. The blocked head is blind i
 `seen_in_training`. The kernel landed on a cu130 image, built the `cu130/` gsplat wheel in 346 s instead of paying the
 JIT, and that wheel is in `world2-wheels` v8 next to `cu128/` (three smoke runs in a row had landed on cu128).
 
-**Outcome, Part H (2026-11-09) — the numbers over three seeds, on the clean room predictor.** Every protocol now
-runs over `seeds: [0, 1, 2]` (20 goals each, a different start / goal draw per seed) and is reported as k / 60 with a
-Wilson 95 % interval (`pool_planning`); the room rows use the `-v10` predictor (rollout split, 16 000 steps), the
-garden rows the v1 predictor; the blocked head is out of the dead-reckoning rule and the CEM cost (ADR-013 verdict).
-
-| protocol | room (`-v10` + `-v10b`) | garden (`-v9`) |
-|---|---|---|
-| headline: commanded heading + back-off + re-localisation every 5 steps | **59 / 60 (91–100 %)**, seeds 19 / 20 / 20 | **60 / 60 (94–100 %)**, 20 / 20 / 20 |
-| no re-localisation (dead reckoning alone) | **58 / 60 (89–99 %)**, 18 / 20 / 20 | 20 / 20 (84–100 %), seed 0 only |
-| pose-head heading + re-localisation | 39 / 40 (87–100 %), seeds 0–1 | not run (budget) |
-| true pose | **60 / 60 (94–100 %)** | **59 / 60 (91–100 %)**, 20 / 19 / 20 |
-| A* | 60 / 60 | 60 / 60 |
-
-Re-localisation's effect is now one goal in 60 on room (59 vs 58; the remaining miss, seed 0's goal 6, is a wedge:
-62 blocked moves, 9 back-offs, drift 0.05 m, a miss under every protocol but the pose-head heading) and nothing on
-garden's open lawn (60 / 60 vs 20 / 20 on the one seed); what it does change is the estimate: drift at the end
-0.05 m vs 0.13 m on room (121 corrections 0.093 → 0.045 m), 0.06 m on garden (176 corrections 0.080 → 0.047 m), with
-81 vs 112 blocked moves. The single-seed 20 / 20 of `-v9-reloc` was therefore a lucky draw by one goal, which is
-what the interval is for; the ≥ 50 % gate holds with its lower bound at 89 % on room and 94 % on garden. The
-garden's true-pose miss (seed 1, goal 6) ends 0.54 m from the goal with no blocked move: the 40-step cap, not the
-world. The budget guard added with this outcome (a run stops between goals, a job starts only with time for it)
-explains the two cells with fewer than 60 goals.
-
 ## ADR-015 — Object names from CLIP over mask crops; names never change the physics (accepted, 2026-11-08)
 **Context.** SAM 2 segments without labels, so every real-scene box has been `object_<id>` since the first
 proxy run (67 on room, 39 on garden) and the M2 gate "≥ 6 named objects" could not be evaluated. Names are
@@ -473,28 +404,6 @@ vase pieces and of the tall hedge / wall / trunk boxes behind it, so 10 of them 
 parasol is `wheelbarrow`. The decision rule holds on an indoor scene with distinct furniture and fails on crops whose
 background is one dominant object; mask-only crops (background blanked or blurred) and a size prior per class are
 the next two levers. 0 GPU-h (CPU kernels, 143 s and 170 s).
-**Outcome, Part H (2026-11-09; `name_objects` v4–v7 on both scenes, all CPU).** Three changes to the decision,
-none to the physics: (1) a **size prior** (`SIZE_PRIORS`, `size_prior: true`): classes whose range of the
-box's longest side excludes the object are dropped from the decision — `garden_table` needs 0.6–3 m, so a
-0.3 m vase piece or a 7.7 m hedge box cannot be one; indoor furniture keeps small lower bounds (0.3 m)
-because SAM 2 splits a sofa, a shelf or a piano into fragments that are still right to name (a first
-version with 1.2 m for `sofa` cost the room its six sofa names); (2) a **minimum of two real-segment
-views** (`min_views: 2`; projected-Gaussian fallback boxes do not count); (3) **mask-aware crops**
-(`mask_only`): the pixels outside the object's segment greyed out. Mask-only crops alone give high precision
-and low coverage — garden 10 / 39 named, all ten right, but room 24 → 9 (CLIP needs the room around a
-sofa fragment) — so the default stays the padded crop and the garden scene uses `both`: the class
-probabilities of the padded crop and of its masked twin are averaged per view, which keeps the context
-without letting the dominant background object decide. Results (spot check on the contact sheets, first
-ten named by id and over all): **garden 13 / 39 named** (bush 6, garden_table 5, flower_pot, ball; mean p
-0.51): first ten **8 right, 1 wrong** (a 2.2 m tall box behind the table as `garden_table`), 1 undecidable
-(an ivy-covered trunk as `bush`); over all 13: 11 right, 1 wrong, 1 undecidable — precision ≈ 85–92 %, from
-≈ 55 % (28 named, 12 wrong) in v3, with the 10 false `garden_table` names gone; plain crops with the prior
-alone still give 17 named with 4 wrong `garden_table`. **Room 23 / 67 named** (sofa 6, piano 4, shelf 3,
-plant 3, monitor 2, armchair 2, rug, window, backpack; mean p 0.61): first ten **9 / 10** (the footstool
-as `rug`), over all ≈ 20 right, 2 wrong (+ a loudspeaker as `monitor`), 1–2 undecidable — the v3 quality
-with one name fewer (24 → 23). The M2 "≥ 6 named objects" gate holds on both scenes, now with ≥ 85 %
-precision on garden too. The garden refiner (ADR-012 outcome) was trained on proxies rendered from the
-unnamed v2 program, as room's was.
 **Consequences.** Semantic labels exist without a VLM and without touching any trained artifact. The
 vocabulary is closed (an object outside it lands on a near neighbour or stays unnamed) and crops carry
 background, so thin or small objects and SAM 2 fragments of one object are the expected failure modes;
@@ -502,6 +411,73 @@ the confidence threshold trades coverage for precision and is reported with ever
 proxy videos were rendered with the fallback palette; a future proxy render of a *named* program uses
 Mundo's category colours, so a refiner trained on unnamed proxies must not be applied to named ones (or
 be retrained on them).
+
+
+## ADR-016 — Auditable validation before further product development (accepted, 2026-11-09)
+**Context.** The M0–M6 summary masks unmeasured synthetic gates, overlapping
+training/evaluation rollouts, and an A* "success" field assigned from reachability.
+The user authorized validation, scene reliability, an edit demonstration, fresh
+phone capture, then a browser viewer, in that order.
+**Decision.** Keep acceptance thresholds unchanged. Count proxy recovery only when
+both geometry and class match; report geometry-only recovery separately. Implement
+camera pose accuracy after proper Sim(3) alignment. Require at least two rollouts
+for a rollout split, fit normalization on training frames, and persist split/data
+provenance and normalization in predictor checkpoints. Refuse incompatible or
+unrecorded resumes; preserve historical checkpoints for evaluation. New reports
+label unverified holdouts and legacy A* reachability explicitly.
+**Consequences.** Earlier result files remain historical records. Existing predictor
+checkpoints cannot be resumed under the new clean-training protocol; a fresh run
+is required. CPU integration checks, synthetic gates, measured A* execution and
+new GPU results are still pending. No improved model quality is claimed by these
+source changes.
+
+## ADR-017 — Preserve reconstruction state and bound coarse-mask refinement (accepted, 2026-11-09)
+**Context.** Installed dependencies exposed three baseline failures and incomplete synthetic validation.
+CPU reconstruction discarded sampling metadata and reset Adam/view RNG on resume. At 20 cm sampling,
+small objects fall below real-scene point-count thresholds; unrestricted 2D silhouette fitting distorted
+otherwise accurate 3D boxes. The CPU colour naming stand-in was dominated by crop background.
+**Decision.** Preserve CPU reconstruction metadata, Adam and sampling state; completed runs retain their
+step count. Keep GPU resume explicitly unverified. SimRoom uses a ten-point minimum and refinement limits
+of 5 cm translation, 10% size and 0.1 rad yaw; real-scene defaults remain unchanged. Add optional
+`background=mean` naming crops, preserving foreground pixels and projection-box fallback.
+Executed A* and CEM both score arrivals on every frame under equal maximum frame budgets.
+**Evidence.** Ruff, mypy and 129 CPU tests pass; full CPU e2e completes. Reconstructed object recovery is
+7/8 (87.5%) at the original class + IoU gate. Independent textured ray-box SimRoom images register 52/52
+views with COLMAP (median 0.000984 m / 0.0167 degrees). The coarse splat images register zero cameras,
+and their preliminary depth error against exact surfaces is 0.181 m; no dense-render gate pass is claimed.
+**Consequences.** Synthetic reference pose success does not establish phone-capture quality. Clean GPU
+retraining remains necessary. Its prepared private snapshot identifies uncommitted source by SHA-256,
+rather than falsely treating the current HEAD archive as the new implementation. Upload is blocked by
+session DNS; no new GPU run or later roadmap milestone has been completed.
+
+
+## ADR-018 — Complete reconstruction checkpoints and independently sampled critic (accepted, 2026-11-11)
+**Context.** The clean planning audit passed navigation but its critic sampled the first 200 clips,
+including training trajectories. GPU reconstruction checkpoints saved only weights and step number.
+**Decision.** For rollout-trained checkpoints with provenance, the critic verifies the dataset hash
+and training-frame normalization then scores recorded validation trajectories only. Legacy scores
+carry no independence claim. GPU training persists Adam, schedule, strategy and random state;
+legacy or changed-config continuation is rejected rather than called reproducible.
+**Evidence.** CPU regressions cover critic overlap/content rejection, exact stochastic state restoration,
+and real subprocess termination/restart plus completed-run step preservation. Actual CUDA acceptance
+is pending the prepared 2,000/7,000-step room experiment; no GPU quality pass is inferred.
+**Consequences.** Historical artifacts are retained. The new source snapshot and fresh GPU kernels
+must be executed before closing Step 1. Dense ray-box depth and complete-session throughput measurements
+retain their original thresholds; silhouette review and later roadmap work remain open.
+
+
+## ADR-019 — Explicit projection smoothing for dense synthetic depth (accepted, 2026-11-12)
+**Context.** Increasing surface density alone left four of twenty views above the 2 cm depth gate.
+**Decision.** Expose finite, nonnegative `eps2d` in both renderer constructors/factory and
+`renderer_eps2d` in stage configuration. Use 0.05 with 0.03 m sampling for the validated synthetic
+profile; preserve the 0.3 default for existing real-scene rendering and reconstruction training.
+**Evidence.** Controlled T4 comparison passes 20/20 views at 0.03 m / 0.05, worst median 0.017452 m.
+All 80 saved case/view arrays reproduce reported metrics; coverage and proxy/seg agreement are 1.0.
+CPU integration passes 153 tests and full e2e; narrow independent review approves.
+**Consequences.** Original failed experiments remain intact. GPU evidence uses the frozen source
+with an override; the new API itself has CPU/adapter validation. Real-scene appearance at 0.05 is
+unvalidated. The queued throughput baseline retains frozen source and default real-scene smoothing.
+
 
 ## ADR-020 — Shared capture registry, index only (accepted, 2026-11-13)
 **Context.** Spatial Data Foundry, WLdex and world2 read the same raw captures on the external data
@@ -529,3 +505,714 @@ runner writes the `done` manifest. `report` flags unreadable record lines and re
 is unregistered or has different content. Backfilled records claim only that a
 product holds a copy. Foundry and WLdex code is unchanged, so their future ingests are recorded only
 if someone runs `record`. world2 still cannot reconstruct from 360 footage; that is separate work.
+
+## ADR-021 — Product requirements, step specs and a definition of done (proposed, 2026-11-13)
+**Context.** The repo had gates (`docs/03` §2) and an approved order of five steps (ADR-016), but
+no statement of who the product is for, what v1.0 contains, or when a step counts as finished. A
+review against the gates on 2026-11-13 found: the milestone summary and README say every gate is
+met, while two gates fail as written (M1 resume, M3 depth on default settings) and the
+blocked-motion detector fails in closed loop; step 1 has evidence but is not closed; steps 3–5
+have no contract to build against.
+**Decision.**
+1. `docs/05-prd.md` is the product requirements document: problem, goals and non-goals, personas,
+   v1.0 scope, roadmap, functional and non-functional requirements with acceptance criteria,
+   success metrics, risks, open questions.
+2. `docs/specs/` holds one spec per roadmap step: S1 audited baseline, S2 blocked motion, S3
+   object edit, S4 own-place capture, S5 browser viewer. Each has requirements traced to the PRD,
+   data contracts, acceptance criteria and a build order.
+3. The definition of done (PRD §8) has three levels: a change, a roadmap step, v1.0. It also lists
+   what never counts as done.
+4. Two vocabularies stay separate. A **gate** is a binding threshold in `docs/03`; none changes
+   here (ADR-016). A **target** is a PRD number tagged `[estimate]`; it is logged, not binding,
+   until an ADR confirms it when its step exits. New step thresholds enter the gate register with
+   `binding: false`.
+5. Reports use four statuses: `pass`, `fail`, `pending`, `exception`. An exception needs its own
+   accepted ADR.
+6. The specs name these contracts: `world2.acceptance/1`, `world2.blocked-decision/1`,
+   `world2.edits/1`, `world2.edit-metrics/1`, `world2.preflight/1`, `world2.viewer-bundle/1`.
+**Evidence.** No new measurement; this ADR records documents. The review used the audited numbers
+already in `docs/03` and the two runbooks. Facts checked in code while writing: the capture stage
+keeps `fx fy cx cy` and drops the distortion term COLMAP estimates, with no undistortion;
+`relocalize` searches x, y and yaw only, on a 0.1 m / 5° refined grid; `GaussianSet.transformed`
+does not rotate colour coefficients; rollout metadata carries `program_sha` and `fps`.
+**Consequences.** No gate, threshold, code or result changes with this ADR. It stays *proposed*
+until the owner answers PRD §11 (Q1–Q9); the defaults written there apply meanwhile. The two
+failing gates stay `fail` until the owner decides on the drafts in S1 §6. README and the results
+pages are not edited here; regenerating them from the acceptance report is S1 work. When a step
+exits, its `[estimate]` tags are settled by ADR and removed from the PRD in the same commit.
+
+## ADR-022 — Release plan v1.0 / v1.1 / v2.0; real-robot execution as a potential spinoff (proposed, 2026-11-14)
+
+**Context.** ADR-021 gave the project a PRD whose scope and definition of done covered v1.0
+only (roadmap steps 1–5). Everything after it sat in one list of non-goals: 360 footage,
+few-view and single-image worlds, filling areas the camera never saw, a real robot. The owner
+asked what later versions would hold, then decided: the PRD and specs should carry v1.0, v1.1
+and v2.0, and real-robot work should be a potential spinoff project, not a version and not part
+of any definition of done.
+
+**Decision.**
+- Three releases, each with its own definition of done in PRD §8. **v1.0 "One measured place"**
+  = steps 1–5 (S1–S5); its definition of done is unchanged from ADR-021. **v1.1 "The captures
+  you already have"** = step 6 (S6, 360 footage) plus a second own-place scene (FR-F5), the
+  scale check (FR-F4) and planning in an edited world (FR-E6). **v2.0 "Less capture"** = step 7
+  (S7, few-view worlds) and step 8 (S8, single-image worlds and completion).
+- Each release includes the one before. A later release never weakens an earlier gate. Releases
+  exit in order; a slice with no dependency on the open release may start early.
+- The spec number is the roadmap step number. Three specs are added: `S6-360-footage.md`,
+  `S7-few-view-worlds.md`, `S8-single-image-worlds.md`.
+- Every requirement in PRD §7 names its release in a **Rel** column. Within a release, P0 = the
+  release cannot ship without it, P1 = wanted and may slip to the next release, P2 = not
+  scheduled, and the design must not block it. A requirement moves between releases only by ADR.
+- Rows re-mapped: FR-A5, FR-C6 and FR-G5 are P1 in v1.1; FR-E6, FR-F4 and FR-F5 are P0 in v1.1;
+  FR-A6 is superseded by groups H and I; the fill that FR-E7 and S3-R12 carried is now FR-J2 and
+  S8-R5; S4-R13 is now spec S6. New groups: **H** (360 footage, v1.1), **I** (few-view, v2.0),
+  **J** (single image and completion, v2.0). New NFR-8 (provenance) and NFR-9 (model licences).
+- **Real-robot execution is a potential spinoff project** (PRD §6). It is no release, has no
+  step and no gate, and is outside every definition of done. No requirement in the PRD may be
+  justified by the spinoff alone. If it is ever taken up, it starts with its own PRD and ADR,
+  and a robot acts only on observed geometry.
+- Two contracts are proposed with the new specs: the sidecar `views.json` (`world2.views/1`,
+  S6), which leaves `cameras.json` untouched, and `scene_program.json` **v2** (S8), which adds
+  provenance and loads v1 files as fully observed. Neither exists in code yet.
+
+**Evidence.**
+- At least 11 of the 22 registered captures are 360 footage (10 raw `.insv`, at least one
+  7680 × 3840 equirectangular `.mp4`), and the capture stage refuses or cannot use them
+  (`src/world2/stages.py`; `run_colmap` takes one pinhole-family camera and no rig). The team
+  already holds the input v1.1 needs.
+- `docs/04` §4 already lists single-image worlds as longer-roadmap work. `capture/vggt.py` is a
+  stub that raises `NotImplementedError` (ADR-006), and the reconstruction loss has no depth
+  term and no mask support, so few-view input is new work, not a setting.
+- Nothing in v1.0–v2.0 needs robot hardware: planning, re-localisation and the critic are
+  judged in simulation and against held-out photos. A robot would add safety, hardware and
+  sim-to-real work that no current gate measures.
+
+**Consequences.** Docs only. No code, config, gate, threshold or result changes; `docs/03`
+gates stay as they are (ADR-016). Every new number is tagged `[estimate]` and every unchecked
+fact about a third-party model or library `[verify]`; new thresholds would enter the gate
+register with `binding: false` and become binding by ADR at the exit of their step. This ADR
+stays `proposed` until the owner answers PRD §11 Q10–Q15 (the release plan itself, which 360
+capture, the few-view count, T4-only generation, model licences, the spinoff); the defaults
+written there apply meanwhile. v2.0 carries the largest unknowns: both of its steps open with a
+probe and a licence check, and S8 has a stop rule under which the model-free `plane_patch`
+completer still ships if no generative candidate fits a T4. The order of steps 1–5 and the
+v1.0 definition of done are untouched, so work in progress is not re-planned.
+
+## ADR-023 — M1 resume gate is measured on the shared-prefix protocol (accepted, 2026-11-14)
+
+**Context.** The M1 resumability gate reads "kill at 2k steps, re-run, identical final step
+count and PSNR within 0.1 dB" (`docs/03` §2). Two GPU runs trained independently from step 0
+differ by 0.1535 dB, so the gate fails as written. S1 §6.1 set out three options: (a) make GPU
+training bit-deterministic, (b) keep the threshold and name a protocol that measures the restart
+alone, (c) widen the threshold. The owner chose (b) on 2026-11-14 (PRD §11 Q3).
+
+**Decision.** `M1.resume_psnr` is measured on the **shared-prefix protocol**: continue one run
+to the end; restart twice from a byte-identical copy of its step-2,000 checkpoint; require exact
+restoration of optimizer, schedule, strategy and RNG state, the same final step count, and every
+pairwise PSNR difference ≤ 0.1 dB. The threshold stays 0.1 dB. The difference between
+independent runs is reported beside it as the noise floor and is not gated.
+
+**Evidence.** `out/validation/gpu-diagnostic-audit.json` (2026-11-13): both restarts restore
+state exactly; all three runs end at step 7,000; the pairwise differences are 0.0108 dB
+(continuous vs restart A), 0.0746 dB (continuous vs restart B) and 0.0639 dB (A vs B). Two
+restarts from the same bytes still differ by 0.06 dB, so the noise of GPU training alone is of
+that size and no two independent runs can meet 0.1 dB reliably, resumed or not.
+
+**Consequences.** The acceptance report shows this gate as `exception`, never as `pass`, and
+keeps the 0.1535 dB default-protocol result beside it (S1-R4). The evidence file calls itself
+`diagnostic_only`: that described its role before this ADR; it is the first measurement under
+the protocol and the report may read it as the exception's evidence without a new run. The gate
+text and threshold in `docs/03` §2 are unchanged; a note there names the protocol. Option (a) is
+not scheduled. No code, config or result changes with this ADR; the exception entry in
+`configs/gate_exceptions.yaml` is S1 work.
+
+## ADR-024 — M3 depth gate is bound to a committed dense profile; per-asset smoothing goes to the retrospective (accepted, 2026-11-14)
+
+**Context.** The M3 render-alignment gate asks for a median absolute depth difference under 2 cm
+on SimRoom (`docs/03` §2). With the default 0.3-pixel projection smoothing it fails in 12 of 20
+views at 0.03 m proxy spacing. ADR-019 added an opt-in smoothing value and showed that 0.05
+passes all 20 views, and kept 0.3 as the default because trained splats were optimised with it.
+S1 §6.2 set out three options: (a) one global smoothing value, (b) smoothing per asset, (c) bind
+the gate to a committed dense profile. The owner chose (c) on 2026-11-14 (PRD §11 Q3) and asked
+for (b) to be listed as later work in a retrospective section.
+
+**Decision.**
+- `M3.depth_alignment` is measured with the profile in a committed file,
+  `configs/validation/synthetic-dense.yaml`: 0.03 m spacing, `renderer_eps2d: 0.05`, the 20
+  recorded views. The run reads that file and takes no command-line override. The threshold
+  stays 2 cm. The default-profile result is reported beside it.
+- Renderer defaults do not change: real scenes keep 0.3 (ADR-019).
+- Per-asset smoothing (mesh-derived proxies at 0.05 and trained splats at 0.3 in one image) is
+  item **RT-1** of the retrospective list in PRD §6: tuning that refines the results of a release
+  after it ships. It is outside every definition of done and enters a release only by ADR.
+
+**Evidence.** `out/validation/depth-filter-audit.json` (2026-11-13, ADR-019): at 0.03 m spacing,
+8/20 views pass with 0.3 (worst per-view median 2.36 cm) and 20/20 with 0.05 (worst 1.745 cm);
+at 0.015 m, 16/20 with 0.3 and 20/20 with 0.05 (worst 1.00 cm). All 80 saved arrays reproduce
+the reported values. That run used the frozen source with a command-line override.
+
+**Consequences.** The report shows `exception` once a run from the committed profile passes;
+until the file exists and that run is inspected the gate is `pending`, with the 2026-11-13
+figures as the expected result. The file and the run are S1 work (the step's 0–0.5 GPU-hour
+allowance covers it). Known limit, to be stated in `docs/03`: the depth channel of real-scene
+rollouts is outside this gate. Proxy objects there are rendered at the scene's spacing with 0.3
+smoothing, so their depth edges can be off by more than 2 cm. RGB and segmentation are not
+affected by this decision. When RT-1 is taken up and the gate passes on the default profile,
+a new ADR supersedes this one and the exception is removed.
+
+## ADR-025 — Step-4 capture: source, privacy and compute (accepted, 2026-11-14)
+
+**Context.** Step 4 (S4) needs one capture of a place the team controls, and nothing own-place
+has been uploaded anywhere yet. PRD §11 Q4 asked which capture; Q5 asked whether it may go to a
+private Kaggle dataset and whether an own-place world may be hosted publicly. All 22 registered
+captures are Insta360 footage; the flat clips among them are wide-angle and no ordinary phone
+clip exists (S4 §2). The owner answered both questions on 2026-11-14.
+
+**Decision.**
+- **Source.** The step-4 scene is a fresh phone clip recorded to the S4 guide. The second option
+  is an existing registered Insta360 clip in flat (single-lens) form. It is used when no fresh
+  clip is available once the CPU slices of S4 are built, or when the fresh clip and its spare
+  take both fail pre-flight or registration. 360 exports of those captures wait for S6 (v1.1).
+- **Privacy, now.** The capture may be uploaded to a private Kaggle dataset. No image of the
+  place enters git: no frame, splat, render or thumbnail; results pages for the scene carry
+  numbers only. Because the footage sits on a hosted third-party service in exchange for free
+  GPU time, the room is chosen so that nothing sensitive is in view. The same test applies to
+  the second option: an existing clip is looked through by the owner before any upload.
+- **Why this is enough for now.** The hypothesis under test is that the pipeline turns an own
+  place into a passing world (S4 exit). A room with nothing sensitive in view tests it at no
+  cost on the free T4.
+- **Privacy, later.** Once that hypothesis holds, a stricter path is added: the same stages on a
+  **paid GPU rented on RunPod**, offered as an advanced option beside the free T4, so that a
+  sensitive place never has to be uploaded to Kaggle. Recorded as PRD NFR-10 and S4-R14.
+- **The free T4 stays the default and the reference.** Gates, GPU-hour budgets and published
+  numbers are judged on the free path (NFR-1, G5). No gate may depend on the paid option.
+- **Public hosting of an own-place world is not granted.** It stays out of every release until
+  the owner says otherwise.
+
+**Evidence.** Registry report under ADR-020 (22 captures, all Insta360: 10 raw `.insv`, 12
+`.mp4`). The capture stage keeps `fx fy cx cy` and drops the distortion term with no
+undistortion today (S4 §2), so a wide-angle clip depends on the lens work in S4 §6.3. One clean
+room chain took about 2.5 GPU-hours on a T4.
+
+**Consequences.** S4 slices 5 and 6 are unblocked except for two facts the owner still owes: who
+records, and which room. If the second option is used, the report names the source and its lens,
+and undistortion may crop the view; a clip that loses more than a third of its area is treated
+as unsuitable (S4 §9). The private compute option is not built and has no spec beyond S4 §6.8;
+its placement (v1.1, P1), its cost cap and the choice of GPU are proposals tagged `[estimate]`,
+and facts about RunPod are `[verify]` (PRD §11 Q16). It needs a second runner beside
+`src/world2/kaggle` that reuses the stage commands, manifests and artifact layout, and its API
+key follows the rule for all secrets (NFR-4). PRD §11 Q13 (may the one-off generation stage of
+step 8 use a larger GPU?) is a separate question and stays open. Docs only.
+
+## ADR-026 — v1.0 is not a public release; no licence is chosen (accepted, 2026-11-14)
+
+**Context.** PRD §11 Q9 asked whether v1.0 is a public release, which would need a licence and
+a sanitising pass. The repository has no licence file. The owner answered on 2026-11-14: no
+public licence.
+
+**Decision.** v1.0 is not a public release. No licence is added and the repository stays
+private. Later releases inherit this until an ADR changes it.
+
+**Evidence.** No `LICENSE` or `COPYING` file exists at the repository root. Third-party models
+in use or planned carry their own terms (NFR-9), some of them research-only `[verify]`.
+
+**Consequences.** Nothing in the v1.0 definition of done depends on publication. "Public" in
+FR-D2 and PRD §9 means the README and results pages as the team reads them, not a published
+site. The default of PRD §11 Q14 applies: research-only model licences are acceptable while no
+release is public, and each is recorded in the manifest of the stage that uses the model.
+`README.md` and `CLAUDE.md` describe world2 as open-source: that is the aim, not the present
+state, and the wording is left as it is. Before any future public release: an ADR that
+supersedes this one, a licence, a sanitising pass over history and docs, a licence check on
+every model and dataset shipped or shown, and no own-place data (ADR-025). Docs only.
+
+## ADR-027 — Paid GPU is a fallback and a production path, not development work; the owner records the step-4 clip (accepted, 2026-11-16)
+
+**Context.** ADR-025 added a paid GPU rented on RunPod as a stricter privacy path, to follow
+once step 4 had passed. PRD NFR-10 and S4-R14 placed it in v1.1 at P1, as a proposal (PRD §11
+Q16). On 2026-11-16 the owner said that the RunPod choices are optional once the Kaggle T4
+cannot satisfy the needs, because RunPod may be an extra cost in the project development plan,
+and that RunPod could be used at production time once there is a corresponding paid contract.
+In the same message the owner said they can record the room clip, which answers the part of Q4
+that ADR-025 left open.
+
+**Decision.**
+- **Development runs on the free Kaggle T4.** The paid GPU is not development work. It belongs
+  to no release, has no build slice, and nothing is spent on it in the development plan.
+  NFR-10 and S4-R14 become P2: not scheduled, but the design must not block it.
+- **Case 1: the T4 cannot meet a need.** During development the paid GPU may be taken up only
+  when a measurement shows that a requirement of the release in hand cannot be met on the T4.
+  It then needs its own ADR, which names the need, the measurement and a cost cap, and the
+  owner's go-ahead for the spend.
+- **Case 2: production under a paid contract.** The paid GPU may be used at production time
+  once a corresponding paid contract exists. The contract carries the cost.
+- **A sensitive place waits.** The stricter privacy path of ADR-025 is no longer scheduled.
+  During development an own-place capture is a room with nothing sensitive in view, as before.
+  A place that fails that test is not captured during development. It waits for case 2.
+- **Unchanged.** The free T4 is the default and the reference for every gate, GPU-hour budget
+  and published number. Whenever the paid GPU is used, the rules of S4 §6.8 apply: the same
+  stage commands and gates, a labelled report, the API key in no tracked file, kernel, manifest
+  or log, and storage in the owner's account that is removed when the run ends.
+- **Who records.** The owner records the step-4 clip to the S4 guide (§5) and chooses the room
+  under the rule of ADR-025.
+
+**Supersedes.** The "Privacy, later" clause of ADR-025 and the placement "v1.1, P1" in its
+consequences. The rest of ADR-025 stands: the order of the two sources, the privacy rules for
+the free path, the free T4 as default and reference, and no public hosting of an own-place
+world.
+
+**Evidence.** No measurement was needed for this decision. M0–M6 took about 21 T4 GPU-hours,
+one clean room chain about 2.5, and the throughput run produced 1,000 × 64 frames in 47.61
+minutes. None of the gates that fail today fails for lack of GPU capacity.
+
+**Consequences.** PRD §11 Q16 is answered: no release; the cost cap, the GPU and the hosting
+tier are set by the ADR of case 1 or by the contract of case 2, and the figures in S4 §6.8 stay
+as notes tagged `[estimate]` and `[verify]`. Q4 is answered in full. The option is renamed from
+"private compute option" to "paid compute option" in the PRD, the specs and the glossary,
+because privacy is no longer what starts it. S4 build slice 8 loses the option, and slice 5
+waits only for the owner's clip. Q13 (may the one-off generation stage of step 8 use a larger
+GPU?) stays open: case 1 is the rule under which it would be decided, and its default stays T4
+only. "Production" and "paid contract" are conditions, not a plan: the PRD defines no
+production phase and no release is public (ADR-026). Work for a paying party is commercial use,
+so the default of Q14 (research-only model licences are acceptable while no release is public)
+would not cover it; a licence check on every model and dataset comes before any production run
+`[verify]`. Reading "cannot satisfy the needs" as a measured shortfall recorded by ADR is the
+writer's reading; the owner corrects it if it is wrong. Docs only.
+
+## ADR-028 — The owner defines the two cases of ADR-027: a T4 shortfall, and production (accepted, 2026-11-16)
+
+**Context.** ADR-027 named two cases in which a paid GPU may be used. It worded case 1 as "a
+measurement shows that a requirement of the release in hand cannot be met on the T4" and marked
+that wording as the writer's reading. It worded case 2 as "production under a paid contract"
+without saying what production is. On 2026-11-16 the owner gave both meanings: "cannot satisfy
+the needs" means that the specs and performance of the Kaggle T4 cannot satisfy the GPU needs of
+the product; "paid work" means the commercial projects that apply the product.
+
+**Decision.**
+- **Case 1, in the owner's words.** The specs or the performance of the Kaggle T4 cannot satisfy
+  a GPU need of the product. Specs are what the card has, for example its 16 GB of memory.
+  Performance is how long the product's work takes on it.
+- **Case 2, in the owner's words.** Production is a commercial project that applies the product.
+  The paid GPU may be used in such a project once its paid contract exists. The contract carries
+  the cost.
+- **Procedure for case 1, carried over from ADR-027.** The shortfall is shown on the T4 by a
+  failed run or a measurement. Its own ADR names the need, the evidence and a cost cap, and the
+  owner approves the spend.
+
+**Supersedes.** The wording of case 1 and case 2 in ADR-027, and its sentence that marks case 1
+as the writer's reading. The rest of ADR-027 stands.
+
+**Evidence.** None needed. As of 2026-11-16 no case-1 shortfall is on record: M0–M6 and the
+validation runs fit the T4 (ADR-027, Evidence).
+
+**Consequences.**
+- The wording is replaced in PRD NFR-10, the risk row, Q13 and Q16; in S4-R14 and S4 §6.8, §9
+  and §10; in `docs/04`, `CLAUDE.md` and the glossary, which gains the term "production".
+- A GPU need of the product is something the product must do, written as a requirement in the
+  PRD or a spec. A shorter wait for the developer is not one. This sentence is the writer's
+  reading of "the GPU needs of the product".
+- Commercial use is now the owner's stated meaning of production, so a licence check on every
+  model and dataset the project uses is a precondition of case 2. What each licence allows is
+  still to be checked `[verify]`.
+- PRD §11 Q14 stays open, and its default now has a cost: a feature built on a model whose
+  licence forbids commercial use could not be used in a commercial project. The row says so.
+- Commercial projects are a condition, not a plan. The PRD has no production phase, no persona
+  and no requirement for them, and no release is public (ADR-026). Making commercial use a goal
+  of the product would be a PRD change with its own ADR.
+- Q13 stays open, with its default T4 only. A generation stage that does not fit the T4 would be
+  a case-1 shortfall; whether a release may depend on a paid GPU is the part still to decide,
+  because NFR-1 keeps every GPU stage on one free T4 session.
+- Docs only.
+
+## ADR-029 — Edit file format `world2.edits/1` (proposed, 2026-11-16)
+
+**Context.** S3 (object edit) needs a file that says which objects of a scene program move, go,
+are copied or are added, and that can be replayed exactly. S3 §5.1–§5.3 sketched it; the S3 build
+plan (rulings 5–10, 24) fixed the open points. The file goes in git, so it must carry no image and
+no path.
+
+**Decision.**
+- **Schema.** `world2.edits/1`: `{schema, name, scene, base_program_sha, ops[]}`, at least one op.
+  `name` matches `^[a-z0-9][a-z0-9_-]{0,63}$`. Ops: `move` (exactly one of `to` and `by`), `remove`,
+  `duplicate` (exactly one of `to` and `by`, optional `name`, default `<source name>_<new id>`) and
+  `add`. Validation is strict: unknown keys are errors, and every apply-time error names its op
+  index and kind (`op <i> <kind>: …`). Files live at `configs/edits/<scene>/<name>.json`
+  (amendment (a)).
+- **Hash binding.** `base_program_sha` must equal `SceneProgram.sha()` of the input, and `scene`
+  its name; otherwise the edit is refused, because it was written against a different world.
+- **Poses.** `to` (of `move` and `duplicate`) takes `pos` (2 numbers keep the height, 3 set it;
+  `add` needs 3) and either `yaw_deg` or a wxyz `quat` (norm within 1 %), and keeps the old
+  orientation when neither is given. `by` takes `dpos` (2 or 3 numbers) and `dyaw_deg`, applied
+  as a z rotation on the left of the old quaternion. Moving an articulated object is an error.
+- **New IDs (amendment (b)).** New ID = `max(IDs in the input program, meta.edit.max_id of the
+  input, IDs assigned earlier in the file) + 1`. `max_id` counts IDs that were created and then
+  removed in the same file, so no ID is given out twice along a lineage.
+- **`meta.edit`.** `{name, edits_sha, base_program_sha, max_id, ops[{index, kind, id, new_id}],
+  created{"<id>": {from, root}}, transient[]}`. `created` holds surviving new objects only; `root`
+  is the input-program ID the copy descends from (null for an `add` and for copies of added
+  objects). Lineage is computed by one replay pass before any object is built. The scene program
+  stays at version 1; only `meta` grows.
+- **`add` (amendment (c)).** Path-free primitives only; today that is `box`. A mesh needs file
+  paths, which an edit file never carries, so a mesh `add` is an error. Added and duplicated
+  objects get `source: "edit"` and confidence 1.0.
+- **Placement (amendment (i)).** Each named object is reported with: overlaps by 15-axis SAT on
+  oriented boxes (walls as boxes; overlap tolerance 0.005 m `[estimate]`); inside the floor
+  polygon and below the ceiling, tested on all 8 corners; support, measured from the lowest of the
+  8 corners, within 0.02 m of the floor or of the top face of a level object whose top overlaps the
+  footprint. A tilted object is never a supporter. A tilted edited object is supported only by
+  the floor; resting on another object it is unsupported with `support_reason:
+  "tilted_object_needs_floor"`. `possible` is no overlap above tolerance, inside, below the
+  ceiling and supported.
+- **Later in the same version.** The `set` op (S3-R10) joins `world2.edits/1` in S3 Task 8 under
+  ADR-031; it adds an op kind and changes nothing above.
+
+**Consequences.**
+- `src/world2/proxy/edit.py` holds `EditFile`, `apply_edits`, `lineage`, `edited_ids` and
+  `placement_report`; tests in `tests/test_edit_program.py`.
+- S3 §5.1–§5.4, `docs/01` §6.6 and the glossary row "Edit file" describe this format.
+- Thresholds stay `[estimate]`; the S3 gates are not changed by this ADR.
+
+## ADR-031 — `set` op in `world2.edits/1` (proposed, 2026-11-17)
+
+**Context.** ADR-029 announced a fifth op of `world2.edits/1`, `set` (S3-R10, P1): change named fields
+of one object without moving it. S3 Task 8 builds it.
+
+**Decision.**
+- **Op.** `{op: "set", id, name?, cls?, mobility?, mass?, color?}`. At least one field is given
+  (`op <i> set: nothing to set`); `mobility` is `static` or `dynamic`; `mass` > 0; `color` is 3 numbers
+  in [0, 1]; unknown keys are errors. Setting the `mobility` of an articulated object is an error.
+  The format version stays `world2.edits/1` (an op kind is added, nothing else changes).
+- **Program.** `apply_edits` writes the named fields only. A `cls` set also records
+  `cls_source: "manual"` and clears `cls_confidence`, because the class is now decided by hand
+  (ADR-015). `meta.edit.ops` gets `{index, kind: "set", id, new_id: null, fields: [names]}`.
+- **Splat.** A `set` changes no Gaussian. `color` changes the program field only: `proxy` mode ignores
+  `obj.color` and the photographic splat is never recoloured. The op report has `appearance: null`.
+- **Stage.** A set-only file has no edit site, so it takes the no-site branch of S3 §5.4 (g): no clip,
+  `site: null`, `clips: null`, `locality_psnr_db: null`, `clips_skipped_reason: "no_edit_site"`,
+  complete, `world2 edit` exits 0.
+
+**Consequences.**
+- `src/world2/proxy/edit.py` (`SetOp`), `src/world2/render/edit.py` (docstring only) and the tests in
+  `tests/test_edit_program.py`, `tests/test_edit_splats.py` and `tests/test_edit_stage.py`.
+- `docs/01` §6.6, S3 §5.1 and the glossary row "Edit file" describe it. No gate or threshold changes.
+
+## ADR-030 — S3 critic threshold (proposed, 2026-11-17)
+
+**Context.** S3-R7 measures whether the JEPA critic gives an impossible edit (object embedded in
+another, floating, or a ghost with no collision) a higher energy than its possible twin. S3-R8 says
+the threshold for that AUROC is set by ADR after the first measurement; until then the spec carries
+0.70 `[estimate]`. The first room measurement is in.
+
+**Measurement (room, 2026-11-17).** Edit kernel `shengruan/world2-edit-mipnerf360-room-s3demo-v2`
+version 1 (code at `4d0edb8b`); predictor from `shengruan/world2-jepa-train-mipnerf360-room-clean-20261109`
+version 1 (the clean rollout-split predictor, unchanged). The numbers below are the local recompute
+from the kernel's pair records, `out/s3/r3-recompute-20261117b/recomputed.json` (sha256
+`ed362dd7cbb1094870b842fc3f6004e36c2f214e19dd53b39b5b562271a211e0`); the valid-pair rows equal the
+kernel's own summary. Intervals are 95 % bootstrap intervals (1,000 resamples of pairs, seed 0).
+
+| Pairs | Class | n pairs | AUROC | 95 % interval |
+|---|---|---|---|---|
+| valid | overall | 23 | 0.573 | 0.454 – 0.684 |
+| valid | embedded | 8 | 0.469 | 0.281 – 0.656 |
+| valid | floating | 8 | 0.484 | 0.328 – 0.641 |
+| valid | ghost | 7 | 0.816 | 0.571 – 1.000 |
+| distinct | overall | 21 | 0.569 | 0.433 – 0.692 |
+| distinct | embedded | 7 | 0.429 | 0.224 – 0.612 |
+| distinct | floating | 8 | 0.484 | 0.328 – 0.641 |
+| distinct | ghost | 6 | 0.806 | 0.500 – 1.000 |
+
+62 pairs were tried (embedded 15, floating 13, ghost 34) on 8 configured objects of the room's 67;
+23 were valid (from 7 of the 8 objects; object 20 gave none), 21 of them distinct. S3-A11 (AUROC over
+at least 20 pairs, overall and per class, with intervals) is met as a measurement.
+
+**Decision (proposed).**
+- No threshold is set in code, and none is accepted here. 0.70 stays `[estimate]` in S3 and the
+  critic AUROC stays a reported number: it is not a gate in `configs/gates.yaml`.
+- The result is negative and is recorded as such. The overall AUROC is below 0.70 and its interval
+  includes 0.5, so on this set the critic does not separate impossible edits from possible ones.
+  Only the ghost class is above chance over valid pairs, and over distinct pairs its interval
+  reaches 0.5.
+- Accepting a threshold is the owner's decision. The controller's recommendation: accept none yet.
+  With about 20 pairs the interval is about ± 0.12 wide, so no threshold between 0.5 and 0.7 can be
+  told apart from the result. A threshold needs a larger pair set (more objects than the 7 that gave
+  valid pairs) and, for embedded and floating, a critic that sees the violation at all.
+
+**Consequences.**
+- S3-R8 stays open (P1) until the owner accepts or replaces this ADR. No gate, threshold or code
+  changes with it.
+- The plausibility claim of the product (PRD: the critic scores edits) has no supporting result on
+  the room for embedded and floating edits. This is an input to the owner's choice of what follows S3.
+
+## ADR-035 — Blocked motion (S2): the head is neither kept nor retired; step 2 stays open (proposed, 2026-11-18)
+
+**Context.** S2 asks whether the predictor's blocked-step head earns its place in closed-loop planning
+(FR-C5). The S2 §6.6 rule, as amended on 2026-11-17, decides on evaluation episodes with a configuration
+frozen beforehand: keep the head if its counterfactual probe is accurate and the `head` arm is no worse
+than `nohead`; retire it if the frozen candidate arm meets the outcome limits and is no worse than `head`;
+otherwise the step stays open. This ADR is the controller's record of that decision under the owner's
+delegation of 2026-11-16. It is proposed and open to veto.
+
+**Evidence (room, 2026-11-18).** Kernel `shengruan/world2-blocked-motion-mipnerf360-room-s2-eval`
+version 1 (code at `6ff5cc5`, `world2-src` v64), predictor from
+`shengruan/world2-jepa-train-mipnerf360-room-clean-20261109` version 1. Frozen profile
+`configs/validation/blocked-motion-eval.yaml`, sha256
+`96477dd2423b2d05b6022ef314bbe0c60ce8ad3fbfa3008167963b5c99c73e3d`, committed before the launch; the
+kernel and the decision file record the same hash (S2-A5). The decision
+file is `out/s2/world2-blocked-motion-mipnerf360-room-s2-eval-v1-decision/blocked-decision.json`, written
+by `python -m world2.eval.blocked_motion decide` after it checked the pulled files against
+`artifact_hashes.json` and recomputed the arm table and the probe from `trace.npz` (S2-A7).
+
+| Quantity | `head` | `nohead` (retire candidate) | Limit |
+|---|---|---|---|
+| Goals reached of 80 | 79 | 78 | retire: rate ≥ 0.90 and ≥ executed A* (73) |
+| Mean final drift | 0.0831 m | 0.0782 m | retire: ≤ 0.15 m |
+
+Paired difference `nohead` − `head` on the 80 goals (goal-cluster bootstrap, 2,000 replicates, seed 0):
+success −1 (95 % interval −4 to 2); drift −0.0049 m (−0.0234 to 0.0141).
+
+| Probe of the head (label: majority-blocked, threshold 0.5) | Positives | Goals | Precision | Recall | AUROC |
+|---|---|---|---|---|---|
+| Pooled (27,090 pairs) | 883 | 15 | 0.0851 | 0.2741 | 0.6625 |
+| Forward | 646 | 12 | 0.0851 | 0.3746 | 0.7776 |
+| Reverse | 237 | 9 | undefined | 0.0 | 0.6347 |
+| Turn | 0 | 0 | undefined | undefined | undefined |
+
+The keep limits are recall ≥ 0.80 at precision ≥ 0.80 and reverse recall ≥ 0.60, all `[estimate]`.
+
+**Decision (proposed).**
+- The exit is `open`. The head is not kept: its probe is far below the keep limits, and on reverse actions
+  it flags no blocked step at all. The head is not retired: the candidate `nohead` meets the outcome limits
+  (78 of 80, above executed A*, drift 0.078 m) but reaches one goal fewer than `head`, and the rule retires
+  the head only when the candidate is not worse.
+- No default changes. `configs/jepa_plan_eval.yaml` keeps `blocked_correction: head` and
+  `cem.blocked_weight: 2.0`; `backoff_speed` stays −0.5 (fix D did not fire on tuning). No threshold and no
+  gate wording changes.
+- `M4.blocked_motion` stays `binding: false`. The decision file records `closed: null`, so the gate reads
+  `pending` (logged). It is `null` and not `false` because the rule reads a class with an undefined metric
+  as pending: the head predicted no blocked reverse step, so reverse precision is undefined, although the
+  reverse support minima are met (237 positives from 9 goals; minima 30 and 5). The rule is applied as
+  frozen; it is not changed after the result.
+- No further S2 run is made. Fix C (retraining the head) did not qualify on tuning, and the plan has no run
+  after the evaluation.
+
+**Reading of the result.**
+- Both arms beat executed A* (79 and 78 against 73 of 80), with and without the head. The one-goal
+  difference between them is inside its interval (−4 to 2): this run does not show that the head helps, and
+  it does not show that it can be removed without loss.
+- The head is a poor detector of blocked moves in closed loop (pooled precision 0.085, recall 0.274), in
+  contrast to its offline AUROC of 0.9614, which stays a logged value (`M4.blocked_auroc`).
+
+**Budget.** S2 used 2.2444 session wall hours of the 4.0 h ceiling (tuning 0.8217, evaluation 1.4228);
+1.7556 h are unspent. On two T4s this is 4.4889 allocated GPU hours. S2-A9 holds if the ceiling is read in
+session wall hours, as the plan does, and does not hold if it is read in allocated hours; the unit is the
+owner's to confirm.
+
+**Consequences.**
+- Step 2 stays open on blocked motion. Steps 3 and 5 do not depend on it; step 4 inherits the limit
+  (S2 §6.6). S2-A8 is met only in part: this ADR records the decision with its numbers and the config and
+  docs match it, but the acceptance report shows neither a pass nor a retired head.
+- For the owner: accept or veto this ADR; confirm the unit of the ceiling; accept or change the §6.6
+  amendment of 2026-11-17, including whether an undefined precision at met support should read `measured`
+  (the exit would still be `open`, with `closed: false` and the gate a logged fail; `decide` can be re-run
+  on the same pull at no GPU cost).
+- Paths out of `open`, each a new plan and the owner's choice: a larger evaluation set to resolve the
+  one-goal difference; a change of the retire condition from "not worse" to a paired interval; or a fix to
+  the head (fix C, or more reverse-action training data) followed by a new evaluation.
+
+## ADR-032 — Viewer bundle format `world2.viewer-bundle/1`, track matching by accepted hashes with named legacy forms, and the label overlay (proposed, 2026-11-16)
+
+**Context.** S5 §5.1 sketched a bundle layout and a rule that refuses a rollout whose
+`meta.program_sha` differs from the program's hash. Building the exporter (S5 build slice 1)
+showed three gaps. The sketch did not say what makes two bundles the same, so a bundle could not
+be cited. Rollouts recorded before ADR-015 hash a program whose objects had no `cls_source` /
+`cls_confidence`; the current model fills those keys, so the plain rule would refuse rollouts
+that were recorded in exactly this world. The CLIP names of the name_objects stage live in a
+second program whose hash differs from the proxy's, so the names and the tracks could not both
+attach. The exporter also needed a rule for where it may write, so it can never overwrite an
+input, an artifact, `data/` or a tracked file.
+
+**Decision.**
+- **Format.** A bundle is one folder: `bundle.json`, `program.json` (byte copy of the proxy
+  program), `labels.json` (only when the overlay applies), `pieces/background.ply` and
+  `pieces/obj_<id>.ply` (3DGS binary `.ply`; objects in their own frame), `tracks/<name>.json`
+  (`world2.viewer-track/1`, an exact float64 copy of the float32 rollout), `media/<name>.mp4`
+  (optional) and, unless `--data-only`, the built viewer. `bundle.json` lists every data file with
+  its sha256 in `files` and every viewer file in `viewer.files`, and holds no timestamp and no
+  absolute path. The **bundle hash** is `sha256` of `bundle.json`; it is written last, after the
+  folder is assembled beside the destination and renamed into place.
+- **Matching.** A rollout attaches when its recorded `program_sha` equals one accepted hash of the
+  proxy program: `current` (`SceneProgram.sha()`) first, then each named **legacy hash form**
+  whose object defaults hold. The one form today is `pre-adr015`: drop `cls_source` and
+  `cls_confidence` from every object, accepted only when every object holds `cls_source: "prior"`
+  and `cls_confidence: null`. Each track records the hash it carried and the form that matched.
+  A rollout with no match or no `program_sha` refuses the whole export before any write; the
+  message names the rollout, the recorded hash and every accepted hash with its form. A new
+  legacy form is added only by name, with its defaults, in `world2.viewer.programs.LEGACY_FORMS`.
+- **Label overlay.** The name_objects program supplies `name`, `cls`, `cls_source` and
+  `cls_confidence` only when it equals the proxy program after those four object fields are
+  removed. Then `labels_status` is `applied` and `labels.json` carries the names; otherwise it is
+  `refused: <first differing path>`, the proxy names stay and the export still succeeds. Tracks
+  always match the proxy program.
+- **Output guard.** The exporter refuses a destination that is, contains or lies inside a folder
+  it reads, the workspace `artifacts/`, an input root (and the folder of a root named
+  `artifacts`), or a `data/` folder; inside a git repository the destination must be ignored by
+  git, and any git failure refuses. `--force` replaces only an empty folder or a bundle.
+
+**Alternatives.** Re-hashing every rollout against the program at export time (rejected: it
+would hide a real mismatch). Rewriting old rollouts' `meta.json` (rejected: upstream artifacts
+are read only). Accepting any hash that matches after dropping arbitrary keys (rejected: it would
+attach a rollout to a world that differs in a field the drop hides). Exporting the name_objects
+program as the bundle program (rejected: the tracks would no longer match it).
+
+**Consequences.**
+- S5 §5.1 is amended to this layout, `docs/01-architecture.md` gains §6.6 and the glossary the
+  terms "Bundle hash", "Legacy hash form" and "Label overlay".
+- The exporter, its CLI (`world2 viewer export`, hidden `world2 viewer synth-workspace`) and CPU
+  tests land in build slice 1; edited-world bundles (`EditSource`) arrive with a later slice.
+- Proposed: the owner may still change the format before v1.0; a change bumps the schema name.
+
+## ADR-033 — Browser splat library: Spark (proposed, 2026-11-17)
+
+**Context.** S5 needs one WebGL Gaussian-splat library for the browser viewer: it must draw the
+room bundle (600,000 Gaussians) and SimRoom, move one object piece every frame, blend Gaussians of
+different pieces in one depth order, draw in a headless browser for the CI e2e, work offline under
+the ruling-17 CSP, and come under a licence that permits private use. Three candidates were
+measured with a throwaway harness (`viewer/bakeoff/`, git-ignored, not committed) on the
+`world2.viewer-bundle/1` pieces: Spark (`@sparkjsdev/spark` 2.4.0, MIT, released 2026-10-20),
+GaussianSplats3D (`@mkkellogg/gaussian-splats-3d` 0.4.7, MIT, last release 2025-01-25) and
+PlayCanvas (`playcanvas` 2.23.3, MIT, released 2026-10-15). Each run was a 10 s orbit at
+1280×720 in headed Chromium 156 (Playwright 1.64.1), paced by vsync. The candidates were
+interleaved, three repetitions per cell. "move 7" also rewrites the matrix of piece 7 every frame
+(room `object_7`, 6,457 Gaussians; SimRoom `trash_bin_7`).
+
+| Candidate | Scene | Path | Runs ok | Median fps | Slowest 1 % fps | First frame (ms) | Load (1 min) |
+|---|---|---|---|---|---|---|---|
+| Spark | SimRoom | orbit | 3/3 | 59.9 | 53.8 | 248 | 6.2–26.1 |
+| Spark | SimRoom | move 7 | 3/3 | 59.9 | 53.5 | 231 | 6.8–23.9 |
+| Spark | room | orbit | 3/3 | 59.9 | 53.5 | 417 | 12.4–31.2 |
+| Spark | room | move 7 | 3/3 | 59.9 | 53.8 | 388 | 5.3–11.0 |
+| GaussianSplats3D | SimRoom | orbit | 3/3 | 59.9 | 53.8 | 271 | 6.4–24.9 |
+| GaussianSplats3D | SimRoom | move 7 | 3/3 | 59.9 | 53.5 | 340 | 13.2–24.3 |
+| GaussianSplats3D | room | orbit | 0/3 | — | — | — (loader `RangeError`) | — |
+| GaussianSplats3D | room | move 7 | 0/3 | — | — | — (loader `RangeError`) | — |
+| PlayCanvas | SimRoom | orbit | 3/3 | 59.9 | 53.5 | 188 | 6.4–25.4 |
+| PlayCanvas | SimRoom | move 7 | 3/3 | 59.9 | 53.8 | 232 | 13.7–28.1 |
+| PlayCanvas | room | orbit | 3/3 | 59.9 | 53.5 | 502 | 5.6–12.0 |
+| PlayCanvas | room | move 7 | 3/3 | 59.9 | 53.8 | 538 | 6.5–10.0 |
+
+*The figures compare the candidates; they do not measure the reference device. They are medians
+of three runs on a shared development Mac (Apple silicon, 60 Hz display) under other people's
+load, with a 1-minute load average of 5.3–31.2 across runs (often above 8). Every candidate that
+drew held the 60 Hz vsync cap, so fps does not separate them; first-frame times move with load
+by up to ±30 % [estimate].*
+
+| Check | Spark | GaussianSplats3D | PlayCanvas |
+|---|---|---|---|
+| Blending across pieces (three overlapping α = 0.5 pieces, expected centre colour (128, 64, 32)) | correct: (128, 64, 32), still and moving | fails: (86, 0, 44), middle piece missing, clipped diagonally | correct: (128, 64, 32), still and moving |
+| Headless draw (SwiftShader) | yes, 3.2 s (load ≈ 21) | partial, 2.8 s, 66 % of frame drawn (load ≈ 21) | yes, 1.8 s (load ≈ 20) |
+| Room bundle (600,000 Gaussians) | loads | does not load (`RangeError: offset is out of bounds`) | loads |
+| Licence / last release | MIT / 2026-10-20 | MIT / 2025-01-25 | MIT / 2026-10-15 |
+| Offline under the ruling-17 CSP | yes (0 external requests, 0 violations) | yes | yes |
+| Shares the three.js scene graph | yes | yes | no (own engine) |
+
+**Decision.** The viewer renders with **Spark** (`@sparkjsdev/spark`, pinned exactly at 2.4.0,
+with `three` 0.187.0). The viewer reaches it only through `viewer/src/render/backend.ts`
+(`loadPiece`, `setPieceMatrix`, `render`, `gaussianCount`), and `viewer/src/render/spark.ts` is the
+only file that imports it. One `SparkRenderer` in the scene sorts all pieces together. Pieces are
+`SplatMesh` children of the z-up root with `matrixAutoUpdate = false`. Before each draw the adapter
+disables `updateProjectionMatrix` on the camera, so the off-centre OpenCV projection set by
+`applyOpenCvCamera` is never overwritten. The CSP is unchanged.
+
+**Alternatives.**
+- **PlayCanvas** (runner-up): correct and fast to a first frame, but it is a second engine with
+  its own scene graph. The camera and projection would need a bridge through a private field
+  (`_projMatDirty`), and it renders only on demand.
+- **GaussianSplats3D**: rejected. It cannot load the room bundle, fails the blending test across
+  pieces and has had no release since January 2025.
+
+**Consequences.**
+- `viewer/package.json` pins `@sparkjsdev/spark` 2.4.0 and `@playwright/test` 1.64.1 (dev);
+  packages install with `--ignore-scripts`, and `npm audit` reports 0 vulnerabilities.
+- The fps comparison is not a performance claim. Any S5 frame-rate criterion is measured separately on
+  the reference device.
+- Swapping the library means rewriting one adapter file against `RenderBackend` and rerunning
+  this bake-off.
+- Proposed: the owner may overrule it before v1.0.
+
+> Note 2026-11-17 (S5 final review): two runner-up claims above were not measured in the bake-off and are
+> `[verify]`: that PlayCanvas "renders only on demand" and that its camera would need a bridge through
+> `_projMatDirty`. The `.ply` criterion of S5 §5.2 is met from the evidence above: every candidate was run on
+> the bundle's plain 3DGS `.ply` pieces; Spark and PlayCanvas loaded both bundles, and GaussianSplats3D failed
+> on the room (`RangeError`). This note adds no decision; the ADR stays proposed.
+
+## ADR-036 — `main` merged into `int/v1.0` with the v1.0 tree kept; Part H is not carried (proposed, 2026-11-23)
+
+**Context.** Two lines grew from the same base, `9b7b603` (the session log's Part G commit, 2026-11-09):
+
+- `main` (`07bb421`) is 37 commits past the base. 32 of them are "Part H", committed on 2026-11-09 (`362ef3c` …
+  `a76ac0d`). Then came the shared capture registry (`97ca03b`, `cb87f21`; PR #1, merge `883003f`, 2026-11-13)
+  and `.github/CODEOWNERS` (`38c7e2b`; PR #2, merge `07bb421`, 2026-11-13). Part H reached `main` without a pull
+  request: PR #1 lists only the two registry commits.
+- `int/v1.0` (`1ffc050`, 2026-11-18) is 120 commits past the base, from `e1f80ee` (2026-11-16) on: the
+  validation-first line (S1 audited baseline, then S2, S3 and S5). It never held Part H. `e1f80ee` committed the
+  capture registry again; its five files are byte-identical on both lines, and ADR-020 reads the same on both.
+
+`int/v1.0` was pushed on 2026-11-18 and opened as PR #3 against `main`. The PR conflicts with `main` in 21 files
+(`CLAUDE.md`, `README.md`, `docs/01`–`docs/04`, `docs/runbooks/kaggle-run.md`, four files under `docs/results/`,
+`memory/DECISIONS.md`, `configs/jepa_plan_eval.yaml`, `configs/name_objects.yaml`, six source files and
+`tests/test_jepa.py`), so it cannot be merged and its CI run does not start.
+
+Why the v1.0 line began at Part G, as far as the records say: the first session-log entry of 2026-11-09
+("Validation-first implementation, preparatory changes") records source changes with "no commits, pushes, GPU
+jobs or deployments performed in this session"; the second ("Contributor guide for Codex checkout") names as its
+next step "Define the new approach before implementation"; `docs/runbooks/validation-first.md` gives the source
+of the prepared clean room experiment as `9b7b603…+worktree.754ab8c5d3ed0519`, the working source on the base
+with uncommitted changes. None of the three mentions Part H or says why it was not taken in.
+
+**Decision (proposed).**
+- Part H is not carried into the v1.0 line. Merge `f850d03` (parents `1ffc050`, then `07bb421`) keeps the tree
+  of `1ffc050` and adds two self-contained records of `main` (below). `main` becomes an ancestor of `int/v1.0`, so
+  a merge of PR #3 has no conflicts.
+- This is the orchestrating session's ruling of 2026-11-23, taken because the owner's answer could not be
+  collected. It takes effect on `main` only if the owner merges PR #3; not merging overturns it.
+
+**What is carried.**
+- `.github/CODEOWNERS`, byte for byte as on `main` (PR #2).
+- The session-log entry "2026-11-09 (Part H)", word for word, between the second 2026-11-09 entry and the Part G
+  entry, with a dated note under its heading that its code, kernels and pages are not in this tree.
+
+**What is not carried.** Main's commits from `git log 9b7b603..07bb421`. The third column names what this tree
+holds for the same question, as read in this tree, or `none`; where both lines hold an answer, both exist and this
+ADR does not rank them.
+
+| Group | Commits on `main` | Counterpart in this tree |
+|---|---|---|
+| 1. Plan evaluation over `seeds` with Wilson 95 % intervals and per-seed rows; (protocol, seed) jobs sharded over the GPUs; top-up seeding from a mounted earlier run; stop between goals when the budget is spent; the critic on held-out rollouts; blocked-head diagnostics and the transition metric; their report rows; main's plan-eval defaults (`n_gpus: auto`, `cem.blocked_weight: 0.0`, `blocked_head_rule: false`) | `573daaa`, `0e7f2ea`, `750e2f9` | One `seed` (default 0) with `n_goals: 20` and three `protocol_ablations` (`configs/jepa_plan_eval.yaml`); an ablation is skipped when the budget is spent (`src/world2/stages.py`); the critic scores recorded validation trajectories only (ADR-018); S2's `blocked_motion` evaluation reports goal-cluster bootstrap intervals (ADR-035). Defaults: `blocked_correction: head`, `cem.blocked_weight: 2.0` |
+| 2. `jepa_train` names its held-out rollouts in metrics and checkpoint and asserts that the rollout split leaks no training window | `362ef3c` | `split_provenance` (`src/world2/jepa/splits.py`) records `train_rollouts`, `val_rollouts`, `overlap_rollouts` and `data_sha256` in checkpoint and metrics (ADR-016); the plan eval reports `independence_verified` (`src/world2/stages.py`) |
+| 3. Naming: size prior (`SIZE_PRIORS`, `size_prior`), minimum real-segment views (`min_views`), crop modes (`mask_only: false \| true \| both`), the garden override `mask_only: both` (`configs/scene/mipnerf360_garden.yaml`), the name_objects rounds | `5342e33`, `36bf92a`, `31af190`, `573daaa`; renders in group 5 | Crops with `background: original \| mean` (ADR-017; `configs/name_objects.yaml`, default `original`); no size prior and no minimum views. The room evidence map reads the Kaggle output `name_objects` v7 (`configs/evidence/mipnerf360_room.yaml`), which the Part H entry of the session log lists as a Part H round ("v7 (committed config)"); `docs/results/mipnerf360_room.md` shows it as "size prior on, min views 2" |
+| 4. Main's text inside existing ADRs: ADR-012 garden outcome; ADR-013 verdict and closed-loop reading on the blocked head; ADR-014 outcome over three seeds; ADR-015 naming outcome | `f4afb1b`; `26ae23f`, `b933934`; `0398844`; `7ac8efa` | ADR-012 … ADR-015 read as at the base. On the blocked head, ADR-035 (proposed) records S2's decision by another method: exit `open`, `blocked_correction: head` and `cem.blocked_weight: 2.0` kept; main's ADR-013 verdict takes the head out of the dead-reckoning rule and the CEM cost |
+| 5. Kernel renders under `kaggle/kernels/`: new `world2-eval-mipnerf360-garden-final2`, `world2-eval-mipnerf360-room-final2`, `world2-jepa-plan-eval-mipnerf360-garden-v9`, `world2-jepa-plan-eval-mipnerf360-room-v10`, `world2-jepa-plan-eval-mipnerf360-room-v10b`, `world2-jepa-train-mipnerf360-room-v10`, `world2-name-objects-mipnerf360-garden-nomask`, `world2-name-objects-mipnerf360-room-nomask`; changed `world2-name-objects-mipnerf360-garden`, `world2-name-objects-mipnerf360-room`, `world2-refiner-train-mipnerf360-garden`, `world2-refiner-eval-mipnerf360-garden` | `573daaa`, `3e7835e`, `cefa2cf`, `4c3b4b8`, `aaf5623`, `50f458c`, `403d3a6`, `8bd8ffd`, `8fc90e3`, `8d719dc`, `946518f` | None for the eight new directories. The four changed directories stay at their render of the base. The evidence maps of this tree read the eval kernels `world2-eval-mipnerf360-room-clean` (`configs/evidence/mipnerf360_room.yaml`) and `world2-eval-mipnerf360-garden-final` (`configs/evidence/mipnerf360_garden.yaml`). |
+| 6. Result pages and json of the `eval -final2` runs for room and garden, the Part H paragraphs of `docs/results/README.md`, the naming v7 sheets and the garden refiner grids (images) | `ef4a72d`, `403d3a6`, `c4dfc40`, `7f781f6`, `a76ac0d` | Room page from `world2-eval-mipnerf360-room-clean` v3 plus the S3 `edit` stage (`configs/evidence/mipnerf360_room.yaml`); garden page from `world2-eval-mipnerf360-garden-final` v1 (`configs/evidence/mipnerf360_garden.yaml`). The two room pages come from different predictor and plan-eval runs (`main`: `jepa_train -v10`, `jepa_plan_eval -v10b`, per the Part H entry; this tree: `jepa_train -clean-20261109`, `jepa_plan_eval -clean-1111`) |
+| 7. Garden refiner train + eval (M5 on the second scene): kernels, grids, docs rows and page | `573daaa`, `aaf5623`, `8615b94`, `403d3a6`, `f4afb1b`, `7f781f6`, `c4dfc40` | None. The garden evidence map declares no refiner stage, so `docs/results/mipnerf360_garden.acceptance.json` reads `M5.lpips`, `M5.probe_memory` and `M5.probe_step_time` `not in scope`; the garden refiner kernel directories exist here at their render of the base |
+| 8. Part H rows and text in `docs/02`, `docs/03`, `docs/04`, `docs/runbooks/kaggle-run.md` and `README.md`; the Part H tests in `tests/test_jepa.py`, `tests/test_naming.py` and `tests/test_stages_and_kaggle.py` | docs: `84ad8e6`, `8615b94`, `50f458c`, `75cb61f`, `f4afb1b`, `8bd8ffd`, `8fc90e3`, `da892af`, `5c170c1`, `d16c339`, `a76ac0d`; tests: `362ef3c`, `573daaa`, `750e2f9`, `5342e33`, `0e7f2ea` | The same files hold the v1.0 line's own text and tests (S1, S2, S3 and S5; the gate register `configs/gates.yaml` and the acceptance reports in `docs/03` and `README.md`). `CLAUDE.md` and `docs/01` hold no Part H text on `main`: they changed there only in `97ca03b` (registry), whose lines are already in this tree except the `Last updated` date of `docs/01` |
+
+**Candidates for a later port** (each its own task with review; no promise):
+- Garden refiner evidence: no code; declare the refiner stages in `configs/evidence/mipnerf360_garden.yaml`, take
+  the pulled garden `refiner_train` / `refiner_eval` outputs into a garden report, then regenerate the page, the
+  acceptance report and the goldens.
+- Seeded plan evaluation with Wilson intervals: port `573daaa`, `0e7f2ea` and `750e2f9` with their tests onto the
+  S2 planner (`blocked_correction`, the budget stop), settle the conflicting defaults against ADR-035, and run it
+  on a GPU before any number enters an evidence file.
+- Naming crop modes and size prior: port `SIZE_PRIORS`, `min_views` and `mask_only` (`5342e33`, `36bf92a`,
+  `31af190`, part of `573daaa`) beside ADR-017's `background` option, with tests, configs and the garden
+  override; a CPU re-run and a spot check before any evidence changes.
+
+**Consequences.**
+- After a merge of PR #3 the tip of `main` no longer holds the Part H code, configs, kernel renders, pages or ADR
+  text. They stay in history: `07bb421`, `883003f` and the branch `feat/shared-capture-registry`.
+- Kaggle kernels and their outputs are untouched.
+- No gate, threshold, default or evidence file of the v1.0 line changes.
+- The room evidence already reads one Part H output, `name_objects` v7 (group 3). The naming code that made it
+  (size prior, minimum views) is not in this tree, so a re-run of `name_objects` from this tree would not use
+  those settings. This ADR does not change that evidence.
+- To undo: decline the merge of PR #3, or port a group as its own reviewed task (candidates above).
+- For the owner: accept or veto this ADR.

@@ -12,7 +12,12 @@ recon:
   max_val_views: 2
 proxy:
   segmenter: synthetic
+  min_points: 10  # 20 cm sampling leaves only 10–12 visible Gaussians on small objects
   refine_iters: 15
+  # Coarse splat masks have wide fringes; retain the lifted geometry within a small trust region.
+  refine_max_shift: 0.05
+  refine_max_scale: 0.1
+  refine_max_yaw: 0.1
   n_render_views: 2
   renderer: cpu
 rollouts:
@@ -36,3 +41,10 @@ jepa_plan_eval:
   image: [48, 36]
   cem: {horizon: 2, n_samples: 16, n_elite: 4, n_iter: 2}
   renderer: cpu
+edit:
+  renderer: cpu
+  orbit_views: 8
+  image_w: 64
+  image_h: 48
+  drive_frames: 16
+  fps: 8

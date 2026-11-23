@@ -1,0 +1,5 @@
+accelerator: NvidiaTeslaT4
+timeout_s: 3600
+margin_s: 300   # the default 20-min margin would eat a third of the hour (S2 plan Task 7 ruling 14)
+dataset_sources: [world2-src, world2-wheels, world2-models]
+upstream: [proxy, rollouts, jepa_features, jepa_train]
