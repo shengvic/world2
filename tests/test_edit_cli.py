@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -231,7 +232,9 @@ def test_missing_edit_file_exits_2(tmp_path: Path, src: Src) -> None:
 def test_edit_help_shows_the_dedicated_command() -> None:
     res = runner.invoke(app, ["edit", "--help"])
     assert res.exit_code == 0
-    assert "--edits" in res.output and "--scan" in res.output
+    # rich styles the option names when colour is forced (GITHUB_ACTIONS, FORCE_COLOR): match the plain text
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", res.output)
+    assert "--edits" in plain and "--scan" in plain
 
 
 # ---- one edit -----------------------------------------------------------------------------------------------
