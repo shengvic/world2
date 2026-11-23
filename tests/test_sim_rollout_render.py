@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from world2.capture.synthetic import simroom_program
 from world2.render.compositor import SceneAssets, compose, render_rollout
@@ -110,6 +111,7 @@ def test_camera_helpers() -> None:
     assert fp.forward[1] > 0.9
 
 
+@pytest.mark.slow
 def test_compositor_moves_dynamic_objects(simroom, renderer) -> None:  # type: ignore[no-untyped-def]
     prog = simroom.program
     assets = SceneAssets.from_program(prog, simroom.gaussians, spacing=0.2)
@@ -125,6 +127,7 @@ def test_compositor_moves_dynamic_objects(simroom, renderer) -> None:  # type: i
     assert (f0.seg == 7).sum() > 0 and not np.array_equal(f0.seg == 7, f1.seg == 7)
 
 
+@pytest.mark.slow
 def test_render_rollout_writes_outputs(tmp_path, simroom, renderer) -> None:  # type: ignore[no-untyped-def]
     prog = simroom.program
     w = World.from_program(prog)
@@ -163,6 +166,7 @@ def test_drive_segments_replay_open_loop_and_respect_the_grid() -> None:
     assert ex2.n_blocked > 0 and grid.is_free(pos[:2]) and abs(yaw) > 0.5
 
 
+@pytest.mark.slow
 def test_sampled_rollouts_are_diverse_collision_free_and_deterministic() -> None:
     """The policy mix (A* from a random heading + random walks) turns, stops, varies its speed,
     never enters an occupied cell, and replays bit-exactly for a seed; the pure straight-path

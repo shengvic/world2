@@ -15,6 +15,7 @@ from world2.recon.gaussians import GaussianSet
 from world2.recon.train import ReconConfig, train_cpu
 
 
+@pytest.mark.slow
 def test_recon_cpu_fit_improves_psnr(capture_dir: Path, tmp_path: Path) -> None:
     from world2.recon.eval import evaluate_nvs
     from world2.render.backend import CpuSplatRenderer
@@ -38,6 +39,7 @@ def test_recon_cpu_fit_improves_psnr(capture_dir: Path, tmp_path: Path) -> None:
     assert (tmp_path / "run" / "ckpt_latest.pt").exists() and load_json(tmp_path / "run" / "state.json")["step"] == 25
 
 
+@pytest.mark.slow
 def test_recon_resume_matches_uninterrupted(capture_dir: Path, tmp_path: Path) -> None:
     from world2.recon.eval import evaluate_nvs
     from world2.recon.train import steps_done
@@ -142,6 +144,7 @@ def test_jit_cache_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert (srcs / "cuda" / "csrc" / "k.cu").stat().st_mtime_ns == t_o - 86400 * 10**9
 
 
+@pytest.mark.slow
 def test_capture_and_proxy_stages_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ws = Workspace(tmp_path / "ws")
     cap = stages.run(

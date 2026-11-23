@@ -194,6 +194,7 @@ def test_refiner_kernel_render_has_pip_extras_and_no_gpu_stack(tmp_path: Path, m
     assert "tester/world2-models" in json.loads((f2 / "kernel-metadata.json").read_text())["dataset_sources"]
 
 
+@pytest.mark.slow
 def test_train_resume_and_eval_stages(tmp_path: Path) -> None:
     """refiner_train on tiny mp4 rollouts (latent cache, checkpoints, state.json), a second run
     that resumes from the first through an input root, then refiner_eval with the stand-in

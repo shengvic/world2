@@ -42,6 +42,7 @@ def _sim_colours(room) -> dict[str, tuple[float, float, float]]:  # type: ignore
     return {nouns.get(o.cls, o.cls): tuple(o.color) for o in room.program.objects}
 
 
+@pytest.mark.slow
 def test_crops_and_colour_naming_on_simroom(rendered, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     room = rendered.room
     # the proxy stage's situation: boxes without names
@@ -86,6 +87,7 @@ def test_crops_and_colour_naming_on_simroom(rendered, tmp_path: Path) -> None:  
     assert all(o.cls == "object" for o in only_other.objects)
 
 
+@pytest.mark.slow
 def test_crops_follow_masks_at_another_image_size(rendered) -> None:  # type: ignore[no-untyped-def]
     """Masks made at a smaller image cap than the frames (garden): projections are rescaled to
     the label map and the boxes back to the image, so the crops land on the same pixels."""
@@ -156,6 +158,7 @@ def test_masked_crops_preserve_foreground_and_source(simroom, mask_size: int) ->
     np.testing.assert_array_equal(fallback.crops[0], original)
 
 
+@pytest.mark.slow
 def test_name_objects_stage_and_kernel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from world2 import stages
     from world2.capture.synthetic import SIMROOM_OBJECTS

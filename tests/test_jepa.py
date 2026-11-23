@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 import torch
 
 from world2.common.io import save_npz
@@ -70,6 +71,7 @@ def test_block_causal_mask() -> None:
     assert m.shape == (6, 6) and not m[0, 1] and m[0, 2] and not m[5, 0]
 
 
+@pytest.mark.slow
 def test_predictor_learns_simple_dynamics(tmp_path) -> None:  # type: ignore[no-untyped-def]
     lat = tmp_path / "latents"
     _fake_latents(lat)
@@ -152,6 +154,7 @@ def test_cem_uses_past_actions_and_goal_clip_moves() -> None:
     assert np.array_equal(moving[1], static[1])  # both clips end at the goal view
 
 
+@pytest.mark.slow
 def test_planning_success_runs_closed_loop_with_training_context() -> None:
     from world2.capture.synthetic import SimRoomSpec, make_simroom
     from world2.eval.planning_eval import planning_success
@@ -391,6 +394,7 @@ def test_pose_labels_from_rollout_npz_and_pose_gate(tmp_path) -> None:  # type: 
     assert m2.rollout_with_pose(torch.zeros(1, 2, 16, 8), torch.zeros(1, 3, 2))[1] is None
 
 
+@pytest.mark.slow
 def test_metric_goal_cost_steers_the_planner(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """A predictor whose pose head learned the fake kinematics: with the metric term the planner drives
     toward a goal 0.6 m ahead (positive speed), and away from it when the goal is behind."""
@@ -560,6 +564,7 @@ def test_blocked_labels_from_rollout_npz_and_blocked_from_frames(tmp_path) -> No
     assert "blocked" in d and np.allclose(d["blocked"], [0.0, 1.0, 1.0, 0.0]) and d["pose"].shape == (4, 3)
 
 
+@pytest.mark.slow
 def test_blocked_head_learns_blocked_steps_and_pose_stays_put(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """On fake rollouts whose blocked steps are visible (forward action + a latent feature) the blocked
     head reaches a high held-out AUROC, the pose head predicts little translation on them, the
@@ -806,6 +811,7 @@ def test_backoff_reverses_after_consecutive_blocked_steps() -> None:
     assert g1["n_replans"] >= 0 and len(g1["blocked_pred_trace"]) == g1["steps"]
 
 
+@pytest.mark.slow
 def test_relocalize_pulls_a_perturbed_estimate_back_on_simroom() -> None:
     """ADR-014: an estimate 0.2 m / 10° off the true pose is pulled back to within the fine grid step
     (0.1 m / 5°) by matching renders of the explicit world at candidate poses to the observed frame;
@@ -843,6 +849,7 @@ def test_relocalize_pulls_a_perturbed_estimate_back_on_simroom() -> None:
     assert not rec0["moved"] and rec0["shift_m"] == 0.0 and np.allclose(same, truth)
 
 
+@pytest.mark.slow
 def test_planning_success_relocalises_the_dead_reckoned_estimate() -> None:
     """With a pose head that over-estimates the translation (0.3 m per step straight ahead), the
     dead-reckoned estimate drifts; re-localising every step against the observed frame pulls it back

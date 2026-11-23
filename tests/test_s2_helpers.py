@@ -331,6 +331,7 @@ def test_sampler_and_check_disjoint_share_one_key() -> None:
     assert episode_keys([None, tuning[0]]) == episode_keys([tuning[0]])
 
 
+@pytest.mark.slow
 def test_planning_success_runs_the_handed_episode_list() -> None:
     from world2.eval.planning_eval import planning_grid, planning_success, sample_episodes
     from world2.eval.relocalize import RelocConfig

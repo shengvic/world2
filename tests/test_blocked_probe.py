@@ -806,6 +806,7 @@ def test_calibration_on_cached_features(tmp_path: Path) -> None:
     assert sub["n_steps"] == 3 and sub["n_pos"] == 2
 
 
+@pytest.mark.slow
 def test_posterior_arm_records_the_check_and_encodes_two_plus_steps() -> None:
     """D8: under ``posterior`` the post-step context is encoded after every executed step (the last one too):
     goal latent + first context + one per step = 2 + S. Per goal ``posterior_trace`` holds one record per
@@ -829,6 +830,7 @@ def test_posterior_arm_records_the_check_and_encodes_two_plus_steps() -> None:
     assert "posterior_trace" not in nohead["per_goal"][0]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("margin", [math.inf, -math.inf])
 def test_posterior_margin_extremes(margin: float) -> None:
     """An infinite margin never holds a step: the run equals ``nohead`` (same planner weight, no correction)

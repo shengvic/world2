@@ -106,15 +106,24 @@ def node_mentions(text: str, start: str = "check") -> list[str]:
 
 
 def test_make_check_needs_no_node() -> None:
+    _assert_node_free("check", {"lint", "typecheck", "test", "docs-check"})
+
+
+def test_make_check_fast_needs_no_node() -> None:
+    """The fast tier (ADR-038) is walked the same way as `check`."""
+    _assert_node_free("check-fast", {"lint", "typecheck", "test-fast", "docs-check"})
+
+
+def _assert_node_free(start: str, expected: set[str]) -> None:
     text = MAKEFILE.read_text(encoding="utf-8")
     prereqs, recipes, _ = parse_makefile(text)
-    # the walk is meaningful: check reaches the Python checks, and the viewer targets exist outside it
-    walked = reachable("check", prereqs, recipes)
-    assert {"lint", "typecheck", "test", "docs-check"} <= set(walked)
+    # the walk is meaningful: the target reaches the Python checks, and the viewer targets exist outside it
+    walked = reachable(start, prereqs, recipes)
+    assert expected <= set(walked)
     for t in VIEWER_TARGETS:
         assert t in recipes, f"Makefile has no {t} target"
-        assert t not in walked, f"make check reaches {t}"
-    assert node_mentions(text) == []
+        assert t not in walked, f"make {start} reaches {t}"
+    assert node_mentions(text, start) == []
 
 
 def test_guard_catches_node_reached_from_check() -> None:

@@ -262,6 +262,7 @@ def test_pairs_balanced_and_deterministic(env: Env) -> None:
     assert (a.possible.sha(), a.impossible_sim.sha()) == (b.possible.sha(), b.impossible_sim.sha())
 
 
+@pytest.mark.slow
 def test_possible_place_is_clean_and_held(env: Env) -> None:
     for oid, cls in ((7, "floating"), (6, "embedded"), (4, "ghost")):
         pp = ec.make_pair(env.program, oid, 0, cls)
@@ -275,6 +276,7 @@ def test_possible_place_is_clean_and_held(env: Env) -> None:
         assert ec.settle_report(pp.possible, 0.5).max_penetration <= 0.02
 
 
+@pytest.mark.slow
 def test_floating_and_embedded_geometry(env: Env) -> None:
     for seed in range(3):
         fl = ec.make_pair(env.program, 7, seed, "floating")
@@ -296,6 +298,7 @@ def test_floating_and_embedded_geometry(env: Env) -> None:
         assert not placement_report(em.impossible_sim, [6])["possible"]
 
 
+@pytest.mark.slow
 def test_ghost_programs_and_shas(env: Env) -> None:
     pp = ec.make_pair(env.program, 7, 2, "ghost")
     assert pp is not None
@@ -312,6 +315,7 @@ def test_ghost_programs_and_shas(env: Env) -> None:
         assert not any(isinstance(v, str) and "/" in v for v in r.values())  # no paths in a record
 
 
+@pytest.mark.slow
 def test_pair_clips_share_the_spec_seed(env: Env) -> None:
     """Final review M9: both clips of a pair come from one drive plan on the pair's seed (``s + k * n_slots``), so
     the same route seed holds by construction; each saved clip records it as ``route_seed``."""
@@ -321,6 +325,7 @@ def test_pair_clips_share_the_spec_seed(env: Env) -> None:
         assert seeds == {r["seed"]} and r["seed"] == r["slot"]  # try 0 of each baseline slot
 
 
+@pytest.mark.slow
 def test_ghost_crossing_inside_window(env: Env) -> None:
     ghost = next(r for r in _valid(env.base) if r["cls"] == "ghost")
     w0, w1 = ghost["window_frames"]
@@ -338,6 +343,7 @@ def test_ghost_crossing_inside_window(env: Env) -> None:
         ec.choose_window(3, 4, 2, None)
 
 
+@pytest.mark.slow
 def test_invalid_pair_resampled_and_counted(env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     real = ec.settle_report
     calls: list[int] = []
@@ -358,6 +364,7 @@ def test_invalid_pair_resampled_and_counted(env: Env, tmp_path: Path, monkeypatc
     assert rows[1]["seed"] == 1  # try 1 of slot 0 uses seed 0 + 1 * n_slots
 
 
+@pytest.mark.slow
 def test_score_clip_matches_critic_metrics_window(env: Env, tmp_path: Path) -> None:
     rng = np.random.default_rng(0)
     z = rng.normal(size=(8, 16, 64)).astype(np.float16)
@@ -371,6 +378,7 @@ def test_score_clip_matches_critic_metrics_window(env: Env, tmp_path: Path) -> N
         ec.score_clip(env.model, z, a, 5, CTX, HOR, None)
 
 
+@pytest.mark.slow
 def test_objects_source_recorded(env: Env) -> None:
     """Fix B: the pair objects name their source exactly: ``ranked_file``, ``scan`` or ``fallback``."""
     counts = {2: 600, 3: 10, 7: 501}
@@ -406,6 +414,7 @@ def test_rollout_config_mismatch_raises() -> None:
 # ---- runs ------------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_baseline_summary(env: Env) -> None:
     s = env.summary
     assert s["n_pairs_valid"] == 3 and s["valid_per_class"] == dict.fromkeys(ec.IMPOSSIBLE_CLASSES, 1)
@@ -443,6 +452,7 @@ def test_recompute_matches_and_detects_tamper(env: Env, tmp_path: Path) -> None:
     assert res.exit_code == 1 and rec["pair_id"] in res.output
 
 
+@pytest.mark.slow
 def test_resume_skips_done_pairs(env: Env, tmp_path: Path, spy: Spy) -> None:
     out = _copy(env, tmp_path)
     energies = (out / "energies.json").read_bytes()
@@ -621,6 +631,7 @@ def test_stage_critic_resumes_and_records_source(env: Env, tmp_path: Path, proxy
     assert c["rollouts_config_sha256"] == plan["rollouts_config_sha256"] == eplan.rollouts_config_sha256(ROLLOUT_CFG)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("missing", UPSTREAMS)
 def test_stage_critic_missing_upstream_raises_early(
     env: Env, tmp_path: Path, proxy_artifact: Any, missing: str
@@ -632,6 +643,7 @@ def test_stage_critic_missing_upstream_raises_early(
     assert not (tmp_path / "artifacts" / "edit" / SCENE / "c").exists()
 
 
+@pytest.mark.slow
 def test_stage_critic_ranked_file_checked_early(env: Env, tmp_path: Path, proxy_artifact: Any) -> None:
     """B: a wrong sidecar schema or program hash, or a missing sidecar, raises before any edit output."""
     cfg = _critic_ws(tmp_path, env, proxy_artifact)
