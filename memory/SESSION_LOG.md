@@ -1683,3 +1683,27 @@ in this tree (ADR-036).]
   check`); the room evidence reads `name_objects` v7, made with Part H naming code that is not in the tree
   (ADR-036); the PRD sweep named in the entry of 2026-11-18. The spec branches and `codex/new-approach` are not
   pushed; `eval/check-green` is local.
+
+## 2026-11-23 — INT-1: `make check` measured at 3 to 4 times the limit of NFR-2; `make check-fast` added; ADR-038 proposed
+
+- Done: INT-1 timed `make check` on the clean merged tree `1699afc` (Darwin/arm64, 8 cores, machine not idle: load
+  average 3.0 to 104 from other work). Five runs, each `986 passed, 1 deselected`: `make check` 1283 s, 745 s and
+  430 s wall; pytest 375.75 s, 529.06 s, 425.49 s, 468.50 s (Node-free run) and 404.11 s (durations run). The best
+  pytest time is 3.1 times the 120 s limit of NFR-2; no idle-machine figure exists. A Node-free run (`node`, `npm`,
+  `npx` absent, `uv` present) exits 0, so the Node-free half of S5-A11 holds. Durations: 57 tests take 1 s or more
+  (355.8 s), the other 929 about 48 s; `tests/test_blocked_motion_stage.py` takes 181.2 s. Built on the branch
+  `chore/check-fast-tier`: `make check-fast` (lint, type check, `pytest -m "not gpu and not slow"`, docs-check) and
+  `test-fast`; 68 more tests carry `slow` (call or fixture setup of 1 s or more; the marking rule is in ADR-038);
+  three new tests (the `make -n check-fast` order, `make check` still plain pytest, the Node walk of `check-fast`).
+  `make check`, `make test`, `make check-record` and CI are unchanged. ADR-038 (proposed) records the decision.
+  By hand: NFR-2 in `docs/05-prd.md`, row S5-A11 and the Status line of `docs/specs/S5-browser-viewer.md`,
+  `CLAUDE.md`, `README.md`, `AGENTS.md`. The rows of the PRD that quote "489 tests" are a separate sweep item and
+  stay.
+- Checks: `make check-fast` three times, 46 s, 42 s and 43 s wall (pytest 41.71 s, 39.18 s, 39.99 s; load average
+  16.4, 11.6, 8.7 before each), each `848 passed, 142 deselected`; Node-free `make check-fast` 44 s, exit 0; full
+  `make check` at the end (load average 6.75 before): `989 passed, 1 deselected in 419.16 s`, 425 s wall, exit 0.
+- Next: the owner decides ADR-038 (accept, alternative (a), or keep NFR-2 as written); the sweep of the "489 tests"
+  rows of the PRD.
+- Open: ADR-038 is proposed, so S5-A11 stays pending; no idle-machine time of `make check` exists;
+  `tests/test_blocked_motion_stage.py` (181 s) could be sped up later (alternative (b)); the other open items of the
+  entry before this one are unchanged.

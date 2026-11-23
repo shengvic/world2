@@ -1238,3 +1238,45 @@ ADR is the record of its acceptance.
   wait on the owner's drive and clip, in `.worktrees/s4-phone-capture`.
 - To undo: port a Part H group as its own reviewed task, as ADR-036 says; a revert of the merge is the owner's
   act.
+
+## ADR-038 — `make check-fast` is the edit loop and carries the 2-minute limit of NFR-2; `make check` stays the full suite (proposed, 2026-11-23)
+
+**Context.** PRD NFR-2 says `make check` runs in under 2 minutes. INT-1 measured it on the merged tree (`1699afc`,
+clean, Darwin/arm64, 8 cores, 2026-11-23): five runs, each `986 passed, 1 deselected`, exit 0. `make check` took
+1283 s, 745 s and 430 s (median 745 s); pytest inside the five runs took 375.75 s, 529.06 s, 425.49 s, 468.50 s and
+404.11 s (median 425 s). The machine was not idle: the load average rose from 3.0 to 104 during the runs because
+of other work. No idle-machine figure exists. The best pytest time, 376 s at load 3 to 7, is 3.1 times the limit; a
+gap of 3 times is not a matter of machine load. Earlier on record: S3's branch alone, 705 tests, 124 s on an idle
+machine (session log, 2026-11-17/18); the suite has grown to 986 tests. Durations of the 404.11 s run: 57 tests take
+1 s or more (355.8 s together), the other 929 about 48 s; `tests/test_blocked_motion_stage.py` alone takes 181.2 s
+(one fixture setup 116 s). The gate `M0.check_green` reads "`make check` green locally and on CI (3.11 + 3.13)"
+(`configs/gates.yaml`); CI runs `make lint`, `make typecheck`, `make test` and `make e2e-cpu`; S2's value goldens
+compare on Darwin/arm64 only, so the local full run is the only place they are compared.
+
+**Decision (proposed).** `make check-fast` is `lint`, `typecheck`, `test-fast` (`pytest -m "not gpu and not slow"`)
+and `docs-check`. NFR-2's limit of 2 minutes applies to it. `make check`, `make test`, `make check-record` and CI
+stay the full CPU suite. A test carries `@pytest.mark.slow` when its call takes 1 s or more, or when it uses a
+fixture whose setup takes 1 s or more (every user of such a fixture is marked, because the cost lands on whichever
+test runs first); no test body, assertion, fixture, timeout or `addopts` changed. Measured on this tree, 2026-11-23,
+load average 8 to 16 (not idle): 848 tests in the fast tier, 141 slow, 989 collected (986 plus 3 new tests); `make
+check-fast` took 46 s, 42 s and 43 s wall (pytest 41.71 s, 39.18 s, 39.99 s), and 44 s with `node`, `npm` and `npx`
+absent from `PATH`. The command-line `-m` replaces the `-m 'not gpu'` of `addopts`, so the expression names `gpu`
+itself; the GPU test stays deselected.
+
+**Alternatives.**
+- (a) Make `make check` the fast tier and add `make check-full`. The text of the accepted gate `M0.check_green`,
+  `make check-record` and the Makefile tests would change meaning, and the Darwin-only value goldens would leave the
+  default check.
+- (b) Only speed up the costly fixtures. This cannot close a gap of 3 times; it may still be worth doing for
+  `tests/test_blocked_motion_stage.py` (181 s) later.
+- (c) Raise the limit of NFR-2 to the measured time. This gives up the fast edit loop.
+
+**Consequences.**
+- No gate, threshold, evidence file, register or CI file changes. The tier is a Makefile target and marks on tests.
+- S5-A11's time limit is read against `make check-fast` if the owner accepts, and stays pending until then.
+- Before a commit that is to be recorded or merged, `make check` (full) is still what counts. The fast tier does not
+  run the slow tests, so a red slow test is seen only in `make check` or on CI.
+- To undo: remove the two targets and the added marks; nothing else depends on them.
+
+**For the owner.** Accept (NFR-2 reads `make check-fast`), choose alternative (a), or keep NFR-2 as written and treat
+the suite's time as a defect to fix.

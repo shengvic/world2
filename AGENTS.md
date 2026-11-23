@@ -12,6 +12,7 @@ Use Python 3.11+ and `uv`:
 
 - `make install`: synchronize core and development dependencies with `uv sync`.
 - `make check`: run Ruff lint/format checks, mypy, and CPU pytest tests.
+- `make check-fast`: the edit loop; the same checks without the tests marked `slow` (about 45 s; ADR-038, proposed).
 - `make fmt`: format Python and apply Ruff lint fixes.
 - `make test`: run the default CPU test suite.
 - `make synth`: generate SimRoom assets in `out/simroom`.
