@@ -1664,11 +1664,13 @@ in this tree (ADR-036).]
   `M1.ply_opens`, `M3.silhouette_alignment`; garden those two and `M1.resume_steps`, `M1.resume_psnr`,
   `M3.throughput`; simroom `M3.silhouette_alignment`). S1 stays built, not accepted.
 - Correction of the record: the claim that a CI run would be "the first Linux run of S2's value goldens" (corrected in
-  the entry before this one) also stands in the entry of 2026-11-23 "`int/v1.0` pushed as PR #3; `main` merged in with
-  the v1.0 tree kept, Part H not carried": its "Open" ("the first Linux CI run is the test") and its "Next" ("also the
-  first comparison of S2's goldens off Darwin/arm64"). Both are wrong for the reason given there: the values compare
-  only on Darwin/arm64, and the 5 skips on CI are those comparisons. Those entries are not edited; this is the
-  correction.
+  the entry before this one) also stands in two earlier entries. (1) The entry of 2026-11-18 "Local integration
+  `int/v1.0`: S2 + S3 + S5 merged on S1, final review and fix wave, not pushed", in its "Open:" bullet: "S2's goldens
+  are compared on Darwin/arm64 only (the first Linux CI run is the test)". (2) The entry of 2026-11-23 "`int/v1.0`
+  pushed as PR #3; `main` merged in with the v1.0 tree kept, Part H not carried", in its "Next:" bullet: "the first CI
+  run on Linux (also the first comparison of S2's goldens off Darwin/arm64)". Both are wrong for the reason given in
+  the entry before this one: the values compare only on Darwin/arm64, and the 5 skips on CI are those comparisons.
+  Those entries are not edited; this is the correction.
 - Checks: `make check` on `8f177d4`: 986 passed, 1 deselected in 389.29 s (0:06:29), exit 0 (inside `make
   check-record`); `make e2e-cpu` exits 0 (acceptance simroom pass, 1 pass, 32 not in scope); `acceptance --verify`
   exits 0 on the three scenes; `docs-sync --check` current.
