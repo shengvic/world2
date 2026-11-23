@@ -1257,11 +1257,12 @@ compare on Darwin/arm64 only, so the local full run is the only place they are c
 and `docs-check`. NFR-2's limit of 2 minutes applies to it. `make check`, `make test`, `make check-record` and CI
 stay the full CPU suite. A test carries `@pytest.mark.slow` when its call takes 1 s or more, or when it uses a
 fixture whose setup takes 1 s or more (every user of such a fixture is marked, because the cost lands on whichever
-test runs first); no test body, assertion, fixture, timeout or `addopts` changed. Measured on this tree, 2026-11-23,
-load average 8 to 16 (not idle): 848 tests in the fast tier, 141 slow, 989 collected (986 plus 3 new tests); `make
-check-fast` took 46 s, 42 s and 43 s wall (pytest 41.71 s, 39.18 s, 39.99 s), and 44 s with `node`, `npm` and `npx`
-absent from `PATH`. The command-line `-m` replaces the `-m 'not gpu'` of `addopts`, so the expression names `gpu`
-itself; the GPU test stays deselected.
+test runs first); no test body, assertion, fixture, timeout or `addopts` changed. Measured on the tree of commit
+`d85f87e` (marks and targets; the docs commit changes no code), 2026-11-23, load average 8 to 16 (not idle): 848
+tests in the fast tier, 141 slow, 989 run by `make check` (986 plus 3 new tests; 990 collected with the GPU test);
+`make check-fast` took 46 s, 42 s and 43 s wall (pytest 41.71 s, 39.18 s, 39.99 s), and 44 s with `node`, `npm`
+and `npx` absent from `PATH`. The command-line `-m` replaces the `-m 'not gpu'` of `addopts`, so the expression
+names `gpu` itself; the GPU test stays deselected.
 
 **Alternatives.**
 - (a) Make `make check` the fast tier and add `make check-full`. The text of the accepted gate `M0.check_green`,
@@ -1275,7 +1276,12 @@ itself; the GPU test stays deselected.
 - No gate, threshold, evidence file, register or CI file changes. The tier is a Makefile target and marks on tests.
 - S5-A11's time limit is read against `make check-fast` if the owner accepts, and stays pending until then.
 - Before a commit that is to be recorded or merged, `make check` (full) is still what counts. The fast tier does not
-  run the slow tests, so a red slow test is seen only in `make check` or on CI.
+  run the slow tests, so a red slow test is seen only in `make check` or on CI; the S2 value goldens compare only
+  in the local full run on Darwin/arm64 (they are slow-marked and skipped on Linux CI), so for
+  them only `make check` on that platform sees red.
+- Nothing enforces the 1 s rule or the 2-minute limit. Marks are set by hand from `--durations` runs, a new test is
+  unmarked by default, and the fast tier can drift back over 2 minutes; `make check-fast` is to be re-timed when
+  a spec is integrated.
 - To undo: remove the two targets and the added marks; nothing else depends on them.
 
 **For the owner.** Accept (NFR-2 reads `make check-fast`), choose alternative (a), or keep NFR-2 as written and treat

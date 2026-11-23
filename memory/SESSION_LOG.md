@@ -1697,13 +1697,13 @@ in this tree (ADR-036).]
   three new tests (the `make -n check-fast` order, `make check` still plain pytest, the Node walk of `check-fast`).
   `make check`, `make test`, `make check-record` and CI are unchanged. ADR-038 (proposed) records the decision.
   By hand: NFR-2 in `docs/05-prd.md`, row S5-A11 and the Status line of `docs/specs/S5-browser-viewer.md`,
-  `CLAUDE.md`, `README.md`, `AGENTS.md`. The rows of the PRD that quote "489 tests" are a separate sweep item and
-  stay.
+  `CLAUDE.md`, `README.md`, `AGENTS.md`. The PRD success-metric row "CPU checks" (target and source columns) follows
+  NFR-2; only its "489 tests" count is left to a separate sweep.
 - Checks: `make check-fast` three times, 46 s, 42 s and 43 s wall (pytest 41.71 s, 39.18 s, 39.99 s; load average
   16.4, 11.6, 8.7 before each), each `848 passed, 142 deselected`; Node-free `make check-fast` 44 s, exit 0; full
   `make check` at the end (load average 6.75 before): `989 passed, 1 deselected in 419.16 s`, 425 s wall, exit 0.
 - Next: the owner decides ADR-038 (accept, alternative (a), or keep NFR-2 as written); the sweep of the "489 tests"
-  rows of the PRD.
+  counts in the PRD.
 - Open: ADR-038 is proposed, so S5-A11 stays pending; no idle-machine time of `make check` exists;
   `tests/test_blocked_motion_stage.py` (181 s) could be sped up later (alternative (b)); the other open items of the
   entry before this one are unchanged.

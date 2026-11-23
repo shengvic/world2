@@ -486,7 +486,7 @@ Leading metrics move with each run. Lagging metrics show whether the product exi
 | Edit locality (PSNR outside footprint) | not measured | — | ≥ 40 dB `[estimate]` (v1.0) | S3 `metrics.json` |
 | Real-photo re-localisation error | not measured | — | ≤ 10 cm / 5° median `[estimate]` (v1.0) | S4 report |
 | Viewer frame rate / first frame | not measured | — | ≥ 30 fps / ≤ 10 s `[estimate]` (v1.0) | S5 smoke test |
-| CPU checks | 489 tests pass, lint and `docs-check` clean (2026-11-16, locally; ≈ 2 minutes for the tests alone); CI not yet run | green | green, under 2 minutes | `make check`, CI |
+| CPU checks | 489 tests pass, lint and `docs-check` clean (2026-11-16, locally; ≈ 2 minutes for the tests alone); CI not yet run | green | green; `make check-fast` under 2 minutes (ADR-038, proposed) | `make check`, `make check-fast`, CI |
 | Scale error, own-place scenes | not measured | — | ≤ 10 % `[estimate]` (v1.1) | S4 scale check |
 | Planning success in an edited world | not measured | — | reported (v1.1) | S3 `metrics.json` |
 | Panorama frames registered | not measured | — | ≥ 90 % `[estimate]` (v1.1) | S6 capture manifest |

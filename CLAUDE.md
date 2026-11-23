@@ -29,8 +29,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   garden M4 gates are split `legacy`. Latest checks: 986 CPU tests pass in `make check` on `8f177d4` (2026-11-23),
   full CPU e2e passes on `8f177d4` (2026-11-23), and CI on `main` at `8f177d4` is green (run 45112444538: `viewer`,
   `check (3.11)` and `check (3.13)` succeed, 981 passed, 5 skipped, 1 deselected on each Python). INT-1 measured
-  `make check` at a median 745 s wall (pytest 376 s at best), 3 to 4 times the 2-minute limit of NFR-2; `make
-  check-fast` (42 to 46 s, 848 of 989 tests) is the edit loop, and ADR-038 (proposed) moves NFR-2's limit to it.
+  `make check` at a median 745 s wall; its pytest time (median 425 s, 376 s at best) is 3 to 4 times the 2-minute
+  limit of NFR-2. `make check-fast` (42 to 46 s, 848 of 989 tests) is the edit loop, and ADR-038 (proposed) moves
+  NFR-2's limit to it.
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are on `main` (below); S4
   waits on the owner in `.worktrees/s4-phone-capture`. The owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` =
   `173bfb5`); that accepts ADR-036 (ADR-037) and no spec. The first CI run of `173bfb5` failed in two test
