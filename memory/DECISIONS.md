@@ -1216,3 +1216,25 @@ ADR does not rank them.
   those settings. This ADR does not change that evidence.
 - To undo: decline the merge of PR #3, or port a group as its own reviewed task (candidates above).
 - For the owner: accept or veto this ADR.
+
+## ADR-037 — ADR-036 is accepted: the owner merged PR #3; v1.0 without S4 is on `main` (accepted, 2026-11-23)
+
+**Context.** The description of PR #3 (`int/v1.0` into `main`) said, under "Before merging": "**ADR-036** is
+`proposed`: merging this PR is the owner's acceptance of leaving Part H out of the tree." and "ADR-029 … 033 and
+ADR-035 are `proposed`; no spec is accepted by this PR." The owner merged PR #3 on 2026-11-23 at 03:17:56 UTC with
+that text in place. The merge commit is `173bfb5`, with parents `07bb421` (the previous `main`) and `b171c28` (the
+reviewed head of `int/v1.0`); its tree is identical to the tree of `b171c28` (`git diff --quiet b171c28 173bfb5`
+exits 0).
+
+**Decision.** The merge is recorded as the owner's acceptance of ADR-036 and of nothing else. Part H is not in the
+tree of `main`; it stays in the history of `main` (`07bb421`, `883003f`, `feat/shared-capture-registry`). The three
+port candidates of ADR-036 stay candidates; none is scheduled. ADR-036's own text and heading are not edited: this
+ADR is the record of its acceptance.
+
+**Consequences.**
+- Not accepted by the merge: ADR-029 … 033 and ADR-035 stay `proposed`, no spec is accepted, and ADR-021 and
+  ADR-022 stay `proposed`.
+- `main` holds S1, S2, S3 and S5 (the v1.0 line without S4). S4 (phone capture) is not on `main`: its Tasks 5–6
+  wait on the owner's drive and clip, in `.worktrees/s4-phone-capture`.
+- To undo: port a Part H group as its own reviewed task, as ADR-036 says; a revert of the merge is the owner's
+  act.

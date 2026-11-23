@@ -22,16 +22,16 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   `M1.resume_psnr` (ADR-023, shared-prefix, 0.0746 dB vs default 0.1535 dB) and `M3.depth_alignment`
   (ADR-024, dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). Open: `M1.ply_opens`
   (owner attestation), `M3.silhouette_alignment` (owner decision), `M0.check_green` (`make check-record`
-  after a push lets CI run), garden `M1.resume_*` and `M3.throughput` (no garden run). Room blocked motion
-  fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013; measured
-  again by S2, below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass; garden
-  M4 gates are split `legacy`. Latest checks (branch `int/v1.0`): 986 CPU tests pass in `make check`
-  (2026-11-23), and full CPU e2e passes (2026-11-18).
-  Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are merged locally on
-  `int/v1.0` (below); S4 waits on the owner in `.worktrees/s4-phone-capture`. `int/v1.0` is pushed
-  (2026-11-18) and is PR #3 against `main`, not merged, not accepted; the spec branches and
-  `codex/new-approach` are not pushed.
-- **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; merged locally, not accepted):**
+  needs a green CI run of its commit, none yet), garden `M1.resume_*` and `M3.throughput` (no garden run). Room
+  blocked motion fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013;
+  measured again by S2, below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass;
+  garden M4 gates are split `legacy`. Latest checks: 986 CPU tests pass in `make check` on `c5a27c5` (2026-11-23),
+  full CPU e2e passes (2026-11-18), and CI on `main` (`173bfb5`) fails in two test defects (`viewer` passes).
+  Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are on `main` (below); S4
+  waits on the owner in `.worktrees/s4-phone-capture`. The owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` =
+  `173bfb5`); that accepts ADR-036 (ADR-037) and no spec. The two CI defects are in tests only; the fix is on the
+  branch `fix/ci-linux-tests` (`c5a27c5`, not pushed). The spec branches and `codex/new-approach` are not pushed.
+- **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; on `main`, not accepted):**
   plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10, F1–F4, C1, final review, one fix
   wave, re-review clean. The room evaluation (80 goals, frozen profile) ended with the exit `open`,
   `closed: null`: `head` 79/80, `nohead` 78/80, executed A* 73/80; the head's probe is far below the keep
@@ -40,26 +40,26 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   `M4.blocked_motion` reads `pending` on the room (not binding) and is not in scope elsewhere. ADR-035 is
   proposed. GPU: 2.2444 session wall hours of the 4.0 h ceiling (4.4889 allocated hours on two T4s; the unit
   awaits the owner).
-- **S3 object edit (built and reviewed 2026-11-18, branch `s3/object-edit`; merged locally, not accepted):** plan
+- **S3 object edit (built and reviewed 2026-11-18, branch `s3/object-edit`; on `main`, not accepted):** plan
   `docs/superpowers/plans/2026-11-16-s3-object-edit.md`, Tasks 1–9, final review, one fix wave, re-review
   approved. The four S3 gates are in the register, logged (not binding until an ADR), and read the demo edit
   by name (`edits.demo.gates.*`). Room demo `-s3demo-v2` (move 26, remove 18): locality 37.81 dB fails 40 dB
   `[estimate]`; the critic on impossible edits is negative (AUROC 0.573, interval 0.454–0.684, 23 valid
   pairs; `docs/03` §4.7). ADR-029, ADR-030 and ADR-031 are proposed; spec amendments (m)–(p) await the owner.
   GPU: 0.989 allocated T4 hours of the 2.0 h ceiling.
-- **S5 browser viewer (built and reviewed 2026-11-17, branch `s5/browser-viewer`; merged locally, not accepted):**
+- **S5 browser viewer (built and reviewed 2026-11-17, branch `s5/browser-viewer`; on `main`, not accepted):**
   `world2 viewer export` writes a viewer bundle `world2.viewer-bundle/1`, the web app under `viewer/` shows the
   splat, object boxes and names, replays rollout tracks, previews and exports an edit file `world2.edits/1`, and
   `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 and ADR-033 are proposed.
   S5-A10 awaits the owner's bench on the reference device; the CI viewer job in `.github/` awaits owner review.
-- **Local integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`; pushed 2026-11-18 as PR #3 against
-  `main`, not merged, not accepted):** S2, S3 and S5 are merged on top of S1. The merge re-recorded S2's three
+- **Integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`; PR #3 against `main`, merged by the owner
+  2026-11-23; no spec accepted):** S2, S3 and S5 are merged on top of S1. The merge re-recorded S2's three
   value goldens after S3's stable tie order in the CPU renderer (428 floats moved, no discrete value) and
   regenerated the viewer's edit schema from S3's final `EditFile` model. S4 (phone capture) is not in the merge:
   its Tasks 5–6 wait on the owner's drive and clip. A whole-branch review (0 Critical, 3 Important, 7 Minor) and
   one fix wave followed; the re-review reads every finding addressed. On 2026-11-23 `main` was merged in with the
-  v1.0 tree kept: Part H of `main` is not carried (ADR-036, proposed). Record: the last two entries of
-  `memory/SESSION_LOG.md`.
+  v1.0 tree kept: Part H of `main` is not carried (ADR-036, accepted by the merge, ADR-037). Record: the last
+  three entries of `memory/SESSION_LOG.md`.
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
   (≈ 21 T4 GPU-h; `docs/04`), then the clean rollout-split room retraining (predictor 35.01 %, pose
   6.52 cm, planning 20/20 vs executed A* 16/20, critic 0.8578 on 30 unseen rollouts), the throughput
@@ -98,7 +98,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   sensitive in view is not captured during development. The free T4 stays the default and the
   reference.
 - Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033,
-  ADR-035 and ADR-036; ADR-034 is unused).
+  ADR-035, ADR-036 and ADR-037; ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |

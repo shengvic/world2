@@ -1578,3 +1578,55 @@ in this tree (ADR-036).]
   of S2's goldens off Darwin/arm64); the owner reviews `.github/workflows/ci.yml` and ADR-036.
 - Open threads: S4 Tasks 5–6 wait on the owner's drive and clip; INT-1, the timing of `make check`; the Part H
   port candidates of ADR-036, each its own reviewed task.
+
+## 2026-11-23 — PR #3 merged by the owner; first CI run of the v1.0 tree: two test defects, fix on a branch
+
+- Done: the owner merged PR #3 (`int/v1.0` into `main`, https://github.com/shengvic/world2/pull/3) on 2026-11-23
+  at 03:17:56 UTC. Merge commit `173bfb5`, parents `07bb421` (the previous `main`) and `b171c28` (the reviewed head
+  of `int/v1.0`); its tree is identical to the tree of `b171c28` (`git diff --quiet b171c28 173bfb5` exits 0). The
+  PR description said "**ADR-036** is `proposed`: merging this PR is the owner's acceptance of leaving Part H out
+  of the tree." and "ADR-029 … 033 and ADR-035 are `proposed`; no spec is accepted by this PR." So the merge is
+  recorded (ADR-037) as the acceptance of ADR-036 and of nothing else: ADR-029 … 033 and ADR-035 stay proposed,
+  no spec is accepted, ADR-021 and ADR-022 stay proposed. `main` holds S1, S2, S3 and S5; S4 is not on `main`
+  (its Tasks 5–6 wait on the owner's drive and clip, in `.worktrees/s4-phone-capture`). The spec branches `s2/…`,
+  `s3/…`, `s4/…`, `s5/…` and `codex/new-approach` are not pushed.
+- CI: the workflow `ci` has three jobs: `check (3.11)`, `check (3.13)`, `viewer`. Run 45103574756 (pull request,
+  head `b171c28`), attempt 1, 2026-11-23 03:02 UTC: no job started; the annotation on each job read "The job was
+  not started because recent account payments have failed or your spending limit needs to be increased." No step
+  ran; this was an account state, not a test result. Attempt 2 (re-run of the failed jobs, started 03:10:55 UTC)
+  did start on GitHub's `ubuntu-latest` runners: `viewer` passed (168 Vitest tests; `npm ci` reported 0
+  vulnerabilities); `check (3.11)` and `check (3.13)` failed in the Test step, each with `2 failed, 979 passed,
+  5 skipped, 1 deselected`. Lint and type check passed; the "CPU end-to-end" step did not run, because it follows
+  Test. Run 45105149588 (push to `main`, `173bfb5`): the same result. `main` is red on CI at `173bfb5`. The owner
+  merged while the two `check` jobs of attempt 2 were still in the Test step.
+- The two failing tests are test defects that show only on the runner; no product code is involved.
+  `tests/test_check_record.py::test_make_target_runs_check_first_then_the_record`: CI starts pytest with
+  `make test`, so the test's child `make -n check-record` inherits `MAKELEVEL` / `MAKEFLAGS`, and GNU Make 4 prints
+  `make[N]: Entering/Leaving directory` lines; the record line was then not the last line (`assert 9 == (11 - 1)`).
+  `tests/test_edit_cli.py::test_edit_help_shows_the_dedicated_command`: on the runner (`GITHUB_ACTIONS` set) the
+  help text is rendered with ANSI styling, which splits the option names, so `--edits` was not found.
+- Fix: commit `c5a27c5` on the branch `fix/ci-linux-tests` (from `173bfb5`), tests only
+  (`tests/test_check_record.py`, `tests/test_edit_cli.py`): the child `make` gets a clean Make environment and
+  `--no-print-directory`; the help text is matched after the ANSI sequences are removed; no assertion is removed.
+  Task review: 0 Critical, 0 Important, 4 Minor (deferred). Checked on GNU Make 4.4.1 in a container: the unfixed
+  call gives the 11 lines of the CI failure, the fixed call gives 7 lines with the record line last. The branch is
+  not pushed; the push and its pull request wait for the owner. Until it is merged, `main` stays red on CI.
+- Corrections to earlier statements (the PR #3 description, and for the second also the entry of 2026-11-18):
+  "S2's value goldens were compared on Darwin/arm64 only; that CI run will be the first on Linux." Not so:
+  `tests/s2_golden.py::compare_values` skips off the recording platform by design; the 5 skipped tests of the CI
+  runs are those value comparisons. On Linux only the structure of the goldens is checked
+  (`test_golden_structure`); the values are still compared on Darwin/arm64 only. "`npm audit` reports 5
+  high-severity advisories in `viewer/package-lock.json`": on 2026-11-23 both the CI install (`npm ci`) and a local
+  `npm audit` in `viewer/` report 0 vulnerabilities; the lockfile did not change, the earlier count was read on
+  2026-11-18.
+- Checks: `make check` on `c5a27c5`: 986 passed, 1 deselected. Gate verdicts are unchanged: room 22 pass · 0 fail ·
+  3 pending · 2 exception; garden 17 · 0 · 6 · 1; simroom 3 · 0 · 1 · 1.
+- Next: push `fix/ci-linux-tests` and open its pull request on the owner's go-ahead; after a green CI run on
+  `main`: `make check-record` for `M0.check_green`, then regenerate the acceptance reports; S4 Tasks 5–6 when the
+  drive is mounted and the clip exists.
+- Open: `M0.check_green` is still pending: `make check-record` needs a green CI run of the commit it records, and
+  there is none yet. For the owner, unchanged: review of `.github/workflows/ci.yml` (the viewer job; the bundle-size
+  warning of the build); `S3.locality_psnr` 37.81 dB against 40 dB `[estimate]` (logged, not binding); ADR-029 …
+  033 and ADR-035; S3's amendments; S5-A10 (the frame-rate bench on the reference device); INT-1 (the timing of
+  `make check`); the room evidence reads `name_objects` v7, made with Part H naming code that is not in the tree
+  (ADR-036); the PRD sweep named in the entry of 2026-11-18.
