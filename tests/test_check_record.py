@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -157,8 +158,17 @@ def test_make_target_runs_check_first_then_the_record() -> None:
     if shutil.which("make") is None:
         pytest.skip("make not installed")
     root = Path(__file__).resolve().parents[1]
+    # pytest may itself run under `make` (CI: `make test`); the inherited MAKELEVEL / MAKEFLAGS make a child
+    # make print "Entering/Leaving directory" lines (GNU Make 4 does so for the nested call), so the child
+    # starts from a clean Make environment and is told not to print directories.
+    env = {k: v for k, v in os.environ.items() if k not in {"MAKELEVEL", "MAKEFLAGS", "MAKEOVERRIDES", "MFLAGS"}}
     lines = subprocess.run(
-        ["make", "-n", "check-record"], cwd=root, check=True, capture_output=True, text=True
+        ["make", "-n", "--no-print-directory", "check-record"],
+        cwd=root,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.splitlines()
     record = [i for i, line in enumerate(lines) if "world2 check-record --out out/validation/check-record.json" in line]
     assert len(record) == 1
