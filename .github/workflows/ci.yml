@@ -29,3 +29,16 @@ jobs:
         run: make test
       - name: CPU end-to-end
         run: make e2e-cpu
+  viewer:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: viewer/package-lock.json
+      - name: Viewer checks (npm ci --ignore-scripts, generate, lint, typecheck, test, build)
+        run: make viewer-check

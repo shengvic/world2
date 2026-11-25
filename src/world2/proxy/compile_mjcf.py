@@ -10,6 +10,9 @@ from world2.common.se3 import quat_from_yaw
 from world2.proxy.program import RobotSpec, SceneObject, SceneProgram
 
 DIFFDRIVE_SIZE = (0.5, 0.4, 0.3)  # full extents of the builtin robot chassis
+HEAD_RADIUS = 0.06  # m: the builtin robot's head cylinder (no collision)
+HEAD_HALF_HEIGHT = 0.05
+HEAD_RISE = 0.05  # m: head centre above the chassis top
 
 
 def _f(x: float) -> str:
@@ -55,12 +58,21 @@ def robot_xml(robot: RobotSpec) -> str:
         f'      <geom name="robot_base" type="box" size="{_f(sx / 2)} {_f(sy / 2)} {_f(sz / 2)}" '
         f'pos="0 0 {_f(sz / 2)}" '
         'rgba="0.2 0.2 0.25 1" friction="1 0.005 0.0001"/>',
-        f'      <geom name="robot_head" type="cylinder" size="0.06 0.05" pos="0.15 0 {_f(sz + 0.05)}" '
+        f'      <geom name="robot_head" type="cylinder" size="{_f(HEAD_RADIUS)} {_f(HEAD_HALF_HEIGHT)}" '
+        f'pos="0.15 0 {_f(sz + HEAD_RISE)}" '
         'rgba="0.9 0.3 0.2 1" contype="0" conaffinity="0"/>',
         f'      <site name="robot_cam" pos="0.2 0 {_f(robot.camera_height)}" quat="1 0 0 0" size="0.01"/>',
         "    </body>",
     ]
     return "\n".join(lines) + "\n"
+
+
+def builtin_body_top(robot: RobotSpec | None) -> float | None:
+    """Height (m) of the top of the builtin robot's body (chassis plus head), from the constants
+    ``robot_xml`` uses; ``None`` for any other robot model (its geometry is not known here)."""
+    if robot is None or robot.model != "builtin:diffdrive":
+        return None
+    return DIFFDRIVE_SIZE[2] + HEAD_RISE + HEAD_HALF_HEIGHT
 
 
 def compile_mjcf(

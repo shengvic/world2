@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -70,9 +71,13 @@ def write_manifest(
     inputs: list[dict[str, Any]],
     metrics: dict[str, Any] | None = None,
     started: str | None = None,
+    extra: Mapping[str, Any] | None = None,
     diagnostics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """``diagnostics`` holds lists and nested values ``metrics`` cannot; the key is written only when non-empty."""
+    """``manifest.json``; ``extra`` adds top-level blocks a stage names (``StageContext.manifest_extra``, e.g. the
+    ``profile`` of ``blocked_motion`` in mode eval) and may not replace a standard key.
+
+    ``diagnostics`` holds lists and nested values ``metrics`` cannot; the key is written only when non-empty."""
     now = datetime.now(UTC).isoformat()
     m = {
         "stage": stage,
@@ -87,6 +92,10 @@ def write_manifest(
     }
     if diagnostics:
         m["diagnostics"] = diagnostics
+    clash = sorted(set(extra or {}) & set(m))
+    if clash:
+        raise ValueError(f"manifest extra keys {clash} would replace standard keys")
+    m.update(extra or {})
     save_json(stage_dir / "manifest.json", m)
     return m
 

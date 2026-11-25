@@ -1,0 +1,7 @@
+{
+ "machine": "arm64",
+ "numpy": "2.5.4",
+ "python": "3.13.7",
+ "system": "Darwin",
+ "torch": "2.15.0"
+}

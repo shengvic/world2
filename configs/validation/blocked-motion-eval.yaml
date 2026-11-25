@@ -1,0 +1,151 @@
+# Frozen blocked-motion evaluation profile (S2 §6.1/§6.2, S2-R5; plan D10–D13).
+#
+# Written by code only: `python -m world2.eval.blocked_motion freeze --pull <tuning pull> ...` fills it from a
+# tuning run of the stage `blocked_motion` (mode tune) and sets `frozen: true`; never edit a value by hand.
+# Until the freeze the committed file is the blank layout (`frozen: false`, every value only freeze can know is
+# null); the freeze commit replaces it with the frozen values, and a frozen file is never written again.
+# The stage `blocked_motion` in mode eval reads this file and nothing else for its settings: it refuses an
+# unfrozen profile, another scene, or a launch that overrides any key but `mode` and `budget_s`, and records
+# this file's SHA-256 as `config_sha256`. `n_goals` follows the D13 rule (the `plan` block holds its inputs).
+schema: world2.blocked_profile/1
+name: blocked-motion-eval
+scene: mipnerf360_room
+frozen: true
+config:
+  arms:
+  - head
+  - nohead
+  backoff_after: 3
+  backoff_speed: -0.5
+  backoff_steps: 2
+  budget_s: null
+  cem:
+    blocked_threshold: 0.5
+    blocked_weight: 2.0
+    collision_weight: 4.0
+    heading_weight: 0.3
+    horizon: 6
+    latent_weight: 1.0
+    n_elite: 8
+    n_iter: 4
+    n_samples: 96
+    pose_anchor: current
+    pose_weight: 2.0
+  clip_len: 16
+  collision_margin_m: 0.1
+  context: auto
+  coverage_mask: true
+  encoder: auto
+  fix_b:
+    subsample: 300
+  fix_d:
+    min_frac: 0.01
+    near: 0.05
+    replacement: p90
+  goal_clip: true
+  goal_radius: 0.5
+  image:
+  - 256
+  - 192
+  localization: deadreckon
+  lookahead_m: 0.9
+  max_steps: 40
+  mode: eval
+  n_goals: 80
+  probe:
+    actions:
+    - - 0.33
+      - 0.0
+    - - 0.33
+      - 0.5
+    - - 0.33
+      - -0.5
+    - - 0.67
+      - 0.0
+    - - 0.67
+      - 0.5
+    - - 0.67
+      - -0.5
+    - - 1.0
+      - 0.0
+    - - 1.0
+      - 0.5
+    - - 1.0
+      - -0.5
+    - - 0.0
+      - 1.0
+    - - 0.0
+      - -1.0
+    - - -0.5
+      - 0.0
+    - - -0.5
+      - 0.5
+    - - -0.5
+      - -0.5
+  reloc:
+    downsample: 2
+    refine: true
+    steps: 3
+    xy_m: 0.3
+    yaw_deg: 15.0
+  reloc_every: 5
+  renderer: auto
+  scene_meta: {}
+  seed: 20261116
+  waypoints: true
+  yaw_noise: 0.8
+  yaw_source: command
+arms:
+- head
+- nohead
+retire_candidate: nohead
+posterior_margin: null
+backoff_speed: -0.5
+pooling_population: complete_evaluation_arms
+support_minima:
+  probe_positives: 200
+  reverse_positives: 30
+  probe_goals: 10
+  reverse_goals: 5
+seeds:
+  tuning: 0
+  evaluation: 20261116
+n_goals: 80
+tuning:
+  seed: 0
+  n_goals: 20
+tuning_episodes_sha256: 74ff71a6324b093199f13e4142c4da52f7fb6a4eb866e7a94d020f5bcc950ac2
+identity:
+  checkpoint_sha256: 1bbad21fd3a0a9dd9edd998cfcb088befb66555da37295b83bfe4c682ccf6306
+  program_sha256: 7470506a7ff65dd101a0d0739e03b2f97c510b75264c7ab36d09ab89f920e9d2
+  split_provenance_sha256: 62e631d326884f6d6228526d5a6fc3f87736eb2dc3dce75ad15d1b9355f56831
+  norm_sha256: fe1b2c3b245ebb7e5ac7f5438298ab99eb889f2111fd196da2cb4685875180dc
+launch:
+  rollouts:
+    suffix: -v6
+    version: 2
+  jepa_features:
+    suffix: -v6
+    version: 1
+  jepa_train:
+    suffix: -clean-20261109
+    version: 1
+  kernel_suffix: -s2-eval
+plan:
+  remaining_s: 11260.0
+  push_timeout_s: 3600.0
+  budget_timeout_s: 3538.0
+  bootstrap_s: 62.0
+  margin_s: 300.0
+  setup_s: 242.3043987751007
+  s_goal_arm: 29.573076844215393
+  s_goal_arm_all: 28.771613439917566
+  n_arms: 2
+  ppg: 7.1
+  rpg: 1.0
+  gpos: 0.2
+  grev: 0.15
+  need: 50.0
+  cap: 180
+  capped: false
+  n_goals: 80

@@ -1,8 +1,9 @@
 # Scene reliability experiments
 
-- **Status:** all three experiments audited; garden re-localisation improves; blocked-head failure unresolved
-- **Last updated:** 2026-11-13
+- **Status:** all three experiments audited; garden re-localisation improves; S2 measured the blocked head in closed loop and ended on the exit `open` (ADR-035, proposed)
+- **Last updated:** 2026-11-18
 - **Related:** validation-first.md; ../superpowers/plans/2026-11-12-scene-reliability.md
+- **Current checks (2026-11-16):** `make check` passes 489 CPU tests (plus lint, mypy and `docs-check`). The closed-loop blocked-motion failure below is outside the gate register; the register's logged `M4.blocked_auroc` reads the offline value (S1 reports). Its follow-up is S2
 
 ## Findings so far
 
@@ -68,7 +69,7 @@ the splat map by construction; real-camera robustness is unmeasured.
 
 Thirteen new tests cover diagnostic labels/invalid evidence/paired episodes and a real
 CPU planner with a known tiny probability. The rounding regression failed before
-the change and then passed. Final `make check`: **166 passed**, one GPU deselected, Ruff/format/mypy clean
+the change and then passed. Final `make check` of this work (2026-11-13): **166 passed**, one GPU deselected, Ruff/format/mypy clean
 (`out/reliability/final-check.log`). Full CPU e2e completed, and both experiment payload smoke paths
 passed against the exact frozen source plus overlays. A fresh review identified missing
 trace-coverage validation; it now fails explicitly, with unavailable status for headless
@@ -159,3 +160,19 @@ All three planned experiments are now inspected. Retain re-localisation and opt-
 masked naming; do not claim the closed-loop blocked detector is reliable. The next
 unresolved Step 2 issue is its action/context generalisation, especially reverse
 motion, before declaring broad scene reliability or advancing the product roadmap.
+
+## S2 outcome (2026-11-18)
+
+On 80 evaluation goals of the room, `head` reached 79 and `nohead` 78, against 73 for executed A*. In closed
+loop the head detects few blocked moves (pooled precision 0.0851, recall 0.2741) and none on reverse actions.
+The exit is `open` with `closed: null`: the head is neither kept nor retired, and no default changed.
+Evidence: `out/s2/world2-blocked-motion-mipnerf360-room-s2-eval-v1/` (pull),
+`out/s2/world2-blocked-motion-mipnerf360-room-s2-eval-v1-decision/blocked-decision.json` (decision),
+`out/s2/world2-blocked-motion-mipnerf360-room-s2-tune-v1-retry1/` (tuning pull), `out/s2/ledger/` (budget).
+Results: `docs/03-eval-plan.md` §4.5.1; decision: ADR-035 in `memory/DECISIONS.md`.
+Re-make the decision from the pull (`--dest` must be a new directory; the command exits 2 if it exists):
+
+```bash
+uv run python -m world2.eval.blocked_motion decide \
+  --pull out/s2/world2-blocked-motion-mipnerf360-room-s2-eval-v1 --dest <new dir>
+```

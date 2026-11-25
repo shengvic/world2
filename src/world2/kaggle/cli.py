@@ -26,9 +26,12 @@ GPU_STAGES = {
     "jepa_features",
     "jepa_train",
     "jepa_plan_eval",
+    "blocked_motion",
     "refiner_probe",
     "refiner_train",
     "refiner_eval",
+    "synthetic_dense_alignment",
+    "edit",
 }
 
 

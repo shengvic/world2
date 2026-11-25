@@ -9,27 +9,39 @@
 #   scope                 scene (each scene) | synthetic (SimRoom, shown in every report) | repo (CI, local checks)
 #   requires_stage        the gate applies only if the scene declares this stage; otherwise not_in_scope
 #   comparator            one of >=  >  <=  <  (numeric threshold) or == (boolean threshold, or a list of
-#                         strings compared with the sorted values of a `distinct` reduction)
+#                         strings compared with the sorted values of a `distinct` reduction) or subset (a
+#                         list of strings; passes when the measured list is non-empty and each value is in it)
 #   threshold             the threshold; or instead
 #   threshold_key         a dotted key in the same evidence source whose value is the threshold
 #                         (the report records the value read as `threshold`; missing value -> pending)
 #   binding               true = counts for the status and exit code; false = logged only
 #   learned_model         true = the value comes from a learned model; the report records its split
-#                         (rollout, or legacy for a window split; S1-R6)
+#                         (rollout, or legacy for a window split; unknown when the evidence names none; S1-R6)
+#   note                  optional text shown in the report's Note column; it never changes the status
+#   commit_key            optional dotted key of the evidence file holding the commit it was made for; the
+#                         value counts only when that commit is git HEAD at report time, else pending
+#   stages_key            optional (with subset): a dotted key of the evidence file whose children must name
+#                         every stage the scene's evidence map declares and src/world2/eval/report.py STAGES
+#                         knows; a missing stage adds `missing` to the value, so the gate fails
 #   evidence              source = a symbolic name resolved by the evidence map configs/evidence/<scene>.yaml;
 #                         key = the dotted key read (it may hold one `*` segment, which then needs `reduce`;
 #                         a numeric segment such as `attempts.0` indexes a list, out of range = missing),
 #                         or keys = [k1, k2, ...] with reduce. reduce: max (numbers) | all_equal (true when
-#                         every selected value is equal) | distinct (sorted list of distinct values).
+#                         every selected value is equal) | distinct (sorted list of distinct values) |
+#                         is_sha256 (one plain key: true when it holds a 64-digit lowercase hex digest).
 #                         A missing file, source or key is pending, never pass.
 #
 # Attestation gates (a condition a person checks, with no number in docs/03 §2) read
 # `source: attestations`, `key: <gate id>`, `== true`: an entry of configs/attestations.yaml recording
-# who, when and the hash of the file checked. Without that entry the gate is pending (spec §5.1).
+# who, when, the source checked and its SHA-256. Without that entry, or with an entry naming no file and
+# hash, the gate is pending (spec §5.1).
 #
-# Keys below are the ones the stage metrics.json files write (out/e2e/artifacts/<stage>/<scene>/).
-# Keys of files only real scenes have (the resume audit, the throughput verification, the depth
-# alignment) are settled with the real evidence maps (S1 plan, task 3).
+# Keys below are the ones the stage metrics.json files write (out/e2e/artifacts/<stage>/<scene>/) and,
+# for files only real scenes have, the keys of those files as read in S1 plan task 3: the smoke
+# kernel's metrics.json, out/validation/check-record.json (`make check-record`), the GPU resume run of
+# world2-validation-room-1111 and the throughput verification. A real scene's evidence map may point a
+# gate at another file or key (`overrides`), e.g. a stage nested under `stages.<stage>` in a committed
+# docs/results/<scene>.json.
 # The refiner probe gates read `attempts.0`, the primary configuration (src/world2/refiner/probe.py tries
 # it first). The top-level peak_gb / s_per_step copy whichever attempt completed, so a run that fell back
 # to a smaller configuration would read as a pass; when the primary ran out of memory, attempts.0 has no
@@ -43,16 +55,17 @@
   comparator: "=="
   threshold: true
   binding: true
-  evidence: {source: smoke_report, key: all_ok}
+  # ok: every check of the smoke kernel (mp4, MuJoCo-EGL, gsplat, V-JEPA 2, SAM 2, pycolmap) reported ok
+  evidence: {source: smoke_metrics, key: ok}
 
 - id: M0.smoke_minutes
   milestone: M0
   text: "smoke report in < 10 min"
   scope: repo
   comparator: "<"
-  threshold: 10.0
+  threshold: 600.0  # 10 min: the smoke metrics.json records seconds
   binding: true
-  evidence: {source: smoke_report, key: total_minutes}
+  evidence: {source: smoke_metrics, key: seconds}
 
 - id: M0.check_green
   milestone: M0
@@ -61,7 +74,11 @@
   comparator: "=="
   threshold: true
   binding: true
-  evidence: {source: check_results, key: all_green}
+  # all_green: true only for a clean tree whose local `make check` and CI run (3.11 + 3.13) both passed;
+  # null (pending) when CI could not be read, has not finished, the tree was dirty or no local result was
+  # given; the record counts only for the commit it names, so a record of another commit is pending
+  commit_key: commit
+  evidence: {source: check_record, key: all_green}
 
 # --- M1 ---------------------------------------------------------------------------------------------
 - id: M1.psnr
@@ -122,7 +139,11 @@
   comparator: "=="
   threshold: true
   binding: true
-  evidence: {source: recon_resume, keys: [full.final_step, resumed.final_step], reduce: all_equal}
+  # the uninterrupted run, the killed-and-resumed run and a no-op re-run of the finished one
+  evidence:
+    source: recon_resume
+    keys: [resume.full_steps, resume.resumed_steps, resume.noop_steps]
+    reduce: all_equal
 
 - id: M1.resume_psnr
   milestone: M1
@@ -132,7 +153,9 @@
   comparator: "<="
   threshold: 0.1
   binding: true
-  evidence: {source: recon_resume, key: psnr_difference_db}
+  # |full - resumed| PSNR (src/world2/eval/recon_resume.py); ADR-023 measures it on the shared-prefix
+  # protocol instead (configs/gate_exceptions.yaml), and this value stays in the report beside it
+  evidence: {source: recon_resume, key: resume.psnr_delta_db}
 
 # --- M2 ---------------------------------------------------------------------------------------------
 - id: M2.simroom_recovery
@@ -185,7 +208,10 @@
   comparator: "=="
   threshold: true
   binding: true
-  # [verify] sim_sanity.deterministic compares MuJoCo state hashes after two settles, not rollout.npz bytes
+  # the measure of docs/03 §2 is eval.sim_sanity (src/world2/eval/sim_sanity.py:18): two settles of the same
+  # program end in the same MuJoCo state hash; tests/test_sim_rollout_render.py compares two same-seed
+  # rollouts array for array on CPU
+  note: "proxy: two settles end in the same MuJoCo state hash; no rollout replay"
   evidence: {source: rollouts_metrics, key: sim_sanity.deterministic}
 
 - id: M3.penetration
@@ -216,7 +242,8 @@
   comparator: "<"
   threshold: 0.02
   binding: true
-  evidence: {source: render_alignment, key: worst_view_median_m}
+  # default smoothing of the committed dense profile's run; the ADR-024 exception reads its dense block
+  evidence: {source: synthetic_dense_alignment, key: default.worst_view_median_m}
 
 - id: M3.throughput
   milestone: M3
@@ -284,6 +311,19 @@
   learned_model: true
   evidence: {source: jepa_metrics, key: blocked_auroc}
 
+- id: M4.blocked_motion
+  milestone: M4
+  text: "S2 decision: the blocked-motion step is closed, the head kept or retired by the S2 §6.6 rule on
+    evaluation episodes; logged, not binding, until the owner accepts ADR-035"
+  scope: scene
+  requires_stage: blocked_motion
+  comparator: "=="
+  threshold: true
+  binding: false
+  # closed (S2 §6.6): true = head kept or retired; false = the step stays open with the probe measured;
+  # null = open because the probe is pending or an input is missing. A missing file or a null reads pending
+  evidence: {source: blocked_decision, key: closed}
+
 # --- M5 ---------------------------------------------------------------------------------------------
 - id: M5.probe_memory
   milestone: M5
@@ -313,6 +353,8 @@
   comparator: "<"
   threshold_key: lpips_proxy
   binding: true
+  # a learned model (the refiner); the report records its split from the evidence, unknown when it names none
+  learned_model: true
   evidence: {source: refiner_eval, key: lpips_refined}
 
 # --- M6 ---------------------------------------------------------------------------------------------
@@ -321,7 +363,62 @@
   text: "eval/report.md regenerated from scratch by one `make kaggle-push STAGE=eval`"
   scope: scene
   requires_stage: eval
-  comparator: "=="
-  threshold: ["done"]
+  # the register reads the distinct stage statuses of the report and accepts `done` and `partial` (a budget
+  # exit, docs/02); any other status (failed, missing) fails. Every stage the scene's evidence map declares
+  # and report.STAGES knows must be in the report's sources; a declared stage absent from them fails
+  comparator: "subset"
+  threshold: ["done", "partial"]
   binding: true
+  stages_key: sources
   evidence: {source: eval_report, key: sources.*.status, reduce: distinct}
+
+# --- S3 ---------------------------------------------------------------------------------------------
+# The object-edit demo (docs/specs/S3-object-edit.md §5.5). Logged, not binding until an ADR confirms
+# them; a scene whose evidence map declares no `edit` stage puts them out of scope. The evidence is the
+# edit stage index `artifacts/edit/<scene>/metrics.json`, read at `edits.demo.gates` (the gates of the edit
+# named `demo`, the file `configs/edits/<scene>/demo.json`), never at the top-level `gates` block, which
+# copies the last edit run (`gates_of`). An index without a `demo` edit, or a null value, reads as missing,
+# so the gate is pending, never pass.
+- id: S3.source_unchanged
+  milestone: S3
+  text: "upstream program and splat hashes equal before and after the edit run (logged until an ADR)"
+  scope: scene
+  requires_stage: edit
+  comparator: "=="
+  threshold: true
+  binding: false
+  learned_model: false
+  evidence: {source: edit_metrics, key: edits.demo.gates.source_unchanged}
+
+- id: S3.locality_psnr
+  milestone: S3
+  text: "locality PSNR outside the dilated edit masks, minimum over views >= 40 dB [estimate] (logged until an ADR)"
+  scope: scene
+  requires_stage: edit
+  comparator: ">="
+  threshold: 40.0
+  binding: false
+  learned_model: false
+  evidence: {source: edit_metrics, key: edits.demo.gates.locality_psnr_min_db}
+
+- id: S3.settle_penetration
+  milestone: S3
+  text: "a possible edit settles with max penetration <= 2 cm (logged until an ADR)"
+  scope: scene
+  requires_stage: edit
+  comparator: "<="
+  threshold: 0.02
+  binding: false
+  learned_model: false
+  evidence: {source: edit_metrics, key: edits.demo.gates.settle_penetration_m}
+
+- id: S3.determinism
+  milestone: S3
+  text: "the edited drive rollout hash equals a second in-process run (logged until an ADR)"
+  scope: scene
+  requires_stage: edit
+  comparator: "=="
+  threshold: true
+  binding: false
+  learned_model: false
+  evidence: {source: edit_metrics, key: edits.demo.gates.determinism}

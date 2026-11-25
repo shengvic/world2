@@ -822,3 +822,419 @@ validation runs fit the T4 (ADR-027, Evidence).
   a case-1 shortfall; whether a release may depend on a paid GPU is the part still to decide,
   because NFR-1 keeps every GPU stage on one free T4 session.
 - Docs only.
+
+## ADR-029 — Edit file format `world2.edits/1` (proposed, 2026-11-16)
+
+**Context.** S3 (object edit) needs a file that says which objects of a scene program move, go,
+are copied or are added, and that can be replayed exactly. S3 §5.1–§5.3 sketched it; the S3 build
+plan (rulings 5–10, 24) fixed the open points. The file goes in git, so it must carry no image and
+no path.
+
+**Decision.**
+- **Schema.** `world2.edits/1`: `{schema, name, scene, base_program_sha, ops[]}`, at least one op.
+  `name` matches `^[a-z0-9][a-z0-9_-]{0,63}$`. Ops: `move` (exactly one of `to` and `by`), `remove`,
+  `duplicate` (exactly one of `to` and `by`, optional `name`, default `<source name>_<new id>`) and
+  `add`. Validation is strict: unknown keys are errors, and every apply-time error names its op
+  index and kind (`op <i> <kind>: …`). Files live at `configs/edits/<scene>/<name>.json`
+  (amendment (a)).
+- **Hash binding.** `base_program_sha` must equal `SceneProgram.sha()` of the input, and `scene`
+  its name; otherwise the edit is refused, because it was written against a different world.
+- **Poses.** `to` (of `move` and `duplicate`) takes `pos` (2 numbers keep the height, 3 set it;
+  `add` needs 3) and either `yaw_deg` or a wxyz `quat` (norm within 1 %), and keeps the old
+  orientation when neither is given. `by` takes `dpos` (2 or 3 numbers) and `dyaw_deg`, applied
+  as a z rotation on the left of the old quaternion. Moving an articulated object is an error.
+- **New IDs (amendment (b)).** New ID = `max(IDs in the input program, meta.edit.max_id of the
+  input, IDs assigned earlier in the file) + 1`. `max_id` counts IDs that were created and then
+  removed in the same file, so no ID is given out twice along a lineage.
+- **`meta.edit`.** `{name, edits_sha, base_program_sha, max_id, ops[{index, kind, id, new_id}],
+  created{"<id>": {from, root}}, transient[]}`. `created` holds surviving new objects only; `root`
+  is the input-program ID the copy descends from (null for an `add` and for copies of added
+  objects). Lineage is computed by one replay pass before any object is built. The scene program
+  stays at version 1; only `meta` grows.
+- **`add` (amendment (c)).** Path-free primitives only; today that is `box`. A mesh needs file
+  paths, which an edit file never carries, so a mesh `add` is an error. Added and duplicated
+  objects get `source: "edit"` and confidence 1.0.
+- **Placement (amendment (i)).** Each named object is reported with: overlaps by 15-axis SAT on
+  oriented boxes (walls as boxes; overlap tolerance 0.005 m `[estimate]`); inside the floor
+  polygon and below the ceiling, tested on all 8 corners; support, measured from the lowest of the
+  8 corners, within 0.02 m of the floor or of the top face of a level object whose top overlaps the
+  footprint. A tilted object is never a supporter. A tilted edited object is supported only by
+  the floor; resting on another object it is unsupported with `support_reason:
+  "tilted_object_needs_floor"`. `possible` is no overlap above tolerance, inside, below the
+  ceiling and supported.
+- **Later in the same version.** The `set` op (S3-R10) joins `world2.edits/1` in S3 Task 8 under
+  ADR-031; it adds an op kind and changes nothing above.
+
+**Consequences.**
+- `src/world2/proxy/edit.py` holds `EditFile`, `apply_edits`, `lineage`, `edited_ids` and
+  `placement_report`; tests in `tests/test_edit_program.py`.
+- S3 §5.1–§5.4, `docs/01` §6.6 and the glossary row "Edit file" describe this format.
+- Thresholds stay `[estimate]`; the S3 gates are not changed by this ADR.
+
+## ADR-031 — `set` op in `world2.edits/1` (proposed, 2026-11-17)
+
+**Context.** ADR-029 announced a fifth op of `world2.edits/1`, `set` (S3-R10, P1): change named fields
+of one object without moving it. S3 Task 8 builds it.
+
+**Decision.**
+- **Op.** `{op: "set", id, name?, cls?, mobility?, mass?, color?}`. At least one field is given
+  (`op <i> set: nothing to set`); `mobility` is `static` or `dynamic`; `mass` > 0; `color` is 3 numbers
+  in [0, 1]; unknown keys are errors. Setting the `mobility` of an articulated object is an error.
+  The format version stays `world2.edits/1` (an op kind is added, nothing else changes).
+- **Program.** `apply_edits` writes the named fields only. A `cls` set also records
+  `cls_source: "manual"` and clears `cls_confidence`, because the class is now decided by hand
+  (ADR-015). `meta.edit.ops` gets `{index, kind: "set", id, new_id: null, fields: [names]}`.
+- **Splat.** A `set` changes no Gaussian. `color` changes the program field only: `proxy` mode ignores
+  `obj.color` and the photographic splat is never recoloured. The op report has `appearance: null`.
+- **Stage.** A set-only file has no edit site, so it takes the no-site branch of S3 §5.4 (g): no clip,
+  `site: null`, `clips: null`, `locality_psnr_db: null`, `clips_skipped_reason: "no_edit_site"`,
+  complete, `world2 edit` exits 0.
+
+**Consequences.**
+- `src/world2/proxy/edit.py` (`SetOp`), `src/world2/render/edit.py` (docstring only) and the tests in
+  `tests/test_edit_program.py`, `tests/test_edit_splats.py` and `tests/test_edit_stage.py`.
+- `docs/01` §6.6, S3 §5.1 and the glossary row "Edit file" describe it. No gate or threshold changes.
+
+## ADR-030 — S3 critic threshold (proposed, 2026-11-17)
+
+**Context.** S3-R7 measures whether the JEPA critic gives an impossible edit (object embedded in
+another, floating, or a ghost with no collision) a higher energy than its possible twin. S3-R8 says
+the threshold for that AUROC is set by ADR after the first measurement; until then the spec carries
+0.70 `[estimate]`. The first room measurement is in.
+
+**Measurement (room, 2026-11-17).** Edit kernel `shengruan/world2-edit-mipnerf360-room-s3demo-v2`
+version 1 (code at `4d0edb8b`); predictor from `shengruan/world2-jepa-train-mipnerf360-room-clean-20261109`
+version 1 (the clean rollout-split predictor, unchanged). The numbers below are the local recompute
+from the kernel's pair records, `out/s3/r3-recompute-20261117b/recomputed.json` (sha256
+`ed362dd7cbb1094870b842fc3f6004e36c2f214e19dd53b39b5b562271a211e0`); the valid-pair rows equal the
+kernel's own summary. Intervals are 95 % bootstrap intervals (1,000 resamples of pairs, seed 0).
+
+| Pairs | Class | n pairs | AUROC | 95 % interval |
+|---|---|---|---|---|
+| valid | overall | 23 | 0.573 | 0.454 – 0.684 |
+| valid | embedded | 8 | 0.469 | 0.281 – 0.656 |
+| valid | floating | 8 | 0.484 | 0.328 – 0.641 |
+| valid | ghost | 7 | 0.816 | 0.571 – 1.000 |
+| distinct | overall | 21 | 0.569 | 0.433 – 0.692 |
+| distinct | embedded | 7 | 0.429 | 0.224 – 0.612 |
+| distinct | floating | 8 | 0.484 | 0.328 – 0.641 |
+| distinct | ghost | 6 | 0.806 | 0.500 – 1.000 |
+
+62 pairs were tried (embedded 15, floating 13, ghost 34) on 8 configured objects of the room's 67;
+23 were valid (from 7 of the 8 objects; object 20 gave none), 21 of them distinct. S3-A11 (AUROC over
+at least 20 pairs, overall and per class, with intervals) is met as a measurement.
+
+**Decision (proposed).**
+- No threshold is set in code, and none is accepted here. 0.70 stays `[estimate]` in S3 and the
+  critic AUROC stays a reported number: it is not a gate in `configs/gates.yaml`.
+- The result is negative and is recorded as such. The overall AUROC is below 0.70 and its interval
+  includes 0.5, so on this set the critic does not separate impossible edits from possible ones.
+  Only the ghost class is above chance over valid pairs, and over distinct pairs its interval
+  reaches 0.5.
+- Accepting a threshold is the owner's decision. The controller's recommendation: accept none yet.
+  With about 20 pairs the interval is about ± 0.12 wide, so no threshold between 0.5 and 0.7 can be
+  told apart from the result. A threshold needs a larger pair set (more objects than the 7 that gave
+  valid pairs) and, for embedded and floating, a critic that sees the violation at all.
+
+**Consequences.**
+- S3-R8 stays open (P1) until the owner accepts or replaces this ADR. No gate, threshold or code
+  changes with it.
+- The plausibility claim of the product (PRD: the critic scores edits) has no supporting result on
+  the room for embedded and floating edits. This is an input to the owner's choice of what follows S3.
+
+## ADR-035 — Blocked motion (S2): the head is neither kept nor retired; step 2 stays open (proposed, 2026-11-18)
+
+**Context.** S2 asks whether the predictor's blocked-step head earns its place in closed-loop planning
+(FR-C5). The S2 §6.6 rule, as amended on 2026-11-17, decides on evaluation episodes with a configuration
+frozen beforehand: keep the head if its counterfactual probe is accurate and the `head` arm is no worse
+than `nohead`; retire it if the frozen candidate arm meets the outcome limits and is no worse than `head`;
+otherwise the step stays open. This ADR is the controller's record of that decision under the owner's
+delegation of 2026-11-16. It is proposed and open to veto.
+
+**Evidence (room, 2026-11-18).** Kernel `shengruan/world2-blocked-motion-mipnerf360-room-s2-eval`
+version 1 (code at `6ff5cc5`, `world2-src` v64), predictor from
+`shengruan/world2-jepa-train-mipnerf360-room-clean-20261109` version 1. Frozen profile
+`configs/validation/blocked-motion-eval.yaml`, sha256
+`96477dd2423b2d05b6022ef314bbe0c60ce8ad3fbfa3008167963b5c99c73e3d`, committed before the launch; the
+kernel and the decision file record the same hash (S2-A5). The decision
+file is `out/s2/world2-blocked-motion-mipnerf360-room-s2-eval-v1-decision/blocked-decision.json`, written
+by `python -m world2.eval.blocked_motion decide` after it checked the pulled files against
+`artifact_hashes.json` and recomputed the arm table and the probe from `trace.npz` (S2-A7).
+
+| Quantity | `head` | `nohead` (retire candidate) | Limit |
+|---|---|---|---|
+| Goals reached of 80 | 79 | 78 | retire: rate ≥ 0.90 and ≥ executed A* (73) |
+| Mean final drift | 0.0831 m | 0.0782 m | retire: ≤ 0.15 m |
+
+Paired difference `nohead` − `head` on the 80 goals (goal-cluster bootstrap, 2,000 replicates, seed 0):
+success −1 (95 % interval −4 to 2); drift −0.0049 m (−0.0234 to 0.0141).
+
+| Probe of the head (label: majority-blocked, threshold 0.5) | Positives | Goals | Precision | Recall | AUROC |
+|---|---|---|---|---|---|
+| Pooled (27,090 pairs) | 883 | 15 | 0.0851 | 0.2741 | 0.6625 |
+| Forward | 646 | 12 | 0.0851 | 0.3746 | 0.7776 |
+| Reverse | 237 | 9 | undefined | 0.0 | 0.6347 |
+| Turn | 0 | 0 | undefined | undefined | undefined |
+
+The keep limits are recall ≥ 0.80 at precision ≥ 0.80 and reverse recall ≥ 0.60, all `[estimate]`.
+
+**Decision (proposed).**
+- The exit is `open`. The head is not kept: its probe is far below the keep limits, and on reverse actions
+  it flags no blocked step at all. The head is not retired: the candidate `nohead` meets the outcome limits
+  (78 of 80, above executed A*, drift 0.078 m) but reaches one goal fewer than `head`, and the rule retires
+  the head only when the candidate is not worse.
+- No default changes. `configs/jepa_plan_eval.yaml` keeps `blocked_correction: head` and
+  `cem.blocked_weight: 2.0`; `backoff_speed` stays −0.5 (fix D did not fire on tuning). No threshold and no
+  gate wording changes.
+- `M4.blocked_motion` stays `binding: false`. The decision file records `closed: null`, so the gate reads
+  `pending` (logged). It is `null` and not `false` because the rule reads a class with an undefined metric
+  as pending: the head predicted no blocked reverse step, so reverse precision is undefined, although the
+  reverse support minima are met (237 positives from 9 goals; minima 30 and 5). The rule is applied as
+  frozen; it is not changed after the result.
+- No further S2 run is made. Fix C (retraining the head) did not qualify on tuning, and the plan has no run
+  after the evaluation.
+
+**Reading of the result.**
+- Both arms beat executed A* (79 and 78 against 73 of 80), with and without the head. The one-goal
+  difference between them is inside its interval (−4 to 2): this run does not show that the head helps, and
+  it does not show that it can be removed without loss.
+- The head is a poor detector of blocked moves in closed loop (pooled precision 0.085, recall 0.274), in
+  contrast to its offline AUROC of 0.9614, which stays a logged value (`M4.blocked_auroc`).
+
+**Budget.** S2 used 2.2444 session wall hours of the 4.0 h ceiling (tuning 0.8217, evaluation 1.4228);
+1.7556 h are unspent. On two T4s this is 4.4889 allocated GPU hours. S2-A9 holds if the ceiling is read in
+session wall hours, as the plan does, and does not hold if it is read in allocated hours; the unit is the
+owner's to confirm.
+
+**Consequences.**
+- Step 2 stays open on blocked motion. Steps 3 and 5 do not depend on it; step 4 inherits the limit
+  (S2 §6.6). S2-A8 is met only in part: this ADR records the decision with its numbers and the config and
+  docs match it, but the acceptance report shows neither a pass nor a retired head.
+- For the owner: accept or veto this ADR; confirm the unit of the ceiling; accept or change the §6.6
+  amendment of 2026-11-17, including whether an undefined precision at met support should read `measured`
+  (the exit would still be `open`, with `closed: false` and the gate a logged fail; `decide` can be re-run
+  on the same pull at no GPU cost).
+- Paths out of `open`, each a new plan and the owner's choice: a larger evaluation set to resolve the
+  one-goal difference; a change of the retire condition from "not worse" to a paired interval; or a fix to
+  the head (fix C, or more reverse-action training data) followed by a new evaluation.
+
+## ADR-032 — Viewer bundle format `world2.viewer-bundle/1`, track matching by accepted hashes with named legacy forms, and the label overlay (proposed, 2026-11-16)
+
+**Context.** S5 §5.1 sketched a bundle layout and a rule that refuses a rollout whose
+`meta.program_sha` differs from the program's hash. Building the exporter (S5 build slice 1)
+showed three gaps. The sketch did not say what makes two bundles the same, so a bundle could not
+be cited. Rollouts recorded before ADR-015 hash a program whose objects had no `cls_source` /
+`cls_confidence`; the current model fills those keys, so the plain rule would refuse rollouts
+that were recorded in exactly this world. The CLIP names of the name_objects stage live in a
+second program whose hash differs from the proxy's, so the names and the tracks could not both
+attach. The exporter also needed a rule for where it may write, so it can never overwrite an
+input, an artifact, `data/` or a tracked file.
+
+**Decision.**
+- **Format.** A bundle is one folder: `bundle.json`, `program.json` (byte copy of the proxy
+  program), `labels.json` (only when the overlay applies), `pieces/background.ply` and
+  `pieces/obj_<id>.ply` (3DGS binary `.ply`; objects in their own frame), `tracks/<name>.json`
+  (`world2.viewer-track/1`, an exact float64 copy of the float32 rollout), `media/<name>.mp4`
+  (optional) and, unless `--data-only`, the built viewer. `bundle.json` lists every data file with
+  its sha256 in `files` and every viewer file in `viewer.files`, and holds no timestamp and no
+  absolute path. The **bundle hash** is `sha256` of `bundle.json`; it is written last, after the
+  folder is assembled beside the destination and renamed into place.
+- **Matching.** A rollout attaches when its recorded `program_sha` equals one accepted hash of the
+  proxy program: `current` (`SceneProgram.sha()`) first, then each named **legacy hash form**
+  whose object defaults hold. The one form today is `pre-adr015`: drop `cls_source` and
+  `cls_confidence` from every object, accepted only when every object holds `cls_source: "prior"`
+  and `cls_confidence: null`. Each track records the hash it carried and the form that matched.
+  A rollout with no match or no `program_sha` refuses the whole export before any write; the
+  message names the rollout, the recorded hash and every accepted hash with its form. A new
+  legacy form is added only by name, with its defaults, in `world2.viewer.programs.LEGACY_FORMS`.
+- **Label overlay.** The name_objects program supplies `name`, `cls`, `cls_source` and
+  `cls_confidence` only when it equals the proxy program after those four object fields are
+  removed. Then `labels_status` is `applied` and `labels.json` carries the names; otherwise it is
+  `refused: <first differing path>`, the proxy names stay and the export still succeeds. Tracks
+  always match the proxy program.
+- **Output guard.** The exporter refuses a destination that is, contains or lies inside a folder
+  it reads, the workspace `artifacts/`, an input root (and the folder of a root named
+  `artifacts`), or a `data/` folder; inside a git repository the destination must be ignored by
+  git, and any git failure refuses. `--force` replaces only an empty folder or a bundle.
+
+**Alternatives.** Re-hashing every rollout against the program at export time (rejected: it
+would hide a real mismatch). Rewriting old rollouts' `meta.json` (rejected: upstream artifacts
+are read only). Accepting any hash that matches after dropping arbitrary keys (rejected: it would
+attach a rollout to a world that differs in a field the drop hides). Exporting the name_objects
+program as the bundle program (rejected: the tracks would no longer match it).
+
+**Consequences.**
+- S5 §5.1 is amended to this layout, `docs/01-architecture.md` gains §6.6 and the glossary the
+  terms "Bundle hash", "Legacy hash form" and "Label overlay".
+- The exporter, its CLI (`world2 viewer export`, hidden `world2 viewer synth-workspace`) and CPU
+  tests land in build slice 1; edited-world bundles (`EditSource`) arrive with a later slice.
+- Proposed: the owner may still change the format before v1.0; a change bumps the schema name.
+
+## ADR-033 — Browser splat library: Spark (proposed, 2026-11-17)
+
+**Context.** S5 needs one WebGL Gaussian-splat library for the browser viewer: it must draw the
+room bundle (600,000 Gaussians) and SimRoom, move one object piece every frame, blend Gaussians of
+different pieces in one depth order, draw in a headless browser for the CI e2e, work offline under
+the ruling-17 CSP, and come under a licence that permits private use. Three candidates were
+measured with a throwaway harness (`viewer/bakeoff/`, git-ignored, not committed) on the
+`world2.viewer-bundle/1` pieces: Spark (`@sparkjsdev/spark` 2.4.0, MIT, released 2026-10-20),
+GaussianSplats3D (`@mkkellogg/gaussian-splats-3d` 0.4.7, MIT, last release 2025-01-25) and
+PlayCanvas (`playcanvas` 2.23.3, MIT, released 2026-10-15). Each run was a 10 s orbit at
+1280×720 in headed Chromium 156 (Playwright 1.64.1), paced by vsync. The candidates were
+interleaved, three repetitions per cell. "move 7" also rewrites the matrix of piece 7 every frame
+(room `object_7`, 6,457 Gaussians; SimRoom `trash_bin_7`).
+
+| Candidate | Scene | Path | Runs ok | Median fps | Slowest 1 % fps | First frame (ms) | Load (1 min) |
+|---|---|---|---|---|---|---|---|
+| Spark | SimRoom | orbit | 3/3 | 59.9 | 53.8 | 248 | 6.2–26.1 |
+| Spark | SimRoom | move 7 | 3/3 | 59.9 | 53.5 | 231 | 6.8–23.9 |
+| Spark | room | orbit | 3/3 | 59.9 | 53.5 | 417 | 12.4–31.2 |
+| Spark | room | move 7 | 3/3 | 59.9 | 53.8 | 388 | 5.3–11.0 |
+| GaussianSplats3D | SimRoom | orbit | 3/3 | 59.9 | 53.8 | 271 | 6.4–24.9 |
+| GaussianSplats3D | SimRoom | move 7 | 3/3 | 59.9 | 53.5 | 340 | 13.2–24.3 |
+| GaussianSplats3D | room | orbit | 0/3 | — | — | — (loader `RangeError`) | — |
+| GaussianSplats3D | room | move 7 | 0/3 | — | — | — (loader `RangeError`) | — |
+| PlayCanvas | SimRoom | orbit | 3/3 | 59.9 | 53.5 | 188 | 6.4–25.4 |
+| PlayCanvas | SimRoom | move 7 | 3/3 | 59.9 | 53.8 | 232 | 13.7–28.1 |
+| PlayCanvas | room | orbit | 3/3 | 59.9 | 53.5 | 502 | 5.6–12.0 |
+| PlayCanvas | room | move 7 | 3/3 | 59.9 | 53.8 | 538 | 6.5–10.0 |
+
+*The figures compare the candidates; they do not measure the reference device. They are medians
+of three runs on a shared development Mac (Apple silicon, 60 Hz display) under other people's
+load, with a 1-minute load average of 5.3–31.2 across runs (often above 8). Every candidate that
+drew held the 60 Hz vsync cap, so fps does not separate them; first-frame times move with load
+by up to ±30 % [estimate].*
+
+| Check | Spark | GaussianSplats3D | PlayCanvas |
+|---|---|---|---|
+| Blending across pieces (three overlapping α = 0.5 pieces, expected centre colour (128, 64, 32)) | correct: (128, 64, 32), still and moving | fails: (86, 0, 44), middle piece missing, clipped diagonally | correct: (128, 64, 32), still and moving |
+| Headless draw (SwiftShader) | yes, 3.2 s (load ≈ 21) | partial, 2.8 s, 66 % of frame drawn (load ≈ 21) | yes, 1.8 s (load ≈ 20) |
+| Room bundle (600,000 Gaussians) | loads | does not load (`RangeError: offset is out of bounds`) | loads |
+| Licence / last release | MIT / 2026-10-20 | MIT / 2025-01-25 | MIT / 2026-10-15 |
+| Offline under the ruling-17 CSP | yes (0 external requests, 0 violations) | yes | yes |
+| Shares the three.js scene graph | yes | yes | no (own engine) |
+
+**Decision.** The viewer renders with **Spark** (`@sparkjsdev/spark`, pinned exactly at 2.4.0,
+with `three` 0.187.0). The viewer reaches it only through `viewer/src/render/backend.ts`
+(`loadPiece`, `setPieceMatrix`, `render`, `gaussianCount`), and `viewer/src/render/spark.ts` is the
+only file that imports it. One `SparkRenderer` in the scene sorts all pieces together. Pieces are
+`SplatMesh` children of the z-up root with `matrixAutoUpdate = false`. Before each draw the adapter
+disables `updateProjectionMatrix` on the camera, so the off-centre OpenCV projection set by
+`applyOpenCvCamera` is never overwritten. The CSP is unchanged.
+
+**Alternatives.**
+- **PlayCanvas** (runner-up): correct and fast to a first frame, but it is a second engine with
+  its own scene graph. The camera and projection would need a bridge through a private field
+  (`_projMatDirty`), and it renders only on demand.
+- **GaussianSplats3D**: rejected. It cannot load the room bundle, fails the blending test across
+  pieces and has had no release since January 2025.
+
+**Consequences.**
+- `viewer/package.json` pins `@sparkjsdev/spark` 2.4.0 and `@playwright/test` 1.64.1 (dev);
+  packages install with `--ignore-scripts`, and `npm audit` reports 0 vulnerabilities.
+- The fps comparison is not a performance claim. Any S5 frame-rate criterion is measured separately on
+  the reference device.
+- Swapping the library means rewriting one adapter file against `RenderBackend` and rerunning
+  this bake-off.
+- Proposed: the owner may overrule it before v1.0.
+
+> Note 2026-11-17 (S5 final review): two runner-up claims above were not measured in the bake-off and are
+> `[verify]`: that PlayCanvas "renders only on demand" and that its camera would need a bridge through
+> `_projMatDirty`. The `.ply` criterion of S5 §5.2 is met from the evidence above: every candidate was run on
+> the bundle's plain 3DGS `.ply` pieces; Spark and PlayCanvas loaded both bundles, and GaussianSplats3D failed
+> on the room (`RangeError`). This note adds no decision; the ADR stays proposed.
+
+## ADR-036 — `main` merged into `int/v1.0` with the v1.0 tree kept; Part H is not carried (proposed, 2026-11-23)
+
+**Context.** Two lines grew from the same base, `9b7b603` (the session log's Part G commit, 2026-11-09):
+
+- `main` (`07bb421`) is 37 commits past the base. 32 of them are "Part H", committed on 2026-11-09 (`362ef3c` …
+  `a76ac0d`). Then came the shared capture registry (`97ca03b`, `cb87f21`; PR #1, merge `883003f`, 2026-11-13)
+  and `.github/CODEOWNERS` (`38c7e2b`; PR #2, merge `07bb421`, 2026-11-13). Part H reached `main` without a pull
+  request: PR #1 lists only the two registry commits.
+- `int/v1.0` (`1ffc050`, 2026-11-18) is 120 commits past the base, from `e1f80ee` (2026-11-16) on: the
+  validation-first line (S1 audited baseline, then S2, S3 and S5). It never held Part H. `e1f80ee` committed the
+  capture registry again; its five files are byte-identical on both lines, and ADR-020 reads the same on both.
+
+`int/v1.0` was pushed on 2026-11-18 and opened as PR #3 against `main`. The PR conflicts with `main` in 21 files
+(`CLAUDE.md`, `README.md`, `docs/01`–`docs/04`, `docs/runbooks/kaggle-run.md`, four files under `docs/results/`,
+`memory/DECISIONS.md`, `configs/jepa_plan_eval.yaml`, `configs/name_objects.yaml`, six source files and
+`tests/test_jepa.py`), so it cannot be merged and its CI run does not start.
+
+Why the v1.0 line began at Part G, as far as the records say: the first session-log entry of 2026-11-09
+("Validation-first implementation, preparatory changes") records source changes with "no commits, pushes, GPU
+jobs or deployments performed in this session"; the second ("Contributor guide for Codex checkout") names as its
+next step "Define the new approach before implementation"; `docs/runbooks/validation-first.md` gives the source
+of the prepared clean room experiment as `9b7b603…+worktree.754ab8c5d3ed0519`, the working source on the base
+with uncommitted changes. None of the three mentions Part H or says why it was not taken in.
+
+**Decision (proposed).**
+- Part H is not carried into the v1.0 line. Merge `f850d03` (parents `1ffc050`, then `07bb421`) keeps the tree
+  of `1ffc050` and adds two self-contained records of `main` (below). `main` becomes an ancestor of `int/v1.0`, so
+  a merge of PR #3 has no conflicts.
+- This is the orchestrating session's ruling of 2026-11-23, taken because the owner's answer could not be
+  collected. It takes effect on `main` only if the owner merges PR #3; not merging overturns it.
+
+**What is carried.**
+- `.github/CODEOWNERS`, byte for byte as on `main` (PR #2).
+- The session-log entry "2026-11-09 (Part H)", word for word, between the second 2026-11-09 entry and the Part G
+  entry, with a dated note under its heading that its code, kernels and pages are not in this tree.
+
+**What is not carried.** Main's commits from `git log 9b7b603..07bb421`. The third column names what this tree
+holds for the same question, as read in this tree, or `none`; where both lines hold an answer, both exist and this
+ADR does not rank them.
+
+| Group | Commits on `main` | Counterpart in this tree |
+|---|---|---|
+| 1. Plan evaluation over `seeds` with Wilson 95 % intervals and per-seed rows; (protocol, seed) jobs sharded over the GPUs; top-up seeding from a mounted earlier run; stop between goals when the budget is spent; the critic on held-out rollouts; blocked-head diagnostics and the transition metric; their report rows; main's plan-eval defaults (`n_gpus: auto`, `cem.blocked_weight: 0.0`, `blocked_head_rule: false`) | `573daaa`, `0e7f2ea`, `750e2f9` | One `seed` (default 0) with `n_goals: 20` and three `protocol_ablations` (`configs/jepa_plan_eval.yaml`); an ablation is skipped when the budget is spent (`src/world2/stages.py`); the critic scores recorded validation trajectories only (ADR-018); S2's `blocked_motion` evaluation reports goal-cluster bootstrap intervals (ADR-035). Defaults: `blocked_correction: head`, `cem.blocked_weight: 2.0` |
+| 2. `jepa_train` names its held-out rollouts in metrics and checkpoint and asserts that the rollout split leaks no training window | `362ef3c` | `split_provenance` (`src/world2/jepa/splits.py`) records `train_rollouts`, `val_rollouts`, `overlap_rollouts` and `data_sha256` in checkpoint and metrics (ADR-016); the plan eval reports `independence_verified` (`src/world2/stages.py`) |
+| 3. Naming: size prior (`SIZE_PRIORS`, `size_prior`), minimum real-segment views (`min_views`), crop modes (`mask_only: false \| true \| both`), the garden override `mask_only: both` (`configs/scene/mipnerf360_garden.yaml`), the name_objects rounds | `5342e33`, `36bf92a`, `31af190`, `573daaa`; renders in group 5 | Crops with `background: original \| mean` (ADR-017; `configs/name_objects.yaml`, default `original`); no size prior and no minimum views. The room evidence map reads the Kaggle output `name_objects` v7 (`configs/evidence/mipnerf360_room.yaml`), which the Part H entry of the session log lists as a Part H round ("v7 (committed config)"); `docs/results/mipnerf360_room.md` shows it as "size prior on, min views 2" |
+| 4. Main's text inside existing ADRs: ADR-012 garden outcome; ADR-013 verdict and closed-loop reading on the blocked head; ADR-014 outcome over three seeds; ADR-015 naming outcome | `f4afb1b`; `26ae23f`, `b933934`; `0398844`; `7ac8efa` | ADR-012 … ADR-015 read as at the base. On the blocked head, ADR-035 (proposed) records S2's decision by another method: exit `open`, `blocked_correction: head` and `cem.blocked_weight: 2.0` kept; main's ADR-013 verdict takes the head out of the dead-reckoning rule and the CEM cost |
+| 5. Kernel renders under `kaggle/kernels/`: new `world2-eval-mipnerf360-garden-final2`, `world2-eval-mipnerf360-room-final2`, `world2-jepa-plan-eval-mipnerf360-garden-v9`, `world2-jepa-plan-eval-mipnerf360-room-v10`, `world2-jepa-plan-eval-mipnerf360-room-v10b`, `world2-jepa-train-mipnerf360-room-v10`, `world2-name-objects-mipnerf360-garden-nomask`, `world2-name-objects-mipnerf360-room-nomask`; changed `world2-name-objects-mipnerf360-garden`, `world2-name-objects-mipnerf360-room`, `world2-refiner-train-mipnerf360-garden`, `world2-refiner-eval-mipnerf360-garden` | `573daaa`, `3e7835e`, `cefa2cf`, `4c3b4b8`, `aaf5623`, `50f458c`, `403d3a6`, `8bd8ffd`, `8fc90e3`, `8d719dc`, `946518f` | None for the eight new directories. The four changed directories stay at their render of the base. The evidence maps of this tree read the eval kernels `world2-eval-mipnerf360-room-clean` (`configs/evidence/mipnerf360_room.yaml`) and `world2-eval-mipnerf360-garden-final` (`configs/evidence/mipnerf360_garden.yaml`). |
+| 6. Result pages and json of the `eval -final2` runs for room and garden, the Part H paragraphs of `docs/results/README.md`, the naming v7 sheets and the garden refiner grids (images) | `ef4a72d`, `403d3a6`, `c4dfc40`, `7f781f6`, `a76ac0d` | Room page from `world2-eval-mipnerf360-room-clean` v3 plus the S3 `edit` stage (`configs/evidence/mipnerf360_room.yaml`); garden page from `world2-eval-mipnerf360-garden-final` v1 (`configs/evidence/mipnerf360_garden.yaml`). The two room pages come from different predictor and plan-eval runs (`main`: `jepa_train -v10`, `jepa_plan_eval -v10b`, per the Part H entry; this tree: `jepa_train -clean-20261109`, `jepa_plan_eval -clean-1111`) |
+| 7. Garden refiner train + eval (M5 on the second scene): kernels, grids, docs rows and page | `573daaa`, `aaf5623`, `8615b94`, `403d3a6`, `f4afb1b`, `7f781f6`, `c4dfc40` | None. The garden evidence map declares no refiner stage, so `docs/results/mipnerf360_garden.acceptance.json` reads `M5.lpips`, `M5.probe_memory` and `M5.probe_step_time` `not in scope`; the garden refiner kernel directories exist here at their render of the base |
+| 8. Part H rows and text in `docs/02`, `docs/03`, `docs/04`, `docs/runbooks/kaggle-run.md` and `README.md`; the Part H tests in `tests/test_jepa.py`, `tests/test_naming.py` and `tests/test_stages_and_kaggle.py` | docs: `84ad8e6`, `8615b94`, `50f458c`, `75cb61f`, `f4afb1b`, `8bd8ffd`, `8fc90e3`, `da892af`, `5c170c1`, `d16c339`, `a76ac0d`; tests: `362ef3c`, `573daaa`, `750e2f9`, `5342e33`, `0e7f2ea` | The same files hold the v1.0 line's own text and tests (S1, S2, S3 and S5; the gate register `configs/gates.yaml` and the acceptance reports in `docs/03` and `README.md`). `CLAUDE.md` and `docs/01` hold no Part H text on `main`: they changed there only in `97ca03b` (registry), whose lines are already in this tree except the `Last updated` date of `docs/01` |
+
+**Candidates for a later port** (each its own task with review; no promise):
+- Garden refiner evidence: no code; declare the refiner stages in `configs/evidence/mipnerf360_garden.yaml`, take
+  the pulled garden `refiner_train` / `refiner_eval` outputs into a garden report, then regenerate the page, the
+  acceptance report and the goldens.
+- Seeded plan evaluation with Wilson intervals: port `573daaa`, `0e7f2ea` and `750e2f9` with their tests onto the
+  S2 planner (`blocked_correction`, the budget stop), settle the conflicting defaults against ADR-035, and run it
+  on a GPU before any number enters an evidence file.
+- Naming crop modes and size prior: port `SIZE_PRIORS`, `min_views` and `mask_only` (`5342e33`, `36bf92a`,
+  `31af190`, part of `573daaa`) beside ADR-017's `background` option, with tests, configs and the garden
+  override; a CPU re-run and a spot check before any evidence changes.
+
+**Consequences.**
+- After a merge of PR #3 the tip of `main` no longer holds the Part H code, configs, kernel renders, pages or ADR
+  text. They stay in history: `07bb421`, `883003f` and the branch `feat/shared-capture-registry`.
+- Kaggle kernels and their outputs are untouched.
+- No gate, threshold, default or evidence file of the v1.0 line changes.
+- The room evidence already reads one Part H output, `name_objects` v7 (group 3). The naming code that made it
+  (size prior, minimum views) is not in this tree, so a re-run of `name_objects` from this tree would not use
+  those settings. This ADR does not change that evidence.
+- To undo: decline the merge of PR #3, or port a group as its own reviewed task (candidates above).
+- For the owner: accept or veto this ADR.
+
+## ADR-037 — ADR-036 is accepted: the owner merged PR #3; v1.0 without S4 is on `main` (accepted, 2026-11-23)
+
+**Context.** The description of PR #3 (`int/v1.0` into `main`) said, under "Before merging": "**ADR-036** is
+`proposed`: merging this PR is the owner's acceptance of leaving Part H out of the tree." and "ADR-029 … 033 and
+ADR-035 are `proposed`; no spec is accepted by this PR." The owner merged PR #3 on 2026-11-23 at 03:17:56 UTC with
+that text in place. The merge commit is `173bfb5`, with parents `07bb421` (the previous `main`) and `b171c28` (the
+reviewed head of `int/v1.0`); its tree is identical to the tree of `b171c28` (`git diff --quiet b171c28 173bfb5`
+exits 0).
+
+**Decision.** The merge is recorded as the owner's acceptance of ADR-036 and of nothing else. Part H is not in the
+tree of `main`; it stays in the history of `main` (`07bb421`, `883003f`, `feat/shared-capture-registry`). The three
+port candidates of ADR-036 stay candidates; none is scheduled. ADR-036's own text and heading are not edited: this
+ADR is the record of its acceptance.
+
+**Consequences.**
+- Not accepted by the merge: ADR-029 … 033 and ADR-035 stay `proposed`, no spec is accepted, and ADR-021 and
+  ADR-022 stay `proposed`.
+- `main` holds S1, S2, S3 and S5 (the v1.0 line without S4). S4 (phone capture) is not on `main`: its Tasks 5–6
+  wait on the owner's drive and clip, in `.worktrees/s4-phone-capture`.
+- To undo: port a Part H group as its own reviewed task, as ADR-036 says; a revert of the merge is the owner's
+  act.

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
@@ -21,11 +21,22 @@ from world2.common.camera import load_cameras
 from world2.common.io import load_json, load_npz, read_image, save_json, write_image
 from world2.common.log import get_logger
 from world2.common.paths import Workspace
+from world2.eval.edit_plan import DRIVE_STEPS as DRIVE_STEPS  # re-exported
+from world2.eval.edit_plan import drive_failure_reason as drive_failure_reason  # re-exported
+from world2.eval.edit_plan import drive_rollout, plan_drive
 from world2.kaggle.artifacts import find_input, read_manifest
 
 if TYPE_CHECKING:
     from world2.capture.settings import CaptureSettings
     from world2.capture.sparse_model import SparseModel
+    from world2.eval.planning_eval import Episode
+    from world2.jepa.encoder import VideoEncoder
+    from world2.jepa.planner import CemConfig
+    from world2.jepa.predictor import ActionConditionedPredictor
+    from world2.proxy.program import SceneProgram
+    from world2.render.backend import SplatRenderer
+    from world2.render.compositor import SceneAssets
+    from world2.sim.occupancy import OccupancyGrid
 
 log = get_logger("world2.stages")
 
@@ -42,6 +53,7 @@ class StageContext:
         self.budget = budget
         self.out = ws.stage_dir(stage, scene)
         self.inputs: list[dict[str, Any]] = []
+        self.manifest_extra: dict[str, Any] = {}  # top-level manifest blocks beside ``config`` (write_manifest)
         # Lists and nested values for the manifest's ``diagnostics`` key, kept on success and on failure.
         self.diagnostics: dict[str, Any] = {}
 
@@ -1007,6 +1019,11 @@ def _encoder(ctx: StageContext) -> Any:
     return get_encoder(kind, **kw)
 
 
+def _encoder_device(ctx: StageContext, enc: Any) -> str:
+    """Where an encoder runs: ``cpu`` for a plain ``nn.Module`` stand-in (TinyEncoder), else the stage device."""
+    return "cpu" if isinstance(enc, torch.nn.Module) else ctx.device()
+
+
 def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
     """One child process per GPU (``CUDA_VISIBLE_DEVICES=i``) running this stage with
     ``shard=i, n_shards=n_gpus`` into the same output folder under this run's deadline; returns the
@@ -1083,7 +1100,7 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
         mine,
         out,
         clip_len=clip_len,
-        device=ctx.device() if not isinstance(enc, torch.nn.Module) else "cpu",
+        device=_encoder_device(ctx, enc),
         budget=ctx.budget,
         write_norm_json=n_shards == 1,
     )
@@ -1126,6 +1143,133 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
     return metrics
 
 
+def headline_protocol(cfg: dict[str, Any]) -> dict[str, Any]:
+    """The ``jepa_plan_eval`` headline protocol from its stage config: every ``planning_success`` argument a
+    protocol ablation may override (ADR-014)."""
+    return {
+        "localization": str(cfg.get("localization", "deadreckon")),
+        "yaw_source": str(cfg.get("yaw_source", "command")),
+        "reloc_every": int(cfg.get("reloc_every", 5)),
+        "backoff_after": int(cfg.get("backoff_after", 0)),
+        "image": [int(v) for v in cfg.get("image", [64, 48])],
+    }
+
+
+# the stage's policy defaults where its config sets no value (S2 final review [111], [199]): one copy, read by
+# ``plan_protocol``, ``stage_jepa_plan_eval``, ``stage_blocked_motion`` and ``blocked_motion`` (``build_arm``,
+# ``default_policy_arm``, ``freeze``, ``replay-check``)
+STAGE_POLICY_DEFAULTS: dict[str, Any] = {"blocked_correction": "head", "backoff_speed": -0.5, "yaw_noise": 0.8}
+
+
+def stage_policy(cfg: dict[str, Any]) -> dict[str, Any]:
+    """The policy settings of a ``jepa_plan_eval`` / ``blocked_motion`` stage config: ``blocked_correction`` (str),
+    ``posterior_margin`` (``None`` unless set), ``backoff_speed`` and ``yaw_noise`` (floats); a missing key takes
+    ``STAGE_POLICY_DEFAULTS``."""
+    d = STAGE_POLICY_DEFAULTS
+    pm = cfg.get("posterior_margin")
+    return {
+        "blocked_correction": str(cfg.get("blocked_correction", d["blocked_correction"])),
+        "posterior_margin": None if pm is None else float(pm),
+        "backoff_speed": float(cfg.get("backoff_speed", d["backoff_speed"])),
+        "yaw_noise": float(cfg.get("yaw_noise", d["yaw_noise"])),
+    }
+
+
+def plan_protocol(
+    ctx: StageContext,
+    program: SceneProgram,
+    assets: SceneAssets,
+    renderer: SplatRenderer,
+    encoder: VideoEncoder,
+    model: ActionConditionedPredictor,
+    norm: dict[str, Any] | None,
+    protocol: dict[str, Any],
+    cem: CemConfig,
+    *,
+    seed: int,
+    n_goals: int,
+    probe: dict[str, Any] | None = None,
+    correction: str = STAGE_POLICY_DEFAULTS["blocked_correction"],
+    posterior_margin: float | None = None,
+    context: int,
+    blocked: OccupancyGrid | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    episodes: Sequence[Episode | None] | None = None,
+) -> dict[str, Any]:
+    """One closed-loop planning run of ``jepa_plan_eval`` under ``protocol`` (``localization``,
+    ``yaw_source``, ``reloc_every``, ``backoff_after``, ``image``: the headline merged with an
+    ablation's overrides); every other ``planning_success`` argument comes from the stage config.
+    ``context`` is the predictor's training context (``cfg.context`` other than ``auto`` overrides
+    it) and ``blocked`` the coverage grid. ``probe`` (the ``probe`` block of ``configs/blocked_motion.yaml``)
+    adds the counterfactual blocked probe to the trace (S2 §6.1). ``correction`` is the ``blocked_correction``
+    protocol key (S2 plan D6: ``head`` = today, ``none``, ``posterior`` = fix B, S2 §6.4 B), passed to
+    ``planning_success`` as ``blocked_correction``; ``posterior_margin`` (the stage config's top-level key) is fix
+    B's margin and is required under ``posterior`` (``None`` raises ``ValueError``). ``correction``,
+    ``posterior_margin`` and ``cfg.backoff_speed`` are the only carriers of those three settings: a ``protocol``
+    that holds ``blocked_correction``, ``posterior_margin`` or ``backoff_speed`` (a ``build_arm`` result, a merged
+    ablation) with another value raises ``ValueError`` before any episode runs. ``should_stop`` goes to
+    ``planning_success`` (checked before each episode; ``None`` leaves the output unchanged). ``episodes`` (default
+    ``None``) is the drawn episode list handed to ``planning_success``, which then runs exactly that list instead of
+    drawing its own (``n_goals`` and ``seed`` choose no episode); the S2 stage draws once and hands it to every arm."""
+    from world2.eval.planning_eval import BLOCKED_CORRECTIONS, planning_success, probe_panel
+
+    if correction not in BLOCKED_CORRECTIONS:
+        raise ValueError(f"correction must be one of {BLOCKED_CORRECTIONS}, got {correction!r}")
+    if correction == "posterior" and posterior_margin is None:
+        raise ValueError("correction 'posterior' (fix B) needs a posterior_margin; got None")
+
+    if probe is not None:
+        probe_panel(probe)  # a malformed panel fails before any episode runs
+    # `correction` and the stage config are the only carriers; a protocol that says otherwise would be ignored
+    policy = stage_policy(ctx.cfg)
+    backoff_speed = policy["backoff_speed"]
+    if protocol.get("blocked_correction", correction) != correction:
+        raise ValueError(f"protocol blocked_correction {protocol['blocked_correction']!r} != correction {correction!r}")
+    if float(protocol.get("backoff_speed", backoff_speed)) != backoff_speed:
+        raise ValueError(f"protocol backoff_speed {float(protocol['backoff_speed'])} != config {backoff_speed}")
+    if "posterior_margin" in protocol:
+        pm = protocol["posterior_margin"]
+        if (None if pm is None else float(pm)) != (None if posterior_margin is None else float(posterior_margin)):
+            raise ValueError(f"protocol posterior_margin {pm} != posterior_margin {posterior_margin}")
+    from world2.eval.relocalize import RelocConfig
+
+    cfg = ctx.cfg
+    reloc_cfg = {k: v for k, v in (cfg.get("reloc", {}) or {}).items() if k in RelocConfig.__dataclass_fields__}
+    return planning_success(
+        program,
+        assets,
+        renderer,
+        encoder,
+        model,
+        norm,
+        n_goals=n_goals,
+        max_steps=int(cfg.get("max_steps", 40)),
+        image=(int(protocol["image"][0]), int(protocol["image"][1])),
+        cem=cem,
+        seed=seed,
+        goal_radius=float(cfg.get("goal_radius", 0.5)),
+        blocked=blocked,
+        yaw_noise=policy["yaw_noise"],
+        context=context if cfg.get("context", "auto") in ("auto", None) else int(cfg["context"]),
+        goal_clip=bool(cfg.get("goal_clip", True)),
+        clip_len=int(cfg.get("clip_len", 16)),
+        waypoints=bool(cfg.get("waypoints", True)),
+        lookahead_m=float(cfg.get("lookahead_m", 0.9)),
+        localization=str(protocol["localization"]),
+        collision_margin_m=float(cfg.get("collision_margin_m", 0.1)),
+        yaw_source=str(protocol["yaw_source"]),
+        backoff_after=int(protocol["backoff_after"]),
+        backoff_steps=int(cfg.get("backoff_steps", 2)),
+        backoff_speed=backoff_speed,
+        reloc=RelocConfig(**{**reloc_cfg, "every": int(protocol["reloc_every"])}),
+        probe=probe,
+        blocked_correction=correction,
+        posterior_margin=posterior_margin,
+        should_stop=should_stop,
+        episodes=episodes,
+    )
+
+
 @stage("jepa_plan_eval")
 def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     from world2.eval.jepa_metrics import (
@@ -1135,8 +1279,6 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         pose_metrics,
         predictor_metrics,
     )
-    from world2.eval.planning_eval import planning_success
-    from world2.eval.relocalize import RelocConfig
     from world2.jepa.planner import CemConfig
     from world2.jepa.train import load_predictor
     from world2.proxy.program import SceneProgram
@@ -1270,52 +1412,25 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         )
     renderer, encoder = ctx.renderer(), _encoder(ctx)
     # the protocol: every planning_success argument a protocol ablation may override (ADR-014)
-    reloc_cfg = {k: v for k, v in (ctx.cfg.get("reloc", {}) or {}).items() if k in RelocConfig.__dataclass_fields__}
-    protocol: dict[str, Any] = {
-        "localization": str(ctx.cfg.get("localization", "deadreckon")),
-        "yaw_source": str(ctx.cfg.get("yaw_source", "command")),
-        "reloc_every": int(ctx.cfg.get("reloc_every", 5)),
-        "backoff_after": int(ctx.cfg.get("backoff_after", 0)),
-        "image": [int(v) for v in ctx.cfg.get("image", [64, 48])],
-    }
-
-    def _plan(**over: Any) -> dict[str, Any]:
-        p = {**protocol, **over}
-        return planning_success(
-            program,
-            assets,
-            renderer,
-            encoder,
-            model,
-            ck.get("norm"),
-            n_goals=int(ctx.cfg.get("n_goals", 5)),
-            max_steps=int(ctx.cfg.get("max_steps", 40)),
-            image=(int(p["image"][0]), int(p["image"][1])),
-            cem=cem,
-            seed=int(ctx.cfg.get("seed", 0)),
-            goal_radius=float(ctx.cfg.get("goal_radius", 0.5)),
-            blocked=blocked,
-            yaw_noise=float(ctx.cfg.get("yaw_noise", 0.8)),
-            context=context if ctx.cfg.get("context", "auto") in ("auto", None) else int(ctx.cfg["context"]),
-            goal_clip=bool(ctx.cfg.get("goal_clip", True)),
-            clip_len=int(ctx.cfg.get("clip_len", 16)),
-            waypoints=bool(ctx.cfg.get("waypoints", True)),
-            lookahead_m=float(ctx.cfg.get("lookahead_m", 0.9)),
-            localization=str(p["localization"]),
-            collision_margin_m=float(ctx.cfg.get("collision_margin_m", 0.1)),
-            yaw_source=str(p["yaw_source"]),
-            backoff_after=int(p["backoff_after"]),
-            backoff_steps=int(ctx.cfg.get("backoff_steps", 2)),
-            backoff_speed=float(ctx.cfg.get("backoff_speed", -0.5)),
-            reloc=RelocConfig(**{**reloc_cfg, "every": int(p["reloc_every"])}),
-        )
+    protocol = headline_protocol(ctx.cfg)
 
     # headline: the planner localises itself by dead reckoning — translation from the pose head,
     # heading from the commanded rotation, re-localised against the explicit world every
     # `reloc_every` steps (ADR-010, ADR-013, ADR-014); the ablations each change one thing
     # (`protocol_ablations`: name → overrides, written as planning_<name>; the ground-truth-pose
     # protocol isolates the localisation error and may still be listed as `localization_ablations`)
-    out["planning"] = _plan()
+    # `blocked_correction` (S2 plan D6) applies to the headline and every ablation alike; an ablation's
+    # overrides merge into `protocol` only, as before, so the key is not one an ablation can change
+    plan_kw: dict[str, Any] = dict(
+        seed=int(ctx.cfg.get("seed", 0)),
+        n_goals=int(ctx.cfg.get("n_goals", 5)),
+        context=context,
+        blocked=blocked,
+        correction=stage_policy(ctx.cfg)["blocked_correction"],
+        posterior_margin=stage_policy(ctx.cfg)["posterior_margin"],
+    )
+    norm = ck.get("norm")
+    out["planning"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, protocol, cem, **plan_kw)
     out["success_rate"] = out["planning"]["success_rate"]
     out["protocol"] = dict(protocol)
     ablations: dict[str, dict[str, Any]] = {}
@@ -1332,9 +1447,364 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             out[f"skipped_{name}"] = True
             continue
         log.info("planning ablation %s: %s", name, over)
-        out[f"planning_{name}"] = _plan(**over)
+        p = {**protocol, **over}
+        out[f"planning_{name}"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, p, cem, **plan_kw)
         out[f"success_rate_{name}"] = out[f"planning_{name}"]["success_rate"]
     out["auroc_mean"] = out["critic"]["auroc_mean"]
+    return out
+
+
+@stage("blocked_motion")
+def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
+    """S2 §6.3 outcome arms (plan Tasks 7–8) in two modes.
+
+    ``mode: tune``: fix D on the training reverse frames, fix B's margin calibrated on the validation rollouts, then
+    each requested arm (``eval.blocked_motion.ARMS``, priority order) as one ``plan_protocol`` run on the same
+    seed-``seed`` tuning episodes, with the counterfactual probe. Fix D works on a copy of the config.
+
+    ``mode: eval`` (S2 §6.1/§6.2): every setting comes from the frozen profile ``configs/validation/
+    blocked-motion-eval.yaml`` (``eval.blocked_motion.PROFILE_PATH`` under ``world2.common.paths.repo_root()``).
+    Before any input is read it refuses an unfrozen profile, another scene, and a launch that overrides any key of
+    the committed stage config but ``mode`` and ``budget_s``. Fix B and fix D are not re-run: the margin and the
+    back-off speed are the profile's. Before any episode it checks the inputs' identity (``verify_identity``),
+    regenerates the tuning episodes and checks their hash, and checks that the evaluation episodes (seed 20261116,
+    the profile's ``n_goals``) repeat no tuning ``(start, goal)``; each failure raises (a failed manifest).
+
+    Writes ``trace.npz``, ``grid.npz``, ``tuning_episodes.json``, (eval) ``evaluation_episodes.json``,
+    ``eval_result.json`` and ``artifact_hashes.json`` (in that order, each atomic; the hashes cover the others).
+    ``config_sha256`` is the canonical-JSON hash of the resolved config in tune mode and the profile's raw-bytes
+    hash in eval mode; ``resolved_config_sha256`` is the canonical-JSON hash of the effective config in both. The
+    budget (the runner's, or ``budget_s`` seconds from the start of this function) is checked before each arm and
+    each episode: an arm cut short or never started is ``complete: false`` and the stage returns ``complete: false``
+    (manifest ``partial``)."""
+    import copy
+    import json
+
+    import world2.common.paths as paths
+    import world2.eval.blocked_motion as bm
+    from world2.common.io import sha256_bytes, sha256_file
+    from world2.eval.planning_eval import MAX_DIST, MIN_DIST, episode_keys, planning_grid, sample_episodes
+    from world2.eval.reliability import probe_metrics
+    from world2.jepa.train import load_predictor
+    from world2.proxy.program import SceneProgram
+    from world2.recon.gaussians import GaussianSet
+    from world2.render.compositor import SceneAssets
+
+    t0 = time.time()
+    mode = ctx.cfg.get("mode", "tune")
+    if mode not in ("tune", "eval"):
+        raise ValueError(f"blocked_motion mode must be 'tune' or 'eval', got {mode!r}")
+    prof: bm.BlockedProfile | None = None
+    if mode == "eval":  # before any input is read
+        prof = bm.load_blocked_profile(paths.repo_root())
+        if not prof.values["frozen"]:
+            raise ValueError(f"blocked_motion mode eval: {prof.path} is not frozen (run freeze on a tuning pull)")
+        if prof.values["scene"] != ctx.scene:
+            raise ValueError(
+                f"blocked_motion mode eval: the profile's scene {prof.values['scene']!r} is not {ctx.scene!r}"
+            )
+        # reads the repository's configs (``load_stage_config``), not the runner's ``--configs`` directory; on Kaggle
+        # the two are the same tree (S2 final review [202])
+        bm.check_profile_overrides(load_stage_config(ctx.stage, ctx.scene), ctx.cfg)
+        cfg: dict[str, Any] = {**copy.deepcopy(prof.values["config"]), "budget_s": ctx.cfg.get("budget_s")}
+    else:
+        cfg = copy.deepcopy(ctx.cfg)
+    run_ctx = copy.copy(ctx)
+    run_ctx.cfg = cfg
+    arms = [str(a) for a in (cfg.get("arms") or [])]
+    unknown = sorted(set(arms) - set(bm.ARMS))
+    if unknown or not arms:
+        raise ValueError(f"blocked_motion arms {unknown or arms} not in {sorted(bm.ARMS)}")
+    arms = sorted(set(arms), key=bm.ARM_PRIORITY.__getitem__)
+    if cfg.get("probe") is None:
+        raise ValueError("blocked_motion needs the probe block of configs/blocked_motion.yaml")
+    budget_s = None if cfg.get("budget_s") is None else float(cfg["budget_s"])
+
+    def stop() -> bool:
+        return bool(ctx.budget.should_stop()) or (budget_s is not None and time.time() - t0 >= budget_s)
+
+    resolved_sha256 = sha256_bytes(bm.canonical_json(cfg))
+    config_sha256 = resolved_sha256 if prof is None else prof.sha256
+    seed, n_goals = int(cfg.get("seed", 0)), int(cfg.get("n_goals", 20))
+    if prof is not None:  # M1: the manifest's ``config`` is the launch; this block names the values that ran
+        ctx.manifest_extra["profile"] = bm.json_safe(
+            {
+                "path": prof.path,
+                "sha256": prof.sha256,
+                "seed": seed,
+                "n_goals": n_goals,
+                "arms": arms,
+                **{k: prof.values[k] for k in ("retire_candidate", "posterior_margin", "backoff_speed")},
+                "config": cfg,
+            }
+        )
+    prox, ro, trained = ctx.input("proxy"), ctx.input("rollouts"), ctx.input("jepa_train")
+    feats = ctx.input("jepa_features")  # the checkpoint's features (eval: their fingerprint is checked)
+    assert prox is not None and ro is not None and trained is not None and feats is not None
+    model, ck = load_predictor(trained / "predictor.pt", ctx.device())
+    prov, norm = ck.get("split_provenance"), ck.get("norm")
+    if not prov or not prov.get("train_rollouts") or not prov.get("val_rollouts"):
+        raise ValueError("blocked_motion needs a checkpoint with split_provenance (train_rollouts, val_rollouts)")
+    t_ctx = int(ck.get("train_cfg", {}).get("context", 4))
+    context = t_ctx if cfg.get("context", "auto") in ("auto", None) else int(cfg["context"])
+    identity = {
+        "checkpoint_sha256": sha256_file(trained / "predictor.pt"),
+        "program_sha256": sha256_file(prox / "scene_program.json"),
+        "norm_sha256": None if norm is None else sha256_bytes(bm.canonical_json(norm)),
+        "split_provenance_sha256": sha256_bytes(bm.canonical_json(prov)),
+    }
+    if prof is not None:  # S2 §6.2: the inputs are the ones the profile was tuned on, before any episode
+        from world2.jepa.data import LatentWindowDataset
+
+        tcfg = ck["train_cfg"]
+        ds = LatentWindowDataset(
+            feats / "latents", int(tcfg["context"]), int(tcfg["horizon"]), rollout_dir=ro / "rollouts"
+        )
+        bm.verify_identity(prof, trained / "predictor.pt", prox / "scene_program.json", ds, prov, norm)
+
+    # fix D (S2 §6.4 D, plan D7) before any arm: the replacement speed, when it fires, is every arm's back-off
+    fix_d: dict[str, Any]
+    fix_d_s: float | None = None
+    if prof is None:
+        t_fd = time.time()
+        fd_cfg = {k: v for k, v in (cfg.get("fix_d") or {}).items() if k in ("near", "min_frac", "replacement")}
+        speed = stage_policy(cfg)["backoff_speed"]
+        fix_d = bm.backoff_coverage(ro / "rollouts", list(prov["train_rollouts"]), backoff_speed=speed, **fd_cfg)
+        if fix_d["fires"]:
+            speed = float(fix_d["replacement_speed"])
+            log.info("fix D fires (near share %s): back-off speed %s", fix_d["near_frac"], speed)
+        fix_d["backoff_speed_used"] = speed
+        fix_d_s = time.time() - t_fd
+    else:
+        speed = float(prof.values["backoff_speed"])
+        fix_d = {"source": "profile", "backoff_speed_used": speed}
+
+    run_ctx.cfg = {**cfg, "backoff_speed": speed}  # the arms' config: fix D's speed, never written into ``cfg``
+
+    program = SceneProgram.load(prox / "scene_program.json")
+    splats = GaussianSet.load_pt(prox / "splats.pt")
+    assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
+    blocked = None
+    if cfg.get("coverage_mask", True):
+        from world2.sim.occupancy import coverage_grid
+
+        blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=float(cfg.get("coverage_min_frac", 0.1)))
+    grid = planning_grid(program, blocked)
+    yaw_noise = stage_policy(cfg)["yaw_noise"]
+    eval_bytes: bytes | None = None
+    if prof is None:
+        episodes = sample_episodes(grid, n_goals, seed, yaw_noise, MIN_DIST, MAX_DIST)
+        tuning_bytes = bm.episodes_json(episodes)
+    else:
+        tun = prof.values["tuning"]
+        tuning_eps = sample_episodes(grid, int(tun["n_goals"]), int(tun["seed"]), yaw_noise, MIN_DIST, MAX_DIST)
+        tuning_bytes = bm.episodes_json(tuning_eps)
+        if sha256_bytes(tuning_bytes) != prof.values["tuning_episodes_sha256"]:
+            raise ValueError(
+                "blocked_motion mode eval: the regenerated tuning episodes do not hash to the profile's "
+                f"tuning_episodes_sha256 ({sha256_bytes(tuning_bytes)} vs {prof.values['tuning_episodes_sha256']})"
+            )
+        # the evaluation draw rejects a candidate that repeats a tuning (start, goal) inside the sampler (S2-R4);
+        # check_disjoint stays as the guard that raises
+        episodes = sample_episodes(grid, n_goals, seed, yaw_noise, MIN_DIST, MAX_DIST, exclude=episode_keys(tuning_eps))
+        bm.check_disjoint(tuning_eps, episodes)
+        eval_bytes = bm.episodes_json(episodes)
+    renderer, encoder = run_ctx.renderer(), _encoder(run_ctx)
+
+    # fix B (S2 §6.4 B, plan D8): the posterior arm's margin, calibrated causally on the validation rollouts
+    fix_b: dict[str, Any]
+    fix_b_s: float | None = None
+    if prof is not None:
+        fix_b = {"source": "profile", "margin": prof.values["posterior_margin"]}
+    elif "posterior" not in arms:
+        fix_b = {"skipped": "arm_not_requested"}
+    elif stop():
+        fix_b = {"skipped": "time_budget"}
+    else:
+        t_fb = time.time()
+        cal = bm.calibrate_posterior(
+            model,
+            encoder,
+            ro / "rollouts",
+            list(prov["val_rollouts"]),
+            norm,
+            context,
+            int(encoder.tubelet),
+            int((cfg.get("fix_b") or {}).get("subsample", 300)),
+            seed,
+            clip_len=int(cfg.get("clip_len", 16)),
+        )
+        ch = bm.choose_margin(cal["d_cmd"], cal["d_rot"], cal["labels"])
+        fix_b = {k: ch[k] for k in ("margin", "precision", "recall", "f1", "n_pos")}
+        fix_b["n_steps"] = len(cal["labels"])
+        fix_b_s = time.time() - t_fb
+        log.info(
+            "fix B margin %s (F1 %s on %d steps, %d blocked)", ch["margin"], ch["f1"], fix_b["n_steps"], ch["n_pos"]
+        )
+
+    base = {**headline_protocol(cfg), "backoff_speed": speed}
+    results: dict[str, dict[str, Any]] = {}
+    setup_s = time.time() - t0
+    arms_s: dict[str, float] = {}
+    for arm in arms:
+        t_arm = time.time()
+        p_in = dict(base)
+        if arm == "posterior" and fix_b.get("margin") is not None:
+            p_in["posterior_margin"] = float(fix_b["margin"])
+        p, cem = bm.build_arm(p_in, dict(cfg.get("cem", {}) or {}), arm)
+        if p["blocked_correction"] == "posterior" and "posterior_margin" not in p:
+            policy = {"blocked_weight": float(cem.blocked_weight), "blocked_correction": "posterior"}
+            policy.update(posterior_margin=None, backoff_speed=float(p["backoff_speed"]))
+        else:
+            w, corr, margin, arm_speed = bm._policy(p, cem)
+            policy = {
+                "blocked_weight": w,
+                "blocked_correction": corr,
+                "posterior_margin": margin,
+                "backoff_speed": arm_speed,
+            }
+        res: dict[str, Any] = {"arm": arm, "policy": policy, "complete": False, "per_goal": []}
+        if p["blocked_correction"] == "posterior" and "posterior_margin" not in p:
+            res["skipped"] = "time_budget" if fix_b.get("skipped") == "time_budget" else "no_margin"
+        elif stop():
+            res["skipped"] = "time_budget"
+        else:
+            log.info("blocked_motion arm %s: %s", arm, policy)
+            planning = plan_protocol(
+                run_ctx,
+                program,
+                assets,
+                renderer,
+                encoder,
+                model,
+                norm,
+                p,
+                cem,
+                seed=seed,
+                n_goals=n_goals,
+                probe=cfg["probe"],
+                correction=str(p["blocked_correction"]),
+                posterior_margin=p.get("posterior_margin"),
+                context=context,
+                blocked=blocked,
+                should_stop=stop,
+                episodes=episodes,
+            )
+            res["per_goal"] = list(planning.get("per_goal", []))
+            res["complete"] = not planning.get("stopped_early", False)
+            res["planning"] = {k: v for k, v in planning.items() if k != "per_goal"}
+        if res.get("skipped"):
+            log.warning("blocked_motion arm %s skipped: %s", arm, res["skipped"])
+        res["summary"] = bm.arm_summary(res["per_goal"])
+        results[arm] = res
+        arms_s[arm] = time.time() - t_arm
+
+    done = {a: r for a, r in results.items() if r["complete"]}
+    pairing = "not_checked"
+    if len(done) >= 2:
+        bm.check_pairing({a: r["per_goal"] for a, r in done.items()})
+        pairing = "ok"
+    pooled = [row for r in done.values() for row in r["per_goal"]]
+    probe = probe_metrics(pooled)
+    support = bm.support_inputs(pooled, n_goals)
+    secs = [float(row["seconds"]) for row in pooled if "seconds" in row]
+    s_goal_arm = sum(secs) / len(secs) if secs else None
+    if prof is None:
+        candidate = bm.retire_candidate({a: {"complete": r["complete"], **r["summary"]} for a, r in results.items()})
+    else:
+        candidate = prof.values["retire_candidate"]
+
+    out_dir = ctx.out
+    trace = {a: {"complete": r["complete"], "per_goal": r["per_goal"]} for a, r in results.items()}
+    bm.write_trace(out_dir / "trace.npz", trace)
+    bm.save_npz_stable(
+        out_dir / "grid.npz",
+        {
+            "occupied": np.asarray(grid.occupied, bool),
+            "origin": np.asarray(grid.origin, np.float64),
+            "resolution": np.asarray(float(grid.resolution), np.float64),
+        },
+    )
+    bm.atomic_write_bytes(out_dir / "tuning_episodes.json", tuning_bytes)
+    tuning_sha256 = sha256_bytes(tuning_bytes)
+    episodes_sha256 = tuning_sha256
+    if eval_bytes is not None:
+        bm.atomic_write_bytes(out_dir / "evaluation_episodes.json", eval_bytes)
+        episodes_sha256 = sha256_bytes(eval_bytes)
+    ev_arms = []
+    for a, r in results.items():
+        row = {"arm": a, "policy": r["policy"], "complete": r["complete"], **r["summary"]}
+        if r.get("skipped"):
+            row["skipped"] = r["skipped"]
+        ev_arms.append(row)
+    deadline = ctx.budget.deadline
+    timing = {
+        "budget_timeout_s": None if deadline is None else round(float(deadline - ctx.budget.started), 3),
+        "margin_s": float(ctx.budget.margin_s),
+        "setup_s": setup_s,
+        "fix_b_s": fix_b_s,
+        "fix_d_s": fix_d_s,
+        "arms_s": arms_s,
+        "stage_s": time.time() - t0,
+    }
+    ev = {
+        "schema": bm.EVAL_RESULT_SCHEMA,
+        "mode": mode,
+        "scene": ctx.scene,
+        "seed": seed,
+        "n_goals": n_goals,
+        "arms": ev_arms,
+        "pairing": pairing,
+        "probe": probe,
+        **support,
+        "s_goal_arm": s_goal_arm,
+        "fix_b": fix_b,
+        "fix_d": fix_d,
+        "identity": identity,
+        "tuning_episodes_sha256": tuning_sha256,
+        "config": cfg,
+        "config_sha256": config_sha256,
+        "resolved_config_sha256": resolved_sha256,
+        "timing": timing,
+        "retire_candidate": candidate,
+    }
+    if prof is not None:
+        ev.update(
+            identity_ok=True,
+            evaluation_episodes_sha256=episodes_sha256,
+            profile={"path": prof.path, "sha256": prof.sha256},
+        )
+    ev_text = json.dumps(bm.json_safe(ev), sort_keys=True, indent=1, allow_nan=False) + "\n"
+    bm.atomic_write_bytes(out_dir / "eval_result.json", ev_text.encode("utf-8"))
+    skip = {"artifact_hashes.json", "metrics.json", "manifest.json"}
+    hashes = {
+        f.name: sha256_file(f)
+        for f in sorted(out_dir.iterdir())
+        if f.is_file() and f.name not in skip and not f.name.startswith(".") and not f.name.endswith(".tmp")
+    }
+    hashes_text = json.dumps(hashes, sort_keys=True, indent=1) + "\n"
+    bm.atomic_write_bytes(out_dir / "artifact_hashes.json", hashes_text.encode("utf-8"))
+
+    complete = all(r["complete"] for r in results.values())
+    out: dict[str, Any] = {
+        "mode": mode,
+        "arms": results,
+        "probe": probe,
+        **support,
+        "s_goal_arm": s_goal_arm,
+        "fix_b": fix_b,
+        "fix_d": fix_d,
+        "episodes": {"n": sum(1 for e in episodes if e is not None), "sha256": episodes_sha256},
+        "identity": identity,
+        "config_sha256": config_sha256,
+        "resolved_config_sha256": resolved_sha256,
+        "timing": timing,
+        "pairing": pairing,
+        "retire_candidate": candidate,
+        "complete": complete,
+    }
+    if prof is not None:
+        out.update(identity_ok=True, profile_path=prof.path, profile_sha256=prof.sha256)
     return out
 
 
@@ -1360,6 +1830,32 @@ def stage_smoke(ctx: StageContext) -> dict[str, Any]:
     from world2.kaggle.smoke import run_smoke
 
     return run_smoke(ctx.out, ctx.cfg, ctx.budget)
+
+
+@stage("synthetic_dense_alignment")
+def stage_synthetic_dense_alignment(ctx: StageContext) -> dict[str, Any]:
+    """M3 depth on the committed dense profile (ADR-024): SimRoom, no upstream. The profile values come
+    only from configs/validation/synthetic-dense.yaml; a config that names one fails before rendering."""
+    from world2.common.paths import repo_root
+    from world2.eval.dense_alignment import check_overrides, load_profile, profile_keys, run_dense_alignment
+
+    root = repo_root()
+    check_overrides(ctx.cfg, profile_keys(load_profile(root).values))
+    committed = load_stage_config(ctx.stage, ctx.scene)
+    overrides = sorted(changed_keys(committed, ctx.cfg))
+    return run_dense_alignment(ctx.out, root, overrides, renderer_kind=str(ctx.cfg.get("renderer", "auto")))
+
+
+def changed_keys(base: dict[str, Any], cfg: dict[str, Any], prefix: str = "") -> list[str]:
+    """Dotted keys whose value in `cfg` differs from `base` (added, removed or changed)."""
+    changed: list[str] = []
+    for key in sorted(set(base) | set(cfg), key=str):
+        a, b = base.get(key), cfg.get(key)
+        if isinstance(a, dict) and isinstance(b, dict):
+            changed.extend(changed_keys(a, b, f"{prefix}{key}."))
+        elif key not in base or key not in cfg or a != b:
+            changed.append(f"{prefix}{key}")
+    return changed
 
 
 @stage("refiner_probe")
@@ -1510,6 +2006,621 @@ def stage_fetch_data(ctx: StageContext) -> dict[str, Any]:
     return fetch_scene(ctx.scene, ctx.out, ctx.cfg, ctx.budget)
 
 
+# ---- edit (S3 §5.4–5.5, rulings 15–20, 16a, 16b, 26–28) --------------------------------------------------
+EDIT_ORBIT_FILES = ("rgb.mp4", "seg.npz", "alpha.npz", "cameras.json", "rollout.npz")
+EDIT_DRIVE_FILES = ("rgb.mp4", "seg.npz", "cameras.json", "rollout.npz")
+EDIT_SOURCE_FILES = ("edits.json", "program_before.json", "program_after.json", "splats_after.pt", "splats_after.ply")
+
+
+def edit_required(site: bool, compare: bool) -> list[str]:
+    """Every §5.4 path of one edit except ``metrics.json``; a file with no edit site needs no clip (ruling 27)."""
+    paths = [*EDIT_SOURCE_FILES, "scene.xml"]
+    if not site:
+        return paths
+    for clip, names in (("orbit", EDIT_ORBIT_FILES), ("drive", EDIT_DRIVE_FILES)):
+        paths += [f"{clip}/{side}/{n}" for side in ("before", "after") for n in names]
+    return paths + (["compare.mp4"] if compare else [])
+
+
+def _input_record(ctx: StageContext, stage: str) -> dict[str, Any] | None:
+    """``{commit, finished, status, manifest_sha256}`` of an upstream already read through ``ctx.input``."""
+    from world2.common.io import sha256_file
+
+    path = next((r["path"] for r in ctx.inputs if r["stage"] == stage), None)
+    if path is None:
+        return None
+    d = Path(path)
+    m = read_manifest(d)
+    if m is None or not (d / "manifest.json").is_file():
+        return None
+    return {
+        "commit": m.get("commit"),
+        "finished": m.get("finished"),
+        "status": m.get("status"),
+        "manifest_sha256": sha256_file(d / "manifest.json"),
+    }
+
+
+def _orbit_rollout(program: Any, cams: list[Any], fps: int) -> Any:
+    """A static rollout for an orbit clip: constant poses, zero actions, one frame per camera."""
+    from world2.sim.actions import Executor
+    from world2.sim.rollout import Rollout
+
+    n = len(cams)
+    poses = np.asarray([[*o.pose.pos, *o.pose.quat] for o in program.objects], dtype=np.float32).reshape(-1, 7)
+    robot = program.robots[0].pose if program.robots else None
+    base = np.asarray([*robot.pos, *robot.quat] if robot else [0, 0, 0, 1, 0, 0, 0], dtype=np.float32)
+    return Rollout(
+        np.arange(n, dtype=np.float32) / fps,
+        np.tile(poses[None], (n, 1, 1)),
+        np.tile(base[None], (n, 1)),
+        np.zeros((n, Executor.ACTION_DIM), dtype=np.float32),
+        list(cams),
+        [o.id for o in program.objects],
+        [],
+        {"fps": fps, "camera": "orbit", "program_sha": program.sha()},
+    )
+
+
+def _write_orbit(d: Path, program: Any, splats: Any, cams: list[Any], renderer: Any, fps: int) -> Any:
+    from world2.common import io
+    from world2.render import edit_clips as ec
+
+    views = ec.render_views(program, splats, cams, renderer, background=np.array([0.9, 0.9, 0.9]))
+    d.mkdir(parents=True, exist_ok=True)
+    io.write_mp4(d / "rgb.mp4", list(views.rgb), fps)
+    io.save_npz(d / "seg.npz", seg=views.seg)
+    io.save_npz(d / "alpha.npz", alpha=views.alpha)
+    _orbit_rollout(program, cams, fps).save(d)
+    return views
+
+
+def _drive_rollout(program: Any, route: list[np.ndarray], cam: Any, rcfg: Any, settle_s: float) -> Any:
+    """The demo drive's rollout on the planner's grid (``world2.eval.edit_plan.drive_rollout``)."""
+    return drive_rollout(program, route, cam, rcfg, settle_s)
+
+
+_plan_drive = plan_drive  # one planning path (ruling R2-fix): ``world2.eval.edit_plan.plan_drive``
+
+
+def _compare_frames(orbit: dict[str, Any], d: Path, label: str) -> list[np.ndarray]:
+    """Ruling 26: before | after panels, orbit frames (after panel labelled) then drive frames."""
+    import cv2
+
+    from world2.common import io
+
+    frames: list[np.ndarray] = []
+    if orbit.get("before") is not None and len(orbit["before"].rgb):
+        for b, a in zip(orbit["before"].rgb, orbit["after"].rgb, strict=True):
+            a8 = np.ascontiguousarray(io.to_uint8(a))
+            h = a8.shape[0]
+            scale = max(0.2, h / 400)
+            cv2.putText(a8, label, (2, max(8, int(12 * scale * 2))), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 1)
+            frames.append(np.concatenate([io.to_uint8(b), a8], axis=1))
+    rb, ra = d / "drive" / "before" / "rgb.mp4", d / "drive" / "after" / "rgb.mp4"
+    if rb.exists() and ra.exists():
+        for b, a in zip(io.read_mp4(rb), io.read_mp4(ra), strict=False):
+            frames.append(np.concatenate([b, a], axis=1))
+    return frames
+
+
+def _edit_gates(m: dict[str, Any]) -> dict[str, Any]:
+    """Ruling 28: the four-gate block plus the sorted list of every check whose value is null."""
+    loc, settle = m["locality_psnr_db"], m["settle"]
+    gates: dict[str, Any] = {
+        "source_unchanged": m["source_unchanged"],
+        "locality_psnr_min_db": None if loc is None else loc["min"],
+        "settle_penetration_m": None if settle is None or not settle["gate_applies"] else settle["max_penetration_m"],
+        "determinism": None if m["determinism"] is None else m["determinism"]["pass"],
+    }
+    checks = {
+        **{k: v for k, v in gates.items() if k != "source_unchanged"},
+        "residue_ratio": m["residue_ratio"]["max"] if m["residue_ratio"]["measurable"] else None,
+        "hole_fraction": m["hole_fraction"],
+        "order_check_psnr_db": m["order_check_psnr_db"],
+    }
+    gates["not_measured"] = sorted(k for k, v in checks.items() if v is None)
+    return gates
+
+
+@stage("edit")
+def stage_edit(ctx: StageContext) -> dict[str, Any]:
+    """One edit file on the proxy world: edited program and splat, paired clips, metrics, gates (S3 §5.4–5.5).
+
+    Per-edit outputs go to ``<stage dir>/<edits.name>/``; ``metrics.json`` there is written last. The returned
+    dict is the stage index (ruling 20), which ``run`` writes as the stage ``metrics.json``.
+    """
+    import shutil
+    import tempfile
+
+    from world2.common import io
+    from world2.common.paths import repo_root
+    from world2.eval import edit_metrics as em
+    from world2.eval import edit_plan as eplan
+    from world2.proxy.compile_mjcf import compile_mjcf
+    from world2.proxy.edit import EditFile, apply_edits, edited_ids, placement_report
+    from world2.proxy.program import SceneProgram
+    from world2.recon.gaussians import GaussianSet
+    from world2.render import edit_clips as ec
+    from world2.render.compositor import SceneAssets, render_rollout
+    from world2.render.edit import edit_splats
+    from world2.sim.world import World
+
+    cfg = ctx.cfg
+    if bool(cfg.get("scan", False)):
+        return _edit_scan(ctx)
+    # 1. source ----------------------------------------------------------------------------------
+    prox = ctx.input("proxy")
+    assert prox is not None
+    src_program, src_splats = prox / "scene_program.json", prox / "splats.pt"
+    sha_before = {"program": io.sha256_file(src_program), "splats": io.sha256_file(src_splats)}
+    inputs = {"proxy": _input_record(ctx, "proxy")}
+    before = SceneProgram.load(src_program)
+    splats = GaussianSet.load_pt(src_splats)
+    if cfg.get("edits") is None:
+        raise ValueError("edit: the config key `edits` (path of the edit file) is required")
+    edits_path = Path(str(cfg["edits"]))
+    if not edits_path.is_absolute():
+        edits_path = repo_root() / edits_path
+    critic_on = bool(cfg.get("critic_enabled", False))
+    critic_pre = _critic_inputs(ctx, before) if critic_on else None  # before any edit output (minor 2)
+    # 2.–3. apply, edit the splat, placement -----------------------------------------------------
+    edits = EditFile.load(edits_path)
+    after = apply_edits(before, edits)
+    splats_after, report = edit_splats(splats, before, after)
+    ids = edited_ids(before, after)
+    placement = placement_report(after, [*ids["moved"], *ids["created"]])
+    # 4. edit files ------------------------------------------------------------------------------
+    d = ctx.out / edits.name
+    if d.exists():  # stale outputs of an earlier run of this name never count as present ...
+        for p in d.iterdir():
+            if critic_on and p.name == "critic":
+                continue  # ... except the critic pairs, which resume pair by pair (fix A)
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+    d.mkdir(parents=True, exist_ok=True)
+    edits.save(d / "edits.json")
+    before.save(d / "program_before.json")
+    after.save(d / "program_after.json")
+    splats_after.save_pt(d / "splats_after.pt")
+    splats_after.save_ply(d / "splats_after.ply")
+    robot = after.robots[0] if after.robots else None
+    (d / "scene.xml").write_text(compile_mjcf(after, robot), encoding="utf-8")
+
+    renderer = ctx.renderer()
+    fps, settle_s = int(cfg.get("fps", 12)), float(cfg.get("settle_s", 2.0))
+    ccfg = eplan.clip_config(cfg)
+    reasons: list[str] = []
+    m: dict[str, Any] = {
+        "schema": "world2.edit-metrics/1",
+        "locality_psnr_db": None,
+        "hole_fraction": None,
+        "residue_ratio": em.residue_ratio(
+            splats,
+            splats_after,
+            before,
+            [*ids["moved"], *ids["removed"]],
+            threshold=float(cfg.get("residue_warn", 0.1)),
+        ),
+        "placement": placement,
+        "settle": None,
+        "determinism": None,
+        "order_check_psnr_db": None,
+        "ops": report["ops"],
+        "transient": report["transient"],
+        "site": None,
+        "clips": None,
+        "clips_skipped_reason": None,
+        "drive": None,
+        "edit": {
+            "name": edits.name,
+            "edits_sha": edits.sha(),
+            "base_program_sha": edits.base_program_sha,
+            "program_after_sha": after.sha(),
+        },
+        "inputs": inputs,
+        "renderer": ec.renderer_kind(renderer),
+        "device": ec.renderer_device(renderer),
+        "critic": None,
+        "planning": None,
+    }
+    # 5.-6. site and orbit (the planning path, ruling R2-fix) -----------------------------------
+    op = eplan.plan_orbit(before, after, ccfg)
+    site = op.site
+    stopped = False
+    orbit: dict[str, Any] = {}
+    cams: list[Any] = []
+    if site is None:
+        m["clips_skipped_reason"] = "no_edit_site"
+    else:
+        radius, height, cams = op.radius, op.height, op.cams
+        m["site"], m["clips"] = site, op.clips
+        if op.too_few:
+            reasons.append("orbit_too_few_views")
+        if cams:
+            orbit["before"] = _write_orbit(d / "orbit" / "before", before, splats, cams, renderer, fps)
+            orbit["after"] = _write_orbit(d / "orbit" / "after", after, splats_after, cams, renderer, fps)
+        stopped = ctx.budget.should_stop()
+        # 7. drive ------------------------------------------------------------------------------
+        drive: dict[str, Any] | None = None
+        rcfg = eplan.demo_rollout_config(ccfg, settle_s)
+        if not stopped:
+            sites = ec.drive_sites(before, after)
+            reason, m["drive"], drive = _plan_drive(before, after, sites, radius, height, ccfg, rcfg, settle_s)
+            if reason is not None:
+                reasons.append(reason)
+            if drive is not None:
+                spacing = float(splats.meta.get("spacing", 0.1))
+                dev = getattr(renderer, "device", "cpu")
+                for side, prog, spl in (("before", before, splats), ("after", after, splats_after)):
+                    out = d / "drive" / side
+                    drive[side].save(out)
+                    assets = SceneAssets.from_program(prog, spl, spacing=spacing).to(dev)
+                    render_rollout(drive[side], assets, renderer, out, modes=("rgb", "seg"))
+                cb = (d / "drive" / "before" / "cameras.json").read_bytes()
+                assert cb == (d / "drive" / "after" / "cameras.json").read_bytes(), "drive cameras differ"
+            stopped = ctx.budget.should_stop()
+        # 8. metrics ----------------------------------------------------------------------------
+        if not stopped and cams:
+            spacing = float(splats.meta.get("spacing", 0.1))
+            mb = ec.proxy_masks(before, ids, cams, renderer, spacing)
+            ma = ec.proxy_masks(after, ids, cams, renderer, spacing)
+            masks = em.dilate(mb | ma, float(cfg.get("dilate_frac", em.DILATE_FRAC)))
+            m["locality_psnr_db"] = em.locality_psnr(
+                orbit["before"].rgb,
+                orbit["after"].rgb,
+                masks,
+                threshold_db=float(cfg.get("locality_min_db", em.LOCALITY_MIN_DB)),
+            )
+            m["hole_fraction"] = em.hole_fraction(mb, orbit["after"].alpha)
+            have = {int(i) for i in torch.unique(splats.object_ids).tolist()}
+            first = next((i for i in sorted({*ids["moved"], *ids["removed"]}) if i in have), None)
+            if first is not None:
+                m["order_check_psnr_db"] = em.order_check_psnr_db(splats, first, cams, renderer)
+            stopped = ctx.budget.should_stop()
+        # 9. settle (a copy of the edited world; ruling 17) ---------------------------------------
+        if not stopped:
+            rep = World.from_program(after).settle(settle_s)
+            applies = bool(placement["possible"])
+            gate_m = float(cfg.get("settle_gate_m", 0.02))
+            m["settle"] = {
+                "max_penetration_m": float(rep.max_penetration),
+                "max_displacement_m": float(max(rep.moved.values(), default=0.0)),
+                "moved": {str(k): float(v) for k, v in sorted(rep.moved.items())},
+                "gate_applies": applies,
+                "pass": bool(rep.max_penetration <= gate_m) if applies else None,
+            }
+            stopped = ctx.budget.should_stop()
+        # 10. determinism -----------------------------------------------------------------------
+        if not stopped and drive is not None:
+            with tempfile.TemporaryDirectory() as tmp:
+                again = _drive_rollout(after, drive["routes"]["after"], drive["cam"], rcfg, settle_s).save(tmp)
+                s1 = io.sha256_file(d / "drive" / "after" / "rollout.npz")
+                s2 = io.sha256_file(again / "rollout.npz")
+            m["determinism"] = {"sha_1": s1, "sha_2": s2, "pass": s1 == s2}
+            stopped = ctx.budget.should_stop()
+        # 11. compare.mp4 -----------------------------------------------------------------------
+        if not stopped and bool(cfg.get("compare", True)):
+            loc = m["locality_psnr_db"]
+            hole = m["hole_fraction"]
+            label = f"hole {'-' if hole is None else f'{hole:.3f}'} loc " + (
+                "-" if loc is None or loc["min"] is None else f"{loc['min']:.1f}"
+            )
+            frames = _compare_frames(orbit, d, label)
+            if frames:
+                io.write_mp4(d / "compare.mp4", frames, fps)
+        # 13. critic pairs (S3 §5.6, Task 6; off by default) ------------------------------------------
+        if not stopped and critic_pre is not None:
+            # ruling R2-fix 6: the edit's metrics are on disk before the critic starts (critic null, and
+            # `critic_pending` in incomplete_reason so a crash inside the critic never reads as complete)
+            early = [*reasons, "critic_pending"]
+            _finalise_edit(m, d, early, sha_before, (src_program, src_splats), site is not None, cfg)
+            m["critic"] = _edit_critic(ctx, before, splats, renderer, d / "critic", inputs, critic_pre)
+            stopped = bool(m["critic"].pop("stopped"))
+        if stopped:
+            reasons.append("time_budget")
+    # 12., 14. source check and finalise (ruling 19) ----------------------------------------------
+    _finalise_edit(m, d, reasons, sha_before, (src_program, src_splats), site is not None, cfg)
+    # 15. the stage index (ruling 20) -----------------------------------------------------------
+    prev = ctx.out / "metrics.json"
+    old = load_json(prev) if prev.is_file() else {}
+    index_edits = dict(old.get("edits", {}))
+    index_edits[edits.name] = {
+        "complete": m["complete"],
+        "source_unchanged": m["source_unchanged"],
+        "gates": m["gates"],
+        "path": f"{edits.name}/metrics.json",
+    }
+    names = sorted(index_edits)
+    index: dict[str, Any] = {
+        "schema": "world2.edit-index/1",
+        "edits": index_edits,
+        "n_edits": len(names),
+        "edit_names": ",".join(names),
+        "last_edit": edits.name,
+        # `last_run` names the run the top-level complete/renderer/device/inputs describe; `gates_of` the edit the
+        # top-level `gates` copy. The register reads `edits.demo.gates`, never this copy (final review I1)
+        "last_run": f"edit:{edits.name}",
+        "complete": m["complete"],
+        "renderer": m["renderer"],
+        "device": m["device"],
+        "inputs": inputs,
+        "gates": m["gates"],
+        "gates_of": edits.name,
+    }
+    if "scan" in old:
+        index["scan"] = old["scan"]
+    return index
+
+
+def _finalise_edit(
+    m: dict[str, Any],
+    d: Path,
+    reasons: list[str],
+    sha_before: dict[str, str],
+    src: tuple[Path, Path],
+    has_site: bool,
+    cfg: dict[str, Any],
+) -> None:
+    """Source check, required files, completeness and gates into ``m``; writes ``d/metrics.json`` (ruling 19)."""
+    from world2.common import io
+
+    sha_after = {"program": io.sha256_file(src[0]), "splats": io.sha256_file(src[1])}
+    m["source_unchanged"] = sha_before == sha_after
+    required = edit_required(has_site, bool(cfg.get("compare", True)))
+    reasons += [f"missing:{p}" for p in required if not (d / p).exists()]
+    m["complete"] = not reasons
+    m["incomplete_reason"] = reasons
+    m["gates"] = _edit_gates(m)
+    io.save_json(d / "metrics.json", m)
+    if not (d / "metrics.json").is_file():
+        raise RuntimeError(f"edit: {d / 'metrics.json'} was not written")
+
+
+def _critic_inputs(ctx: StageContext, program: Any) -> dict[str, Any]:
+    """The critic's upstreams and its object list, checked before the edit writes anything (S3 §5.6).
+
+    Raises ``ValueError`` on a missing ``rollouts``, ``jepa_features`` or ``jepa_train``, and on a
+    ``critic_ranked`` sidecar that is missing, has the wrong schema or was made on another program, and on a
+    ``critic_objects_ids`` entry that is not an object of ``program``. The object source is ``config``
+    (``critic_objects_ids``: the list as given, not filtered), else ``ranked_file`` (the sidecar), else ``scan``
+    (this stage's ``scan.json``), else ``fallback``."""
+    from world2.common.paths import repo_root
+    from world2.eval.edit_critic import config_object_ids
+    from world2.eval.edit_pick import load_ranked
+
+    ups: dict[str, Path] = {}
+    for name in ("rollouts", "jepa_features", "jepa_train"):
+        p = ctx.input(name, required=False)
+        if p is None:
+            raise ValueError(f"edit: critic_enabled needs the upstream {name}; run that stage first")
+        ups[name] = p
+    pre: dict[str, Any] = {
+        "ups": ups,
+        "scan": None,
+        "objects_source": "fallback",
+        "scan_sha256": None,
+        "objects_ids": None,
+    }
+    ids = ctx.cfg.get("critic_objects_ids")
+    if ids is not None:
+        pre.update(objects_source="config", objects_ids=config_object_ids(program, ids))
+    elif ctx.cfg.get("critic_ranked") is not None:
+        side = Path(str(ctx.cfg["critic_ranked"]))
+        if not side.is_absolute():
+            side = repo_root() / side
+        rec = load_ranked(side, program.sha())
+        pre.update(scan={"ranked": rec["ranked"]}, objects_source="ranked_file", scan_sha256=rec.get("scan_sha256"))
+    elif (ctx.out / "scan.json").is_file():
+        pre.update(scan=load_json(ctx.out / "scan.json"), objects_source="scan")
+    return pre
+
+
+def _edit_critic(
+    ctx: StageContext,
+    program: Any,
+    splats: Any,
+    renderer: Any,
+    out_dir: Path,
+    inputs: dict[str, Any],
+    pre: dict[str, Any],
+) -> dict[str, Any]:
+    """The critic pairs of S3 §5.6 on the unedited program: rollouts config, encoder and predictor from upstream."""
+    from world2.eval.edit_critic import run_pairs
+    from world2.eval.edit_plan import rollouts_config_from_manifest, rollouts_config_sha256
+    from world2.jepa.encoder import get_encoder
+    from world2.jepa.train import load_predictor
+
+    ups: dict[str, Path] = pre["ups"]
+    for name in ups:
+        inputs[name] = _input_record(ctx, name)
+    ro_cfg = rollouts_config_from_manifest(ups["rollouts"])
+    feat_cfg = dict((read_manifest(ups["jepa_features"]) or {}).get("config") or {})
+    kind, kw = str(feat_cfg.get("encoder", "auto")), dict(feat_cfg.get("encoder_kwargs") or {})
+    clip_len = int(feat_cfg.get("clip_len", 16))
+    enc_conf: dict[str, Any] = {"encoder": kind, "encoder_kwargs": kw, "clip_len": clip_len}
+    enc = get_encoder(kind, **kw)
+    pred = ups["jepa_train"] / "predictor.pt"
+    model, ck = load_predictor(pred, ctx.device())
+    pcfg = {
+        **ctx.cfg,
+        "scan": pre["scan"],
+        "objects_source": pre["objects_source"],
+        "scan_sha256": pre["scan_sha256"],
+        "objects_ids": pre.get("objects_ids"),
+        "predictor_path": str(pred),
+        "encoder_config": enc_conf,
+        "clip_len": clip_len,
+        "device": _encoder_device(ctx, enc),
+    }
+    res = run_pairs(program, splats, renderer, model, ck, enc, ro_cfg, out_dir, pcfg, ctx.budget)
+    return {**res, "rollouts_config_sha256": rollouts_config_sha256(ro_cfg)}
+
+
+SCAN_RINGS_M = (0.5, 0.75, 1.0, 1.25)
+SCAN_ANGLES = 16  # 22.5° apart
+
+
+def scan_offsets(n: int) -> list[tuple[float, float]]:
+    """The first ``n`` (dx, dy) placement candidates: rings 0.5…1.25 m, inner ring first, 16 angles each."""
+    import math
+
+    if not 1 <= n <= len(SCAN_RINGS_M) * SCAN_ANGLES:
+        raise ValueError(f"edit: scan_candidates must be in 1..{len(SCAN_RINGS_M) * SCAN_ANGLES}, got {n}")
+    out = [
+        (r * math.cos(2 * math.pi * k / SCAN_ANGLES), r * math.sin(2 * math.pi * k / SCAN_ANGLES))
+        for r in SCAN_RINGS_M
+        for k in range(SCAN_ANGLES)
+    ]
+    return out[:n]
+
+
+def _edit_scan(ctx: StageContext) -> dict[str, Any]:
+    """Scan mode (S3 §5.4, Task 5): a trial remove per object, ranked by locality; writes ``scan.json`` only.
+
+    The returned index carries the earlier one forward (``edits`` unchanged) with the scan summary under ``scan``;
+    its top-level ``complete`` is this scan's own, so a failed scan is never ``done``, and ``last_run`` reads
+    ``scan``. The top-level ``gates`` and ``gates_of`` (the edit they copy) are left as they were.
+    """
+    from world2.common import io
+    from world2.eval import edit_metrics as em
+    from world2.proxy.edit import EditFile, apply_edits, edited_ids, placement_report
+    from world2.proxy.program import SceneProgram
+    from world2.recon.gaussians import GaussianSet
+    from world2.render import edit as redit
+    from world2.render import edit_clips as ec
+
+    cfg = ctx.cfg
+    prox = ctx.input("proxy")
+    assert prox is not None
+    inputs = {"proxy": _input_record(ctx, "proxy")}
+    program = SceneProgram.load(prox / "scene_program.json")
+    splats = GaussianSet.load_pt(prox / "splats.pt")
+    renderer = ctx.renderer()
+    ccfg = ec.ClipConfig(
+        orbit_views=int(cfg.get("scan_views", 8)),
+        image_w=int(cfg.get("scan_w", 128)),
+        image_h=int(cfg.get("scan_h", 96)),
+        fov_x_deg=float(cfg.get("fov_x_deg", 70.0)),
+        seed=int(cfg.get("seed", 0)),
+    )
+    n_cand = int(cfg.get("scan_candidates", 64))
+    offsets = scan_offsets(n_cand)
+    threshold = float(cfg.get("locality_min_db", em.LOCALITY_MIN_DB))
+    dilate_frac = float(cfg.get("dilate_frac", em.DILATE_FRAC))
+    spacing = float(splats.meta.get("spacing", 0.1))
+    bg = np.full(3, 0.9, dtype=np.float32)
+    counts = {int(i): int((splats.object_ids == i).sum()) for i in torch.unique(splats.object_ids).tolist()}
+    reasons: list[str] = []
+    rows: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    scan_cams: dict[int, list[Any]] = {}
+    longest = 0.0
+    for obj in sorted(program.objects, key=lambda o: o.id):
+        if ctx.budget.should_stop() or ctx.budget.remaining() < longest:
+            reasons.append("time_budget")
+            break
+        t0 = time.time()
+        oid, n = obj.id, counts.get(obj.id, 0)
+        row: dict[str, Any] = {
+            "id": oid,
+            "name": obj.name,
+            "cls": obj.cls,
+            "n_gaussians": n,
+            "locality_min_db": None,
+            "residue": None,
+            "evaluable": False,
+            "reason": None,
+            "move_target": None,
+            "candidates_searched": 0,
+        }
+        rows.append(row)
+        if n == 0:  # never a trial remove: edit_splats raises for an object without Gaussians
+            row["reason"] = "no_gaussians"
+            skipped.append({"id": oid, "reason": "no_gaussians"})
+            continue
+        raw = {"schema": "world2.edits/1", "scene": program.name, "name": f"scan-{oid}"}
+        sha = program.sha()
+        trial = EditFile.model_validate({**raw, "base_program_sha": sha, "ops": [{"op": "remove", "id": oid}]})
+        after = apply_edits(program, trial)
+        splats_after, _ = redit.edit_splats(splats, program, after)
+        ids = edited_ids(program, after)
+        centre, radius, height = ec.edit_site(program, after, ids, ccfg)
+        cams, _ = ec.orbit_cameras(program, after, centre, radius, height, ccfg)
+        loc = None
+        if cams:
+            rb = ec.render_views(program, splats, cams, renderer, background=bg).rgb
+            ra = ec.render_views(after, splats_after, cams, renderer, background=bg).rgb
+            masks = ec.proxy_masks(program, ids, cams, renderer, spacing) | ec.proxy_masks(
+                after, ids, cams, renderer, spacing
+            )
+            loc = em.locality_psnr(rb, ra, em.dilate(masks, dilate_frac), threshold_db=threshold)["min"]
+        res = em.residue_ratio(splats, splats_after, program, [oid], threshold=float(cfg.get("residue_warn", 0.1)))
+        row["locality_min_db"], row["residue"] = loc, res["max"]
+        row["evaluable"] = loc is not None
+        if loc is None:
+            row["reason"] = "no_views"
+        else:
+            scan_cams[oid] = cams
+            if obj.mobility != "articulated":  # a move of an articulated object is an EditError
+                x, y, z = obj.pose.pos
+                for k, (dx, dy) in enumerate(offsets, start=1):
+                    row["candidates_searched"] = k
+                    target = [float(x + dx), float(y + dy), float(z)]
+                    op = {"op": "move", "id": oid, "to": {"pos": target}}
+                    move = EditFile.model_validate({**raw, "base_program_sha": sha, "ops": [op]})
+                    if placement_report(apply_edits(program, move), [oid])["possible"]:
+                        row["move_target"] = target
+                        break
+        longest = max(longest, time.time() - t0)
+    evaluable = [r for r in rows if r["evaluable"]]
+    ranked = [
+        r["id"]
+        for r in sorted(
+            evaluable, key=lambda r: (-r["locality_min_db"], r["residue"] is None, r["residue"] or 0.0, r["id"])
+        )
+    ]
+    n_pass = sum(1 for r in evaluable if r["locality_min_db"] >= threshold)
+    if not evaluable:
+        reasons.append("scan_no_evaluable")
+    top = next(r for r in rows if r["id"] == ranked[0]) if ranked else None
+    missing = sorted(o.id for o in program.objects if counts.get(o.id, 0) == 0)
+    order_check = None
+    if top is not None:
+        order_check = em.order_check_psnr_db(splats, top["id"], scan_cams[top["id"]], renderer)
+    scan: dict[str, Any] = {
+        "objects": rows,
+        "ranked": ranked,
+        "n_evaluable": len(evaluable),
+        "n_pass": n_pass,
+        "pass_rate": n_pass / len(evaluable) if evaluable else None,
+        "demo_ready": len(evaluable) >= 2 and top is not None and top["move_target"] is not None,
+        "missing": missing,
+        "zero_gaussians": missing,
+        "skipped": skipped,
+        "order_check_psnr_db": order_check,
+        "order_check_id": None if top is None else top["id"],
+        "candidates_per_object": n_cand,
+        "complete": not reasons,
+        "incomplete_reason": reasons,
+        "renderer": ec.renderer_kind(renderer),
+        "device": ec.renderer_device(renderer),
+    }
+    io.save_json(ctx.out / "scan.json", scan)
+    prev = ctx.out / "metrics.json"
+    old = load_json(prev) if prev.is_file() else {}
+    index: dict[str, Any] = dict(old) or {"schema": "world2.edit-index/1", "edits": {}, "n_edits": 0, "edit_names": ""}
+    index.pop("seconds", None)
+    index.setdefault("edits", {})
+    index["inputs"] = inputs
+    index["scan"] = {k: scan[k] for k in ("n_evaluable", "n_pass", "pass_rate", "demo_ready", "complete")}
+    index["scan"].update(renderer=scan["renderer"], device=scan["device"])
+    index.update(complete=scan["complete"], renderer=scan["renderer"], device=scan["device"], last_run="scan")
+    return index
+
+
 def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget: TimeBudget) -> dict[str, Any]:
     from world2.kaggle.artifacts import write_manifest
 
@@ -1521,7 +2632,15 @@ def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget:
         metrics = fn(ctx)
     except Exception as e:
         write_manifest(
-            ctx.out, stage_name, scene, "failed", cfg, ctx.inputs, {"error": repr(e)}, diagnostics=ctx.diagnostics
+            ctx.out,
+            stage_name,
+            scene,
+            "failed",
+            cfg,
+            ctx.inputs,
+            {"error": repr(e)},
+            extra=ctx.manifest_extra,
+            diagnostics=ctx.diagnostics,
         )
         raise
     status = "done" if metrics.get("complete", True) else "partial"
@@ -1535,6 +2654,7 @@ def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget:
         cfg,
         ctx.inputs,
         {k: v for k, v in metrics.items() if isinstance(v, (int, float, str, bool))},
+        extra=ctx.manifest_extra,
         diagnostics=ctx.diagnostics,
     )
     log.info("stage %s/%s %s in %.1fs", stage_name, scene, status, metrics["seconds"])

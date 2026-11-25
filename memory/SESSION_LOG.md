@@ -1,6 +1,6 @@
 # Session log — world2
 
-Newest first. Each entry: date, what changed, what's next, open threads.
+Oldest first; the latest entry is the last one. Each entry: date, what changed, what's next, open threads.
 
 ## 2026-11-09 — Validation-first implementation, preparatory changes
 - **Done:** Added class-aware recovery, Sim(3) camera accuracy, an explicit synthetic acceptance command,
@@ -21,6 +21,43 @@ Newest first. Each entry: date, what changed, what's next, open threads.
 - **Done:** Confirmed no root `AGENTS.md` existed, then added a concise contributor guide based on the Makefile, project configuration, CI, Git history, and existing project instructions. Documentation only; no runtime changes.
 - **Next:** Define the new approach before implementation.
 - **Open threads:** Development dependencies and baseline tests have not been run in this checkout.
+
+## 2026-11-09 (Part H) — Defensible numbers: clean rollout-split retrain (room), 3-seed planning with Wilson intervals on both scenes, blocked-head verdict, garden refiner (M5 on the second scene), garden names at ≈ 90 % precision
+[Note 2026-11-23: entry carried over from main at the merge of 07bb421; its code, kernels and pages are not
+in this tree (ADR-036).]
+- **Code (CPU first; 101 tests, `make check` green; commits 362ef3c, 573daaa, 5342e33, 36bf92a, 31af190, 0e7f2ea, 750e2f9 + docs / renders):**
+  (1) `jepa_train` names its held-out rollouts (`val_rollouts` in metrics and checkpoint) and asserts that the rollout
+  split leaks no training window. (2) `jepa_plan_eval` runs every protocol over `seeds: [0, 1, 2]` (one start / goal
+  draw per seed) and pools them to k / N with a **Wilson 95 % interval** and per-seed rows (`pool_planning`,
+  `wilson_interval`); on a dual-T4 kernel the (protocol, seed) jobs are **sharded over one child per GPU**
+  (`_spawn_shards`, `plans/<protocol>_s<seed>.json`, merged by the parent while it computes the metrics); finished
+  job files of a mounted earlier run are seeded (`_seed_plans`), a run stops between goals at the budget and a job
+  starts only with time for it (after the garden kernel overran). (3) The critic is scored on the predictor's held-out
+  rollouts when the checkpoint names them (`critic.clips: held_out`); `held_out.clean` asserts `seen_in_training`
+  false and the same held-out set as the checkpoint. (4) Blocked-head diagnostics: `blocked_head_rule` (dead
+  reckoning with or without the head), per-step traces of what the context held and of the head's best CEM sample
+  (`Plan.blocked_max`), `blocked_head_diag`, and `eval.jepa_metrics.blocked_transition_metrics` (the head at the first
+  horizon step grouped by context). (5) Naming (ADR-015 outcome): `SIZE_PRIORS` / `size_compatible`, `min_views`,
+  `mask_only: false | true | both` (`grey_outside_mask`; `both` averages the padded crop's and the masked twin's class
+  probabilities), the colour stand-in ignores the grey. (6) The report renders `k / N (95 % lo–hi)` and per-seed rows,
+  the head's rule and the critic's clip set. Configs: `seeds`, `n_gpus: auto`, `blocked_head_rule: false`,
+  `cem.blocked_weight: 0`, naming defaults + the garden scene override `mask_only: both`.
+- **Kernels (GPU ≈ 4.2 h of the 4.5 h budget; `world2-src` 52 → 57; every GPU kernel ran on the promoted `cu130/` gsplat wheel, closing that open thread):**
+  | kernel | wall (stage) | result |
+  |---|---|---|
+  | `jepa_train -v10` room v1 (362ef3c, T4, src 52) | 4 279 s (4 196 s), **1.19 h** | `split: rollout`, 30 held-out rollouts with no training window, 16 000 steps: held-out vs copy-last **−31 / −34 / −35 / −35 / −33 / −30 %** at h = 1–6; **pose head 0.063 m / 2.7°** at h = 6 (v8's window-split 0.025 m was measured next to training windows); **blocked head AUROC 0.967** (v8 leaky 1.000) |
+  | `refiner_train` garden v1 (362ef3c, T4, src 52, `-t 3900`) | 3 197 s (3 151 s), **0.89 h** | 180 train clips of `rollouts` v1, **1 294 of 3 000 steps fitted to the budget**, 1.39 s/step, peak 3.49 GB, held-out velocity loss 0.324 → 0.128, `complete`; latents promoted as `world2-refiner-latents-mipnerf360-garden` v1 |
+  | `name_objects` v4–v7 both scenes (CPU, src 53–56) | 3–4 min each | v4 mask-only: garden 10 / 39 all right, room 9 / 67; v5 `both`: 13 / 12; v6 fragment-tolerant prior (+ `-nomask` variants): room plain crops 23, garden plain 17 with 4 wrong tables; **v7 (committed config): garden 13 / 39 (bush 6, garden_table 5, flower_pot, ball; first ten 8 right / 1 wrong / 1 undecidable, over all 11 / 1 / 1 ≈ 85–92 % precision vs ≈ 55 %), room 23 / 67 (first ten 9 / 10; ≈ 20 right, 2 wrong, 1–2 undecidable)** → sheets `docs/results/<scene>/name_objects_v7_sheet_first10.png` |
+  | `refiner_eval` garden v1 (31af190, T4, src 55) | 970 s (901 s), **0.27 h** | 20 held-out clips, UniPC 20 + CFG 3: **LPIPS 0.397 vs 0.818 (20 / 20)**, PSNR 14.6 vs 9.2, SSIM 0.264 vs 0.262, VAE round trip 0.076; no-CFG 0.414; 13.6 s per clip — M5 on the second scene (ADR-012 outcome); grids in `docs/results/mipnerf360_garden/refiner_eval_v1_*` |
+  | `jepa_plan_eval -v10` room v1 (75cb61f, 2 × T4, src 56) | 2 578 s (2 499 s), **0.72 h** | critic on the 30 held-out rollouts **0.859** (0.996 / 0.994 / 0.587); clean held-out −35.0 % / 0.063 m / 0.967; **headline 59 / 60 (95 % 0.91–1.00; seeds 19 / 20 / 20)**, true pose **60 / 60**, head heading + reloc 39 / 40 (seeds 0–1), no re-localisation 18 / 20 (seed 0); 9 of 12 jobs in budget (`noreloc` s1 / s2, `head` s2 → the `-v10b` top-up); blocked head: 33 of 34 refused steps follow a refused frame at p 0.031, the one transition 0.949, best CEM sample 0.247 → blind in the wedged state, not selection (ADR-013 verdict) |
+  | `jepa_plan_eval -v9` garden v1 (403d3a6, 2 × T4, src 56, no `head` ablation) | ≈ 2 806 s (2 732 s), **0.78 h** | **headline 60 / 60 (0.94–1.00; all three seeds 20 / 20)** — the garden's first re-localisation column: 176 corrections 0.080 → 0.047 m, drift 0.06 m, 4 blocked moves; true pose 59 / 60 (seed 1 goal 6 ends 0.54 m short); no re-localisation 20 / 20 on seed 0 (`-v8`: 19 / 20); `noreloc` s1 / s2 hit the budget; Kaggle showed the kernel `RUNNING` for over an hour after the script had exited |
+  | `jepa_plan_eval -v10b` room v1 (0e7f2ea, 2 × T4, src 57, mounts `-v10`) | 1 232 s (1 150 s), **0.34 h** | seeded the 9 finished jobs, planned `noreloc` s1 / s2 (`head` s2 left by the job-start guard): **no re-localisation 58 / 60 (0.89–0.99)**; headline 59 / 60, true pose 60 / 60, head heading 39 / 40 unchanged |
+  | `eval -final2` garden v1 (b933934, CPU, src 57) | 53 s (7.7 s) | **8 / 9 stages** — `jepa_plan_eval -v9` did not mount (Kaggle still lists that run as `RUNNING` two hours after its script exited); its pulled output was merged into `report.json` locally → `docs/results/mipnerf360_garden.md` (the page's header says so) |
+  | `eval -final2` room v1 (946518f, CPU, src 57) | 57 s (4.9 s) | **9 / 9 stages**: recon v1, proxy v2, name_objects v7, rollouts -v6 v2, features -v6 v1, **train -v10 v1, plan eval -v10b v1**, refiner_train / refiner_eval -v2 v1 → `docs/results/mipnerf360_room.md` |
+- **Findings.** (a) The clean numbers are lower and honest: the leaky window split flattered the pose head 2.5 × (0.025 → 0.063 m) and the blocked head (1.000 → 0.967), the latent gain by 3–5 points (−38 / −40 → −35 %), and the critic's wrong-action AUROC falls to 0.59 on unseen rollouts; every gate still holds. (b) Planning: room 59 / 60 and garden 60 / 60 with re-localisation — the one room miss is the wedged goal 6 of seed 0 (62 blocked moves, 9 back-offs, drift 0.05 m: a wedge, not localisation); garden's dead-reckoned planning without re-localisation is 20 / 20 on seed 0. (c) Blocked head (ADR-013 verdict): offline it is perfect on the approach-then-block transition (826 transitions, p 0.995), so the stop-segment hypothesis is dead; closed-loop it is blind exactly in the wedged state, where the executed actions are off the press distribution — it leaves the dead-reckoning rule and the CEM cost and stays a diagnostic. (d) Garden refiner: the recipe generalises with less than half the training steps (0.397 vs 0.818). (e) Garden names: the round table dominated every padded crop; mask-only crops fix precision but cost coverage indoors, so the default stays plain crops with a size prior and a two-view minimum, the garden uses combined crops.
+- **GPU:** train 1.19 + refiner train 0.89 + refiner eval 0.27 + plan eval room 0.72 + garden 0.78 + top-up 0.34 = **4.19 h of the 4.5 h budget** (≈ 25.2 GPU-h over the project); the first `-v10b` push was deleted from the queue when the garden kernel seemed to overrun, re-pushed once its stage time (2 732 s) was known. Kaggle queued single GPU kernels for up to 1 h 50 min today.
+- **Next:** (1) garden `noreloc` seeds 1–2 (a `-v9b` top-up, ≈ 0.25 h) for a full k / 60 column; (2) press rollouts under the planner's own action mix if the blocked head is ever to matter; (3) a wedge escape that moves the carrot past the blocked spot (room goal 6 is a miss in every protocol but the pose-head heading); (4) the critic on refined clips; (5) a proxy-edit demo through the garden refiner.
+- **Open threads:** Kaggle's `kernels status` stayed `RUNNING` for the garden `-v9` kernel long after `[run] stage exit code 0` — the output was pullable, the GPU-hour count for it is unverified; `-t` did not kill it either; the `head` ablation was dropped on garden to fit the budget; `-v8` and `-v9` differ by one goal on the same seed under the same no-reloc protocol (GPU nondeterminism of the CEM rollouts, one more goal of 20).
 
 ## 2026-11-09 (Part G, M6) — One eval kernel per scene over the final chains; results pages generated; README scoreboard; docs reconciled after a week of parallel sessions
 - **Done (CPU only, 0 GPU-h; 95 CPU tests pass, 1 new, `make check` green):** the `eval` stage is the results page. `configs/kaggle/eval.yaml`
@@ -1269,3 +1306,327 @@ Newest first. Each entry: date, what changed, what's next, open threads.
 - Open: Q1, Q2, Q6–Q8 and Q10–Q15; the reading of "a GPU need of the product" (previous entry);
   whether `.claude/`, `AGENTS.md` and `skills-lock.json` are tracked; the go-ahead to commit.
   All work since the 9 Nov commit is uncommitted on `codex/new-approach`. No Git commit/push.
+
+## 2026-11-16 — S1 closure: accepted exceptions, audited state, build-state note
+
+- Done: S1 build task 6 (docs only). The S1 work is committed on `codex/new-approach` (register,
+  evidence maps, acceptance reports, `docs-sync`, `check-record`, the dense-profile stage and its
+  kernel run v1, regenerated reports at b85e592); this entry closes it in the docs.
+- Audited state (`docs/results/<scene>.acceptance.json`): every scene `pending`, none `fail`.
+  Room 22 pass · 3 pending · 2 exception; garden 17 pass · 6 pending · 1 exception · 3 not in
+  scope; simroom 3 pass · 1 pending · 1 exception. `M1.resume_psnr` is `exception` (ADR-023,
+  0.0746 dB vs default 0.1535 dB); `M3.depth_alignment` is `exception` (ADR-024, dense-profile
+  run v1: 20/20, 1.745 cm vs default 8/20, 2.362 cm).
+- Updated: `docs/03` (header now states the audited state; "Accepted exceptions" gives status,
+  exception value and default value, "still owed" removed), PRD §5, §8 (annotation), §9, §11 Q3
+  and Q7, spec S1 (§7.1 build state, S1-A1…A12; not marked accepted), `docs/04`, `docs/01` (eval
+  contracts), both runbooks, `CLAUDE.md` (current phase, dev commands, register invariant),
+  README status (outside the markers), glossary (gate register, acceptance report, gate
+  exception, evidence map, attestation, legacy split).
+- Checks: `make check` 425 passed, 1 deselected, Ruff, mypy and `docs-check` clean; `make e2e-cpu`
+  green. No code, config, gate threshold, ADR status or result changed.
+- Next: S2–S5 are being built in `.worktrees/`: `s4/phone-capture` has build tasks 1–4 done, the last
+  two wait on the owner's capture drive and room clip; `s3/object-edit`, `s5/browser-viewer` and
+  `s2/blocked-motion` have plans committed and first build tasks in progress. Nothing is pushed or
+  merged.
+- Open: owner acceptance of S1; the go-ahead to push, so CI runs and `make check-record` can
+  record `M0.check_green` (S1-A10, S1-A11); CI (push to `main`, pull request; Python 3.11 and 3.13)
+  runs `make lint`, `make typecheck`, `make test` and `make e2e-cpu`, and covers docs-check only through
+  `make test` (`test_docs_sync.py`), with no step of its own; the `M1.ply_opens`
+  attestation; a decision on `M3.silhouette_alignment`; garden resume and throughput runs; room
+  closed-loop blocked motion fails (logged, not binding; S2); Q1, Q2, Q6–Q8, Q10–Q15; whether
+  `.claude/`, `AGENTS.md` and `skills-lock.json` are tracked.
+
+## 2026-11-17 — S1 final-review fix wave (A1–A16) and the room page from the clean chain
+
+- Done: the fix wave of the two whole-branch reviews of S1 (brief
+  `.superpowers/sdd/2026-11-16-s1-audited-baseline/final-fix-brief.md`), each behaviour change test-first.
+  Attestations name a file and its SHA-256 (else `pending`) and unknown gate or scene is exit 3; the
+  ADR-023 resume exception checks every protocol condition on its evidence; the dense exception needs the
+  profile's view count and `device: cuda`; `--verify` re-hashes every named file and fails on what it cannot
+  verify; `M0.check_green` counts only for the commit at HEAD and `world2 check-record` takes the local result
+  explicitly (`--local-green`); `M3.determinism` carries its proxy note; `M6.report_regenerated` requires every
+  declared stage in `sources`; `docs-check` fails on a page with markers and no report; the doc/register test
+  compares thresholds; `M5.lpips` split provenance reads `unknown` when the evidence names none.
+- Room page: `docs/results/mipnerf360_room.json` is now the byte copy of the clean CPU eval kernel
+  `world2-eval-mipnerf360-room-clean` v2 (name_objects v7, jepa_train -clean-20261109, jepa_plan_eval
+  -clean-1111); `world2 report` gained `--eval-kernel`, `--eval-version`, `--evidence-map` (status line names the
+  kernel; a section lists gate evidence read from other files; the critic row is labelled as this
+  evaluation's own figure).
+- Audited state after regeneration: room `fail` (21 pass · 1 fail · 3 pending · 2 exception;
+  `M6.report_regenerated` fails: no `refiner_probe` block in the clean eval report; `M2.named_objects` 23;
+  `M5.lpips` split `unknown`); garden and simroom unchanged (`pending`).
+- Checks: `make check` 488 passed, 1 deselected; Ruff, mypy, docs-check clean.
+- Open: room M6 (a clean eval run that mounts `refiner_probe`, or an owner ruling); everything open on
+  2026-11-16 stays open (S1-A10, S1-A11); docs/03 §2 prose for `M2.named_objects` ("24 named") and
+  `M6.report_regenerated` ("passed 2026-11-09") is gate wording and was left unchanged.
+
+## 2026-11-17 — S1 closure: room page from eval -clean v3, clean-tree acceptance reports
+
+- Done: the residuals of the S1 final re-review (brief
+  `.superpowers/sdd/2026-11-16-s1-audited-baseline/closure-brief.md`). The controller pushed the CPU eval kernel
+  `shengruan/world2-eval-mipnerf360-room-clean` v3 (`world2-src` v59 = d52fcfd) with `refiner_probe` in an explicit
+  `--upstream`; `docs/results/mipnerf360_room.json` is its byte-for-byte `report.json` (SHA-256 `3bf45831…`) and
+  the room page is rebuilt from it. `git_state` no longer counts the tracked `docs/results/*.acceptance.json`
+  copies as dirty (test first), so the three reports are made from a clean tree at commit 190e425 and record
+  `dirty: false`; `check_record.git_head` is unchanged. docs/03's M6 result note is marked historical; report
+  dates follow the UTC `generated.when` (2026-11-16).
+- Audited state after regeneration: room `pending` (22 pass · 0 fail · 3 pending · 2 exception;
+  `M6.report_regenerated` passes, the only gate that changed); garden (17 pass · 6 pending · 1 exception ·
+  3 not in scope) and simroom (3 pass · 1 pending · 1 exception) unchanged, both `pending`.
+- Checks: `make check` 489 passed, 1 deselected; Ruff, mypy, docs-check clean.
+- Next: owner review of S1; S2–S5 continue in `.worktrees/`.
+- Open: the owner items of S1 — the push that lets CI run (S1-A10, then `make check-record` for
+  `M0.check_green`), the `M1.ply_opens` attestation, a decision on `M3.silhouette_alignment`; garden resume and
+  throughput runs; re-review Minor 2 (`outside_evidence` table) and Minor 3 (ADR-023 conditions) are owner items.
+
+## 2026-11-17 — S5 browser viewer built and closed on `s5/browser-viewer` (not merged, not pushed)
+
+- Built S5 (roadmap step 5) by subagent tasks with a review after each: `world2 viewer export` writes a
+  viewer bundle `world2.viewer-bundle/1` (per-object splat pieces, program, labels overlay, rollout tracks
+  matched by accepted program hashes; ADR-032, proposed); the web app under `viewer/` (three + Spark 2.4.0,
+  ADR-033, proposed) shows the splat, object boxes and names, replays rollout tracks, previews and exports
+  an edit file `world2.edits/1`, loads an edit file, and switches between the before and after world of an
+  edited bundle (`--edit NAME --with-before`); `world2 viewer serve` binds `127.0.0.1` only; bench mode and
+  `viewer bench-record` exist for the owner's bench.
+- Final whole-branch review in two seats, one fix wave (`99ce156..9132b8c`), one re-review: 48 findings
+  addressed, none open, no Critical or Important left; six new minors are parked in the S5 ledger.
+- Acceptance (S5 §6.1): A1–A9 met; A10 pending (owner bench on the reference device); A11 pending (INT-1,
+  timed `make check` on the merged branch); A12 partly met (ADR-033 proposed, two runner-up claims `[verify]`).
+- S5-A9 on the room: bundle exported after the fix wave with the viewer built at `9132b8c` (`bundle.json`
+  sha256 `98e1b273…35ea`), `make viewer-e2e-room`: 592 corners on frames [0, 14, 29, 44, 59], largest error
+  2.571e-6 px (limit 2 px); the 5 cm fault gives 9.75 px and fails. The bundle is under `out/` and not in git.
+- Checks at the closing commit: `make check` exits 0 (652 passed, 1 deselected, generated blocks current;
+  a plain run with Node on the PATH, the Node-free run is repeated at INT-1); the fix wave recorded
+  `make viewer-check` (166 tests), `make viewer-e2e` (9 browser tests) and `make e2e-cpu` green at `9132b8c`.
+- No gate threshold changed. `docs/results/viewer.json` has no bench entry. Nothing pushed, merged or published.
+- Next: integration of the v1.0 branches (INT-1 timing and the Node-free run, INT-2 goldens), the owner's
+  bench for A10, the owner's review of the CI viewer job (`.github/`, commit `99ce156`).
+- Open: ADR-032 and ADR-033 are proposed; the S5 thresholds stay `[estimate]`; the reference device is this
+  Mac, provisional; CI runs `make viewer-check` only (no browser test); the parked minors and every
+  controller ruling are listed in the S5 report to the owner.
+
+## 2026-11-18 — S3 object edit: built, final review and fix wave, not merged
+
+- Done: S3 is built on branch `s3/object-edit` (33 commits on S1's head 01e54fe, which is merged in; nothing
+  pushed, not merged). Plan `docs/superpowers/plans/2026-11-16-s3-object-edit.md`, Tasks 1–9 plus the R2 fix,
+  M1 (merge of S1's head) and 6b, each with a task review: edit files and ops (`move`, `remove`, `add` of a box,
+  `set`; ADR-029, ADR-031), splat edit and residue, placement and settle, the `edit` stage with its merged index,
+  scan and `edit-pick` with a CPU dry plan, the critic on impossible edits, the four `S3.*` gates in the register
+  (logged, `binding: false`), the Edits section of the results page and `world2 report --add-artifacts`.
+  Room GPU runs on the free T4, 0.989 allocated GPU-h of the 2.0 h ceiling: R1 scan (`-s3scan-v1`, 0.595; 39 of
+  67 objects, all with at least 1,000 Gaussians), R2 demo (`-s3demo-v1`, 0.156; ended `partial`, clip planning
+  failed on the real room and was fixed on CPU), R2b demo (`-s3demo-v2`, 0.238; complete). Pulls are under the
+  main checkout's `out/s3/`.
+- Room demo (move 26, remove 18): source unchanged, determinism and settle (0.000106 m) pass; locality fails,
+  minimum 37.81 dB at view 8 against 40 dB `[estimate]` (median 66.86 dB; 3 of 24 views below 40); residue 0.894
+  for object 26 against the 0.1 warn level (reported, not gated). Critic, 23 valid pairs of 62 tried on 7 of 8
+  objects: AUROC 0.573 (95 % interval 0.454–0.684), embedded 0.469, floating 0.484, ghost 0.816; over the 21
+  distinct pairs 0.569 (0.433–0.692). The result is negative: the interval includes 0.5. ADR-030 (proposed)
+  records it and sets no threshold; 0.70 stays `[estimate]`.
+- Final review (whole branch): 0 Critical, 2 Important, 9 Minor. One fix wave (edeb66c, 7b02077, 2afb2ed): the
+  register reads the demo edit by name, `edits.demo.gates.*`, never the index's top-level copy (I1, spec
+  amendment (s)); absolute local paths removed from the runbook and the plan (I2); `add` mass must be positive;
+  `edit_splats` checks the program's base; an unreachable seed check removed from `pair_valid`; citations and
+  long lines. The scoped re-review approved all ten fixes. One Minor (`bootstrap_auroc` `paired` argument in the
+  shared `jepa/critic.py`) is deferred to integration.
+- Audited state after regeneration (reports made from a clean tree at 2afb2ed, commit 19ea842): room `pending`
+  (22 pass · 0 fail · 3 pending · 2 exception; five logged gates, `S3.locality_psnr` reads fail (logged));
+  garden `pending` (17 pass · 6 pending · 1 exception · 7 not in scope); simroom `pending` (3 pass · 1 pending ·
+  1 exception · 27 not in scope). The room report's four S3 rows name `edits.demo.gates.*`; values, statuses and
+  the evidence hash are unchanged. This commit also corrects the Edit index row of `memory/GLOSSARY.md`.
+- Checks: `make check` 705 passed, 1 deselected (124 s on an idle machine, 580 s on the closing run under
+  load); Ruff, mypy, docs-check clean. `make e2e-cpu` passes on 19ea842 (SimRoom acceptance: 1 pass, 31 not in
+  scope).
+- Next: owner review of S3; S2 closes after its evaluation kernel; then the integration of S1–S5 (INT-1: timed
+  `make check` on the merged branch, where S3 alone already reads about 124 s against the 120 s mark; INT-2: the
+  stable tie sort of the CPU renderer against S2's goldens).
+- Open: the locality failure on the room must be addressed before any ADR makes the S3 gates binding; ADR-029,
+  ADR-030 and ADR-031 are proposed, not accepted; spec amendments (m)–(p) await the owner (S3 §9), and (j), (k),
+  (q), (r), (s) are controller amendments open to veto; the critic does not see embedded or floating edits on
+  the room; the scan covered 39 of 67 objects and R1's locality ranks predate the camera fix; mesh `add` is
+  deferred; the deferred minors are in the workspace ledger. S3 counts GPU in allocated hours, S2 in session
+  wall hours; the owner confirms the unit.
+
+## 2026-11-18 — S2 blocked motion: built, evaluated (exit `open`), final review and fix wave, not merged
+
+- Done: S2 is built on branch `s2/blocked-motion` (32 commits on S1's head 01e54fe, this one included; S1's closure is
+  merged in; nothing pushed, not merged). Plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10,
+  the freeze follow-ups F1–F4 and the closing task C1, each with a task review: the shared episode sampler and
+  `plan_protocol`, the counterfactual probe of the blocked head (14-action panel) and `probe_metrics`, the four arms
+  (`head`, `nohead`, `posterior`, `costonly`) and the `blocked_correction` protocol key, fix B (posterior
+  moved-or-stayed check) and the fix D check, the stage `blocked_motion` with its kernel config, the frozen evaluation
+  profile with identity, pairing and disjointness checks, the decision CLI (`decide`, `closed` true / false / null)
+  and the S2 ledger, and the logged register entry `M4.blocked_motion` (`binding: false`).
+- Room runs on the free T4 (both kernel version 1): tuning `…-s2-tune` (code 035ddd9, `world2-src` v62, 20 goals, four
+  arms: all 20 / 20, executed A* 16 / 20; fix D did not fire, fix C did not qualify, retire candidate `nohead`), then
+  evaluation `…-s2-eval` (code 6ff5cc5, `world2-src` v64, 80 goals, frozen profile sha256 `96477dd2…`). Evaluation:
+  `head` 79 / 80 (drift 0.0831 m), `nohead` 78 / 80 (0.0782 m), executed A* 73 / 80; paired `nohead` − `head` success
+  −1 (95 % interval −4 to 2). Probe of the head, pooled: recall 0.2741, precision 0.0851, AUROC 0.6625 on 883
+  positives from 15 goals; reverse recall 0.0 on 237 positives (precision undefined). Exit `open`, `closed: null`: the
+  head is neither kept nor retired, no default changes (ADR-035, proposed; `docs/03` §4.5.1). Budget: 2.2444 session
+  wall hours of the 4.0 h ceiling (4.4889 allocated hours on two T4s); the unit awaits the owner.
+- Final review (whole branch): 0 Critical, 2 Important, 7 Minor, plus a triage of the 78 deferred ledger lines. One
+  fix wave (1acc5cc, a74ba59, 1077c46, c47c5f7, 20078fc): the spec's §6.6 states the probe rule as built and as frozen
+  before the evaluation (a class is `pending` when its support is unmet or a point metric is undefined; I1), the stale
+  `eval` lines of the spec (I2), a pool over different episode lists is refused, `choose_margin` refuses non-finite
+  distances, a `blocked` array of the wrong length raises, the eval manifest names the profile values that ran, the
+  non-JSON fallback nulls the rule block, the paired drift flag is named `paired_drift_slack_m`, ledger rows carry
+  `charged_s` and settle checks the version, refusal and test hardening, the doc items, and the move-only split of the
+  decision and the ledger into `eval/blocked_decision.py` and `eval/blocked_ledger.py`. After the wave `decide` on the
+  pulled evaluation gives a file byte-equal to the committed evidence (sha256 `a35bec08…`), and `ledger show` prints
+  the same totals. The scoped re-review found all 43 findings addressed and no new Critical or Important issue; its
+  one new Minor (the episode-list refusal does not reach rows rebuilt from `trace.npz`, so `decide` still relies on
+  the stage's pairing check) is parked with a ruling.
+- Audited state after regeneration (reports made from a clean tree at 20078fc, commit 6b22886): room `pending` (22
+  pass · 0 fail · 3 pending · 2 exception; logged gates `M4.blocked_auroc` pass 0.9614 offline and `M4.blocked_motion`
+  pending); garden `pending` (17 pass · 6 pending · 1 exception · 4 not in scope); simroom `pending` (3 pass · 1
+  pending · 1 exception · 24 not in scope). No gate changed status.
+- Checks: `make check` 667 passed, 1 deselected (312 s on the closing run; during the fix wave, under load, the
+  SimRoom stage fixture hit the 600 s test timeout twice and passed on rerun); Ruff, mypy, docs-check clean. `make
+  e2e-cpu` passes on 6b22886 (SimRoom acceptance: 1 pass, 28 not in scope; the run resumed the predictor checkpoint
+  already under `out/e2e`).
+- Next: owner review of S2; S4 Tasks 5–6 wait on the owner (capture drive, room clip); then the integration of S1–S5
+  (INT-1: timed `make check` on the merged branch, with the SimRoom stage fixture of
+  `tests/test_blocked_motion_stage.py` a first slow-tier candidate; INT-2: S3's stable tie sort against S2's macOS
+  goldens).
+- Open: the exit `open` itself (paths out: a larger evaluation set, a paired-interval retire condition, more reverse
+  data or fix C); whether an undefined precision at met support should read `measured`, which would turn `closed` from
+  `null` to `false` (`decide` can be re-run on the pull at no GPU cost, as a new rule version); the unit of the 4.0 h
+  ceiling; ADR-035 is proposed, not accepted; the keep limits and support minima are `[estimate]`; back-off still
+  reads simulator truth; S2-R9 (fix C) and S2-R10 (garden) were not run; the S2 value goldens are compared on
+  Darwin/arm64 only; the deferred minors are in the workspace ledger. The re-review's notes (a second `yaw_noise`
+  default in `planning_success`, list-length checks in the golden structure test, a private import across the split)
+  are ruled on there and go to integration.
+
+## 2026-11-18 — Local integration `int/v1.0`: S2 + S3 + S5 merged on S1, final review and fix wave, not pushed
+
+- Done: the closed spec branches are merged locally on branch `int/v1.0` (worktree `.worktrees/int-v1`), which
+  starts at S2's head 3e1afa6 (S1's head 01e54fe is in it). Six commits before the review: merge 7f14970
+  (`s3/object-edit` at 6f46829), d259723 (S2's three value goldens re-recorded), ef713af (wording of the golden
+  recorder), merge 3ea9af0 (`s5/browser-viewer` at 2e3df3b), 9500cff (the viewer's edit schema regenerated),
+  fbedec9 (acceptance reports regenerated on the merged tree, counts and phase note). S4 (phone capture) is not
+  in the merge: its Tasks 5–6 wait on the owner's drive and clip. Nothing is pushed; no spec is accepted.
+- Goldens (INT-2): S3's stable tie order in the CPU renderer (`src/world2/render/backend.py`) moves S2's value
+  goldens. They were recorded again from S2's base 1d4d1d7 with only that one line applied, and the result is
+  byte-equal to a recording on the merged tree without S2's three keys. 428 floats differ (plain 18, weighted
+  20, stage 390), 19 NaN-to-NaN pairs are unchanged, no integer, boolean, string, null or list length differs;
+  the largest shift is 17 % in the SimRoom drift after re-localisation. The message of d259723 says 447
+  (19 / 21 / 407): it counted the NaN pairs. The message is not rewritten; 428 is the count.
+- Viewer schema: `viewer/src/generated/edits.schema.json` predated S3's `set` operation and `AddObject.mass` > 0
+  (S5 had merged an early S3 state). It is regenerated with `uv run world2 viewer schema`, never hand-edited; a
+  test keeps it equal to the model.
+- Rulings that stand: the ADR headings in `memory/DECISIONS.md` read 029, 031, 030, 035, 032, 033 (each
+  branch's own append order, then merge order; ADR-034 is unused); `.github/workflows/ci.yml` is S5's file
+  unchanged and still awaits owner review before any push.
+- Final review (whole branch, 3e1afa6..fbedec9): 0 Critical, 3 Important, 7 Minor. One fix wave (d6e5782):
+  a home-directory path in the S5 plan document is made relative and a test now refuses such a path in any
+  tracked file; S3's `set` operation in the viewer gets its own reason text, a pinned test and its place in the
+  spec and the runbook (a `set` still holds back the preview of its object's moves, because it may change
+  mobility and the page's export writes moves only); a damaged `edits.json` makes `world2 viewer export --edit`
+  refuse instead of ending in a traceback; a test exports an edited world whose edit holds a `set`; `CLAUDE.md`
+  (ADR range, repo layout), `docs/05-prd.md` §5, the S3 spec status, the `docs/03` Related line, one test
+  docstring and this file's header line are brought up to the merged tree.
+  The re-review of the wave reads all ten findings addressed and no new breakage. The review's second Important
+  finding (I2), that the integration had no entry in this file, is closed by this entry.
+- Audited state (reports made from a clean tree at 9500cff, committed in fbedec9; not regenerated after the fix
+  wave, which touches no gate, evidence map or generated block; `acceptance --verify` passes on the closing
+  head): room `pending` (22 pass · 0 fail · 3 pending · 2 exception; six logged gates: `M4.blocked_auroc` pass,
+  `M4.blocked_motion` pending, `S3.source_unchanged` pass, `S3.locality_psnr` fail, `S3.settle_penetration`
+  pass, `S3.determinism` pass); garden `pending` (17 pass · 6 pending · 1 exception · 8 not in scope); simroom
+  `pending` (3 pass · 1 pending · 1 exception · 28 not in scope). No gate changed status against its branch.
+- Checks: `make check` passes on the closing tree (986 CPU tests, 1 deselected); on d6e5782 `make viewer-check`
+  passes (168 Vitest tests) and `make viewer-e2e` passes (9 Playwright tests); `make e2e-cpu` passed on fbedec9.
+- Next: owner decisions (below); S4 Tasks 5–6 when the drive is mounted and the clip exists; then S4 joins
+  `int/v1.0` and the v1.0 definition of done is read against the merged branch.
+- Open: push, pull request or merge of `int/v1.0` (the owner's call; nothing is pushed); owner review of
+  `ci.yml`, with the `npm audit` report of `viewer/` (5 high-severity advisories in S5's lockfile) and the
+  bundle-size warning; INT-1, the timing of `make check` (one run takes about 340 s on the loaded machine; the
+  median of three idle runs and a slow-tier split by ADR are still to do, and S5-A11 stays pending on it);
+  `S3.locality_psnr` fails on the room (logged, 37.81 dB against 40 `[estimate]`); ADR-029 … 033 and ADR-035 are
+  proposed; S2's goldens are compared on Darwin/arm64 only (the first Linux CI run is the test); the status
+  columns of the PRD requirement tables are out of date (a sweep at v1.0 acceptance); the deferred minors are
+  in the workspace ledger. Four statements in `docs/05-prd.md` §5 are still out of date and go
+  to the same sweep (reports "generated 2026-11-16"; "Edit, own capture, viewer — not built"; "489 CPU tests" on
+  `codex/new-approach`; blocked motion "subject of S2"). The message of d6e5782 labels the export refusal (I4) and
+  the `set` export test (T1); the review calls them M3 and M7, and the message is not rewritten. S3's amendments
+  (q), (r), (s) stay open to veto, as S3's own entry says; (m)–(p) await the owner.
+
+## 2026-11-23 — `int/v1.0` pushed as PR #3; `main` merged in with the v1.0 tree kept, Part H not carried
+
+- Done: `int/v1.0` (1ffc050) was pushed on 2026-11-18 and PR #3 was opened against `main`. The PR conflicts with
+  `main` in 21 files, so it cannot be merged and its CI run does not start. The cause: the two are parallel lines
+  from the base 9b7b603 (Part G). `main` is 37 commits past it: Part H of 2026-11-09 (32 commits, which reached
+  `main` without a pull request), the shared capture registry (PR #1) and `.github/CODEOWNERS` (PR #2).
+  `int/v1.0` is 120 commits past it and never held Part H; its five registry files are byte-identical to main's.
+  Ruling of the orchestrating session (2026-11-23, taken because the owner's answer could not be collected):
+  Part H is not carried. Merge f850d03 (parents 1ffc050, 07bb421) keeps the tree of 1ffc050 and carries only
+  `.github/CODEOWNERS` and main's Part H entry of this file, word for word, between the second 2026-11-09 entry
+  and the Part G entry, with a dated note under its heading. ADR-036 (proposed) lists the eight groups that are
+  not carried, each with its counterpart in this tree, and three candidates for a later port (garden refiner
+  evidence, seeded plan evaluation, naming crop modes and size prior). Found while writing it: the room evidence
+  map already reads the Part H output `name_objects` v7, whose naming code (size prior, minimum views) is not in
+  this tree; no evidence file changes. `CLAUDE.md` now states the push, PR #3 and the merge.
+- Validation (final tree): `git diff --quiet 1ffc050 HEAD -- src tests configs viewer kaggle docs/results Makefile
+  pyproject.toml uv.lock` exit 0; `make check` exit 0 (986 passed, 1 deselected); `uv run world2 docs-sync
+  --check` exit 0; acceptance dry runs into a scratch folder exit 2 (`pending`) for room (22 pass · 0 fail ·
+  3 pending · 2 exception), garden (17 pass · 6 pending · 1 exception · 8 not in scope) and simroom (3 pass ·
+  1 pending · 1 exception · 28 not in scope), equal to the committed reports except the `generated` block, and
+  `--verify` exit 0 for each. Before the merge commit, `make lint docs-check` exit 0. The viewer is not re-run
+  (`viewer/` is byte-identical to the tree checked on d6e5782).
+- Next: the controller pushes `int/v1.0` to update PR #3; the first CI run on Linux (also the first comparison
+  of S2's goldens off Darwin/arm64); the owner reviews `.github/workflows/ci.yml` and ADR-036.
+- Open threads: S4 Tasks 5–6 wait on the owner's drive and clip; INT-1, the timing of `make check`; the Part H
+  port candidates of ADR-036, each its own reviewed task.
+
+## 2026-11-23 — PR #3 merged by the owner; first CI run of the v1.0 tree: two test defects, fix on a branch
+
+- Done: the owner merged PR #3 (`int/v1.0` into `main`, https://github.com/shengvic/world2/pull/3) on 2026-11-23
+  at 03:17:56 UTC. Merge commit `173bfb5`, parents `07bb421` (the previous `main`) and `b171c28` (the reviewed head
+  of `int/v1.0`); its tree is identical to the tree of `b171c28` (`git diff --quiet b171c28 173bfb5` exits 0). The
+  PR description said "**ADR-036** is `proposed`: merging this PR is the owner's acceptance of leaving Part H out
+  of the tree." and "ADR-029 … 033 and ADR-035 are `proposed`; no spec is accepted by this PR." So the merge is
+  recorded (ADR-037) as the acceptance of ADR-036 and of nothing else: ADR-029 … 033 and ADR-035 stay proposed,
+  no spec is accepted, ADR-021 and ADR-022 stay proposed. `main` holds S1, S2, S3 and S5; S4 is not on `main`
+  (its Tasks 5–6 wait on the owner's drive and clip, in `.worktrees/s4-phone-capture`). The spec branches `s2/…`,
+  `s3/…`, `s4/…`, `s5/…` and `codex/new-approach` are not pushed.
+- CI: the workflow `ci` has three jobs: `check (3.11)`, `check (3.13)`, `viewer`. Run 45103574756 (pull request,
+  head `b171c28`), attempt 1, 2026-11-23 03:02 UTC: no job started; the annotation on each job read "The job was
+  not started because recent account payments have failed or your spending limit needs to be increased." No step
+  ran; this was an account state, not a test result. Attempt 2 (re-run of the failed jobs, started 03:10:55 UTC)
+  did start on GitHub's `ubuntu-latest` runners: `viewer` passed (168 Vitest tests; `npm ci` reported 0
+  vulnerabilities); `check (3.11)` and `check (3.13)` failed in the Test step, each with `2 failed, 979 passed,
+  5 skipped, 1 deselected`. Lint and type check passed; the "CPU end-to-end" step did not run, because it follows
+  Test. Run 45105149588 (push to `main`, `173bfb5`): the same result. `main` is red on CI at `173bfb5`. The owner
+  merged while the two `check` jobs of attempt 2 were still in the Test step.
+- The two failing tests are test defects that show only on the runner; no product code is involved.
+  `tests/test_check_record.py::test_make_target_runs_check_first_then_the_record`: CI starts pytest with
+  `make test`, so the test's child `make -n check-record` inherits `MAKELEVEL` / `MAKEFLAGS`, and GNU Make 4 prints
+  `make[N]: Entering/Leaving directory` lines; the record line was then not the last line (`assert 9 == (11 - 1)`).
+  `tests/test_edit_cli.py::test_edit_help_shows_the_dedicated_command`: on the runner (`GITHUB_ACTIONS` set) the
+  help text is rendered with ANSI styling, which splits the option names, so `--edits` was not found.
+- Fix: commit `c5a27c5` on the branch `fix/ci-linux-tests` (from `173bfb5`), tests only
+  (`tests/test_check_record.py`, `tests/test_edit_cli.py`): the child `make` gets a clean Make environment and
+  `--no-print-directory`; the help text is matched after the ANSI sequences are removed; no assertion is removed.
+  Task review: 0 Critical, 0 Important, 4 Minor (deferred). Checked on GNU Make 4.4.1 in a container: the unfixed
+  call gives the 11 lines of the CI failure, the fixed call gives 7 lines with the record line last. The branch is
+  not pushed; the push and its pull request wait for the owner. Until it is merged, `main` stays red on CI.
+- Corrections to earlier statements (the PR #3 description, and for the second also the entry of 2026-11-18):
+  "S2's value goldens were compared on Darwin/arm64 only; that CI run will be the first on Linux." Not so:
+  `tests/s2_golden.py::compare_values` skips off the recording platform by design; the 5 skipped tests of the CI
+  runs are those value comparisons. On Linux only the structure of the goldens is checked
+  (`test_golden_structure`); the values are still compared on Darwin/arm64 only. "`npm audit` reports 5
+  high-severity advisories in `viewer/package-lock.json`": on 2026-11-23 both the CI install (`npm ci`) and a local
+  `npm audit` in `viewer/` report 0 vulnerabilities; the lockfile did not change, the earlier count was read on
+  2026-11-18.
+- Checks: `make check` on `c5a27c5`: 986 passed, 1 deselected. Gate verdicts are unchanged: room 22 pass · 0 fail ·
+  3 pending · 2 exception; garden 17 · 0 · 6 · 1; simroom 3 · 0 · 1 · 1.
+- Next: push `fix/ci-linux-tests` and open its pull request on the owner's go-ahead; after a green CI run on
+  `main`: `make check-record` for `M0.check_green`, then regenerate the acceptance reports; S4 Tasks 5–6 when the
+  drive is mounted and the clip exists.
+- Open: `M0.check_green` is still pending: `make check-record` needs a green CI run of the commit it records, and
+  there is none yet. For the owner, unchanged: review of `.github/workflows/ci.yml` (the viewer job; the bundle-size
+  warning of the build); `S3.locality_psnr` 37.81 dB against 40 dB `[estimate]` (logged, not binding); ADR-029 …
+  033 and ADR-035; S3's amendments; S5-A10 (the frame-rate bench on the reference device); INT-1 (the timing of
+  `make check`); the room evidence reads `name_objects` v7, made with Part H naming code that is not in the tree
+  (ADR-036); the PRD sweep named in the entry of 2026-11-18.

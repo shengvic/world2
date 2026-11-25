@@ -1,0 +1,489 @@
+{
+ "astar_baseline_kind": "executed",
+ "astar_reachable_rate": 1.0,
+ "astar_success_rate": 0.0,
+ "backoff_after": 3,
+ "backoff_steps": 2,
+ "blocked_head": {
+  "accuracy": 1.0,
+  "auroc": NaN,
+  "f1": 0.0,
+  "n": 12,
+  "pos_rate": 0.0,
+  "precision": 0.0,
+  "recall": 0.0
+ },
+ "blocked_head_available": true,
+ "blocked_trace_precision": "float32_unrounded",
+ "cem": {
+  "blocked_threshold": 0.5,
+  "blocked_weight": 2.0,
+  "collision_weight": 4.0,
+  "heading_weight": 0.3,
+  "horizon": 3,
+  "n_samples": 16,
+  "pose_anchor": "current",
+  "pose_weight": 2.0
+ },
+ "clip_len": 8,
+ "collision_margin_m": 0.1,
+ "context": 2,
+ "goal_clip": true,
+ "image": [
+  64,
+  48
+ ],
+ "localization": "deadreckon",
+ "lookahead_m": 0.9,
+ "mean_closest": 2.2867439422546627,
+ "mean_drift_after_reloc_m": 0.063,
+ "mean_drift_before_reloc_m": 0.187,
+ "mean_drift_deg": 5.000000323093639,
+ "mean_drift_m": 0.08351223459674834,
+ "mean_final_dist": 2.3436624241378055,
+ "mean_pose_err_1step_m": 0.10672021346787611,
+ "mean_reloc_shift_m": 0.21200000000000002,
+ "mean_start_dist": 2.3817356759701167,
+ "metric_goal": true,
+ "n_goals": 2,
+ "n_requested_goals": 2,
+ "n_skipped_goals": 0,
+ "per_goal": [
+  {
+   "action_trace": [
+    [
+     0.5677790641784668,
+     -0.5062060952186584
+    ],
+    [
+     0.29833984375,
+     0.7928799986839294
+    ],
+    [
+     -0.736182451248169,
+     1.0
+    ],
+    [
+     0.47148701548576355,
+     1.0
+    ],
+    [
+     -0.49486351013183594,
+     0.759979248046875
+    ],
+    [
+     0.26672041416168213,
+     0.49379390478134155
+    ]
+   ],
+   "astar_execution": {
+    "final_dist": 2.1443249030324534,
+    "fps": 12,
+    "frames": 12,
+    "kind": "executed",
+    "localization": "gt",
+    "max_frames": 12,
+    "n_blocked_moves": 0,
+    "n_replans": 0,
+    "path_length_m": 3.0563212219201077,
+    "reachable": true,
+    "success": false,
+    "travelled_m": 0.7194152239912514
+   },
+   "astar_path_m": 3.0563212219201077,
+   "blocked_head_acc": 1.0,
+   "blocked_pred_trace": [
+    0.4626257121562958,
+    0.46291911602020264,
+    0.45413991808891296,
+    0.45810210704803467,
+    0.4520488977432251,
+    0.45801225304603577
+   ],
+   "blocked_true_trace": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "closest": 2.7480683286925913,
+   "collision_trace": [
+    0.0,
+    1.333,
+    1.333,
+    1.333,
+    1.333,
+    0.0
+   ],
+   "context_trace": [
+    {
+     "normalized_abs_max": 3.1304616928100586,
+     "normalized_rms": 0.9998753666877747,
+     "observed_frames": 1,
+     "padded_frames": 7
+    },
+    {
+     "normalized_abs_max": 3.242692470550537,
+     "normalized_rms": 0.9998716711997986,
+     "observed_frames": 3,
+     "padded_frames": 5
+    },
+    {
+     "normalized_abs_max": 3.242692470550537,
+     "normalized_rms": 0.999872088432312,
+     "observed_frames": 5,
+     "padded_frames": 3
+    },
+    {
+     "normalized_abs_max": 3.2919275760650635,
+     "normalized_rms": 0.9998783469200134,
+     "observed_frames": 7,
+     "padded_frames": 1
+    },
+    {
+     "normalized_abs_max": 3.2919275760650635,
+     "normalized_rms": 0.9998916983604431,
+     "observed_frames": 8,
+     "padded_frames": 0
+    },
+    {
+     "normalized_abs_max": 3.2329235076904297,
+     "normalized_rms": 0.999917209148407,
+     "observed_frames": 8,
+     "padded_frames": 0
+    }
+   ],
+   "drift_after_reloc_m": 0.082,
+   "drift_before_reloc_m": 0.151,
+   "drift_deg": 9.999999787400721,
+   "drift_m": 0.07599746185674297,
+   "drift_trace": [
+    0.081,
+    0.113,
+    0.159,
+    0.094,
+    0.082,
+    0.076
+   ],
+   "est_final": [
+    2.0464,
+    -0.9809,
+    -2.0043
+   ],
+   "final_dist": 2.795558051971949,
+   "goal": 0,
+   "goal_pose_trace": [
+    [
+     1.561,
+     -0.294
+    ],
+    [
+     1.561,
+     -0.294
+    ],
+    [
+     1.561,
+     -0.294
+    ],
+    [
+     1.561,
+     -0.294
+    ],
+    [
+     1.561,
+     -0.294
+    ],
+    [
+     1.539,
+     -0.261
+    ]
+   ],
+   "goal_xy": [
+    -0.05,
+    0.75
+   ],
+   "latent_dist_first": 0.3761,
+   "latent_dist_last": 0.3664,
+   "latent_dist_min": 0.3397,
+   "latent_dist_trace": [
+    0.3761,
+    0.3397,
+    0.3882,
+    0.363,
+    0.341,
+    0.3664
+   ],
+   "n_backoffs": 0,
+   "n_blocked_moves": 0,
+   "n_est_blocked": 0,
+   "n_reloc": 1,
+   "n_replans": 0,
+   "n_waypoint_steps": 6,
+   "path_corners": 2,
+   "plan_goal_dist_trace": [
+    0.844,
+    0.878,
+    0.933,
+    0.943,
+    0.866,
+    0.768
+   ],
+   "pose_err_1step_m": 0.07424291719992955,
+   "pose_final": [
+    2.1125,
+    -1.0183,
+    -2.1788
+   ],
+   "reloc_trace": [
+    {
+     "drift_after_deg": 10.0,
+     "drift_after_m": 0.082,
+     "drift_before_deg": 0.0,
+     "drift_before_m": 0.151,
+     "n_renders": 54,
+     "score_best": 5.294,
+     "score_est": 14.408,
+     "shift_deg": 10.0,
+     "shift_m": 0.224,
+     "step": 4
+    }
+   ],
+   "start": [
+    2.15,
+    -1.05
+   ],
+   "start_dist": 2.842534080710379,
+   "steps": 6,
+   "success": false,
+   "travelled_m": 0.37804963986078916,
+   "yaw_off": 0.66
+  },
+  {
+   "action_trace": [
+    [
+     -0.9187106490135193,
+     -0.7404810190200806
+    ],
+    [
+     1.0,
+     0.44300711154937744
+    ],
+    [
+     -0.9280951023101807,
+     1.0
+    ],
+    [
+     0.7111353874206543,
+     1.0
+    ],
+    [
+     -0.9280951023101807,
+     1.0
+    ],
+    [
+     0.336556077003479,
+     0.5626426339149475
+    ]
+   ],
+   "astar_execution": {
+    "final_dist": 1.1218657191859853,
+    "fps": 12,
+    "frames": 12,
+    "kind": "executed",
+    "localization": "gt",
+    "max_frames": 12,
+    "n_blocked_moves": 0,
+    "n_replans": 0,
+    "path_length_m": 1.9209372712298547,
+    "reachable": true,
+    "success": false,
+    "travelled_m": 0.7994934086291694
+   },
+   "astar_path_m": 1.9209372712298547,
+   "blocked_head_acc": 1.0,
+   "blocked_pred_trace": [
+    0.47133418917655945,
+    0.461272269487381,
+    0.44126617908477783,
+    0.4477808475494385,
+    0.4107065498828888,
+    0.44236332178115845
+   ],
+   "blocked_true_trace": [
+    0.5,
+    0.0,
+    0.5,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "closest": 1.825419555816734,
+   "collision_trace": [
+    2.667,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0
+   ],
+   "context_trace": [
+    {
+     "normalized_abs_max": 3.247807502746582,
+     "normalized_rms": 0.9998735785484314,
+     "observed_frames": 1,
+     "padded_frames": 7
+    },
+    {
+     "normalized_abs_max": 3.260748863220215,
+     "normalized_rms": 0.9998724460601807,
+     "observed_frames": 3,
+     "padded_frames": 5
+    },
+    {
+     "normalized_abs_max": 3.260748863220215,
+     "normalized_rms": 0.9998689293861389,
+     "observed_frames": 5,
+     "padded_frames": 3
+    },
+    {
+     "normalized_abs_max": 3.3432743549346924,
+     "normalized_rms": 0.9998684525489807,
+     "observed_frames": 7,
+     "padded_frames": 1
+    },
+    {
+     "normalized_abs_max": 3.369793653488159,
+     "normalized_rms": 0.9998717308044434,
+     "observed_frames": 8,
+     "padded_frames": 0
+    },
+    {
+     "normalized_abs_max": 3.3697938919067383,
+     "normalized_rms": 0.9998801946640015,
+     "observed_frames": 8,
+     "padded_frames": 0
+    }
+   ],
+   "drift_after_reloc_m": 0.044,
+   "drift_before_reloc_m": 0.223,
+   "drift_deg": 8.587865566517047e-07,
+   "drift_m": 0.0910270073367537,
+   "drift_trace": [
+    0.107,
+    0.103,
+    0.064,
+    0.116,
+    0.044,
+    0.091
+   ],
+   "est_final": [
+    0.2271,
+    1.62,
+    0.0689
+   ],
+   "final_dist": 1.8917667963036617,
+   "goal": 1,
+   "goal_pose_trace": [
+    [
+     0.862,
+     0.91
+    ],
+    [
+     0.825,
+     1.058
+    ],
+    [
+     0.852,
+     1.014
+    ],
+    [
+     0.862,
+     0.91
+    ],
+    [
+     0.862,
+     0.91
+    ],
+    [
+     0.862,
+     0.91
+    ]
+   ],
+   "goal_xy": [
+    1.45,
+    0.25
+   ],
+   "latent_dist_first": 0.1604,
+   "latent_dist_last": 0.1941,
+   "latent_dist_min": 0.133,
+   "latent_dist_trace": [
+    0.1604,
+    0.1362,
+    0.133,
+    0.1911,
+    0.2988,
+    0.1941
+   ],
+   "n_backoffs": 0,
+   "n_blocked_moves": 2,
+   "n_est_blocked": 0,
+   "n_reloc": 1,
+   "n_replans": 2,
+   "n_waypoint_steps": 6,
+   "path_corners": 0,
+   "plan_goal_dist_trace": [
+    1.019,
+    0.89,
+    0.983,
+    1.061,
+    1.107,
+    0.841
+   ],
+   "pose_err_1step_m": 0.13919750973582268,
+   "pose_final": [
+    0.229,
+    1.711,
+    0.0689
+   ],
+   "reloc_trace": [
+    {
+     "drift_after_deg": 0.0,
+     "drift_after_m": 0.044,
+     "drift_before_deg": 0.0,
+     "drift_before_m": 0.223,
+     "n_renders": 54,
+     "score_best": 1.668,
+     "score_est": 14.235,
+     "shift_deg": 0.0,
+     "shift_m": 0.2,
+     "step": 4
+    }
+   ],
+   "start": [
+    0.25,
+    1.75
+   ],
+   "start_dist": 1.9209372712298547,
+   "steps": 6,
+   "success": false,
+   "travelled_m": 0.5198919256528219,
+   "yaw_off": 0.07
+  }
+ ],
+ "reloc": {
+  "every": 5,
+  "steps": 3,
+  "xy_m": 0.3,
+  "yaw_deg": 15.0
+ },
+ "success_rate": 0.0,
+ "total_backoffs": 0,
+ "total_blocked_moves": 2,
+ "total_est_blocked": 0,
+ "total_relocs": 2,
+ "total_replans": 2,
+ "waypoints": true,
+ "yaw_source": "command"
+}

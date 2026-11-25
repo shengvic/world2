@@ -8,6 +8,7 @@ protocol with its ablation columns (ADR-014), the refiner LPIPS table, then ever
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ STAGES = (
     "refiner_probe",
     "refiner_train",
     "refiner_eval",
+    "edit",
 )
 
 # plan-eval protocol columns: metrics key → column title (ADR-014: the headline is `planning`)
@@ -99,7 +101,93 @@ def collect(artifacts: Path, scene: str, versions: dict[str, Any] | None = None)
         if stage in versions:
             src["version"] = versions[stage]
         report["sources"][stage] = src
+    if isinstance(report["stages"].get("edit"), dict):
+        _embed_edit_metrics(report["stages"]["edit"], Path(report["sources"]["edit"]["path"]).parent)
     return report
+
+
+def _embed_edit_metrics(index: dict[str, Any], stage_dir: Path) -> None:
+    """Each edit's own ``metrics.json`` (the index entry's ``path``, under the edit stage's directory) at
+    ``edits.<name>.metrics``; a missing file gives ``None`` and the name in ``missing_edits``."""
+    missing: list[str] = []
+    for name, entry in (index.get("edits") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        p = stage_dir / str(entry.get("path") or f"{name}/metrics.json")
+        entry["metrics"] = load_json(p) if p.exists() else None
+        if entry["metrics"] is None:
+            missing.append(str(name))
+    index["missing_edits"] = missing
+
+
+ADDED_BY = "report --add-artifacts"  # `sources.<stage>.added_by` of a stage merged into a report.json
+
+
+def _added(report: dict[str, Any], stage: str) -> bool:
+    return _source(report, stage).get("added_by") is not None
+
+
+class ReportMergeError(ValueError):
+    """``add_artifacts`` refused a merge: a stage already in the base report, or a key naming no added stage."""
+
+
+def add_artifacts(
+    base: dict[str, Any],
+    root: Path,
+    scene: str,
+    kernels: dict[str, str],
+    versions: dict[str, int],
+) -> dict[str, Any]:
+    """``base`` (a report JSON) plus every stage ``collect(root, scene)`` finds, for a stage the eval kernel does
+    not mount (``edit``). An added source has the keys ``collect`` gives one, with ``path`` relative to ``root``
+    (POSIX) and ``status`` / ``commit`` / ``finished`` read from the stage's manifest (``None`` when absent);
+    ``kernel`` / ``version`` come only from ``kernels`` / ``versions``, keyed ``<stage>`` or
+    ``<stage>.<upstream>`` (the latter writes ``sources.<stage>.upstream.<upstream>``). ``generated`` and every
+    existing stage and source are kept as they are; each added source is marked ``added_by``. Raises
+    :class:`ReportMergeError` (no stage under ``root``, a clash, a bad key) before returning anything."""
+    root = Path(root)
+    added = collect(root, scene)
+    if not added["stages"]:
+        raise ReportMergeError(f"no stage found under {root}")
+    clash = sorted(s for s in added["stages"] if s in (base.get("stages") or {}) or s in (base.get("sources") or {}))
+    if clash:
+        raise ReportMergeError(f"stage(s) already in the report: {', '.join(clash)}")
+    for key in (*kernels, *versions):
+        stage, _, up = key.partition(".")
+        if stage not in added["stages"] or (key != stage and not up):
+            found = ", ".join(added["stages"]) or "none"
+            raise ReportMergeError(f"{key!r} names no added stage (stages found under {root}: {found})")
+    sources: dict[str, Any] = {}
+    for stage, src in added["sources"].items():
+        try:
+            rel = Path(src["path"]).resolve().relative_to(root.resolve()).as_posix()
+        except ValueError as e:
+            raise ReportMergeError(f"{stage}: metrics.json is not under {root}") from e
+        new: dict[str, Any] = {
+            "path": rel,
+            "kernel": kernels.get(stage),
+            "commit": src.get("commit"),
+            "status": src.get("status"),
+            "finished": src.get("finished"),
+            "added_by": ADDED_BY,
+        }
+        if stage in versions:
+            new["version"] = versions[stage]
+        ups: dict[str, dict[str, Any]] = {}
+        for key in sorted({*kernels, *versions}):
+            st, _, up = key.partition(".")
+            if st == stage and up:
+                ups[up] = {"kernel": kernels.get(key), "version": versions.get(key)}
+        if ups:
+            new["upstream"] = ups
+        sources[stage] = new
+    merged = {
+        **base,
+        "stages": {**(base.get("stages") or {}), **added["stages"]},
+        "sources": {**(base.get("sources") or {}), **sources},
+    }
+    # key order as `save_json` writes it, so this run's page equals a later `--json` render of the saved file
+    return dict(json.loads(json.dumps(merged, sort_keys=True)))
 
 
 def _fmt(v: Any) -> str:
@@ -196,7 +284,7 @@ def sources_table(report: dict[str, Any]) -> list[str]:
         commit = str(s.get("commit") or "—")
         rows.append(
             [
-                stage,
+                f"{stage} (added)" if s.get("added_by") is not None else stage,
                 f"`{s['kernel']}`" if s.get("kernel") else "—",
                 str(s["version"]) if s.get("version") is not None else "—",
                 commit[:12] if commit != "—" else commit,
@@ -252,7 +340,14 @@ def scoreboard(report: dict[str, Any]) -> list[list[str]]:
         classes = _get(n, "classes", default={}) or {}
         top = ", ".join(f"{k} {v}" for k, v in list(classes.items())[:6])
         value = f"{_f0(n.get('n_named'))} of {_f0(n.get('n_objects'))}" + (f" ({top})" if top else "")
-        add("M2", "name_objects", "named objects (CLIP, ADR-015)", value)
+        version = _source(report, "name_objects").get("version")
+        how = [f"kernel v{_f0(version)}"] if version is not None else []
+        if n.get("size_prior") is not None:
+            how.append("size prior " + ("on" if n["size_prior"] else "off"))
+        if n.get("min_views") is not None:
+            how.append(f"min views {_f0(n['min_views'])}")
+        settings = f"; {', '.join(how)}" if how else ""
+        add("M2", "name_objects", f"named objects (CLIP, ADR-015{settings})", value)
     ro = st.get("rollouts")
     if ro:
         a = _get(ro, "actions", default={}) or {}
@@ -294,7 +389,9 @@ def scoreboard(report: dict[str, Any]) -> list[list[str]]:
         add(
             "M4",
             "jepa_plan_eval",
-            "critic AUROC (gate ≥ 0.8; shuffle / reverse / wrong actions)",
+            f"critic AUROC on this evaluation's {_f0(c['n_clips'])} clips (shuffle / reverse / wrong actions)"
+            if c.get("n_clips")
+            else "critic AUROC on this evaluation's clips (shuffle / reverse / wrong actions)",
             f"{_num(c.get('auroc_mean'))} ({parts})",
         )
         ho = _get(pe, "held_out", default={}) or {}
@@ -437,31 +534,196 @@ def refiner_table(re_: dict[str, Any]) -> list[str]:
     return _table(["", *[t for t, _ in cols]], rows)
 
 
-def to_markdown(report: dict[str, Any], title: str | None = None) -> str:
+def outside_evidence(acceptance: dict[str, Any], evidence_files: dict[str, str], page_file: str | None) -> list[str]:
+    """Rows of the gates whose evidence is a file other than this page (`evidence_files`: source -> shown path)."""
+    rows: list[list[str]] = []
+    for gate in acceptance.get("gates") or []:
+        for label, block in (("default", gate.get("default")), ("exception", gate.get("exception"))):
+            ev = (block or {}).get("evidence") or {}
+            shown = evidence_files.get(str(ev.get("source")))
+            if not shown or shown == page_file:
+                continue
+            keys = ev["keys"] if ev.get("keys") is not None else [ev.get("key")]
+            rows.append(
+                [
+                    f"`{gate['id']}`" + ("" if label == "default" else " (exception)"),
+                    _fmt(block.get("value")),
+                    f"`{shown}`",
+                    f"`{ev.get('kernel')}`" if ev.get("kernel") else "—",
+                    ", ".join(f"`{k}`" for k in keys if k is not None) or "—",
+                ]
+            )
+    return _table(["gate", "value", "file", "kernel", "key"], rows) if rows else []
+
+
+def _nm(v: Any, fmt: str = "{:.3g}") -> str:
+    """A number, or ``n/m`` (not measured) when absent or null."""
+    return _num(v, fmt, default="n/m")
+
+
+def _yes_nm(v: Any) -> str:
+    return "n/m" if v is None else ("yes" if v else "no")
+
+
+def _auroc_nm(block: Any) -> str:
+    """``auroc [lo, hi]`` of a critic AUROC block, or ``n/m``."""
+    if not isinstance(block, dict) or block.get("auroc") is None:
+        return "n/m"
+    return f"{_nm(block['auroc'], '{:.3f}')} [{_nm(block.get('lo'), '{:.3f}')}, {_nm(block.get('hi'), '{:.3f}')}]"
+
+
+def _edit_row(name: str, entry: dict[str, Any]) -> list[str]:
+    m: dict[str, Any] = entry["metrics"] if isinstance(entry.get("metrics"), dict) else {}
+    gates: dict[str, Any] = m["gates"] if isinstance(m.get("gates"), dict) else entry.get("gates") or {}
+    ops = ", ".join(
+        f"{op.get('kind')} {op.get('id') if op.get('id') is not None else op.get('new_id')}"
+        for op in m.get("ops") or []
+        if isinstance(op, dict)
+    )
+    locality = _nm(gates.get("locality_psnr_min_db"))
+    verdict = _get(m, "locality_psnr_db", "pass")
+    if locality != "n/m" and isinstance(verdict, bool):
+        locality += " (pass)" if verdict else " (fail)"
+    not_measured = gates.get("not_measured")
+    return [
+        name,
+        ops or "n/m",
+        locality,
+        _nm(m.get("hole_fraction")),
+        _nm(_get(m, "residue_ratio", "max")),
+        _yes_nm(_get(m, "placement", "possible")),
+        _nm(gates.get("settle_penetration_m")),
+        _yes_nm(gates.get("determinism")),
+        _yes_nm(gates.get("source_unchanged")),
+        (", ".join(str(x) for x in not_measured) or "none") if isinstance(not_measured, list) else "n/m",
+        _auroc_nm(_get(m, "critic", "auroc", "overall")),
+    ]
+
+
+def edits_section(report: dict[str, Any]) -> list[str]:
+    """``## Edits`` (S3-R11): one row per edit of the ``edit`` stage, every value read from the edit's own
+    ``metrics.json`` as ``collect`` embedded it; pass/fail is the file's verdict, the report adds no threshold.
+    Nothing when the report has no ``edit`` stage."""
+    index = (report.get("stages") or {}).get("edit")
+    if not isinstance(index, dict):
+        return []
+    edits = {str(k): v for k, v in (index.get("edits") or {}).items() if isinstance(v, dict)}
+    label = _stage_label(report, "edit")
+    label = "the `edit` stage" if label == "edit" else label
+    lines = [
+        "## Edits",
+        "",
+        f"Object edits of {label}, one row per edit, read from each edit's `metrics.json`; "
+        "pass and fail are the file's own verdicts and `n/m` is a value the run did not measure.",
+        "",
+    ]
+    header = ["name", "ops", "locality min dB (pass)", "hole", "residue max", "placement possible", "settle m",
+              "determinism", "source unchanged", "not measured", "critic AUROC overall [lo, hi]"]  # fmt: skip
+    lines += _table(header, [_edit_row(name, entry) for name, entry in edits.items()])
+    notes: list[str] = []
+    for name, entry in edits.items():
+        critic = _get(entry, "metrics", "critic")
+        if isinstance(critic, dict) and "n_pairs_distinct" in critic:
+            notes.append(
+                f"- {name}: {_nm(critic.get('n_pairs_valid'), '{:.0f}')} valid pairs, "
+                f"{_nm(critic.get('n_pairs_distinct'), '{:.0f}')} distinct; AUROC over distinct pairs "
+                f"{_auroc_nm(_get(critic, 'auroc_distinct', 'overall'))}"
+            )
+    missing = index.get("missing_edits") or []
+    if missing:
+        notes.append(f"- per-edit `metrics.json` not found: {', '.join(str(x) for x in missing)}")
+    upstream = _source(report, "edit").get("upstream") or {}
+    for up, info in upstream.items():
+        info = info if isinstance(info, dict) else {}
+        sha = _get(index, "inputs", str(up), "manifest_sha256")
+        version = info.get("version")
+        notes.append(
+            f"- {up}: {info.get('kernel') or 'local'}, version {version if version is not None else 'not recorded'}, "
+            f"manifest {str(sha)[:12] if sha else 'n/m'}"
+        )
+    if notes:
+        lines += [*notes, ""]
+    return lines
+
+
+def to_markdown(
+    report: dict[str, Any],
+    title: str | None = None,
+    acceptance: dict[str, Any] | None = None,
+    eval_kernel: str | None = None,
+    eval_version: int | None = None,
+    evidence_files: dict[str, str] | None = None,
+    page_file: str | None = None,
+) -> str:
+    """The results page; with `acceptance` (a `<scene>.acceptance.json`) the page also holds the marked gate block
+    that `world2 docs-sync` keeps current. `eval_kernel` / `eval_version` name the kernel whose `report.json` this
+    is; with `evidence_files` (source name -> file, from the scene's evidence map) and `page_file` (this page's
+    JSON) the page lists the gates the acceptance report reads from other files."""
     # pipeline order, whatever order the JSON came back in (save_json sorts keys)
     st = dict(sorted(report.get("stages", {}).items(), key=lambda kv: STAGES.index(kv[0]) if kv[0] in STAGES else 99))
     report = {**report, "stages": st}
     gen = report.get("generated", {}) or {}
     when = str(gen.get("when") or datetime.now(UTC).isoformat())[:10]
-    found = ", ".join(st) or "none"
+    added = [s for s in st if _added(report, s)]
+    found_in = [s for s in st if s not in added]
+    found = f"{len(found_in)} stages found: " + (", ".join(found_in) or "none")
+    if added:
+        noun = "stage" if len(added) == 1 else "stages"
+        found += (
+            f"; {len(added)} {noun} added with `world2 report --add-artifacts` from its own kernel's pulled output: "
+            + ", ".join(added)
+        )
     at = f" (eval at commit `{str(gen['commit'])[:12]}`)" if gen.get("commit") else ""
+    status_extra = ""
+    if acceptance is not None:
+        acc_gen = acceptance.get("generated") or {}
+        when = max(when, str(acc_gen.get("when") or "")[:10])
+        if acc_gen.get("commit"):
+            acc_at = f"acceptance report at commit `{str(acc_gen['commit'])[:12]}`"
+            at = f"{at[:-1]}; {acc_at})" if at else f" ({acc_at})"
+        status_extra = "; the acceptance gate block is generated by `world2 docs-sync` from the acceptance report"
+    kernel = "the eval kernel"
+    if eval_kernel:
+        kernel = f"eval kernel `{eval_kernel}`" + (f" v{eval_version}" if eval_version is not None else "")
     lines = [f"# {title or 'Results — ' + str(report['scene'])}", ""]
     lines += [
-        f"- **Status:** generated by `world2 report` from the eval kernel's `report.json` ({len(st)} stages found: "
-        f"{found}); every number comes from a stage's `metrics.json`, nothing is typed by hand",
+        f"- **Status:** generated by `world2 report` from the `report.json` of {kernel} ({found}); "
+        f"every number comes from a stage's `metrics.json`, nothing is typed by hand{status_extra}",
         f"- **Last updated:** {when}{at}",
         "- **Related:** `docs/03-eval-plan.md` (gates), `docs/results/README.md` (images and commentary), "
         "`docs/02-kaggle-orchestration.md` (kernel history), `memory/SESSION_LOG.md`",
         "",
     ]
+    if acceptance is not None:
+        from world2.eval.docs_sync import ACCEPTANCE, _markers, gate_block
+
+        start, end = _markers(ACCEPTANCE)
+        lines += [start, gate_block(acceptance).rstrip("\n"), end, ""]
     if report.get("sources"):
         lines += [
             "## Sources",
             "",
-            "Which kernel output each stage of this page reflects (the chain the eval kernel mounted).",
+            "Which kernel output each stage of this page reflects (the chain the eval kernel mounted)."
+            + (
+                ' A stage marked "added" was not mounted by the eval kernel: it was merged with '
+                "`world2 report --add-artifacts` from that stage's own pulled output."
+                if added
+                else ""
+            ),
             "",
         ]
         lines += sources_table(report)
+    outside = outside_evidence(acceptance, evidence_files, page_file) if acceptance and evidence_files else []
+    if outside:
+        lines += [
+            "## Gate evidence outside this page",
+            "",
+            "These acceptance gates read a file other than this page's JSON (`configs/evidence/"
+            f"{report['scene']}.yaml`). A figure for the same metric in the tables below is this evaluation's own "
+            "and is not the one the gate reads.",
+            "",
+        ]
+        lines += outside
     rows = scoreboard(report)
     if rows:
         lines += ["## Scoreboard", ""]
@@ -487,13 +749,15 @@ def to_markdown(report: dict[str, Any], title: str | None = None) -> str:
         )
         lines.append("")
         lines += refiner_table(re_)
+    lines += edits_section(report)
     lines += ["## All metrics per stage", ""]
     for stage, m in st.items():
         lines.append(f"### {stage}")
         lines.append("")
         lines.append("| metric | value |")
         lines.append("|---|---|")
-        for k, v in flatten(m):
+        # the edit stage's per-edit detail is in `## Edits`; here only the index's own scalars
+        for k, v in flatten(m, depth=0 if stage == "edit" else 2):
             lines.append(f"| {k} | {_fmt(v)} |")
         lines.append("")
     return "\n".join(lines)

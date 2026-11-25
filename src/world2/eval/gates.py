@@ -27,12 +27,17 @@ COMPARATORS: dict[str, Callable[[Any, Any], bool]] = {
     "<=": lambda value, threshold: value <= threshold,
     "<": lambda value, threshold: value < threshold,
     "==": lambda value, threshold: value == threshold,
+    # every measured string is one the threshold accepts (M6: the distinct stage statuses are done or partial)
+    "subset": lambda value, threshold: set(value) <= set(threshold),
 }
-REDUCERS = ("max", "all_equal", "distinct")
+REDUCERS = ("max", "all_equal", "distinct", "is_sha256")
+# Reducers over several values (a `*` key or `keys`); `is_sha256` reads one plain key: true when it holds a
+# 64-character lowercase hex digest (ADR-023: the shared prefix was verified by its hash).
+_SINGLE_REDUCERS = ("is_sha256",)
 # Split kinds come from `world2.jepa.splits.SPLITS`; a window split is not a clean holdout (S1-R6).
 SPLIT_LABELS = {"rollout": "rollout", "window": "legacy"}
 
-_GATE_ID = re.compile(r"M\d\.[a-z0-9_]+")
+_GATE_ID = re.compile(r"[MS]\d\.[a-z0-9_]+")
 _ADR_ID = re.compile(r"ADR-\d{3}")
 _ADR_HEADING = re.compile(r"^## (ADR-\d{3})\b.*\((\w+)[^()]*\)\s*$")
 _KEY_SEGMENT = re.compile(r"[A-Za-z0-9_\-]+|\*")
@@ -74,6 +79,19 @@ class Gate:
     requires_stage: str | None = None
     learned_model: bool = False
     threshold_key: str | None = None  # read the threshold from this key of the evidence source instead
+    note: str | None = None  # shown in the report's Note column; never changes the status
+    commit_key: str | None = None  # the record's commit at this key must equal git HEAD at report time
+    stages_key: str | None = None  # every declared stage `report.STAGES` knows must be a key under this one
+
+
+@dataclass(frozen=True)
+class Condition:
+    """One condition an exception's ADR states, read from evidence like a gate (spec §5.2)."""
+
+    text: str
+    evidence: EvidenceRef
+    comparator: str
+    threshold: Threshold
 
 
 @dataclass(frozen=True)
@@ -88,6 +106,7 @@ class GateException:
     threshold: Threshold | None
     profile: str | None = None
     threshold_key: str | None = None
+    conditions: tuple[Condition, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -131,6 +150,7 @@ _GATE_REQUIRED = {"id", "milestone", "text", "scope", "comparator", "binding", "
 _EXCEPTION_FIELDS = {f for f in GateException.__dataclass_fields__}
 _EXCEPTION_REQUIRED = {"gate", "adr", "protocol", "evidence", "comparator"}
 _EVIDENCE_FIELDS = {"source", "key", "keys", "reduce"}
+_CONDITION_FIELDS = {"text", "evidence", "comparator", "threshold"}
 
 
 def read_yaml(path: Path) -> Any:
@@ -196,6 +216,8 @@ def parse_evidence_ref(ref: Any, name: str) -> EvidenceRef:
         raise GateRegisterError(f"{name}: unknown evidence reduce {reduce!r}; use one of {list(REDUCERS)}")
     if "keys" in ref:
         keys = ref["keys"]
+        if reduce in _SINGLE_REDUCERS:
+            raise GateRegisterError(f"{name}: evidence reduce {reduce!r} reads one plain key, not keys")
         if not isinstance(keys, list) or not keys:
             raise GateRegisterError(f"{name}: evidence keys must be a non-empty list of dotted keys")
         parsed = tuple(parse_key(k, name, "keys", wildcard=False) for k in keys)
@@ -205,7 +227,10 @@ def parse_evidence_ref(ref: Any, name: str) -> EvidenceRef:
     key = parse_key(ref["key"], name)
     if "*" in key.split(".") and reduce is None:
         raise GateRegisterError(f"{name}: evidence key {key!r} selects several values and needs a reduce")
-    if "*" not in key.split(".") and reduce is not None:
+    if reduce in _SINGLE_REDUCERS:
+        if "*" in key.split("."):
+            raise GateRegisterError(f"{name}: evidence reduce {reduce!r} reads one plain key, not a '*' key")
+    elif "*" not in key.split(".") and reduce is not None:
         raise GateRegisterError(f"{name}: evidence reduce applies only to a '*' key or to keys")
     return EvidenceRef(source, key=key, reduce=reduce)
 
@@ -223,9 +248,13 @@ def _comparison(entry: dict[str, Any], name: str) -> tuple[str, Threshold | None
     if (threshold is None) == (threshold_key is None):
         raise GateRegisterError(f"{name}: give exactly one of threshold and threshold_key")
     if threshold_key is not None:
-        if comparator == "==":
-            raise GateRegisterError(f"{name}: threshold_key needs a numeric comparator, not '=='")
+        if comparator in ("==", "subset"):
+            raise GateRegisterError(f"{name}: threshold_key needs a numeric comparator, not {comparator!r}")
         return comparator, None, parse_key(threshold_key, name, "threshold_key", wildcard=False)
+    if comparator == "subset":
+        if isinstance(threshold, list) and threshold and all(isinstance(t, str) for t in threshold):
+            return comparator, tuple(threshold), None
+        raise GateRegisterError(f"{name}: comparator 'subset' takes a non-empty list of strings")
     if comparator == "==":
         if isinstance(threshold, bool):
             return comparator, threshold, None
@@ -244,7 +273,7 @@ def _parse_gate(entry: Any, index: int) -> Gate:
     _check_fields(entry, name, _GATE_FIELDS, _GATE_REQUIRED)
     gate_id = _str(entry, "id", name)
     if not _GATE_ID.fullmatch(gate_id):
-        raise GateRegisterError(f"{name}: id must look like 'M1.psnr'")
+        raise GateRegisterError(f"{name}: id must look like 'M1.psnr' or 'S3.locality_psnr'")
     milestone = _str(entry, "milestone", name)
     if gate_id.split(".", 1)[0] != milestone:
         raise GateRegisterError(f"{name}: milestone {milestone!r} does not match the id")
@@ -254,6 +283,14 @@ def _parse_gate(entry: Any, index: int) -> Gate:
         if flag in entry and not isinstance(entry[flag], bool):
             raise GateRegisterError(f"{name}: {flag} must be true or false")
     comparator, threshold, threshold_key = _comparison(entry, name)
+    stages_key = entry.get("stages_key")
+    if stages_key is not None:
+        stages_key = parse_key(stages_key, name, "stages_key", wildcard=False)
+        if comparator != "subset":
+            raise GateRegisterError(f"{name}: stages_key goes with comparator 'subset', not {comparator!r}")
+    commit_key = entry.get("commit_key")
+    if commit_key is not None:
+        commit_key = parse_key(commit_key, name, "commit_key", wildcard=False)
     return Gate(
         id=gate_id,
         milestone=milestone,
@@ -266,6 +303,9 @@ def _parse_gate(entry: Any, index: int) -> Gate:
         requires_stage=_str(entry, "requires_stage", name, optional=True),
         learned_model=entry.get("learned_model", False),
         threshold_key=threshold_key,
+        note=_str(entry, "note", name, optional=True) if "note" in entry else None,
+        commit_key=commit_key,
+        stages_key=stages_key,
     )
 
 
@@ -280,6 +320,24 @@ def load_register(path: Path) -> list[Gate]:
             raise GateRegisterError(f"{path}: duplicate gate id {gate.id}")
         seen.add(gate.id)
     return gates
+
+
+def _conditions(value: Any, name: str) -> tuple[Condition, ...]:
+    """The `conditions` of an exception: a list of `{text, evidence, comparator, threshold}`."""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not value:
+        raise GateRegisterError(f"{name}: conditions must be a non-empty list of mappings")
+    conditions: list[Condition] = []
+    for i, entry in enumerate(value):
+        cname = f"{name}: condition {i}"
+        if isinstance(entry, dict) and "threshold_key" in entry:
+            raise GateRegisterError(f"{cname}: a condition takes a threshold, not a threshold_key")
+        _check_fields(entry, cname, _CONDITION_FIELDS, _CONDITION_FIELDS)
+        comparator, threshold, _ = _comparison(entry, cname)
+        assert threshold is not None
+        conditions.append(Condition(_str(entry, "text", cname), _evidence(entry, cname), comparator, threshold))
+    return tuple(conditions)
 
 
 def load_exceptions(path: Path, gates: Sequence[Gate] | None = None) -> list[GateException]:
@@ -307,6 +365,9 @@ def load_exceptions(path: Path, gates: Sequence[Gate] | None = None) -> list[Gat
                 f"{gate.threshold if gate.threshold_key is None else gate.threshold_key}); "
                 "an exception changes the protocol, never the threshold"
             )
+        profile = _str(entry, "profile", name, optional=True)
+        if profile is not None and not is_contained(profile):
+            raise GateRegisterError(f"{name}: profile must be a repository-relative path, got {profile!r}")
         exceptions.append(
             GateException(
                 gate=gate_id,
@@ -315,8 +376,9 @@ def load_exceptions(path: Path, gates: Sequence[Gate] | None = None) -> list[Gat
                 evidence=_evidence(entry, name),
                 comparator=comparator,
                 threshold=threshold,
-                profile=_str(entry, "profile", name, optional=True),
+                profile=profile,
                 threshold_key=threshold_key,
+                conditions=_conditions(entry.get("conditions"), name),
             )
         )
     return exceptions
@@ -387,7 +449,11 @@ def _judge(
     elif isinstance(threshold, tuple):
         if not isinstance(value, list | tuple) or not all(isinstance(v, str) for v in value):
             return None, f"expected a list of strings, got {value!r}"
-        return list(value) == list(threshold), None
+        if comparator == "subset":
+            if not value:
+                return None, "empty list: nothing was found"
+            return bool(COMPARATORS["subset"](value, threshold)), None
+        return sorted(value) == sorted(threshold), None
     elif not _is_number(value):
         return None, f"expected a finite number, got {value!r}"
     return bool(COMPARATORS[comparator](value, threshold)), None
@@ -410,6 +476,8 @@ def _block(
         block["threshold_key"] = threshold_key
     if reason is not None:
         block["reason"] = reason
+    elif measurement is not None and measurement.reason is not None:
+        block["reason"] = measurement.reason  # a judged value may still say why (M6: stages missing)
     return block
 
 
@@ -421,6 +489,39 @@ def _split_label(gate: Gate, split: str | None) -> str | None:
     if split not in SPLIT_LABELS:
         raise ValueError(f"{gate.id}: split must be one of {sorted(SPLIT_LABELS)} or None, got {split!r}")
     return SPLIT_LABELS[split]
+
+
+def profile_problem(data: Any, expected_sha256: str, n_views: int | None = None) -> str | None:
+    """Why a run's evidence does not count for an exception that names a profile (spec §5.2), or None.
+
+    The run must record the SHA-256 of the committed profile file as `profile.sha256`, an empty
+    `overrides` list and `device: cuda` (`renderer: auto` may fall back to the CPU); `expected_sha256` is
+    the hash of that file as committed now. With `n_views` (the profile's view count) the run must
+    record that many views and a per-view value for each of them (ADR-024: every view is compared).
+    """
+    if not isinstance(data, dict):
+        return "the evidence file records no profile"
+    profile = data.get("profile")
+    recorded = profile.get("sha256") if isinstance(profile, dict) else None
+    if recorded != expected_sha256:
+        return f"profile.sha256 {recorded} is not the committed profile's {expected_sha256}"
+    overrides = data.get("overrides")
+    if overrides != []:
+        return f"the run took overrides {overrides!r}; it must record an empty list"
+    if data.get("device") != "cuda":
+        return f"the run recorded device {data.get('device')!r}; the profile is measured on 'cuda'"
+    if n_views is not None:
+        if data.get("n_views") != n_views:
+            return f"the run recorded n_views {data.get('n_views')!r}; the profile names {n_views}"
+        for part in ("default", "dense"):
+            block = data.get(part)
+            if part == "default" and block is None:
+                continue
+            per_view = block.get("per_view") if isinstance(block, dict) else None
+            if not isinstance(per_view, list) or len(per_view) != n_views:
+                count = len(per_view) if isinstance(per_view, list) else None
+                return f"{part}.per_view holds {count} views; the profile names {n_views}"
+    return None
 
 
 def evaluate_gate(
@@ -453,7 +554,7 @@ def evaluate_gate(
         status = "pending"
     else:
         status = "exception" if exception_block["passes"] else "fail"
-    return {
+    result = {
         "id": gate.id,
         "status": status,
         "binding": gate.binding,
@@ -461,6 +562,9 @@ def evaluate_gate(
         "exception": exception_block,
         "split": _split_label(gate, split),
     }
+    if gate.note is not None:
+        result["note"] = gate.note
+    return result
 
 
 def overall_status(gate_results: Iterable[dict[str, Any]]) -> tuple[str, int]:
@@ -489,27 +593,56 @@ def is_contained(rel: str) -> bool:
     return bool(rel) and not path.is_absolute() and ".." not in path.parts
 
 
-def verify_hashes(report: dict[str, Any], evidence_root: Path, repo_root: Path | None = None) -> list[dict[str, Any]]:
-    """Re-hash every evidence file a report names; return the ones that changed or disappeared (S1-A5).
+def _check_file(problems: list[dict[str, Any]], entry: dict[str, Any], rel: Any, expected: Any, root: Path) -> None:
+    entry = {**entry, "path": rel, "expected": expected}
+    if not isinstance(rel, str) or not is_contained(rel):
+        problems.append({**entry, "problem": "outside the evidence root", "actual": None})
+        return
+    path = Path(root) / rel
+    if not path.is_file():
+        problems.append({**entry, "problem": "missing", "actual": None})
+    elif (actual := sha256_file(path)) != expected:
+        problems.append({**entry, "problem": "changed", "actual": actual})
 
-    Evidence recorded with `base: repo` is read under `repo_root`; everything else under `evidence_root`.
-    A path that is absolute or leaves its root is reported and never read.
+
+def verify_hashes(report: dict[str, Any], evidence_root: Path, repo_root: Path | None = None) -> list[dict[str, Any]]:
+    """Re-hash every file a report's verdicts rest on; return the ones that changed or disappeared (S1-A5).
+
+    Checked: each block's evidence file, an exception's profile (`profile_sha256`, under `repo_root`), the
+    file an attestation names (`attested_path`/`attested_sha256`) and each exception condition's file. A
+    judged block (`passes` true or false) whose evidence names no path or hash is "not verifiable", so a
+    docs copy (paths removed) or a legacy file never verifies. Evidence recorded with `base: repo` is read
+    under `repo_root`; everything else under `evidence_root`. A path that is absolute or leaves its root is
+    reported and never read.
     """
     problems: list[dict[str, Any]] = []
+
+    def root_of(base: Any) -> Path:
+        return Path(repo_root) if base == "repo" and repo_root is not None else Path(evidence_root)
+
     for result in report.get("gates", []):
         for part in ("default", "exception"):
-            evidence = (result.get(part) or {}).get("evidence") or {}
+            block = result.get(part) or {}
+            evidence = block.get("evidence") or {}
             rel, expected = evidence.get("path"), evidence.get("sha256")
+            entry = {"id": result["id"], "part": part}
             if rel is None or expected is None:
-                continue
-            entry = {"id": result["id"], "part": part, "path": rel, "expected": expected}
-            if not isinstance(rel, str) or not is_contained(rel):
-                problems.append({**entry, "problem": "outside the evidence root", "actual": None})
-                continue
-            root = repo_root if evidence.get("base") == "repo" and repo_root is not None else evidence_root
-            path = Path(root) / rel
-            if not path.is_file():
-                problems.append({**entry, "problem": "missing", "actual": None})
-            elif (actual := sha256_file(path)) != expected:
-                problems.append({**entry, "problem": "changed", "actual": actual})
+                if block.get("passes") is not None:
+                    problems.append({**entry, "path": rel, "expected": expected, "problem": "not verifiable",
+                                     "actual": None})  # fmt: skip
+            else:
+                _check_file(problems, entry, rel, expected, root_of(evidence.get("base")))
+            if "attested_sha256" in evidence and evidence.get("attested_path") is not None:
+                _check_file(
+                    problems, {**entry, "part": f"{part} attested file"}, evidence["attested_path"],
+                    evidence["attested_sha256"], root_of(evidence.get("attested_base")),
+                )  # fmt: skip
+            if part == "exception" and block.get("profile") is not None and block.get("profile_sha256"):
+                _check_file(problems, {**entry, "part": "exception profile"}, block["profile"],
+                            block["profile_sha256"], root_of("repo"))  # fmt: skip
+            for i, condition in enumerate(block.get("conditions") or []):
+                cev = condition.get("evidence") or {}
+                if cev.get("path") is not None and cev.get("sha256") is not None:
+                    _check_file(problems, {**entry, "part": f"exception condition {i}"}, cev["path"],
+                                cev["sha256"], root_of(cev.get("base")))  # fmt: skip
     return problems

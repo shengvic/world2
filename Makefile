@@ -1,4 +1,4 @@
-.PHONY: install lint fmt typecheck test check synth e2e-cpu acceptance report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-wheels-from kaggle-promote-models kaggle-promote-data kaggle-render-all
+.PHONY: install lint fmt typecheck test check check-record docs-sync docs-check synth e2e-cpu acceptance report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-wheels-from kaggle-promote-models kaggle-promote-data kaggle-render-all
 
 UV ?= uv
 STAGE ?= smoke
@@ -24,7 +24,17 @@ typecheck:
 test:
 	$(UV) run pytest
 
-check: lint typecheck test   ## what CI runs (CPU only)
+check: lint typecheck test docs-check   ## what CI runs (CPU only)
+
+docs-sync:          ## rewrite the generated blocks (results pages' acceptance gates, README scoreboard)
+	$(UV) run world2 docs-sync
+
+docs-check:         ## fail (exit 1, with a diff) when a generated block is stale; writes nothing
+	$(UV) run world2 docs-sync --check
+
+check-record:       ## M0.check_green evidence: make check, then (only if it passed) this commit's CI run via gh
+	$(MAKE) check
+	$(UV) run world2 check-record --out out/validation/check-record.json --local-green
 
 synth:              ## generate the synthetic SimRoom scene (GT program + cameras + CPU renders)
 	$(UV) run world2 synth-room --out out/simroom
@@ -75,4 +85,38 @@ kaggle-render-all:       ## regenerate kaggle/kernels/* (committed for reference
 	$(UV) run world2 kaggle render-all
 
 report:                  ## collect pulled Kaggle metrics into docs/results/<scene>.md
-	$(UV) run world2 report --artifacts out/kaggle --scene $(SCENE) --out docs/results/$(SCENE).md
+	$(UV) run world2 report --artifacts out/kaggle --scene $(SCENE) --out docs/results/$(SCENE).md \
+		$(if $(wildcard docs/results/$(SCENE).acceptance.json),--acceptance docs/results/$(SCENE).acceptance.json)
+
+# --- browser viewer (S5; Node lives here only: make check never reaches these, S5-R9) ---
+.PHONY: viewer-install viewer-check viewer-build viewer-e2e viewer-e2e-room viewer-e2e-clean
+
+viewer-install:          ## install the viewer's pinned web dependencies from its lockfile (no install scripts)
+	cd viewer && npm ci --ignore-scripts
+
+viewer-check: viewer-install   ## viewer: generate, lint, type check, unit tests, build
+	cd viewer && npm run gen && npm run lint && npm run typecheck && npm test && npm run build
+
+viewer-build: viewer-install   ## build the viewer into viewer/dist (with dist/build-info.json)
+	cd viewer && npm run gen && npm run build
+
+viewer-e2e: viewer-build ## browser smoke test on a SimRoom bundle
+	mkdir -p viewer/.e2e
+	D=$$(mktemp -d "$(CURDIR)/viewer/.e2e/run-XXXXXX") && \
+	$(UV) run world2 viewer synth-workspace --out $$D/ws --image-w 320 --image-h 240 && \
+	$(UV) run world2 viewer export --scene simroom --workspace $$D/ws --out $$D/bundle && \
+	$(UV) run world2 viewer synth-workspace --out $$D/ws-pair --image-w 320 --image-h 240 && \
+	$(UV) run world2 edit --scene simroom --workspace $$D/ws-pair --edits tests/fixtures/viewer_edit_site.json \
+		-o renderer=cpu -o image_w=48 -o image_h=36 -o orbit_views=4 -o drive_frames=16 -o fps=8 && \
+	$(UV) run world2 viewer export --scene simroom --workspace $$D/ws-pair --edit viewer-site --with-before \
+		--out $$D/bundle-pair && \
+	cd viewer && W2_E2E_DIR=$$D ./node_modules/.bin/playwright test
+
+viewer-e2e-room: viewer-install ## the room box-corner check on a bundle: make viewer-e2e-room BUNDLE=<dir>
+	@test -n "$(BUNDLE)" || { echo "usage: make viewer-e2e-room BUNDLE=<bundle dir>"; exit 2; }
+	mkdir -p viewer/.e2e
+	D=$$(mktemp -d "$(CURDIR)/viewer/.e2e/room-XXXXXX") && \
+	cd viewer && W2_E2E_DIR=$$D W2_BUNDLE=$(BUNDLE) ./node_modules/.bin/playwright test e2e/corners.spec.ts
+
+viewer-e2e-clean:        ## remove the viewer's browser-run folders
+	rm -rf viewer/.e2e

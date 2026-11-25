@@ -1,6 +1,6 @@
 # 04 — Roadmap, milestones and risks
 
-- **Status:** accepted (M0–M6 plan) — **M0–M6 done on mipnerf360_room, M0–M4 + M6 on mipnerf360_garden** (2026-11-09; §1 has status and actual GPU-hours per milestone)
+- **Status:** accepted (M0–M6 plan) — **M0–M6 done on mipnerf360_room, M0–M4 + M6 on mipnerf360_garden** (2026-11-09; §1 has status and actual GPU-hours per milestone). These are the milestone runs, not the audited state: the S1 acceptance reports of 2026-11-16 read `pending` on room, garden and simroom, with no gate failing (`docs/03` header, `docs/results/<scene>.acceptance.json`)
 - **Last updated:** 2026-11-16
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `docs/05-prd.md`, `docs/specs/`, `memory/DECISIONS.md`, `memory/SESSION_LOG.md`
 
@@ -28,7 +28,8 @@ applies the product, once its paid contract exists. The free T4 stays the defaul
 reference.
 
 The user approved: **1. validation → 2. scene reliability → 3. object-edit demo →
-4. fresh phone capture → 5. browser viewer**. Step 1 evidence is collected with the scope limits below: 153 CPU tests,
+4. fresh phone capture → 5. browser viewer**. Step 1 evidence is collected with the scope limits below (as of 2026-11-12: 153 CPU tests;
+at S1 closure on 2026-11-16, 425),
 lint/type checks and the end-to-end smoke pipeline pass; synthetic object recovery
 is 87.5%. Independent textured-reference COLMAP pose accuracy passes on 52/52
 views (0.98 mm / 0.017° median). Clean training finished 16k steps with 270/30 disjoint

@@ -59,6 +59,15 @@ def rollout_blocked(rollout_dir: Path, n_steps: int) -> np.ndarray | None:
     return blocked_from_frames(d["blocked"], n_steps)
 
 
+def normalize_latents(z: torch.Tensor, norm: dict[str, Any] | None) -> torch.Tensor:
+    """``(z - mean) / std`` with ``norm``'s per-dimension statistics (lists or tensors); ``z`` if either is absent."""
+    if norm is None or norm.get("mean") is None or norm.get("std") is None:
+        return z
+    mean = torch.as_tensor(norm["mean"], dtype=torch.float32)
+    std = torch.as_tensor(norm["std"], dtype=torch.float32)
+    return (z - mean) / std
+
+
 class LatentWindowDataset(Dataset[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]):
     """Windows of ``context + horizon`` latent steps. Items are ``(z, action, pose, blocked)`` with
     ``pose`` (window, 4) the pose of every step relative to the window's first step
@@ -147,9 +156,7 @@ class LatentWindowDataset(Dataset[tuple[torch.Tensor, torch.Tensor, torch.Tensor
                 raise ValueError("normalization must be finite with positive std")
 
     def normalize(self, z: torch.Tensor) -> torch.Tensor:
-        if self.mean is None or self.std is None:
-            return z
-        return (z - self.mean) / self.std
+        return normalize_latents(z, {"mean": self.mean, "std": self.std})
 
     def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         ci, s = self.index[i]
