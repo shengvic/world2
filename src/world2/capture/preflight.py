@@ -4,24 +4,32 @@ It predicts what ``ingest`` will keep (plan ruling 8), then tests format, projec
 sharpness, exposure, overlap, parallax and loop closure against the §6.2 table (``DEFAULT_THRESHOLDS``,
 equal to ``configs/capture.yaml`` ``preflight_thresholds``; a scene's partial mapping is merged over it
 key by key). It never raises on a bad file: it reports ``fail`` (ruling 11). numpy and cv2 only.
+
+Several clips of one place (a ``paths`` source) give one pooled report with a ninth check, ``join``: the
+clips are sampled with the shared stride of ``ingest_clips``, neighbour pairs never span two clips, and
+``join`` tells whether every clip shares a view with the others.
 """
 
 from __future__ import annotations
 
 import copy
 import json
+import os
 import time
+from collections import deque
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
 
-from world2.capture.ingest import IMAGE_EXTS
+from world2.capture.ingest import IMAGE_EXTS, frame_stride, video_frame_count
 from world2.capture.settings import CaptureSettings
 
 SCHEMA = "world2.preflight/1"
 CHECKS = ("format", "projection", "frame_count", "sharpness", "exposure", "overlap", "parallax", "loop")
+MULTI_CHECKS = CHECKS + ("join",)  # several clips of one place (S4 §6.2)
 
 DEFAULT_THRESHOLDS: dict[str, dict[str, Any]] = {
     "format": {"warn_min_duration_s": 60},
@@ -32,6 +40,7 @@ DEFAULT_THRESHOLDS: dict[str, dict[str, Any]] = {
     "overlap": {"warn_median_shift_above": 0.25, "fail_unlinked_share_above": 0.10},
     "parallax": {"warn_rotation_share_above": 0.50, "fail_rotation_share_above": 0.80},
     "loop": {},
+    "join": {},  # no number: a link is MIN_LINK_MATCHES matches, as for the loop
 }
 
 NOT_CHECKED = [
@@ -51,6 +60,7 @@ ROTATION_INLIER_RATIO = 0.9  # homography inliers ≥ this × fundamental inlier
 # at 1.0, codec noise left even a pure turn at a median H/F inlier ratio of 0.87 (< 0.9).
 RANSAC_PX_PER_640 = 2.0
 LOOP_ENDS = 3  # loop: any of the first 3 kept frames links to any of the last 3
+JOIN_SAMPLES = 12  # join: up to 12 kept frames of each clip, evenly spaced, against those of every other clip
 CLIP_DARK = 5  # a pixel is clipped when grey ≤ 5 or ≥ 250
 CLIP_BRIGHT = 250
 _FLOAT_EPS = 1e-9  # keeps the inclusive projection comparison exact at 2 × 1.02
@@ -61,7 +71,8 @@ def merge_thresholds(override: dict[str, Any] | None) -> dict[str, dict[str, Any
     merged = copy.deepcopy(DEFAULT_THRESHOLDS)
     for check, values in (override or {}).items():
         if check not in merged:
-            raise ValueError(f"capture preflight_thresholds: unknown check {check!r} (one of {', '.join(CHECKS)})")
+            known = ", ".join(DEFAULT_THRESHOLDS)
+            raise ValueError(f"capture preflight_thresholds: unknown check {check!r} (one of {known})")
         for key, value in (values or {}).items():
             if key not in merged[check]:
                 raise ValueError(f"capture preflight_thresholds.{check}: unknown key {key!r}")
@@ -103,7 +114,8 @@ class _Sample:
         self.grey.append(cv2.cvtColor(_shrink(frame), cv2.COLOR_BGR2GRAY))
 
 
-def _decode_video(path: Path, settings: CaptureSettings) -> tuple[_Sample | None, str]:
+def _decode_video(path: Path, settings: CaptureSettings, stride: int | None = None) -> tuple[_Sample | None, str]:
+    """Decode the frames ingest would sample; ``stride`` None is one clip's own rule, else the shared stride."""
     cap = cv2.VideoCapture(str(path))
     try:
         if not cap.isOpened():
@@ -112,7 +124,7 @@ def _decode_video(path: Path, settings: CaptureSettings) -> tuple[_Sample | None
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
         sample = _Sample()
         if n > 0:
-            stride = max(1, n // max(settings.target_frames, 1))
+            stride = frame_stride(n, settings.target_frames) if stride is None else stride
             wanted = list(range(0, n, stride))
             sample.total = len(wanted)
             if len(wanted) > MAX_DECODED:
@@ -159,12 +171,14 @@ def _decode_photos(path: Path) -> tuple[_Sample | None, str]:
     return sample, ""
 
 
-def _check_format(path: Path, kind: str, settings: CaptureSettings, th: dict[str, Any]) -> tuple[dict, _Sample | None]:
+def _check_format(
+    path: Path, kind: str, settings: CaptureSettings, th: dict[str, Any], stride: int | None = None
+) -> tuple[dict, _Sample | None]:
     if kind == "video" and path.suffix.lower() == ".insv":
         msg = f"{path.name} is an Insta360 .insv file; export it to a flat .mp4 first"
         return _entry("format", "fail", path.suffix, th, msg), None
     try:
-        sample, why = _decode_photos(path) if kind == "photos" else _decode_video(path, settings)
+        sample, why = _decode_photos(path) if kind == "photos" else _decode_video(path, settings, stride)
     except Exception as e:  # pre-flight never raises on a bad file (ruling 11)
         sample, why = None, f"{path.name} could not be read ({type(e).__name__}); check the file"
     if sample is None:
@@ -208,8 +222,12 @@ def _check_frame_count(kept: int, th: dict[str, Any]) -> dict:
     return _entry("frame_count", "pass", kept, th, f"{kept} frames would be kept")
 
 
-def _check_sharpness(sample: _Sample, min_sharpness: float, th: dict[str, Any]) -> dict:
-    share = round(float(np.mean([s < min_sharpness for s in sample.sharp])), 4)
+def _blurred_share(sample: _Sample, min_sharpness: float) -> float:
+    return float(np.mean([s < min_sharpness for s in sample.sharp]))
+
+
+def _check_sharpness(blurred_share: float, min_sharpness: float, th: dict[str, Any]) -> dict:
+    share = round(blurred_share, 4)
     status = "fail" if share > th["fail_share_above"] else "warn" if share > th["warn_share_above"] else "pass"
     msg = f"{share:.0%} of sampled frames are blurred (sharpness under {min_sharpness:g})"
     if status != "pass":
@@ -217,9 +235,14 @@ def _check_sharpness(sample: _Sample, min_sharpness: float, th: dict[str, Any]) 
     return _entry("sharpness", status, share, th, msg)
 
 
-def _check_exposure(sample: _Sample, th: dict[str, Any]) -> dict:
+def _exposed_share(sample: _Sample, clipped_pixel_share: float) -> float:
+    """The share of sampled frames with more than ``clipped_pixel_share`` of their pixels clipped."""
     clipped = [float(np.mean((g <= CLIP_DARK) | (g >= CLIP_BRIGHT))) for g in sample.grey]
-    share = round(float(np.mean([c > th["clipped_pixel_share"] for c in clipped])), 4)
+    return float(np.mean([c > clipped_pixel_share for c in clipped]))
+
+
+def _check_exposure(exposed_share: float, th: dict[str, Any]) -> dict:
+    share = round(exposed_share, 4)
     status = "warn" if share > th["warn_share_above"] else "pass"
     msg = f"{share:.0%} of sampled frames are badly over- or under-exposed"
     if status == "warn":
@@ -328,47 +351,214 @@ def _analysis_error(e: Exception) -> str:
     return f"not measured: the image analysis raised an error ({type(e).__name__}: {detail})"
 
 
-def run_preflight(source: Path, kind: str, settings: CaptureSettings) -> dict[str, Any]:
-    """The pre-flight report for a ``video`` file or a ``photos`` folder (schema ``world2.preflight/1``)."""
-    t0 = time.perf_counter()
-    source = Path(source)
-    th = merge_thresholds(settings.preflight_thresholds)
+def _kept_grey(sample: _Sample, min_sharpness: float) -> list[np.ndarray]:
+    """The 640 px grey copies of the sampled frames ingest would keep."""
+    return [g for g, s in zip(sample.grey, sample.sharp, strict=True) if sample.photos or s >= min_sharpness]
+
+
+def _safe_loop(m: _Matcher, th: dict[str, Any]) -> dict:
+    try:
+        return _check_loop(m, th)
+    except Exception as e:  # a feature error makes the loop not_checked (ruling 11)
+        return _entry("loop", "not_checked", None, th, _analysis_error(e))
+
+
+def _single_checks(source: Path, kind: str, settings: CaptureSettings, th: dict[str, Any]) -> list[dict]:
     fmt, sample = _check_format(source, kind, settings, th["format"])
     checks = [fmt]
     if sample is None:
         why = "the file did not pass the format check"
-        checks += [_entry(name, "not_checked", None, th[name], why) for name in CHECKS[1:]]
+        return checks + [_entry(name, "not_checked", None, th[name], why) for name in CHECKS[1:]]
+    ms = settings.min_sharpness
+    matcher = _Matcher(_kept_grey(sample, ms))
+    checks += [
+        _check_projection(sample, th["projection"]),
+        _check_frame_count(_kept_count(sample, ms), th["frame_count"]),
+        _check_sharpness(_blurred_share(sample, ms), ms, th["sharpness"]),
+        _check_exposure(_exposed_share(sample, th["exposure"]["clipped_pixel_share"]), th["exposure"]),
+    ]
+    try:
+        pairs = _pair_tests(matcher)
+    except Exception as e:  # a feature or RANSAC error makes the two pair checks not_checked (ruling 11)
+        why = _analysis_error(e)
+        checks += [_entry(n, "not_checked", None, th[n], why) for n in ("overlap", "parallax")]
     else:
-        keep = [i for i, s in enumerate(sample.sharp) if sample.photos or s >= settings.min_sharpness]
-        matcher = _Matcher([sample.grey[i] for i in keep])
-        checks += [
-            _check_projection(sample, th["projection"]),
-            _check_frame_count(_kept_count(sample, settings.min_sharpness), th["frame_count"]),
-            _check_sharpness(sample, settings.min_sharpness, th["sharpness"]),
-            _check_exposure(sample, th["exposure"]),
-        ]
-        try:
-            pairs = _pair_tests(matcher)
-        except Exception as e:  # a feature or RANSAC error makes the two pair checks not_checked (ruling 11)
-            why = _analysis_error(e)
-            checks += [_entry(n, "not_checked", None, th[n], why) for n in ("overlap", "parallax")]
-        else:
-            checks += [_check_overlap(pairs, th["overlap"]), _check_parallax(pairs, th["parallax"])]
-        try:
-            checks.append(_check_loop(matcher, th["loop"]))
-        except Exception as e:
-            checks.append(_entry("loop", "not_checked", None, th["loop"], _analysis_error(e)))
+        checks += [_check_overlap(pairs, th["overlap"]), _check_parallax(pairs, th["parallax"])]
+    checks.append(_safe_loop(matcher, th["loop"]))
+    return checks
+
+
+# ------------------------------------------------------------------------------------- several clips
+def _pooled(shares: list[float], samples: list[_Sample]) -> float:
+    """Per-clip shares weighted by each clip's ``_Sample.total`` (for one clip, exactly its own share)."""
+    total = sum(s.total for s in samples)
+    if total == 0:
+        return 0.0
+    return sum(share * (s.total / total) for share, s in zip(shares, samples, strict=True))
+
+
+def _pool_format(samples: list[_Sample], th: dict[str, Any]) -> dict:
+    """Every clip opened: the warn limit applies to the summed duration."""
+    durations = [s.duration_s for s in samples]
+    if any(d is None for d in durations):
+        return _entry("format", "pass", None, th, "every clip opens; the length of at least one is unknown")
+    total = sum(d for d in durations if d is not None)
+    limit = float(th["warn_min_duration_s"])
+    if total < limit:
+        msg = f"the clips are {total:.0f} s long in all, under {limit:.0f} s; walk more slowly or cover more"
+        return _entry("format", "warn", round(total, 2), th, msg)
+    return _entry("format", "pass", round(total, 2), th, f"every clip opens; {total:.0f} s long in all")
+
+
+def _pool_projection(names: list[str], samples: list[_Sample], th: dict[str, Any]) -> dict:
+    entries = [_check_projection(s, th) for s in samples]
+    worst = "fail" if any(e["status"] == "fail" for e in entries) else "pass"
+    named = [f"{n}: {e['sentence']}" for n, e in zip(names, entries, strict=True) if e["status"] == worst]
+    return _entry("projection", worst, [e["value"] for e in entries], th, "; ".join(named))
+
+
+def _pool_loop(names: list[str], entries: list[dict], th: dict[str, Any]) -> dict:
+    """``warn`` when a clip warns, else ``pass`` when a clip closes, else ``not_checked``."""
+    value = [e["value"] for e in entries]
+    warned = [n for n, e in zip(names, entries, strict=True) if e["status"] == "warn"]
+    closed = [n for n, e in zip(names, entries, strict=True) if e["status"] == "pass"]
+    if warned:
+        msg = f"the end of the walk does not see its start in {', '.join(warned)}; finish each loop where you began"
+        return _entry("loop", "warn", value, th, msg)
+    if closed:
+        return _entry("loop", "pass", value, th, f"the loop closes in {', '.join(closed)}")
+    why = "; ".join(f"{n}: {e['sentence']}" for n, e in zip(names, entries, strict=True))
+    return _entry("loop", "not_checked", value, th, why)
+
+
+def _check_join(names: list[str], kept: list[list[np.ndarray]], th: dict[str, Any]) -> dict:
+    """Whether every clip is linked to the first through shared views (never ``fail``)."""
+    if len(names) < 2:
+        return _entry("join", "not_checked", None, th, "a single clip: there is no other clip to join")
+    frames: list[np.ndarray] = []
+    spans: list[range] = []
+    for grey in kept:  # up to JOIN_SAMPLES kept frames of each clip, evenly spaced
+        picks = sorted({int(i) for i in np.linspace(0, len(grey) - 1, JOIN_SAMPLES).round()}) if grey else []
+        spans.append(range(len(frames), len(frames) + len(picks)))
+        frames += [grey[i] for i in picks]
+    m = _Matcher(frames)
+    links: list[list[str]] = []
+    neighbours: dict[int, set[int]] = {c: set() for c in range(len(names))}
+    for a in range(len(names)):
+        for b in range(a + 1, len(names)):
+            if any(m.links(i, j) for i in spans[a] for j in spans[b]):  # stops at the first link
+                links.append([names[a], names[b]])
+                neighbours[a].add(b)
+                neighbours[b].add(a)
+    reached, queue = {0}, deque([0])
+    while queue:
+        for c in sorted(neighbours[queue.popleft()] - reached):
+            reached.add(c)
+            queue.append(c)
+    unjoined = [n for c, n in enumerate(names) if c not in reached]
+    value = {"links": links, "unjoined": unjoined}
+    if not unjoined:
+        return _entry("join", "pass", value, th, "every clip shares views with the others: one model can hold them")
+    one = len(unjoined) == 1
+    msg = (
+        f"{', '.join(unjoined)} {'shares' if one else 'share'} no view with {names[0]} or a clip joined to it; "
+        f"COLMAP may build a separate model for {'it' if one else 'them'}; let each loop cover part of another's route"
+    )
+    return _entry("join", "warn", value, th, msg)
+
+
+def _clip_entry(name: str, frames: int, sample: _Sample | None, min_sharpness: float, loop: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "duration_s": None if sample is None or sample.duration_s is None else round(sample.duration_s, 2),
+        "frames": frames,
+        "sampled": None if sample is None else sample.total,
+        "kept": None if sample is None else _kept_count(sample, min_sharpness),
+        "blurred_share": None if sample is None else round(_blurred_share(sample, min_sharpness), 4),
+        "loop": loop,
+    }
+
+
+def _multi_checks(
+    paths: list[Path], kind: str, settings: CaptureSettings, th: dict[str, Any]
+) -> tuple[list[dict], list[dict[str, Any]]]:
+    """The nine pooled checks and the per-clip entries for several clips of one place."""
+    ms = settings.min_sharpness
+    names = [p.name for p in paths]
+    counts = [video_frame_count(p) for p in paths]
+    stride = frame_stride(sum(counts), settings.target_frames)  # the shared stride of ingest_clips
+    formats = [_check_format(p, kind, settings, th["format"], stride) for p in paths]
+    samples = [s for _, s in formats if s is not None]
+    if len(samples) < len(paths):
+        bad = [e for e, s in formats if s is None]
+        value = [n for n, (_, s) in zip(names, formats, strict=True) if s is None]
+        checks = [_entry("format", "fail", value, th["format"], "; ".join(e["sentence"] for e in bad))]
+        why = "a clip did not pass the format check"
+        checks += [_entry(name, "not_checked", None, th[name], why) for name in MULTI_CHECKS[1:]]
+        clips = [_clip_entry(n, c, s, ms, "not_checked") for n, c, (_, s) in zip(names, counts, formats, strict=True)]
+        return checks, clips
+    kept = [_kept_grey(s, ms) for s in samples]
+    matchers = [_Matcher(grey) for grey in kept]
+    clipped = th["exposure"]["clipped_pixel_share"]
+    checks = [
+        _pool_format(samples, th["format"]),
+        _pool_projection(names, samples, th["projection"]),
+        _check_frame_count(sum(_kept_count(s, ms) for s in samples), th["frame_count"]),
+        _check_sharpness(_pooled([_blurred_share(s, ms) for s in samples], samples), ms, th["sharpness"]),
+        _check_exposure(_pooled([_exposed_share(s, clipped) for s in samples], samples), th["exposure"]),
+    ]
+    try:
+        pairs = [pair for m in matchers for pair in _pair_tests(m)]  # once per clip: no pair spans two clips
+    except Exception as e:  # ruling 11, as for one clip
+        why = _analysis_error(e)
+        checks += [_entry(n, "not_checked", None, th[n], why) for n in ("overlap", "parallax")]
+    else:
+        checks += [_check_overlap(pairs, th["overlap"]), _check_parallax(pairs, th["parallax"])]
+    loops = [_safe_loop(m, th["loop"]) for m in matchers]
+    checks.append(_pool_loop(names, loops, th["loop"]))
+    try:
+        checks.append(_check_join(names, kept, th["join"]))
+    except Exception as e:
+        checks.append(_entry("join", "not_checked", None, th["join"], _analysis_error(e)))
+    clips = [
+        _clip_entry(n, c, s, ms, loop["status"]) for n, c, s, loop in zip(names, counts, samples, loops, strict=True)
+    ]
+    return checks, clips
+
+
+def run_preflight(source: Path | Sequence[Path], kind: str, settings: CaptureSettings) -> dict[str, Any]:
+    """The pre-flight report for a ``video`` file or a ``photos`` folder (schema ``world2.preflight/1``).
+
+    A sequence of clips (a ``paths`` source, also of one clip) gives the pooled report: the checks of
+    ``MULTI_CHECKS`` and a ``clips`` list.
+    """
+    t0 = time.perf_counter()
+    th = merge_thresholds(settings.preflight_thresholds)
+    clips: list[dict[str, Any]] | None = None
+    if isinstance(source, (str, os.PathLike)):
+        path = Path(source)
+        name = path.name
+        checks = _single_checks(path, kind, settings, th)
+    else:
+        paths = [Path(p) for p in source]
+        if not paths:
+            raise ValueError("run_preflight: no clip given")
+        name = ", ".join(p.name for p in paths)
+        checks, clips = _multi_checks(paths, kind, settings, th)
     statuses = {c["status"] for c in checks}
     status = "fail" if "fail" in statuses else "warn" if "warn" in statuses else "pass"
-    return {
+    report: dict[str, Any] = {
         "schema": SCHEMA,
-        "source": source.name,
+        "source": name,
         "kind": kind,
         "status": status,
         "seconds": round(time.perf_counter() - t0, 3),
         "checks": checks,
         "not_checked": list(NOT_CHECKED),
     }
+    if clips is not None:
+        report["clips"] = clips
+    return report
 
 
 def failed_checks(report: dict[str, Any]) -> list[str]:

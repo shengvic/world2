@@ -1,7 +1,7 @@
 # S4 — Own-place capture (roadmap step 4)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022); not started. Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-26
 - **Related:** `docs/05-prd.md` (FR-A1, FR-F1 … FR-F5, NFR-1, NFR-4, NFR-10), `docs/01-architecture.md` (capture), `docs/runbooks/kaggle-run.md`, `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/specs/S1-audited-baseline.md` (acceptance report), `docs/specs/S6-360-footage.md` (360 footage, v1.1), `src/world2/stages.py`, `src/world2/capture/`, `src/world2/eval/relocalize.py`
 
 ## 1. Intent
@@ -174,6 +174,7 @@ capture:
   source:
     kind: video
     capture: <registered capture ID>     # or  path: data/captures/<file>.mp4
+                                         # or  paths: [data/captures/<a>.mp4, data/captures/<b>.mp4]
     target_frames: 240
     max_side: 1280                       # the guide's size; the code default stays 1024
     min_sharpness: 20.0                  # new: passed to ingest
@@ -195,14 +196,30 @@ eval:
 
 `camera_height_m` is the height written down during the capture, not the default.
 
+Several clips of one place, for example loops at different heights, are named by `paths` (kind
+`video` only), in the order they were walked. Exactly one of `capture`, `path` and `paths` is
+given. With `paths`:
+
+- `target_frames` is the total over all clips. One stride, `max(1, total frames ÷ target_frames)`,
+  is shared by every clip, so each clip gives frames in proportion to its length.
+- The kept frames go to one `frames/images/` folder, numbered without a gap in clip order.
+  `frames/meta.json` lists each clip: path, name, sha256, frame count, frame rate, rotation,
+  decoded size and the names of its kept frames.
+- Clips that decode to different frame sizes are a source error (`capture-check` exits 2).
+- COLMAP still fits one shared camera. A clip filmed with the phone turned the other way round
+  shows in its own reprojection error (§6.4).
+- A `paths` of one clip is allowed and gets the several-clip pre-flight report (§6.2); one clip is
+  normally named by `path`.
+
 ### 6.2 Pre-flight
 
 ```
 uv run world2 capture-check --scene <name> [--out out/preflight]
 ```
 
-- CPU only. Decodes at most 240 frames, shrunk to 640 px on the long side, so the two-minute
-  limit holds for a four-minute 4K clip `[estimate]`.
+- CPU only. Decodes at most 240 frames per clip, shrunk to 640 px on the long side, so the
+  two-minute limit holds for a four-minute 4K clip `[estimate]`. A check of several clips may take
+  that long for each clip.
 - Writes `out/preflight/<scene>/preflight.json` (schema `world2.preflight/1`): overall status and,
   per check, the value, the threshold and one plain sentence.
 - Exit code 0 for pass or warn, 1 for fail, 2 for a configuration or source error.
@@ -221,6 +238,25 @@ uv run world2 capture-check --scene <name> [--out out/preflight]
 | Overlap | median feature shift between neighbouring kept frames, as a share of image width | over 25 % | over 10 % of neighbour pairs have too few matches to link |
 | Parallax | share of neighbour pairs explained by a pure rotation | over 50 % | over 80 %: "the camera turns but does not travel" |
 | Loop | whether the last frames match the first | no match | — |
+| Join (several clips only) | whether each clip shares matched views with the first clip, directly or through another clip | a clip with none: COLMAP may build a separate model for it | — |
+
+For several clips (`paths`, §6.1) the report keeps one entry per check, adds the Join check and
+lists each clip (name, duration, frame count, frames sampled, frames kept, blurred share, loop
+status). Frames are sampled with the stride ingest shares across the clips. The rows are pooled
+as follows, with the thresholds of the table:
+
+- Format: every clip is checked. One clip that fails fails the row, the sentence naming it, and
+  every other check is not checked. Otherwise the warning applies to the summed duration.
+- Projection: every clip; the worst status, the sentence naming the clip.
+- Frame count: the sum of the frames kept in each clip.
+- Sharpness, Exposure: each clip's share, weighted by the frames sampled from it.
+- Overlap, Parallax: neighbour pairs are taken inside each clip only, never across two clips; the
+  pairs of all clips are judged together.
+- Loop: tested in each clip. Warn when any clip warns, the sentence naming it; else pass when
+  any clip passes.
+- Join: up to 12 kept frames of each clip, evenly spaced, are matched against those of every
+  other clip with the loop test's link rule. It never fails. It is not checked for a `paths` of
+  one clip, and does not appear for `path` or `capture`.
 
 The Projection row describes v1.0. Once S6 lands (v1.1), a 2:1 file is routed to the 360 path
 and checked by S6 §6.7; it is no longer refused.
@@ -265,6 +301,12 @@ frame names. The `dataset` kind runs no lens step. Steps, limits and fields as b
   produced, the size of each, the names of unregistered frames, and the mean reprojection error.
 - The registry record gets the same counts. A failed run tells the operator which stretch of the
   walk was lost, by frame name.
+- For several clips (`paths`, §6.1) the report also lists, per clip: frames ingested, frames
+  registered, the registered fraction and the mean reprojection error of its registered frames.
+  The failure message adds one line per clip, `<name>: <n> of <m> frames registered`. The gate
+  stays the overall fraction above. All clips share one fitted camera, so a clip whose lens
+  centre lies elsewhere (the phone turned the other way round) shows as a higher error for that
+  clip.
 - No automatic retry. The message suggests, in order: `matcher: exhaustive`, a higher
   `target_frames`, the spare take.
 

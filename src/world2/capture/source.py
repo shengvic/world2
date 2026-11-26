@@ -1,10 +1,40 @@
-"""Where a ``photos`` or ``video`` capture source lives: shared by the capture stage and ``capture-check``."""
+"""Where a ``photos`` or ``video`` capture source lives (one clip or folder, or several clips of one place):
+shared by the capture stage and ``capture-check``."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
 from typing import Any
+
+SOURCE_KEYS = ("capture", "path", "paths")
+
+
+def resolve_capture_sources(src: dict[str, Any]) -> tuple[list[Path], Path | None]:
+    """The source files or folder, and the registry root (None for a ``path`` or ``paths`` source).
+
+    Exactly one of ``capture``, ``path`` and ``paths`` names the source. ``paths`` lists several clips of one
+    place (kind ``video`` only), kept in the order given; ``capture`` and ``path`` resolve as
+    ``resolve_capture_source`` does, as a list of one.
+    """
+    given = [k for k in SOURCE_KEYS if src.get(k) is not None]
+    if len(given) != 1:
+        found = ", ".join(f"`{k}`" for k in given) or "none"
+        raise ValueError(
+            f"capture source: give `capture` (a registered id), `path` or `paths`, exactly one of them; found {found}"
+        )
+    if given[0] != "paths":
+        source, root = resolve_capture_source(src)
+        return [source], root
+    paths = src["paths"]
+    if src.get("kind") != "video":
+        raise ValueError(f"capture source: `paths` lists video clips; kind {src.get('kind')!r} takes `path`")
+    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
+        raise ValueError(f"capture source: `paths` must be a non-empty list of clip paths, got {paths!r}")
+    repeated = sorted({p for p in paths if paths.count(p) > 1})
+    if repeated:
+        raise ValueError(f"capture source: `paths` names {', '.join(repeated)} more than once")
+    return [Path(p) for p in paths], None
 
 
 def resolve_capture_source(src: dict[str, Any]) -> tuple[Path, Path | None]:

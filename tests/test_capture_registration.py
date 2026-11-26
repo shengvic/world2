@@ -312,6 +312,92 @@ def test_read_reconstruction_intrinsics_per_model() -> None:
     assert got["carried"] == ["OPENCV", [50.0, 51.0, 32.0, 24.0, 0.1, 0.0, 0.0, 0.0]]
 
 
+def test_registration_report_per_clip() -> None:
+    from world2.capture.registration import registration_report, rejection_message
+
+    ingested = [f"{i:05d}" for i in range(10)]
+    clips = [{"name": "a.mp4", "names": ingested[:6]}, {"name": "b.mp4", "names": ingested[6:]}]
+    registered = ingested[:8]  # the six of a and two of b
+    errors = {n: 1.0 for n in ingested[:6]} | {n: 3.0 for n in ingested[6:8]}
+    rep = registration_report(ingested, registered, [8], 1.5, 0.9, clips=clips, image_reproj_error=errors)
+    assert rep["per_clip"] == [
+        {"name": "a.mp4", "n_ingested": 6, "n_registered": 6, "registered_frac": 1.0, "mean_reproj_error": 1.0},
+        {"name": "b.mp4", "n_ingested": 4, "n_registered": 2, "registered_frac": 0.5, "mean_reproj_error": 3.0},
+    ]
+    assert rep["registered_frac"] == 0.8 and rep["passed"] is False  # the overall figures of §6.4
+    today = registration_report(ingested, registered, [8], 1.5, 0.9)
+    assert "per_clip" not in today and {k: v for k, v in rep.items() if k != "per_clip"} == today
+    no_errors = registration_report(ingested, registered, [8], 1.5, 0.9, clips=clips)
+    assert [c["mean_reproj_error"] for c in no_errors["per_clip"]] == [None, None]
+    msg = rejection_message(rep)
+    assert "a.mp4: 6 of 6 frames registered" in msg and "b.mp4: 2 of 4 frames registered" in msg
+    assert "frames registered" not in rejection_message(today)
+
+
+_REPROJ_SCRIPT = """
+def main(_):
+    import numpy as np
+    import pycolmap
+    from world2.capture.sparse_model import image_reproj_errors, read_pycolmap_reconstruction
+
+    rec = pycolmap.Reconstruction()
+    rec.add_camera_with_trivial_rig(
+        pycolmap.Camera(model="PINHOLE", width=64, height=48, params=[50, 50, 32, 24], camera_id=1)
+    )
+    X = np.array([[0.0, 0.0, 2.0], [0.2, -0.1, 3.0], [-0.3, 0.2, 2.5]])
+
+    def project(pose):
+        Xc = X @ np.asarray(pose.rotation.matrix()).T + np.asarray(pose.translation)
+        return np.array([[50 * x / z + 32, 50 * y / z + 24] for x, y, z in Xc])
+
+    pose_a = pycolmap.Rigid3d()
+    pose_b = pycolmap.Rigid3d(pycolmap.Rotation3d(), np.array([0.1, 0.0, 0.0]))
+    image_a = pycolmap.Image(name="A.jpg", keypoints=project(pose_a), camera_id=1, image_id=1)
+    image_b = pycolmap.Image(name="B.jpg", keypoints=project(pose_b) + [3.0, 4.0], camera_id=1, image_id=2)
+    rec.add_image_with_trivial_frame(image_a, pose_a)
+    rec.add_image_with_trivial_frame(image_b, pose_b)
+    for k in range(len(X)):
+        rec.add_point3D(X[k], pycolmap.Track([pycolmap.TrackElement(1, k), pycolmap.TrackElement(2, k)]))
+    return {"errors": image_reproj_errors(rec), "model": read_pycolmap_reconstruction(rec).image_reproj_error}
+"""
+
+
+def test_image_reproj_errors() -> None:
+    # pycolmap runs in a torch-free child, as in test_read_reconstruction_intrinsics_per_model.
+    got = run_in_child(_REPROJ_SCRIPT, {})
+    for key in ("errors", "model"):
+        assert set(got[key]) == {"A", "B"}, got
+        assert got[key]["A"] == pytest.approx(0.0, abs=1e-6) and got[key]["B"] == pytest.approx(5.0, abs=1e-6)
+
+
+def test_stage_capture_multi_clip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    a = _noise_clip(tmp_path / "clips" / "a.mp4", 10, 4)
+    b = _noise_clip(tmp_path / "clips" / "b.mp4", 10, 5)
+    source = {"kind": "video", "paths": [str(a), str(b)], "target_frames": 20, "min_sharpness": 0}
+    cfg = {"source": source, "preflight": "report"}
+    _fake_colmap(monkeypatch)
+    metrics = _run(tmp_path / "ok", "s", cfg)
+    m = _manifest(tmp_path / "ok", "s")
+    assert m["status"] == "done" and metrics["n_clips"] == 2 and m["metrics"]["n_clips"] == 2
+    per_clip = m["diagnostics"]["registration"]["per_clip"]
+    assert [c["name"] for c in per_clip] == ["a.mp4", "b.mp4"]
+    assert sum(c["n_ingested"] for c in per_clip) == metrics["n_frames"] == 20
+    assert "join" in {c["name"] for c in m["diagnostics"]["preflight"]["checks"]}
+    meta = json.loads((tmp_path / "ok" / "artifacts" / "capture" / "s" / "frames" / "meta.json").read_text())
+    assert [c["name"] for c in meta["clips"]] == ["a.mp4", "b.mp4"]
+    _fake_colmap(monkeypatch, lost=set(range(10, 20)))  # the second clip lost: frames 00010-00019
+    with pytest.raises(CaptureRejected) as err:
+        _run(tmp_path / "lost", "s", cfg)
+    m = _manifest(tmp_path / "lost", "s")
+    assert m["status"] == "failed"
+    assert [c["registered_frac"] for c in m["diagnostics"]["registration"]["per_clip"]] == [1.0, 0.0]
+    assert "b.mp4: 0 of 10 frames registered" in str(err.value)
+    # A single-clip source keeps today's metrics.
+    one = {k: v for k, v in source.items() if k != "paths"} | {"path": str(a)}
+    single = _run(tmp_path / "one", "s", {"source": one, "preflight": "report"})
+    assert "n_clips" not in single
+
+
 def test_manifest_diagnostics_written_only_when_present(tmp_path: Path) -> None:
     from world2.kaggle.artifacts import write_manifest
 

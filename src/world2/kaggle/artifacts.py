@@ -77,7 +77,8 @@ def write_manifest(
     """``manifest.json``; ``extra`` adds top-level blocks a stage names (``StageContext.manifest_extra``, e.g. the
     ``profile`` of ``blocked_motion`` in mode eval) and may not replace a standard key.
 
-    ``diagnostics`` holds lists and nested values ``metrics`` cannot; the key is written only when non-empty."""
+    ``diagnostics`` holds lists and nested values ``metrics`` cannot; the key is written only when non-empty, and
+    it is reserved either way: ``extra`` may not name it."""
     now = datetime.now(UTC).isoformat()
     m = {
         "stage": stage,
@@ -92,7 +93,7 @@ def write_manifest(
     }
     if diagnostics:
         m["diagnostics"] = diagnostics
-    clash = sorted(set(extra or {}) & set(m))
+    clash = sorted(set(extra or {}) & (set(m) | {"diagnostics"}))
     if clash:
         raise ValueError(f"manifest extra keys {clash} would replace standard keys")
     m.update(extra or {})

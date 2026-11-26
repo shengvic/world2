@@ -30,3 +30,4 @@ preflight_thresholds:
   overlap: {warn_median_shift_above: 0.25, fail_unlinked_share_above: 0.10}
   parallax: {warn_rotation_share_above: 0.50, fail_rotation_share_above: 0.80}
   loop: {}               # warns when the end of the walk does not see the start
+  join: {}               # several clips (`paths`): warns when a clip shares no view with the others

@@ -1,7 +1,7 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-11-26
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 This is the guide for the person holding the phone (S4 §5, carried over unchanged), then the steps to
@@ -94,6 +94,7 @@ capture:
   source:
     kind: video
     path: data/captures/<file>.mp4       # or  capture: <registered capture ID>
+                                         # or  paths: [...], several clips (below)
     target_frames: 240
     max_side: 1280                       # the guide's size; the code default stays 1024
     min_sharpness: 20.0
@@ -113,7 +114,7 @@ replaces the default one whole, so a key left out takes the code default below (
 
 | Key | Default if left out | Meaning |
 |---|---|---|
-| `source.target_frames` | 120 | frames taken from the clip |
+| `source.target_frames` | 120 | frames taken from the clip (several clips: from all of them together) |
 | `source.max_side` | 1024 | long side in pixels after shrinking |
 | `source.min_sharpness` | 20.0 | frames blurrier than this are dropped |
 | `source.matcher` | exhaustive | COLMAP matcher |
@@ -131,6 +132,33 @@ less.
 Re-running ingest clears `frames/images/` and `frames/distorted/` for a `photos` or `video` source,
 so frames from an earlier run never mix with the new ones.
 
+### Several loops of one place
+
+If the loops were recorded as separate clips, one file each, name them all with `paths` instead of
+`path`, in the order they were walked:
+
+```yaml
+capture:
+  source:
+    kind: video
+    paths: [data/captures/<loop1>.mp4, data/captures/<loop2>.mp4, data/captures/<loop3>.mp4]
+    target_frames: 240
+```
+
+- Give exactly one of `capture`, `path` and `paths`. `paths` takes video clips only, each named once.
+- `target_frames` is the total over all the clips. One stride is shared, so a loop twice as long
+  gives twice as many frames.
+- The frames go to one `frames/images/` folder, numbered in clip order. `frames/meta.json` lists
+  each clip and the frames taken from it.
+- Every clip must decode to the same frame size: record every loop at one resolution and
+  orientation. Clips of different sizes stop `capture-check` with exit code 2, and the capture
+  stage before pre-flight.
+- COLMAP fits one camera to all the clips. The registration report gives each clip's registered
+  share and reprojection error, so a loop that registers badly, or much less accurately than the
+  others, shows in its own line. The gate stays the share over all the clips.
+- The clips must see each other: start each loop looking at something an earlier loop showed.
+  Pre-flight's Join check warns when a clip shares no view with the others (section 7).
+
 ## 7. Check the clip
 
 ```
@@ -140,12 +168,17 @@ uv run world2 capture-check --scene <name> [--out out/preflight]
 It runs on the CPU, reads at most 240 frames shrunk to 640 px on the long side `[estimate]`, prints one
 line per check and writes `out/preflight/<scene>/preflight.json` (schema `world2.preflight/1`).
 
+For several clips (`paths`) it reads at most 240 frames from each clip, so it may take up to two
+minutes per clip. It prints one line per clip first (`clip <name>: <seconds> s, <n> frames kept`),
+then one line per check, pooled over the clips, with a ninth check, Join. The report lists each
+clip as well.
+
 | Overall | Meaning | Exit code |
 |---|---|---|
 | pass | every check is within its limits | 0 |
 | warn | the clip can be used; something is worth fixing | 0 |
 | fail | the clip is refused; the capture stage stops before COLMAP when `preflight: enforce` | 1 |
-| (none) | a configuration or source error: the scene's kind is not `video` or `photos`, the source names neither or both of `path` and `capture`, a registered capture cannot be resolved, or a threshold key is unknown. A `path` that does not open is a format fail (exit 1) | 2 |
+| (none) | a configuration or source error: the scene's kind is not `video` or `photos`, the source names none or more than one of `capture`, `path` and `paths`, a registered capture cannot be resolved, a threshold key is unknown, or the clips of `paths` decode at different sizes ("the clips decode at different sizes (…); record every loop at one resolution and orientation"). A `path` that does not open is a format fail (exit 1) | 2 |
 
 On a fail or warn, each check prints a sentence. What each means and what to do:
 
@@ -164,10 +197,16 @@ On a fail or warn, each check prints a sentence. What each means and what to do:
 | Parallax, fail | "the camera turns but does not travel" | walk sideways around the room; do not pivot |
 | Parallax, warn | "N% of moves are turns on the spot; walk sideways around the place instead of pivoting" | travel more |
 | Loop, warn | "the end of the walk does not see the start; finish where you began, facing the same way" | close the loops |
+| Format, warn (several clips) | "the clips are N s long in all, under 60 s; walk more slowly or cover more" | walk more slowly |
+| Loop, warn (several clips) | "the end of the walk does not see its start in `<clip>`; finish each loop where you began" | close that loop |
+| Join, warn (several clips) | "`<clip>` shares no view with `<first clip>` or a clip joined to it; COLMAP may build a separate model for it; let each loop cover part of another's route" | record that loop again, starting at something an earlier loop showed |
 
 Thresholds: format warn under 60 s; frame count warn under 150, fail under 80; sharpness warn over 20 %,
 fail over 40 %; exposure warn over 20 %; overlap warn over a 25 % median shift, fail when over 10 % of pairs
-do not link; parallax warn over 50 %, fail over 80 % `[estimate]`.
+do not link; parallax warn over 50 %, fail over 80 % `[estimate]`. For several clips the same limits apply
+to the pooled values: the summed duration, the frames kept from all clips, the blurred and exposed shares
+over all sampled frames, and the neighbour pairs inside each clip judged together. Join has no number; it
+only warns.
 
 A check that could not be measured prints `not_checked` with the reason. Pre-flight does not detect
 moving people, mirrors or something moved mid-capture; the report says so, and sections 2 and 3 are
@@ -175,7 +214,8 @@ what guards against them.
 
 If the stage stops after pre-flight because COLMAP registered less than `min_registered_frac` of the
 frames, the message names the lost stretches by frame name and suggests, in order: `matcher: exhaustive`,
-a higher `target_frames`, the spare take. There is no automatic retry.
+a higher `target_frames`, the spare take. There is no automatic retry. For several clips the message
+adds one line per clip, `<clip>: <n> of <m> frames registered`.
 
 ## 8. What goes wrong, and what it looks like
 

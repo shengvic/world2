@@ -131,31 +131,45 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
             "kind": kind,
             "registered": len(load_cameras(out / "cameras.json")) if (out / "cameras.json").exists() else 0,
         }
-    from world2.capture.ingest import ingest
+    from world2.capture.ingest import check_clip_sizes, ingest, ingest_clips
 
     frames = out / "frames"
     capture_id = src.get("capture")
     sli_root: Path | None = None
     pose_source = src.get("pose_source", "colmap")
+    multi = False  # several clips of one place: a `paths` source, whatever its length (S4 §6.1)
     if kind in ("photos", "video"):
         import shutil
 
-        from world2.capture.source import resolve_capture_source
+        from world2.capture.source import resolve_capture_sources
 
         # A registered capture id resolves on the shared data root and is hashed before any frame is written.
-        source_path, sli_root = resolve_capture_source(src)
+        sources, sli_root = resolve_capture_sources(src)
+        multi = src.get("paths") is not None
         # Frames of an earlier run would be taken for this run's (S4 §6.3): the originals an undistorted run kept,
         # and ingested frames this run does not overwrite (a shorter re-run). Nothing in either is resume state.
         shutil.rmtree(frames / "distorted", ignore_errors=True)
         shutil.rmtree(frames / "images", ignore_errors=True)
-        preflight_status = _capture_preflight(ctx, settings, kind, source_path, pose_source, sli_root, capture_id)
-        meta = ingest(
-            source_path,
-            frames,
-            max_side=settings.max_side,
-            target_frames=settings.target_frames,
-            min_sharpness=settings.min_sharpness,
-        )
+        if multi:
+            check_clip_sizes(sources)  # one shared camera needs one frame size (S4 §6.1)
+        preflight_source: Path | list[Path] = sources if multi else sources[0]
+        preflight_status = _capture_preflight(ctx, settings, kind, preflight_source, pose_source, sli_root, capture_id)
+        if multi:
+            meta = ingest_clips(
+                sources,
+                frames,
+                max_side=settings.max_side,
+                target_frames=settings.target_frames,
+                min_sharpness=settings.min_sharpness,
+            )
+        else:
+            meta = ingest(
+                sources[0],
+                frames,
+                max_side=settings.max_side,
+                target_frames=settings.target_frames,
+                min_sharpness=settings.min_sharpness,
+            )
     elif kind == "dataset":
         meta = ingest(src["images"], frames, max_side=settings.max_side)
         preflight_status = None
@@ -209,6 +223,8 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         "kind": kind,
         "pose_source": pose_source,
     }
+    if multi:
+        metrics["n_clips"] = len(meta["clips"])
     if preflight_status is not None:
         metrics["preflight_status"] = preflight_status
     if report is not None:
@@ -241,7 +257,7 @@ def _capture_preflight(
     ctx: StageContext,
     settings: CaptureSettings,
     kind: str,
-    source_path: Path,
+    source_path: Path | list[Path],
     pose_source: str,
     sli_root: Path | None,
     capture_id: Any,
@@ -250,7 +266,8 @@ def _capture_preflight(
 
     It runs only when COLMAP fits the poses (plan ruling 4): supplied poses never reach COLMAP, so the run
     records pre-flight as not checked. Under ``enforce`` a fail writes the failed registry record (when a
-    capture id was used) and stops the stage; under ``report`` the stage carries on.
+    capture id was used) and stops the stage; under ``report`` the stage carries on. A list (a ``paths``
+    source) gets the multi-clip report.
     """
     from world2.capture.preflight import failed_checks, run_preflight, write_preflight
 
@@ -312,12 +329,16 @@ def _capture_colmap(
         (out / "points.npz").write_bytes((out / "colmap" / "points.npz").read_bytes())
     if not gated:
         return sm, None
+    per_clip: dict[str, Any] = {}  # several clips (S4 §6.1); a single source keeps today's call and report
+    if meta.get("clips") is not None:
+        per_clip = {"clips": meta["clips"], "image_reproj_error": sm.image_reproj_error if sm is not None else None}
     report = registration_report(
         list(meta["names"]),
         [c.name for c in sm.cameras] if sm is not None else [],
         sm.model_sizes if sm is not None else [],
         sm.mean_reproj_error if sm is not None else None,
         settings.min_registered_frac,
+        **per_clip,
     )
     ctx.diagnostics["registration"] = report
     return sm, report

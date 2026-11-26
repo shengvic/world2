@@ -452,10 +452,11 @@ def capture_check(
     configs: Annotated[Path | None, typer.Option("--configs", help="configs root (default: repo configs/)")] = None,
 ) -> None:
     """Pre-flight a video or photo capture (S4 §6.2): exit 0 on pass or warn, 1 on fail, 2 for other kinds
-    or for a configuration or source error."""
+    or for a configuration or source error (several clips of different frame sizes among them)."""
+    from world2.capture.ingest import check_clip_sizes
     from world2.capture.preflight import merge_thresholds, run_preflight, write_preflight
     from world2.capture.settings import capture_settings
-    from world2.capture.source import resolve_capture_source
+    from world2.capture.source import resolve_capture_sources
     from world2.common.paths import configs_dir
     from world2.stages import load_stage_config
 
@@ -465,16 +466,23 @@ def capture_check(
     if kind not in ("video", "photos"):
         typer.echo(f"pre-flight applies to video and photo captures only; scene {scene!r} has kind {kind!r}", err=True)
         raise typer.Exit(2)
+    multi = src.get("paths") is not None  # several clips of one place (S4 §6.1)
     try:  # a configuration or source problem is exit 2, not a failed clip (exit 1)
-        source_path, _ = resolve_capture_source(src)
+        sources, _ = resolve_capture_sources(src)
+        if multi:
+            check_clip_sizes(sources)
         settings = capture_settings(cfg)
         merge_thresholds(settings.preflight_thresholds)
     except (ValueError, RuntimeError) as e:
         typer.echo(f"capture-check {scene}: {e}", err=True)
         raise typer.Exit(2) from None
-    report = run_preflight(source_path, kind, settings)
+    report = run_preflight(sources if multi else sources[0], kind, settings)
     path = write_preflight(report, out / scene / "preflight.json")
     typer.echo(f"pre-flight {report['status']} ({report['seconds']:.1f} s) → {path}")
+    for clip in report.get("clips", []):
+        duration = "?" if clip["duration_s"] is None else f"{clip['duration_s']:.1f}"
+        kept = "?" if clip["kept"] is None else clip["kept"]
+        typer.echo(f"  clip {clip['name']}: {duration} s, {kept} frames kept")
     for c in report["checks"]:
         typer.echo(f"  {c['name']:<12} {c['status']:<11} {c['sentence']}")
     raise typer.Exit(1 if report["status"] == "fail" else 0)

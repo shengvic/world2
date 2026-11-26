@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-18
+- **Last updated:** 2026-11-26
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -91,7 +91,8 @@ written on success and on failure (a failed manifest's `metrics` is only `{"erro
 is present only when the stage filled it, so other manifests keep their shape.
 
 ### 6.1 frames / colmap
-- `frames/images/000123.jpg`, `frames/meta.json` (`source`, `fps`, `downscale`, `count`).
+- `frames/images/000123.jpg`, `frames/meta.json` (`source`, `fps`, `downscale`, `count`; several clips add
+  `clips`, below).
 - **Capture source by ID (ADR-020).** `source: {kind: video, capture: <id>}` resolves the file through
   the shared registry `sources/captures.json` under the data root named by the `SLI_DATA_ROOT`
   environment variable (`world2.capture.sli_sources`). `capture` and `path` are mutually exclusive; an
@@ -141,9 +142,10 @@ is present only when the stage filled it, so other manifests keep their shape.
   `DEFAULT_THRESHOLDS` (a test keeps them equal); a scene's partial mapping is merged over it key by
   key, and an unknown check or key raises `ValueError`. The projection comparison is inclusive
   (`|w/h − 2| ≤ 0.02 × 2`: 2 × 1.02 fails); every other comparison is strict (exactly 150 kept frames
-  does not warn). Sampling predicts `ingest`: stride `max(1, n // target_frames)`, Laplacian variance
-  on the full-resolution grey frame against `min_sharpness`; photos count every readable image.
-  Internal constants (module constants, not config): at most 240 decoded frames (`grab()` for the
+  does not warn). Sampling predicts `ingest`: stride `max(1, n // target_frames)` (several clips: the
+  shared stride, below), Laplacian variance on the full-resolution grey frame against `min_sharpness`;
+  photos count every readable image.
+  Internal constants (module constants, not config): at most 240 decoded frames per clip (`grab()` for the
   skipped ones; when the stride gives more, 240 evenly and the kept count scaled); image checks on
   frames shrunk to 640 px on the long side; SIFT ≤ 2000 features, brute-force L2, Lowe ratio 0.75; a
   neighbour pair of kept frames links with ≥ 30 matches; feature shift = median displacement ÷
@@ -158,10 +160,11 @@ is present only when the stage filled it, so other manifests keep their shape.
   clipped at grey ≤ 5 or ≥ 250 and a frame counts as clipped above `clipped_pixel_share`.
   **Command:** `world2 capture-check --scene <name> [--out out/preflight] [--configs PATH]` loads the
   capture config through `load_stage_config` (configs root default `configs/`), resolves the source
-  (`world2.capture.source.resolve_capture_source`, shared with the stage: `path`, or a registered
+  (`world2.capture.source.resolve_capture_sources`, shared with the stage: `path`, `paths`, or a registered
   `capture` id), writes `<out>/<scene>/preflight.json`, prints the status and one line per check, and
   exits 0 on pass or warn, 1 on fail, 2 when the kind is not `video` or `photos` or for a configuration
-  or source error (no `path` or `capture`, `SLI_DATA_ROOT` unset, an unknown key or threshold); it ignores
+  or source error (none or more than one of `path`, `paths` and `capture`, `SLI_DATA_ROOT` unset, an unknown
+  key or threshold, clips of different frame sizes); it ignores
   `pose_source`. **Stage hook:** for kinds `video` and `photos` with `pose_source: colmap`, after
   source resolution and before `ingest` (so before COLMAP), the stage writes
   `artifacts/capture/<scene>/preflight.json`, puts the report in `diagnostics.preflight` and
@@ -176,6 +179,42 @@ is present only when the stage filled it, so other manifests keep their shape.
   70°, eye height 1.4 m, 256 × 192 frames at 2 fps; walk loop of 160 frames on a 1.5 × 1.1 m ellipse
   looking at (0, 0, 0.8); a Gaussian-blurred copy (sigma 4); a turn on the spot of 80 frames; a
   320 × 160 noise file for the 2:1 case.
+- **Several clips of one place (S4 §6.1, §6.2, §6.4).** `source: {kind: video, paths: [<a>.mp4, <b>.mp4]}`
+  names the clips in walking order. `world2.capture.source.resolve_capture_sources` takes exactly one of
+  `capture`, `path` and `paths` (else `ValueError`); `paths` must be a non-empty list of distinct path
+  strings, kind `video` only. A `paths` source of any length, one clip included, takes the several-clip
+  path; `path` and `capture` keep the single-clip path and outputs. Stage order: source resolution →
+  `frames/distorted/` and `frames/images/` removed → `ingest.check_clip_sizes` (the first decoded frame of
+  every clip that opens has one size, else `ValueError` listing each clip's size; a clip that does not
+  open is left to pre-flight's format check) → pre-flight → `ingest.ingest_clips` → COLMAP → registration
+  report → gate → lens step → success record. `ingest_clips` uses one stride for all clips,
+  `ingest.frame_stride(summed frame count, target_frames)` = `max(1, total // target_frames)`, samples
+  each clip from its own frame 0 with the single-clip rule (`_sample_video`, shared with `ingest`) and
+  numbers the kept frames `00000…` without a gap in clip order, in one `frames/images/`. Its `meta.json`
+  has `source` (the list of paths), `fps` (the first clip's), `stride`, `total_frames` (summed),
+  `n_frames`, `names` and `clips`, one entry per clip: `path`, `name`, `sha256`, `total_frames`, `fps`,
+  `rotation_deg` (cv2 `CAP_PROP_ORIENTATION_META`), `decoded_size` `[w, h]`, `n_frames`, `names`.
+  **Pre-flight:** `run_preflight` given a sequence of clips returns the pooled report: the checks of
+  `MULTI_CHECKS` (the eight, then `join`), `source` the clip names joined by `, `, and `clips`, one entry
+  per clip (`name`, `duration_s`, `frames`, `sampled`, `kept`, `blurred_share`, `loop` status). Each clip
+  is decoded with the shared stride. Pooling: format fails when any clip fails (value: the failed clip
+  names; the eight others `not_checked`), else warns on the summed duration; projection takes the worst
+  clip (value: one per clip); frame count sums the kept frames; sharpness and exposure weight each clip's
+  share by its sampled frames; overlap and parallax judge the neighbour pairs of all clips together, no
+  pair spanning two clips; loop warns when any clip warns, else passes when any clip passes, else is
+  `not_checked`. `join` (thresholds `{}`, never `fail`): up to `JOIN_SAMPLES` = 12 kept frames of each
+  clip, evenly spaced; two clips are linked when any pair of their samples links by the loop rule
+  (≥ 30 matches); it passes when every clip is reached from the first through links, else warns naming
+  the clips not reached. Value `{links: [[a, b], …], unjoined: [names]}`; `not_checked` for one clip or on an analysis
+  error. **Registration:** `sparse_model.image_reproj_errors` gives each registered image's mean
+  reprojection error (observations with a 3D point), keyed by camera name, as
+  `SparseModel.image_reproj_error` of the largest model. With `meta["clips"]` the stage passes `clips`
+  and `image_reproj_error` to `registration_report`, which adds `per_clip` in clip order (`name`,
+  `n_ingested`, `n_registered`, `registered_frac`, `mean_reproj_error` over the clip's registered frames
+  with a value, else null); `passed` stays the overall fraction, and `rejection_message` adds one line per
+  clip, `<name>: <n> of <m> frames registered`. A single source makes the earlier call, with no `per_clip`.
+  COLMAP fits one shared camera for all clips. Metrics gain `n_clips`. `capture-check` prints
+  `clip <name>: <duration> s, <kept> frames kept` per clip after the status line.
 - **Lens (S4 §6.3; `world2.capture.lens`).** Invariant: `cameras.json` stays pinhole; distortion is
   removed from the pictures, not carried in the camera. The step runs after the registration gate and
   before the success registry record, for kinds `video` and `photos` with `pose_source: colmap`, and
