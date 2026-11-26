@@ -364,6 +364,13 @@ a hole in the spec or depart from its text; the task named in ruling 22 amends t
     far is wider than tall. Task 9 adds a CPU test that runs a SimRoom capture with 48 × 64 views
     through the stages that read capture cameras. *Cost if wrong:* a width/height mix-up is found
     on Kaggle instead and costs a kernel run.
+37. **Local COLMAP on macOS.** pycolmap and torch each load their own `libomp`, and on macOS the two
+    cannot share a process. The first capture run of Task 7 aborted there, because
+    `src/world2/stages.py` imported torch at module top. Task 7a moves that import into the
+    functions that use it; a test runs the capture stage with the real pycolmap in a torch-free
+    child process. `KMP_DUPLICATE_LIB_OK` stays unset. *Why:* the first route of §9 runs the
+    capture stage on this machine, and the repository already imports GPU stacks lazily. *Cost if
+    wrong:* a later import puts torch back on the capture path; the test fails then.
 
 ---
 

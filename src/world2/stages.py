@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 import numpy as np
-import torch
 
 from world2.common.budget import TimeBudget
 from world2.common.camera import load_cameras
@@ -80,6 +79,8 @@ class StageContext:
         return get_renderer(str(self.cfg.get("renderer", "auto")), eps2d=float(self.cfg.get("renderer_eps2d", 0.3)))
 
     def device(self) -> str:
+        import torch
+
         return "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -532,6 +533,8 @@ def stage_recon(ctx: StageContext) -> dict[str, Any]:
 
 @stage("proxy")
 def stage_proxy(ctx: StageContext) -> dict[str, Any]:
+    import torch
+
     from world2.proxy.compile_mjcf import compile_mjcf
     from world2.proxy.lift import lift_masks
     from world2.proxy.objects import objects_from_lift, prune_objects, settle_mobility
@@ -864,6 +867,8 @@ def _seed_rollouts(ctx: StageContext, done_dir: Path) -> int:
 
 
 def _n_gpus(cfg: dict[str, Any]) -> int:
+    import torch
+
     v = cfg.get("n_gpus", "auto")
     if v in (None, "auto"):
         return max(1, torch.cuda.device_count()) if torch.cuda.is_available() else 1
@@ -874,6 +879,8 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
     """One child process per GPU (``CUDA_VISIBLE_DEVICES=i``), each taking every ``n_gpus``-th
     rollout (``shard`` / ``n_shards``) into the same output folder; the parent only waits and
     collects. The children share this run's deadline."""
+    import torch
+
     from world2.proxy.program import SceneProgram
 
     prox = ctx.input("proxy")
@@ -1042,6 +1049,8 @@ def _encoder(ctx: StageContext) -> Any:
 
 def _encoder_device(ctx: StageContext, enc: Any) -> str:
     """Where an encoder runs: ``cpu`` for a plain ``nn.Module`` stand-in (TinyEncoder), else the stage device."""
+    import torch
+
     return "cpu" if isinstance(enc, torch.nn.Module) else ctx.device()
 
 
@@ -2155,6 +2164,8 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     import shutil
     import tempfile
 
+    import torch
+
     from world2.common import io
     from world2.common.paths import repo_root
     from world2.eval import edit_metrics as em
@@ -2506,6 +2517,8 @@ def _edit_scan(ctx: StageContext) -> dict[str, Any]:
     its top-level ``complete`` is this scan's own, so a failed scan is never ``done``, and ``last_run`` reads
     ``scan``. The top-level ``gates`` and ``gates_of`` (the edit they copy) are left as they were.
     """
+    import torch
+
     from world2.common import io
     from world2.eval import edit_metrics as em
     from world2.proxy.edit import EditFile, apply_edits, edited_ids, placement_report

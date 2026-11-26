@@ -217,6 +217,15 @@ frames, the message names the lost stretches by frame name and suggests, in orde
 a higher `target_frames`, the spare take. There is no automatic retry. For several clips the message
 adds one line per clip, `<clip>: <n> of <m> frames registered`.
 
+### On macOS
+
+pycolmap and torch each bring their own OpenMP runtime (`libomp`), and on macOS the two cannot share
+one process: the process stops with `OMP: Error #15`. `uv run world2 stage capture --scene <name>`
+therefore loads no torch for a clip or photo source; a test (`tests/test_capture_no_torch.py`) keeps
+it so. Run the capture stage as its own command, not inside one process with a later stage: `recon`
+and the stages after it load torch. `KMP_DUPLICATE_LIB_OK` is not used, because it can give wrong
+results silently.
+
 ## 8. What goes wrong, and what it looks like
 
 | Mistake | Result |
