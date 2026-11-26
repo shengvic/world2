@@ -1,0 +1,22 @@
+# The owner's own place: three loops of one room at three heights, one clip each (S4, ADR-025).
+# The clips stay under data/ (git-ignored); no image of the place enters git.
+private: true
+capture:
+  source:
+    kind: video
+    paths:
+      - data/captures/living_room/IMG_1622.MOV   # chest height, 1.40 m (owner, 2026-11-24)
+      - data/captures/living_room/IMG_1624.MOV   # above head
+      - data/captures/living_room/IMG_1625.MOV   # below knee
+    device: iPhone 15, main camera
+    target_frames: 720
+    max_side: 1280
+    min_sharpness: 20.0
+    matcher: exhaustive
+    camera_model: OPENCV
+    undistort: auto
+  min_registered_frac: 0.9
+  preflight: enforce
+recon: {max_steps: 7000, cap_max: 600000}
+proxy: {segmenter: sam2, align: floor, metric_scale: camera_height, camera_height_m: 1.40}
+rollouts: {n_rollouts: 300}
