@@ -638,11 +638,19 @@ def kaggle_promote(
     merge: Annotated[
         bool, typer.Option("--merge", help="keep the dataset's current files (download + overlay)")
     ] = False,
+    from_dir: Annotated[
+        Path | None,
+        typer.Option("--from-dir", help="publish this local stage folder instead of a kernel output (no pull)"),
+    ] = None,
 ) -> None:
-    """Copy a kernel output into a versioned private dataset (artifacts layout unless --flat/--subdir)."""
+    """Copy a kernel output into a versioned private dataset (artifacts layout unless --flat/--subdir).
+
+    With --from-dir a stage folder made on this machine is published instead (its manifest must be done;
+    colmap/database.db and frames/distorted/ are left out; text files holding the home path stop the upload).
+    """
     from world2.kaggle.cli import promote
 
-    promote(stage, scene, user, suffix, dataset, subdir, flat, merge)
+    promote(stage, scene, user, suffix, dataset, subdir, flat, merge, from_dir=from_dir)
 
 
 @kaggle_app.command("src")

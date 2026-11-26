@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-26
+- **Last updated:** 2026-11-26 (S4; latest: proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -286,7 +286,14 @@ is present only when the stage filled it, so other manifests keep their shape.
 - Metric scale: COLMAP frames are not metric. With `metric_scale: camera_height` the floor-aligned
   cloud is scaled so the median camera height equals `camera_height_m` (1.5 m, hand-held capture);
   `world_T_recon` is then a similarity (`GaussianSet.transformed` / `Camera.transformed` handle it)
-  and `metrics.metric_scale` records the factor (0.445 on `mipnerf360_room`).
+  and `metrics.metric_scale` records the factor (0.445 on `mipnerf360_room`). A capture of several clips
+  held at different heights (S4 §5) names the clip the prior is measured on with `proxy.camera_height_clip`
+  (a clip file name from the capture's `frames/meta.json`, e.g. `IMG_1622.MOV` at 1.40 m on `living_room`):
+  the median is then taken over that clip's cameras only (`proxy/metric_scale.py`). An unknown name, a
+  capture without a clip list or a clip with no registered camera stops the stage. Unset, every camera
+  counts, as before. Whenever the capture lists clips, `diagnostics.clip_heights` in the proxy manifest
+  gives each clip's camera count and median, min and max height above the floor in the scaled world frame
+  (the cameras of the `max_views` subset).
 - Room rectangle (`planes.estimate_room_layout`): the largest connected patch of floor Gaussians
   (a hallway floor beyond a doorway is a separate patch) gives the visible floor; each side is pushed
   outward to the strongest vertical plane within 2.5 m (the wall behind the sofa), else by 0.3 m;

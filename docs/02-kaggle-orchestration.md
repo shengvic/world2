@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
+- **Last updated:** 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -73,7 +73,26 @@ The commit SHA and the config are templated into `run.py`, so every kernel versi
 | `world2-wheels` | `sam_2`, `lpips`, `einops` wheels (installed as `SAM-2 lpips einops`), **`<cuda tag>/gsplat-1.5.3-cp313-cp313-linux_x86_64.whl`** with the compiled CUDA extension (sm_75; built by smoke v12 in 363 s, so no JIT build in later kernels on the same torch build — Kaggle's image pool mixes torch 2.11.0+cu128 and +cu130 since 2026-11-05, the bootstrap import-tests the wheel, files wheels under `cu128/`, `cu130/` … and the smoke kernel builds the missing tag's wheel) and `torch_extensions/` = gsplat's JIT build as a fallback (`gsplat_cuda.so`, its `.o` objects and ninja's log/deps; restored by `bootstrap.restore_jit_cache`, which stamps outputs from `.ninja_log`, ages the sources and logs ninja's verdict — recon v1, proxy v1 and proxy v2 still paid 309–332 s); re-promote when torch/CUDA/Python change | smoke kernel → `make kaggle-promote-wheels` |
 | `world2-models` | `hf/facebook/sam2.1-hiera-small/` and `hf/facebook/vjepa2-vitl-fpc64-256/` as plain files (`snapshot_download(local_dir=…)`, `original/*` skipped: the Hub cache layout's blob links do not survive a kernel-output download), menagerie `unitree_go2` under `menagerie/`; since 2026-11-08 (Part F) `torch/hub/checkpoints/alexnet-owt-7be5be79.pth` (the LPIPS AlexNet backbone, found through `TORCH_HOME`) and `hf/openai/clip-vit-base-patch32/` (0.6 GB, object naming, ADR-015); since 2026-11-07 (ADR-011) `hf/Wan-AI/Wan2.1-T2V-1.3B-Diffusers/` with the transformer in fp16, VAE, scheduler, tokenizer and **`prompt_embeds.pt`** (the fixed prompt encoded once on CPU with umT5-XXL; the text encoder itself is not stored). Models already mounted are skipped by the kernel and kept by `make kaggle-promote-models` (`--merge`) | `fetch_models` CPU kernel (`make kaggle-push STAGE=fetch_models`) → `make kaggle-promote-models` |
 | `world2-refiner-latents-<scene>` | the refiner's VAE-encoded (proxy, target, context) latents of one rollouts version and recipe (`train/`, `val/` with `meta.json` signatures; ≈ 110 MB on room), so a `refiner_train` kernel mounted with `--dataset world2-refiner-latents-<scene>` skips the ≈ 27 min encode | `make kaggle-promote-latents SCENE=… SUFFIX=…` from a train kernel's output |
-| `world2-data` | Mip-NeRF 360 `room` + `garden` at `images_4` with their COLMAP sparse models; SimRoom renders; later the phone capture; Deep Blending `playroom` as backup | `fetch_data` CPU kernel (`make kaggle-push STAGE=fetch_data SCENE=…`) → `make kaggle-promote-data SCENE=…` |
+| `world2-data` | Mip-NeRF 360 `room` + `garden` at `images_4` with their COLMAP sparse models; SimRoom renders; Deep Blending `playroom` as backup | `fetch_data` CPU kernel (`make kaggle-push STAGE=fetch_data SCENE=…`) → `make kaggle-promote-data SCENE=…` |
+| `world2-capture-<scene>` (private) | an own capture (S4): the capture stage's folder `artifacts/capture/<scene>/` as made on the development machine (frames, `cameras.json`, `points.npz`, `frames/meta.json`, COLMAP's sparse model, manifest), without `colmap/database.db` and `frames/distorted/`; never the clips | the capture stage run locally → `world2 kaggle promote --from-dir artifacts/capture/<scene>` (below) |
+
+**An own capture, promoted from a local folder (S4 §9).** The capture stage is CPU work, so an own
+capture is made on the development machine and only its output travels to Kaggle:
+
+```
+uv run world2 kaggle promote --stage capture --scene living_room \
+    --dataset world2-capture-living-room --from-dir artifacts/capture/living_room
+```
+
+`--from-dir` pulls no kernel output. The folder's `manifest.json` must name the same stage and scene
+and read `status: done`, else the command stops and names each field that differs. The folder is
+staged under `out/kaggle/promote/<dataset>/artifacts/capture/<scene>/` (the artifacts layout, so
+`find_input` finds it in any kernel that mounts the dataset) without the files in
+`PROMOTE_EXCLUDE` (`colmap/database.db`, `frames/distorted/`): no stage downstream reads them.
+Before the upload every staged `.json`, `.txt`, `.md`, `.log` and `.yaml` file is searched for this
+machine's home directory path (also in its JSON-escaped form). A hit stops the command, names the
+files and uploads nothing; the staged folder stays for inspection. How the scene's kernels mount
+the dataset is the Kaggle chain's business (S4 slice 6), not the promote's.
 
 **Dataset versions in kernel-metadata.** By default a `dataset_sources` entry is `<user>/<slug>` and the kernel
 attaches whatever version is current when it *starts* — within a minute of a promote that can still be the previous

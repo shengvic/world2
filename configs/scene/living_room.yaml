@@ -18,5 +18,5 @@ capture:
   min_registered_frac: 0.9
   preflight: enforce
 recon: {max_steps: 7000, cap_max: 600000}
-proxy: {segmenter: sam2, align: floor, metric_scale: camera_height, camera_height_m: 1.40}
+proxy: {segmenter: sam2, align: floor, metric_scale: camera_height, camera_height_m: 1.40, camera_height_clip: IMG_1622.MOV}
 rollouts: {n_rollouts: 300}

@@ -537,6 +537,7 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
 
     from world2.proxy.compile_mjcf import compile_mjcf
     from world2.proxy.lift import lift_masks
+    from world2.proxy.metric_scale import clip_camera_heights, metric_scale_height
     from world2.proxy.objects import objects_from_lift, prune_objects, settle_mobility
     from world2.proxy.planes import (
         architecture_mask,
@@ -589,6 +590,12 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     )
     align_cfg = ctx.cfg.get("align", "auto")
     T = np.eye(4)
+    # a capture of several clips lists them in frames/meta.json (S4 §6.1); proxy.camera_height_clip names
+    # the clip whose median camera height the metric-scale prior divides (unset: every camera)
+    meta_path = cap / "frames" / "meta.json"
+    clips = load_json(meta_path).get("clips") if meta_path.exists() else None
+    height_clip = ctx.cfg.get("camera_height_clip")
+    height_clip_used = False
     if align_cfg == "none" or (align_cfg == "auto" and gt_program is not None):
         room = gt_program.room if gt_program is not None else None
         yaw = 0.0
@@ -601,7 +608,13 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         # COLMAP frames have no metric scale: a hand-held capture's camera height is the prior
         scale = 1.0
         if ctx.cfg.get("metric_scale", "none") == "camera_height":
-            cam_h = float(np.median((cam_pos @ T[:3, :3].T + T[:3, 3])[:, 2]))
+            cam_z = (cam_pos @ T[:3, :3].T + T[:3, 3])[:, 2]
+            cam_h = metric_scale_height(
+                {c.name: float(z) for c, z in zip(cams, cam_z, strict=True)},
+                clips,
+                None if height_clip is None else str(height_clip),
+            )
+            height_clip_used = True
             if cam_h > 1e-3:
                 scale = float(ctx.cfg.get("camera_height_m", 1.5)) / cam_h
                 T = np.diag([scale, scale, scale, 1.0]) @ T
@@ -631,6 +644,25 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
             len(room.walls),
             len(room.floor_polygon),
         )
+    if height_clip is not None and not height_clip_used:
+        log.warning(
+            "proxy: camera_height_clip %r is unused: no floor alignment with metric_scale camera_height", height_clip
+        )
+    if clips is not None:  # each clip's camera height above the floor, in the scaled world frame (S4-A7)
+        world_z = (np.stack([c.position for c in cams]) @ T[:3, :3].T + T[:3, 3])[:, 2]
+        rows = clip_camera_heights({c.name: float(z) for c, z in zip(cams, world_z, strict=True)}, clips)
+        for r in rows:
+            for k in ("median_height_m", "min_height_m", "max_height_m"):
+                r[k] = None if r[k] is None else round(float(r[k]), 4)
+            log.info(
+                "proxy: clip %s: %d cameras, height median %s m, min %s m, max %s m",
+                r["name"],
+                r["n_cameras"],
+                r["median_height_m"],
+                r["min_height_m"],
+                r["max_height_m"],
+            )
+        ctx.diagnostics["clip_heights"] = rows
     timings["align_s"] = round(time.time() - t_phase, 1)
     gs_w = gs.transformed(T) if not np.allclose(T, np.eye(4)) else gs
     cams_w = [c.transformed(T) for c in cams] if not np.allclose(T, np.eye(4)) else cams

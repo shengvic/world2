@@ -187,6 +187,7 @@ capture:
   preflight: enforce                     # new: enforce | report
 recon: {max_steps: 7000, cap_max: 600000}
 proxy: {segmenter: sam2, align: floor, metric_scale: camera_height, camera_height_m: 1.40}
+                                         # with paths: add camera_height_clip: <clip file name> (new)
 rollouts: {n_rollouts: 300}
 eval:
   scale_check:                           # new; P0 in v1.1 (§6.6)
@@ -216,6 +217,17 @@ given. With `paths`:
   shows in its own reprojection error (§6.4).
 - A `paths` of one clip is allowed and gets the several-clip pre-flight report (§6.2); one clip is
   normally named by `path`.
+- Clips held at different heights need one more key (amended 2026-11-26).
+  `proxy.camera_height_clip` (new, optional) names the clip, by file name as `frames/meta.json`
+  lists it (`IMG_1622.MOV`), whose height `camera_height_m` is. The metric scale then divides
+  `camera_height_m` by the median height above the floor of that clip's cameras only. Unset, it
+  divides by the median over every camera, as before. A name that is not a clip of the capture, a
+  capture without clips, or a clip with no registered camera stops the proxy stage with an error
+  (an unknown name lists the capture's clips).
+- Whenever `frames/meta.json` lists clips, the proxy manifest records each clip's camera heights
+  after scaling under `diagnostics.clip_heights`: name, number of cameras, and median, lowest and
+  highest height in metres (4 places). These check the heights the owner noted for each loop
+  (S4-A7 evidence).
 
 ### 6.2 Pre-flight
 
@@ -517,7 +529,7 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 | Total GPU time over 6 hours | Per-stage hours are in the report; the first cut is `n_rollouts`. |
 | **Owner:** who records, and which room? | **Answered 2026-11-16 (ADR-027):** the owner records and chooses the room. The room must have nothing sensitive in view (ADR-025). |
 | A phone clip cannot enter the capture registry | `scan` reads four fixed Insta360 folders and `.mp4` / `.insv` only (§2). Until the registry takes a folder for phone clips, the clip sits under `data/captures/` and the scene file names it by `path`. Registry support is the builder's call in slice 1. |
-| No route yet takes an own clip into a Kaggle capture kernel | `configs/kaggle/capture.yaml` lists `world2-src` only, and the benchmark scenes arrive through `fetch_data`. Two routes for the builder in slice 6: run the capture stage on the development machine (it is CPU work) and promote its output to the private `world2-data` dataset; or attach a private dataset that holds the clip. The first sends frames and poses to Kaggle, not the original clip. |
+| No route yet takes an own clip into a Kaggle capture kernel | `configs/kaggle/capture.yaml` lists `world2-src` only, and the benchmark scenes arrive through `fetch_data`. Two routes for the builder in slice 6: run the capture stage on the development machine (it is CPU work) and promote its output to a private dataset; or attach a private dataset that holds the clip. The first sends frames and poses to Kaggle, not the original clip. **Taken (2026-11-26): the first route.** `world2 kaggle promote --from-dir <capture folder>` versions the folder as the private dataset `world2-capture-living-room`, without `colmap/database.db` and `frames/distorted/`, and refuses when a staged text file holds this machine's home directory path (`docs/02-kaggle-orchestration.md`). |
 | A clip saved outside `data/` is committed by mistake | Clips stay under `data/`, which is ignored whole. Since 2026-11-16 `.gitignore` also lists `*.mov`, `*.MOV` and `*.insv` beside `*.mp4`, on the owner's word, and the other spellings that `ingest` reads (`*.MP4`, `*.avi`, `*.mkv`). |
 | A place with something sensitive in view cannot be captured during development | Accepted (ADR-027). It waits for production under a paid contract. |
 | **Owner:** may the capture be uploaded to a private Kaggle dataset? | **Answered 2026-11-14 (ADR-025):** yes. |

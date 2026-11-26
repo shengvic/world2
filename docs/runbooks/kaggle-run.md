@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-11-26 (§3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -114,6 +114,20 @@ per GPU (`n_gpus: auto` → `shard`/`n_shards`), both writing into the same `rol
 ```bash
 make kaggle-promote STAGE=recon SCENE=mipnerf360_room   # → <user>/world2-artifacts-recon (new version)
 ```
+
+**An own capture (S4).** The capture stage of an own scene runs on the development machine (CPU), and its
+folder is promoted from disk, not from a kernel output:
+
+```bash
+uv run world2 kaggle promote --stage capture --scene living_room \
+  --dataset world2-capture-living-room --from-dir artifacts/capture/living_room
+```
+
+The folder's `manifest.json` must read the same stage and scene and `status: done`. `colmap/database.db` and
+`frames/distorted/` are left out (no stage reads them). If a staged `.json`, `.txt`, `.md`, `.log` or `.yaml`
+file holds this machine's home directory path, the command names the files and uploads nothing; the staged copy
+under `out/kaggle/promote/world2-capture-living-room/` stays for inspection. The dataset is private, like every
+`world2-*` dataset (`docs/02-kaggle-orchestration.md` §3).
 
 ## 4. The results page: one eval kernel per scene
 
