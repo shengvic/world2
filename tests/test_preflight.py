@@ -29,6 +29,14 @@ CLIP_W, CLIP_H = 256, 192  # fixture size: smaller than the plan's 320 × 240 to
 TURN_FRAMES = 80  # fixture value: half the walk keeps the module under 30 s; the turn test reads parallax only
 BLUR_SIGMA = 4.0  # fixture value: at 3.0 the sharpest blurred frame measured 19.0, too near 20 (docs/01 §6.1)
 NOT_CHECKED_WORDS = ("people", "mirror", "moved")
+SOFT_FRAMES = range(40, 52)  # blurred in the soft clip: 20.0 s to 26.0 s at 2 fps, 6.0 s
+SCATTERED_FRAMES = range(6, 150, 12)  # as many blurred frames, none next to another
+SPACING = 1 / CLIP_FPS  # sample spacing at the default settings: stride 1 on 160 frames, 0.5 s
+SOFT_ADVICE = (
+    "; COLMAP can lose the walk there: stay back from plain walls and doors, keep furniture or an edge in view, "
+    "and slow down"
+)
+SHARPNESS_ADVICE = "; move more slowly, add light, hold the phone steady, and stay back from plain walls and doors"
 
 
 # ------------------------------------------------------------------------------------- fixtures
@@ -46,6 +54,8 @@ def clips(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     walk = [sc.render_frame(program, cam, TEXTURE_SEED) for cam in sc.walk_loop(CLIP_FRAMES, CLIP_W, CLIP_H)]
     turn = [sc.render_frame(program, cam, TEXTURE_SEED) for cam in sc.turn_only(TURN_FRAMES, CLIP_W, CLIP_H)]
     blurred = [cv2.GaussianBlur(f, (0, 0), BLUR_SIGMA) for f in walk]
+    soft = [blurred[i] if i in SOFT_FRAMES else f for i, f in enumerate(walk)]
+    scattered = [blurred[i] if i in SCATTERED_FRAMES else f for i, f in enumerate(walk)]
     rng = np.random.default_rng(1)
     wide = [rng.integers(0, 255, (160, 320, 3), dtype=np.uint8) for _ in range(12)]
     return {
@@ -53,6 +63,8 @@ def clips(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         "blurred": sc.write_clip(d / "blurred.mp4", blurred, CLIP_FPS),
         "turn": sc.write_clip(d / "turn.mp4", turn, CLIP_FPS),
         "wide": sc.write_clip(d / "wide.mp4", wide, CLIP_FPS),
+        "soft": sc.write_clip(d / "soft.mp4", soft, CLIP_FPS),
+        "scattered": sc.write_clip(d / "scattered.mp4", scattered, CLIP_FPS),
     }
 
 
@@ -177,8 +189,9 @@ def test_insv_and_unreadable_fail_on_format(clips: dict[str, Path], tmp_path: Pa
     for path in (insv, garbage, tmp_path / "missing.mp4"):
         report = run_preflight(path, "video", CaptureSettings())
         assert report["status"] == "fail", path
-        assert [c["status"] for c in report["checks"]] == ["fail"] + ["not_checked"] * 7, path
+        assert [c["status"] for c in report["checks"]] == ["fail"] + ["not_checked"] * 8, path
         assert report["checks"][0]["name"] == "format" and report["checks"][0]["sentence"]
+        assert report["soft_runs"] == [], path
     photos = run_preflight(tmp_path / "missing", "photos", CaptureSettings())
     assert photos["status"] == "fail" and photos["checks"][0]["status"] == "fail"
 
@@ -187,11 +200,13 @@ def test_report_lists_not_checked_items(runs: dict[str, dict[str, Any]]) -> None
     report = runs["walk"]["report"]
     assert report["schema"] == "world2.preflight/1" and report["kind"] == "video"
     assert report["source"] == "walk.mp4"  # the file name only, never an absolute path
+    assert set(report) == {"schema", "source", "kind", "status", "seconds", "checks", "soft_runs", "not_checked"}
     assert [c["name"] for c in report["checks"]] == [
         "format",
         "projection",
         "frame_count",
         "sharpness",
+        "soft_run",
         "exposure",
         "overlap",
         "parallax",
@@ -235,6 +250,134 @@ def test_default_thresholds_match_config() -> None:
     assert load_yaml(configs_dir() / "capture.yaml")["preflight_thresholds"] == DEFAULT_THRESHOLDS
 
 
+# ------------------------------------------------------------------------------------- soft stretches (task 7b)
+def _timeline(sharp: list[float], fps: float = CLIP_FPS, duration_s: float | None = None) -> Any:
+    """A decoded clip without the video: one sharpness per frame, every frame sampled (stride 1)."""
+    from world2.capture import preflight as pf
+
+    sample = pf._Sample()
+    sample.sharp = [float(s) for s in sharp]
+    sample.index = list(range(len(sharp)))
+    sample.fps = fps
+    sample.duration_s = duration_s if duration_s is not None or fps <= 0 else len(sharp) / fps
+    return sample
+
+
+def _soft_check(clips: list[tuple[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    from world2.capture import preflight as pf
+
+    entry, listed = pf._check_soft_run(clips, 20.0, DEFAULT_THRESHOLDS["soft_run"])
+    return entry, listed
+
+
+def test_soft_run_warns_and_names_the_stretch(runs: dict[str, dict[str, Any]]) -> None:
+    report = runs["soft"]["report"]
+    soft = _check(report, "soft_run")
+    assert soft["status"] == "warn", _summary(report)
+    assert set(soft) == {"name", "status", "value", "threshold", "sentence"}
+    assert soft["threshold"] == {"warn_seconds_above": 2.0}
+    assert soft["value"] == pytest.approx(6.0, abs=SPACING)
+    assert len(report["soft_runs"]) == 1, report["soft_runs"]
+    run = report["soft_runs"][0]
+    assert set(run) == {"clip", "start_s", "end_s", "seconds"} and run["clip"] == "soft.mp4"
+    assert run["start_s"] == pytest.approx(20.0, abs=SPACING) and run["end_s"] == pytest.approx(26.0, abs=SPACING)
+    assert run["seconds"] == pytest.approx(6.0, abs=SPACING) and run["seconds"] == soft["value"]
+    assert soft["sentence"].startswith("soft.mp4 ") and "COLMAP can lose the walk there" in soft["sentence"]
+    assert soft["sentence"].endswith(SOFT_ADVICE)
+    assert isinstance(_check(report, "sharpness")["value"], float)  # the sharpness value stays a bare float
+
+
+def test_soft_run_scattered_soft_frames_pass(runs: dict[str, dict[str, Any]]) -> None:
+    report = runs["scattered"]["report"]
+    soft = _check(report, "soft_run")
+    assert soft["status"] == "pass" and report["soft_runs"] == [], _summary(report)
+    assert soft["value"] == SPACING  # one isolated soft frame counts one sample spacing
+    assert soft["sentence"] == "the longest stretch without a sharp frame is 0.5 s"
+    walk = runs["walk"]["report"]
+    assert _check(walk, "soft_run")["value"] == 0.0 and walk["soft_runs"] == []
+
+
+def test_soft_run_not_checked_for_photos_and_unknown_fps(walk_photos: Path) -> None:
+    report = run_preflight(walk_photos, "photos", CaptureSettings())
+    soft = _check(report, "soft_run")
+    assert soft["status"] == "not_checked" and soft["value"] is None, soft
+    assert soft["sentence"] == "a photo folder has no timeline" and report["soft_runs"] == []
+    known = _timeline([5.0] * 10)
+    for unknown in (_timeline([5.0] * 10, fps=0.0), _timeline([5.0] * 10, fps=-1.0)):
+        for clips in ([("c.mp4", unknown)], [("a.mp4", known), ("c.mp4", unknown)]):
+            entry, listed = _soft_check(clips)
+            assert entry["status"] == "not_checked" and entry["value"] is None and listed == [], entry
+            assert entry["sentence"] == "the clip's frame rate is unknown"
+    no_length = _timeline([5.0] * 10)
+    no_length.duration_s = None  # a clip of unknown length: read from the start, no end time
+    entry, listed = _soft_check([("c.mp4", no_length)])
+    assert entry["status"] == "not_checked" and entry["sentence"] == "the clip's frame rate is unknown"
+    assert listed == []
+
+
+def test_soft_run_boundaries() -> None:
+    exact, listed = _soft_check([("c.mp4", _timeline([100.0] * 10 + [5.0] * 4 + [100.0] * 10))])
+    assert exact["status"] == "pass" and exact["value"] == 2.0 and listed == [], exact  # strict: 2.0 s passes
+    assert exact["sentence"] == "the longest stretch without a sharp frame is 2.0 s"
+    thirds, listed = _soft_check([("c.mp4", _timeline([100.0] * 7 + [5.0] * 6 + [100.0] * 3, fps=3.0))])
+    assert thirds["status"] == "pass" and thirds["value"] == 2.0 and listed == [], thirds  # rounded first
+    # Decoding stopped early, or the clip runs on past its last sampled frame: the run ends at duration_s.
+    tail, listed = _soft_check([("c.mp4", _timeline([100.0] * 10 + [5.0] * 6, duration_s=8.5))])
+    assert tail["status"] == "warn" and tail["value"] == 3.5, tail
+    assert listed == [{"clip": "c.mp4", "start_s": 5.0, "end_s": 8.5, "seconds": 3.5}]
+    every, listed = _soft_check([("c.mp4", _timeline([5.0] * 16))])
+    assert every["status"] == "warn" and every["value"] == 8.0
+    assert listed == [{"clip": "c.mp4", "start_s": 0.0, "end_s": 8.0, "seconds": 8.0}]
+    none, listed = _soft_check([("c.mp4", _timeline([100.0] * 16))])
+    assert none["status"] == "pass" and none["value"] == 0.0 and listed == [], none
+    assert none["sentence"] == "the longest stretch without a sharp frame is 0.0 s"
+    edge, listed = _soft_check([("c.mp4", _timeline([20.0] * 16))])
+    assert edge["value"] == 0.0 and listed == []  # exactly min_sharpness is sharp, as in the sharpness check
+
+
+def test_soft_run_with_fewer_decoded_frames(clips: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    from world2.capture import preflight as pf
+
+    decoded = 32
+    monkeypatch.setattr(pf, "MAX_DECODED", decoded)
+    spacing = float(np.diff(np.linspace(0, CLIP_FRAMES - 1, decoded).round()).max()) / CLIP_FPS  # 3.0 s
+    report = run_preflight(clips["soft"], "video", CaptureSettings())
+    soft = _check(report, "soft_run")
+    assert soft["status"] == "warn" and len(report["soft_runs"]) == 1, report["soft_runs"]
+    run = report["soft_runs"][0]
+    assert run["clip"] == "soft.mp4" and run["seconds"] == pytest.approx(6.0, abs=spacing), run
+    assert run["start_s"] == pytest.approx(20.0, abs=spacing) and run["end_s"] == pytest.approx(26.0, abs=spacing)
+
+
+def test_soft_run_sentence_counts_other_stretches() -> None:
+    # 0–3 s (listed), 5–6 s (not listed), 8–12 s (listed, the longest).
+    two = _timeline([5.0] * 6 + [100.0] * 4 + [5.0] * 2 + [100.0] * 4 + [5.0] * 8 + [100.0] * 2)
+    entry, listed = _soft_check([("c.mp4", two)])
+    assert entry["status"] == "warn" and entry["value"] == 4.0
+    assert [(r["start_s"], r["end_s"]) for r in listed] == [(0.0, 3.0), (8.0, 12.0)]
+    assert entry["sentence"] == (
+        "c.mp4 has no sharp frame for 4.0 s (8.0–12.0 s), and 1 more stretch run over 2 s" + SOFT_ADVICE
+    )
+    a = _timeline([100.0] * 4 + [5.0] * 6 + [100.0] * 4)  # 2–5 s
+    b = _timeline([5.0] * 7 + [100.0] * 4 + [5.0] * 10)  # 0–3.5 s, 5.5–10.5 s (the longest, in the second clip)
+    entry, listed = _soft_check([("a.mp4", a), ("b.mp4", b)])
+    assert entry["value"] == 5.0
+    assert [(r["clip"], r["start_s"]) for r in listed] == [("a.mp4", 2.0), ("b.mp4", 0.0), ("b.mp4", 5.5)]
+    assert entry["sentence"] == (
+        "b.mp4 has no sharp frame for 5.0 s (5.5–10.5 s), and 2 more stretches run over 2 s" + SOFT_ADVICE
+    )
+    alone, _ = _soft_check([("a.mp4", a)])
+    assert alone["sentence"] == "a.mp4 has no sharp frame for 3.0 s (2.0–5.0 s)" + SOFT_ADVICE
+
+
+def test_sharpness_advice_names_plain_surfaces(runs: dict[str, dict[str, Any]]) -> None:
+    report = runs["blurred"]["report"]
+    sharp = _check(report, "sharpness")
+    assert sharp["sentence"] == "100% of sampled frames are blurred (sharpness under 20)" + SHARPNESS_ADVICE
+    assert report["soft_runs"] == [{"clip": "blurred.mp4", "start_s": 0.0, "end_s": 80.0, "seconds": 80.0}]
+    assert _check(report, "soft_run")["value"] == 80.0
+
+
 # ------------------------------------------------------------------------------------- the command
 def test_capture_check_exit_codes(clips: dict[str, Path], tmp_path: Path) -> None:
     from typer.testing import CliRunner
@@ -267,6 +410,29 @@ def test_capture_check_exit_codes(clips: dict[str, Path], tmp_path: Path) -> Non
     room = check("room")
     assert room.exit_code == 2, room.output
     assert "video and photo" in room.output and not (out / "room").exists()
+
+
+def test_capture_check_prints_soft_stretches(clips: dict[str, Path], tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from world2.cli import app
+
+    root = tmp_path / "configs"
+    (root / "scene").mkdir(parents=True)
+    (root / "capture.yaml").write_text("preflight: enforce\n")
+    source = {"kind": "video", "path": str(clips["soft"])}
+    (root / "scene" / "soft.yaml").write_text(json.dumps({"capture": {"source": source}}))
+    out = tmp_path / "out"
+    res = CliRunner().invoke(app, ["capture-check", "--scene", "soft", "--out", str(out), "--configs", str(root)])
+    assert res.exit_code == 0, res.output  # a warn never fails the command
+    report = json.loads((out / "soft" / "preflight.json").read_text())
+    assert len(report["soft_runs"]) == 1, report["soft_runs"]
+    run = report["soft_runs"][0]
+    line = f"  soft stretch soft.mp4: {run['start_s']:.1f}–{run['end_s']:.1f} s ({run['seconds']:.1f} s)"
+    lines = res.output.splitlines()
+    assert line in lines, res.output
+    last_check = max(i for i, text in enumerate(lines) if text.strip().startswith("loop"))
+    assert lines.index(line) > last_check, res.output  # after the per-check lines
 
 
 # ------------------------------------------------------------------------------------- the stage hook

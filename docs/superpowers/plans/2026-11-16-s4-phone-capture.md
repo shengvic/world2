@@ -378,6 +378,20 @@ a hole in the spec or depart from its text; the task named in ruling 22 amends t
     test asserts that the committed room and garden evidence maps put all five S4 gates out of
     scope. *Cost if wrong:* an own-place evidence map that leaves out `capture` loses this gate,
     but it loses `S4.registered_frac` too, so the gap is visible.
+39. **Pre-flight names soft stretches (`soft_run`).** Both runs of the owner's first capture stopped
+    at the registration gate (0.6482 and 0.6422 against 0.9) after about half an hour and an hour of
+    COLMAP, while pre-flight read `warn`. The sharpness check pools one share over the whole capture
+    (0.3854, under the 0.40 fail level), and the overlap check compares kept frames only, so a
+    stretch where ingest keeps no frame for five to seven seconds shows as one unlinked pair. Task 7b
+    adds a check `soft_run`: inside each clip, the longest run of consecutive sampled frames under
+    `min_sharpness`, in seconds. It warns above 2.0 s `[estimate]`, has no fail level, and the report
+    lists every such stretch with its clip and times (`soft_runs`). The sharpness sentence now names
+    plain surfaces too. *Why 2 s:* at the guide's pace (about a third of a metre a second) two seconds
+    is about 0.7 m with no frame kept, over half the image width at 2 m with the phone upright, twice
+    the overlap warn level; the number comes from the guide, not from this capture. *Why no fail
+    level:* it would be tuned on one capture; it waits for a second one. No existing threshold
+    changes and the schema stays `world2.preflight/1`. *Cost if wrong:* a warning that should not
+    have been printed; a warn never stops a stage.
 
 ---
 
@@ -641,7 +655,8 @@ checks stand for), §10 lines 479 and 481. Requirement S4-R2. **Acceptance crite
   absolute path), `kind`, `status` (`pass | warn | fail`), `seconds`, `checks` (a list; each entry
   `name`, `status`, `value`, `threshold`, `sentence`), `not_checked` (the three sentences for moving
   people, mirrors and something moved mid-capture, §6.2 lines 226–227). Check order: format,
-  projection, frame_count, sharpness, exposure, overlap, parallax, loop. When format fails, the
+  projection, frame_count, sharpness, exposure, overlap, parallax, loop (Task 7b, ruling 39, puts
+  `soft_run` after sharpness and adds the report key `soft_runs`). When format fails, the
   others are `not_checked`. When projection fails, the sentence is exactly "equirectangular 360
   footage is not supported"; when parallax fails, it is "the camera turns but does not travel"
   (§6.2 table). Other sentences are the builder's (§10 line 481): one plain sentence each, naming

@@ -30,6 +30,11 @@ LOOP_FRAMES = 96
 SMALL_FRAMES, SMALL_W, SMALL_H = 24, 160, 120
 # Fixture value (plan rulings 9, 24): stride 4 on two 96-frame loops keeps the recorder and one-clip runs short.
 FAST_TARGET = 48
+BLUR_SIGMA = 4.0  # as in test_preflight: every blurred frame measures under 10, far below min_sharpness 20
+SOFT_TAIL = range(90, 96)  # the last 3 s of the first clip: 45.0 s to its end, 48.0 s
+SOFT_HEAD = range(0, 6)  # the first 3 s of the second clip: 0.0 s to 3.0 s
+SOFT_BLOCK = range(40, 56)  # 20.0 s to 28.0 s of the second clip, 8.0 s: the longest
+SPACING = 1 / CLIP_FPS  # stride 1 on two 96-frame clips at target_frames 192: 0.5 s
 
 
 # ------------------------------------------------------------------------------------- fixtures
@@ -40,16 +45,26 @@ def _render(cams: list[Any], seed: int = TEXTURE_SEED) -> list[np.ndarray]:
     return [sc.render_frame(program, cam, seed) for cam in cams]
 
 
+def _soften(frames: list[np.ndarray], soft: set[int]) -> list[np.ndarray]:
+    """The frames with those in ``soft`` blurred under ``min_sharpness`` (sigma 4, as in test_preflight)."""
+    return [cv2.GaussianBlur(f, (0, 0), BLUR_SIGMA) if i in soft else f for i, f in enumerate(frames)]
+
+
 @pytest.fixture(scope="module")
 def clips(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     d = tmp_path_factory.mktemp("clips")
     loop = sc.walk_loop(LOOP_FRAMES, CLIP_W, CLIP_H)
     inner = sc.walk_loop(LOOP_FRAMES, CLIP_W, CLIP_H, radius=(1.2, 0.9), target=(0.0, 0.0, 0.6))
+    loop_frames, inner_frames = _render(loop), _render(inner)
     return {
-        "walk_a": sc.write_clip(d / "walk_a.mp4", _render(loop), CLIP_FPS),
-        "walk_b": sc.write_clip(d / "walk_b.mp4", _render(inner), CLIP_FPS),
+        "walk_a": sc.write_clip(d / "walk_a.mp4", loop_frames, CLIP_FPS),
+        "walk_b": sc.write_clip(d / "walk_b.mp4", inner_frames, CLIP_FPS),
         "other": sc.write_clip(d / "other.mp4", _render(loop, OTHER_SEED), CLIP_FPS),
         "small": sc.write_clip(d / "small.mp4", _render(sc.walk_loop(SMALL_FRAMES, SMALL_W, SMALL_H)), CLIP_FPS),
+        "soft_tail": sc.write_clip(d / "soft_tail.mp4", _soften(loop_frames, set(SOFT_TAIL)), CLIP_FPS),
+        "soft_block": sc.write_clip(
+            d / "soft_block.mp4", _soften(inner_frames, set(SOFT_HEAD) | set(SOFT_BLOCK)), CLIP_FPS
+        ),
     }
 
 
@@ -205,13 +220,34 @@ def test_single_clip_report_unchanged(reports: dict[str, dict[str, Any]]) -> Non
 
 def test_one_element_paths(reports: dict[str, dict[str, Any]]) -> None:
     report, single = reports["one"], reports["single"]
-    assert [c["name"] for c in report["checks"]] == list(MULTI_CHECKS) and len(report["checks"]) == 9
+    assert [c["name"] for c in report["checks"]] == list(MULTI_CHECKS) and len(report["checks"]) == 10
     assert _check(report, "join")["status"] == "not_checked" and len(report["clips"]) == 1
     # Pooling one clip gives that clip's own figures.
     for name in CHECKS:
         assert _check(report, name)["status"] == _check(single, name)["status"], name
-    for name in ("frame_count", "sharpness", "exposure", "overlap", "parallax"):
+    for name in ("frame_count", "sharpness", "soft_run", "exposure", "overlap", "parallax"):
         assert _check(report, name)["value"] == _check(single, name)["value"], name
+
+
+def test_soft_run_names_its_clip_and_takes_the_longest(
+    clips: dict[str, Path], reports: dict[str, dict[str, Any]]
+) -> None:
+    tail, block = clips["soft_tail"], clips["soft_block"]
+    report = run_preflight([tail, block], "video", CaptureSettings(target_frames=2 * LOOP_FRAMES))
+    soft = _check(report, "soft_run")
+    assert soft["status"] == "warn", _summary(report)
+    # The soft tail of the first clip and the soft head of the second are two runs, each timed from its clip's start.
+    want = [("soft_tail.mp4", 45.0, 48.0), ("soft_block.mp4", 0.0, 3.0), ("soft_block.mp4", 20.0, 28.0)]
+    runs = report["soft_runs"]
+    assert [r["clip"] for r in runs] == [w[0] for w in want], runs
+    for run, (_, start, end) in zip(runs, want, strict=True):
+        assert run["start_s"] == pytest.approx(start, abs=SPACING) and run["end_s"] == pytest.approx(end, abs=SPACING)
+        assert run["seconds"] == pytest.approx(end - start, abs=2 * SPACING), run
+    assert soft["value"] == max(r["seconds"] for r in runs) == runs[2]["seconds"]
+    assert soft["value"] == pytest.approx(8.0, abs=SPACING)
+    assert soft["sentence"].startswith("soft_block.mp4 has no sharp frame for "), soft["sentence"]
+    assert ", and 2 more stretches run over 2 s; COLMAP can lose the walk there" in soft["sentence"]
+    assert reports["two"]["soft_runs"] == [] and _check(reports["two"], "soft_run")["value"] == 0.0
 
 
 # ------------------------------------------------------------------------------------- the command
@@ -245,7 +281,7 @@ def test_capture_check_multi_exit_codes(clips: dict[str, Path], tmp_path: Path) 
     assert "`paths`" in both.output and not (out / "both").exists()
     two = check("two")
     assert two.exit_code == 0, two.output
-    assert len(json.loads((out / "two" / "preflight.json").read_text())["checks"]) == 9
+    assert len(json.loads((out / "two" / "preflight.json").read_text())["checks"]) == 10
     lines = two.output.splitlines()
     clip_lines = [i for i, line in enumerate(lines) if "walk_a.mp4" in line or "walk_b.mp4" in line]
     first_check = next(i for i, line in enumerate(lines) if line.strip().startswith("format"))

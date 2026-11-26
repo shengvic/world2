@@ -1,11 +1,12 @@
 """Pre-flight: a fast CPU check that a clip or photo folder is fit to build a world from (S4 §6.2).
 
 It predicts what ``ingest`` will keep (plan ruling 8), then tests format, projection, frame count,
-sharpness, exposure, overlap, parallax and loop closure against the §6.2 table (``DEFAULT_THRESHOLDS``,
-equal to ``configs/capture.yaml`` ``preflight_thresholds``; a scene's partial mapping is merged over it
-key by key). It never raises on a bad file: it reports ``fail`` (ruling 11). numpy and cv2 only.
+sharpness, soft stretches, exposure, overlap, parallax and loop closure against the §6.2 table
+(``DEFAULT_THRESHOLDS``, equal to ``configs/capture.yaml`` ``preflight_thresholds``; a scene's partial
+mapping is merged over it key by key). It never raises on a bad file: it reports ``fail`` (ruling 11).
+numpy and cv2 only.
 
-Several clips of one place (a ``paths`` source) give one pooled report with a ninth check, ``join``: the
+Several clips of one place (a ``paths`` source) give one pooled report with a tenth check, ``join``: the
 clips are sampled with the shared stride of ``ingest_clips``, neighbour pairs never span two clips, and
 ``join`` tells whether every clip shares a view with the others.
 """
@@ -28,7 +29,7 @@ from world2.capture.ingest import IMAGE_EXTS, frame_stride, video_frame_count
 from world2.capture.settings import CaptureSettings
 
 SCHEMA = "world2.preflight/1"
-CHECKS = ("format", "projection", "frame_count", "sharpness", "exposure", "overlap", "parallax", "loop")
+CHECKS = ("format", "projection", "frame_count", "sharpness", "soft_run", "exposure", "overlap", "parallax", "loop")
 MULTI_CHECKS = CHECKS + ("join",)  # several clips of one place (S4 §6.2)
 
 DEFAULT_THRESHOLDS: dict[str, dict[str, Any]] = {
@@ -36,6 +37,7 @@ DEFAULT_THRESHOLDS: dict[str, dict[str, Any]] = {
     "projection": {"fail_aspect": 2.0, "fail_tolerance": 0.02},
     "frame_count": {"warn_below": 150, "fail_below": 80},
     "sharpness": {"warn_share_above": 0.20, "fail_share_above": 0.40},
+    "soft_run": {"warn_seconds_above": 2.0},  # warn only: no fail level (plan ruling 39)
     "exposure": {"clipped_pixel_share": 0.10, "warn_share_above": 0.20},
     "overlap": {"warn_median_shift_above": 0.25, "fail_unlinked_share_above": 0.10},
     "parallax": {"warn_rotation_share_above": 0.50, "fail_rotation_share_above": 0.80},
@@ -97,21 +99,24 @@ def _sharpness(frame: np.ndarray) -> float:
 
 
 class _Sample:
-    """What decoding produced: per sampled frame its sharpness and its 640 px grey copy."""
+    """What decoding produced: per sampled frame its sharpness, its 640 px grey copy and its source index."""
 
     def __init__(self) -> None:
         self.sharp: list[float] = []
         self.grey: list[np.ndarray] = []
+        self.index: list[int] = []  # source frame index per sampled frame (a photo's place in the sorted folder)
+        self.fps: float = 0.0  # the clip's frame rate; 0.0 when unknown or for photos
         self.size: tuple[int, int] | None = None  # (w, h) of the full-resolution frame
         self.duration_s: float | None = None
         self.total: int = 0  # frames the stride rule (or the folder) would give ingest
         self.photos = False
 
-    def add(self, frame: np.ndarray) -> None:
+    def add(self, frame: np.ndarray, index: int) -> None:
         if self.size is None:
             self.size = (int(frame.shape[1]), int(frame.shape[0]))
         self.sharp.append(_sharpness(frame))
         self.grey.append(cv2.cvtColor(_shrink(frame), cv2.COLOR_BGR2GRAY))
+        self.index.append(index)
 
 
 def _decode_video(path: Path, settings: CaptureSettings, stride: int | None = None) -> tuple[_Sample | None, str]:
@@ -123,6 +128,7 @@ def _decode_video(path: Path, settings: CaptureSettings, stride: int | None = No
         n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
         sample = _Sample()
+        sample.fps = fps
         if n > 0:
             stride = frame_stride(n, settings.target_frames) if stride is None else stride
             wanted = list(range(0, n, stride))
@@ -135,7 +141,7 @@ def _decode_video(path: Path, settings: CaptureSettings, stride: int | None = No
                     ok, frame = cap.read()
                     if not ok:
                         break
-                    sample.add(frame)
+                    sample.add(frame, idx)
                 elif not cap.grab():
                     break
             sample.duration_s = n / fps if fps > 0 else None
@@ -144,7 +150,7 @@ def _decode_video(path: Path, settings: CaptureSettings, stride: int | None = No
                 ok, frame = cap.read()
                 if not ok:
                     break
-                sample.add(frame)
+                sample.add(frame, len(sample.sharp))
             sample.total = len(sample.sharp)
         if not sample.sharp:
             return None, f"{path.name} opens but no frame decodes; re-export the clip as H.264 .mp4"
@@ -157,14 +163,14 @@ def _decode_photos(path: Path) -> tuple[_Sample | None, str]:
     if not path.is_dir():
         return None, f"{path.name} is not a folder of photos; point the source at the folder"
     files = sorted(p for p in path.iterdir() if p.suffix in IMAGE_EXTS and not p.name.startswith("._"))
-    picked = [files[int(i)] for i in np.linspace(0, len(files) - 1, MAX_DECODED).round()] if files else []
+    picked = [int(i) for i in np.linspace(0, len(files) - 1, MAX_DECODED).round()] if files else []
     picked = list(dict.fromkeys(picked))
     sample = _Sample()
     sample.photos = True
-    for f in picked:
-        img = cv2.imread(str(f), cv2.IMREAD_COLOR)
+    for i in picked:
+        img = cv2.imread(str(files[i]), cv2.IMREAD_COLOR)
         if img is not None:
-            sample.add(img)
+            sample.add(img, i)
     if not sample.sharp:
         return None, f"no readable photo in {path.name}; use .jpg or .png files"
     sample.total = int(round(len(files) * len(sample.sharp) / len(picked)))  # readable images (ruling 8)
@@ -231,8 +237,60 @@ def _check_sharpness(blurred_share: float, min_sharpness: float, th: dict[str, A
     status = "fail" if share > th["fail_share_above"] else "warn" if share > th["warn_share_above"] else "pass"
     msg = f"{share:.0%} of sampled frames are blurred (sharpness under {min_sharpness:g})"
     if status != "pass":
-        msg += "; move more slowly, add light and hold the phone steady"
+        msg += "; move more slowly, add light, hold the phone steady, and stay back from plain walls and doors"
     return _entry("sharpness", status, share, th, msg)
+
+
+def _soft_runs(sample: _Sample, min_sharpness: float) -> list[tuple[float, float]]:
+    """``(start_s, end_s)`` of every maximal run of consecutive sampled frames under ``min_sharpness``.
+
+    A run ends where the next sampled frame starts, or at the clip's end when no later frame was decoded.
+    """
+    assert sample.duration_s is not None and sample.fps > 0
+    runs: list[tuple[float, float]] = []
+    start: int | None = None
+    for k, s in enumerate(sample.sharp):
+        if s < min_sharpness and start is None:
+            start = k
+        elif s >= min_sharpness and start is not None:
+            runs.append((sample.index[start] / sample.fps, sample.index[k] / sample.fps))
+            start = None
+    if start is not None:
+        runs.append((sample.index[start] / sample.fps, sample.duration_s))
+    return runs
+
+
+def _check_soft_run(
+    clips: list[tuple[str, _Sample]], min_sharpness: float, th: dict[str, Any]
+) -> tuple[dict, list[dict[str, Any]]]:
+    """The longest soft stretch of any clip (runs never span two clips) and every stretch over the warn limit."""
+    if any(s.photos for _, s in clips):
+        return _entry("soft_run", "not_checked", None, th, "a photo folder has no timeline"), []
+    if any(s.fps <= 0 or s.duration_s is None for _, s in clips):
+        return _entry("soft_run", "not_checked", None, th, "the clip's frame rate is unknown"), []
+    limit = float(th["warn_seconds_above"])
+    runs: list[dict[str, Any]] = [
+        {"clip": name, "start_s": round(a, 2), "end_s": round(b, 2), "seconds": round(b - a, 2)}
+        for name, sample in clips
+        for a, b in _soft_runs(sample, min_sharpness)
+    ]
+    value = max((r["seconds"] for r in runs), default=0.0)
+    listed = [r for r in runs if r["seconds"] > limit]
+    if not listed:
+        return _entry("soft_run", "pass", value, th, f"the longest stretch without a sharp frame is {value:.1f} s"), []
+    worst = max(listed, key=lambda r: r["seconds"])  # the first of the longest
+    span = f"{worst['start_s']:.1f}–{worst['end_s']:.1f} s"
+    msg = f"{worst['clip']} has no sharp frame for {worst['seconds']:.1f} s ({span})"
+    k = len(listed) - 1
+    if k == 1:
+        msg += f", and {k} more stretch run over {limit:g} s"
+    elif k > 1:
+        msg += f", and {k} more stretches run over {limit:g} s"
+    msg += (
+        "; COLMAP can lose the walk there: stay back from plain walls and doors, keep furniture or an edge in view, "
+        "and slow down"
+    )
+    return _entry("soft_run", "warn", value, th, msg), listed
 
 
 def _exposed_share(sample: _Sample, clipped_pixel_share: float) -> float:
@@ -363,18 +421,23 @@ def _safe_loop(m: _Matcher, th: dict[str, Any]) -> dict:
         return _entry("loop", "not_checked", None, th, _analysis_error(e))
 
 
-def _single_checks(source: Path, kind: str, settings: CaptureSettings, th: dict[str, Any]) -> list[dict]:
+def _single_checks(
+    source: Path, kind: str, settings: CaptureSettings, th: dict[str, Any]
+) -> tuple[list[dict], list[dict[str, Any]]]:
+    """The checks of ``CHECKS`` for one clip or photo folder, and its soft stretches over the warn limit."""
     fmt, sample = _check_format(source, kind, settings, th["format"])
     checks = [fmt]
     if sample is None:
         why = "the file did not pass the format check"
-        return checks + [_entry(name, "not_checked", None, th[name], why) for name in CHECKS[1:]]
+        return checks + [_entry(name, "not_checked", None, th[name], why) for name in CHECKS[1:]], []
     ms = settings.min_sharpness
     matcher = _Matcher(_kept_grey(sample, ms))
+    soft, soft_runs = _check_soft_run([(source.name, sample)], ms, th["soft_run"])
     checks += [
         _check_projection(sample, th["projection"]),
         _check_frame_count(_kept_count(sample, ms), th["frame_count"]),
         _check_sharpness(_blurred_share(sample, ms), ms, th["sharpness"]),
+        soft,
         _check_exposure(_exposed_share(sample, th["exposure"]["clipped_pixel_share"]), th["exposure"]),
     ]
     try:
@@ -385,7 +448,7 @@ def _single_checks(source: Path, kind: str, settings: CaptureSettings, th: dict[
     else:
         checks += [_check_overlap(pairs, th["overlap"]), _check_parallax(pairs, th["parallax"])]
     checks.append(_safe_loop(matcher, th["loop"]))
-    return checks
+    return checks, soft_runs
 
 
 # ------------------------------------------------------------------------------------- several clips
@@ -481,8 +544,8 @@ def _clip_entry(name: str, frames: int, sample: _Sample | None, min_sharpness: f
 
 def _multi_checks(
     paths: list[Path], kind: str, settings: CaptureSettings, th: dict[str, Any]
-) -> tuple[list[dict], list[dict[str, Any]]]:
-    """The nine pooled checks and the per-clip entries for several clips of one place."""
+) -> tuple[list[dict], list[dict[str, Any]], list[dict[str, Any]]]:
+    """The ten pooled checks, the per-clip entries and the soft stretches for several clips of one place."""
     ms = settings.min_sharpness
     names = [p.name for p in paths]
     counts = [video_frame_count(p) for p in paths]
@@ -496,15 +559,17 @@ def _multi_checks(
         why = "a clip did not pass the format check"
         checks += [_entry(name, "not_checked", None, th[name], why) for name in MULTI_CHECKS[1:]]
         clips = [_clip_entry(n, c, s, ms, "not_checked") for n, c, (_, s) in zip(names, counts, formats, strict=True)]
-        return checks, clips
+        return checks, clips, []
     kept = [_kept_grey(s, ms) for s in samples]
     matchers = [_Matcher(grey) for grey in kept]
     clipped = th["exposure"]["clipped_pixel_share"]
+    soft, soft_runs = _check_soft_run(list(zip(names, samples, strict=True)), ms, th["soft_run"])
     checks = [
         _pool_format(samples, th["format"]),
         _pool_projection(names, samples, th["projection"]),
         _check_frame_count(sum(_kept_count(s, ms) for s in samples), th["frame_count"]),
         _check_sharpness(_pooled([_blurred_share(s, ms) for s in samples], samples), ms, th["sharpness"]),
+        soft,
         _check_exposure(_pooled([_exposed_share(s, clipped) for s in samples], samples), th["exposure"]),
     ]
     try:
@@ -523,14 +588,15 @@ def _multi_checks(
     clips = [
         _clip_entry(n, c, s, ms, loop["status"]) for n, c, s, loop in zip(names, counts, samples, loops, strict=True)
     ]
-    return checks, clips
+    return checks, clips, soft_runs
 
 
 def run_preflight(source: Path | Sequence[Path], kind: str, settings: CaptureSettings) -> dict[str, Any]:
     """The pre-flight report for a ``video`` file or a ``photos`` folder (schema ``world2.preflight/1``).
 
     A sequence of clips (a ``paths`` source, also of one clip) gives the pooled report: the checks of
-    ``MULTI_CHECKS`` and a ``clips`` list.
+    ``MULTI_CHECKS`` and a ``clips`` list. Every report lists its soft stretches over the warn limit
+    (``soft_runs``: clip, start, end and length in seconds; ``[]`` when none or when not checked).
     """
     t0 = time.perf_counter()
     th = merge_thresholds(settings.preflight_thresholds)
@@ -538,13 +604,13 @@ def run_preflight(source: Path | Sequence[Path], kind: str, settings: CaptureSet
     if isinstance(source, (str, os.PathLike)):
         path = Path(source)
         name = path.name
-        checks = _single_checks(path, kind, settings, th)
+        checks, soft_runs = _single_checks(path, kind, settings, th)
     else:
         paths = [Path(p) for p in source]
         if not paths:
             raise ValueError("run_preflight: no clip given")
         name = ", ".join(p.name for p in paths)
-        checks, clips = _multi_checks(paths, kind, settings, th)
+        checks, clips, soft_runs = _multi_checks(paths, kind, settings, th)
     statuses = {c["status"] for c in checks}
     status = "fail" if "fail" in statuses else "warn" if "warn" in statuses else "pass"
     report: dict[str, Any] = {
@@ -554,6 +620,7 @@ def run_preflight(source: Path | Sequence[Path], kind: str, settings: CaptureSet
         "status": status,
         "seconds": round(time.perf_counter() - t0, 3),
         "checks": checks,
+        "soft_runs": soft_runs,
         "not_checked": list(NOT_CHECKED),
     }
     if clips is not None:

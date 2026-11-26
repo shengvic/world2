@@ -493,6 +493,8 @@ def capture_check(
         typer.echo(f"  clip {clip['name']}: {duration} s, {kept} frames kept")
     for c in report["checks"]:
         typer.echo(f"  {c['name']:<12} {c['status']:<11} {c['sentence']}")
+    for run in report["soft_runs"]:
+        typer.echo(f"  soft stretch {run['clip']}: {run['start_s']:.1f}–{run['end_s']:.1f} s ({run['seconds']:.1f} s)")
     raise typer.Exit(1 if report["status"] == "fail" else 0)
 
 

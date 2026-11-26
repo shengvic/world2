@@ -1,7 +1,7 @@
 # S4 — Own-place capture (roadmap step 4)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022); not started. Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-26
+- **Last updated:** 2026-11-26 (§6.2: the pre-flight check Soft stretch, `soft_run`, warn only; the report lists every soft stretch, `soft_runs`)
 - **Related:** `docs/05-prd.md` (FR-A1, FR-F1 … FR-F5, NFR-1, NFR-4, NFR-10), `docs/01-architecture.md` (capture), `docs/runbooks/kaggle-run.md`, `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/specs/S1-audited-baseline.md` (acceptance report), `docs/specs/S6-360-footage.md` (360 footage, v1.1), `src/world2/stages.py`, `src/world2/capture/`, `src/world2/eval/relocalize.py`
 
 ## 1. Intent
@@ -239,7 +239,8 @@ uv run world2 capture-check --scene <name> [--out out/preflight]
   two-minute limit holds for a four-minute 4K clip `[estimate]`. A check of several clips may take
   that long for each clip.
 - Writes `out/preflight/<scene>/preflight.json` (schema `world2.preflight/1`): overall status and,
-  per check, the value, the threshold and one plain sentence.
+  per check, the value, the threshold and one plain sentence; `soft_runs` lists every soft stretch
+  over the warn level (clip, start, end and length in seconds).
 - Exit code 0 for pass or warn, 1 for fail, 2 for a configuration or source error.
 - The capture stage runs the same checks first when COLMAP fits the poses (kind `video` or
   `photos` with `pose_source: colmap`); a run with supplied poses never reaches COLMAP and records
@@ -252,6 +253,7 @@ uv run world2 capture-check --scene <name> [--out out/preflight]
 | Projection | width ÷ height | — | 2:1 within 2 %: "equirectangular 360 footage is not supported" |
 | Frame count | frames kept after sampling and the blur filter | under 150 | under 80 |
 | Sharpness | share of sampled frames below `min_sharpness` | over 20 % | over 40 % |
+| Soft stretch | the longest run of consecutive sampled frames below `min_sharpness`, in seconds, per clip | over 2 s `[estimate]` | no fail level |
 | Exposure | share of frames with over 10 % of pixels clipped | over 20 % | — |
 | Overlap | median feature shift between neighbouring kept frames, as a share of image width | over 25 % | over 10 % of neighbour pairs have too few matches to link |
 | Parallax | share of neighbour pairs explained by a pure rotation | over 50 % | over 80 %: "the camera turns but does not travel" |
@@ -268,6 +270,7 @@ as follows, with the thresholds of the table:
 - Projection: every clip; the worst status, the sentence naming the clip.
 - Frame count: the sum of the frames kept in each clip.
 - Sharpness, Exposure: each clip's share, weighted by the frames sampled from it.
+- Soft stretch: measured inside each clip; the longest of any clip.
 - Overlap, Parallax: neighbour pairs are taken inside each clip only, never across two clips; the
   pairs of all clips are judged together.
 - Loop: tested in each clip. Warn when any clip warns, the sentence naming it; else pass when
@@ -532,7 +535,7 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 |---|---|
 | No ordinary phone capture exists; the registered clips are wide-angle Insta360 exports | Rehearse on one (slice 4) to exercise the lens path. The acceptance run uses a fresh capture by the guide; the rehearsed clip is the second option (ADR-025, §6.5). |
 | Undistorting a wide lens crops away much of the view | Report the size before and after. If more than a third is lost (measured as the smaller of the output-area share and the share of the source frame used), treat the clip as unsuitable and say so. |
-| COLMAP loses a stretch of bare wall or a dark corner | The pre-flight overlap check, the guide, the spare take, `matcher: exhaustive`. |
+| COLMAP loses a stretch of bare wall or a dark corner | The pre-flight overlap and soft-stretch checks, the guide, the spare take, `matcher: exhaustive`. |
 | Proxy defaults were tuned on two scenes; a cluttered real room may fail the object gates | Report the failures. Per-scene settings go in the scene file. No shared default changes on one scene's evidence. |
 | Real photos differ from renders in exposure, so the photometric search misleads | The rendered-frame control separates method limit from real-photo gap; gain and offset fit if needed. |
 | Rolling shutter and motion blur on a phone | Slow walking (guide); blur filter; not modelled. |

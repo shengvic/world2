@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-26 (S4; latest: the stage `reloc_real` and `real-reloc.json`, §6.5.2; before it, proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-11-26 (S4; latest: the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before it, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -134,17 +134,24 @@ is present only when the stage filled it, so other manifests keep their shape.
   `video` file or `photos` folder on CPU (numpy and cv2; no pycolmap) and never raises on a bad file.
   Report `preflight.json`, schema `world2.preflight/1`: `schema`, `source` (file name only), `kind`,
   `status` (`pass | warn | fail`: fail if any check fails, else warn if any warns), `seconds`,
-  `checks` (in order format, projection, frame_count, sharpness, exposure, overlap, parallax, loop;
-  each `name`, `status` `pass | warn | fail | not_checked`, `value`, `threshold`, `sentence`) and
-  `not_checked` (moving people, mirrors, something moved mid-capture). When format fails (does not
-  open, no frame decodes, or a `.insv` suffix) the other seven are `not_checked`. Thresholds:
+  `checks` (in order format, projection, frame_count, sharpness, soft_run, exposure, overlap, parallax,
+  loop; each `name`, `status` `pass | warn | fail | not_checked`, `value`, `threshold`, `sentence`),
+  `soft_runs` and `not_checked` (moving people, mirrors, something moved mid-capture). When format fails
+  (does not open, no frame decodes, or a `.insv` suffix) the other eight are `not_checked`. `soft_run`
+  (warn only, no fail level): a soft stretch is a maximal run of consecutive sampled frames under
+  `min_sharpness`, from the source time of its first frame to that of the next sampled frame (or the
+  clip's duration when none follows); the value is the longest, in seconds; it warns above
+  `warn_seconds_above` and is `not_checked` for a photo folder or a clip whose frame rate is unknown.
+  `soft_runs` lists every stretch over that limit, `{clip, start_s, end_s, seconds}` (file name, times
+  from the clip's own start, two decimals), in clip order; `[]` when none or not checked. Thresholds:
   `capture.preflight_thresholds` in `configs/capture.yaml` (the §6.2 table), mirrored by
   `DEFAULT_THRESHOLDS` (a test keeps them equal); a scene's partial mapping is merged over it key by
   key, and an unknown check or key raises `ValueError`. The projection comparison is inclusive
   (`|w/h − 2| ≤ 0.02 × 2`: 2 × 1.02 fails); every other comparison is strict (exactly 150 kept frames
   does not warn). Sampling predicts `ingest`: stride `max(1, n // target_frames)` (several clips: the
   shared stride, below), Laplacian variance on the full-resolution grey frame against `min_sharpness`;
-  photos count every readable image.
+  photos count every readable image. Each sampled frame keeps its source frame index, and the clip its
+  frame rate, for the soft-stretch times.
   Internal constants (module constants, not config): at most 240 decoded frames per clip (`grab()` for the
   skipped ones; when the stride gives more, 240 evenly and the kept count scaled); image checks on
   frames shrunk to 640 px on the long side; SIFT ≤ 2000 features, brute-force L2, Lowe ratio 0.75; a
@@ -161,8 +168,8 @@ is present only when the stage filled it, so other manifests keep their shape.
   **Command:** `world2 capture-check --scene <name> [--out out/preflight] [--configs PATH]` loads the
   capture config through `load_stage_config` (configs root default `configs/`), resolves the source
   (`world2.capture.source.resolve_capture_sources`, shared with the stage: `path`, `paths`, or a registered
-  `capture` id), writes `<out>/<scene>/preflight.json`, prints the status and one line per check, and
-  exits 0 on pass or warn, 1 on fail, 2 when the kind is not `video` or `photos` or for a configuration
+  `capture` id), writes `<out>/<scene>/preflight.json`, prints the status, one line per check and one
+  `soft stretch` line per entry of `soft_runs`, and exits 0 on pass or warn, 1 on fail, 2 when the kind is not `video` or `photos` or for a configuration
   or source error (none or more than one of `path`, `paths` and `capture`, `SLI_DATA_ROOT` unset, an unknown
   key or threshold, clips of different frame sizes); it ignores
   `pose_source`. **Stage hook:** for kinds `video` and `photos` with `pose_source: colmap`, after
@@ -195,12 +202,13 @@ is present only when the stage filled it, so other manifests keep their shape.
   `n_frames`, `names` and `clips`, one entry per clip: `path`, `name`, `sha256`, `total_frames`, `fps`,
   `rotation_deg` (cv2 `CAP_PROP_ORIENTATION_META`), `decoded_size` `[w, h]`, `n_frames`, `names`.
   **Pre-flight:** `run_preflight` given a sequence of clips returns the pooled report: the checks of
-  `MULTI_CHECKS` (the eight, then `join`), `source` the clip names joined by `, `, and `clips`, one entry
+  `MULTI_CHECKS` (the nine, then `join`), `source` the clip names joined by `, `, and `clips`, one entry
   per clip (`name`, `duration_s`, `frames`, `sampled`, `kept`, `blurred_share`, `loop` status). Each clip
   is decoded with the shared stride. Pooling: format fails when any clip fails (value: the failed clip
-  names; the eight others `not_checked`), else warns on the summed duration; projection takes the worst
+  names; the nine others `not_checked`), else warns on the summed duration; projection takes the worst
   clip (value: one per clip); frame count sums the kept frames; sharpness and exposure weight each clip's
-  share by its sampled frames; overlap and parallax judge the neighbour pairs of all clips together, no
+  share by its sampled frames; soft_run is measured inside each clip (a stretch never spans two clips) and
+  takes the longest of any clip; overlap and parallax judge the neighbour pairs of all clips together, no
   pair spanning two clips; loop warns when any clip warns, else passes when any clip passes, else is
   `not_checked`. `join` (thresholds `{}`, never `fail`): up to `JOIN_SAMPLES` = 12 kept frames of each
   clip, evenly spaced; two clips are linked when any pair of their samples links by the loop rule

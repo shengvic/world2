@@ -166,12 +166,14 @@ uv run world2 capture-check --scene <name> [--out out/preflight]
 ```
 
 It runs on the CPU, reads at most 240 frames shrunk to 640 px on the long side `[estimate]`, prints one
-line per check and writes `out/preflight/<scene>/preflight.json` (schema `world2.preflight/1`).
+line per check, then one line per soft stretch over 2 s (`soft stretch <clip>: <start>–<end> s (<seconds> s)`,
+times from the start of that clip) and writes `out/preflight/<scene>/preflight.json` (schema
+`world2.preflight/1`), which lists the same stretches under `soft_runs`.
 
 For several clips (`paths`) it reads at most 240 frames from each clip, so it may take up to two
 minutes per clip. It prints one line per clip first (`clip <name>: <seconds> s, <n> frames kept`),
-then one line per check, pooled over the clips, with a ninth check, Join. The report lists each
-clip as well.
+then one line per check, pooled over the clips, with a tenth check, Join, then the soft stretch lines. The
+report lists each clip as well.
 
 | Overall | Meaning | Exit code |
 |---|---|---|
@@ -190,7 +192,8 @@ On a fail or warn, each check prints a sentence. What each means and what to do:
 | Projection, fail | "equirectangular 360 footage is not supported" | use the phone's flat main lens (360 waits for S6) |
 | Frame count, fail | "only N frames would be kept, under 80; record a longer, steadier clip" | record again, slower and steadier |
 | Frame count, warn | "N frames would be kept, under 150; a longer or slower walk gives a better world" | optional: a slower walk |
-| Sharpness, warn or fail | "N% of sampled frames are blurred (sharpness under 20); move more slowly, add light and hold the phone steady" | warn above 20 %, fail above 40 % `[estimate]` |
+| Sharpness, warn or fail | "N% of sampled frames are blurred (sharpness under 20); move more slowly, add light, hold the phone steady, and stay back from plain walls and doors" | warn above 20 %, fail above 40 % `[estimate]` |
+| Soft stretch, warn | "`<clip>` has no sharp frame for N s (A–B s); COLMAP can lose the walk there: stay back from plain walls and doors, keep furniture or an edge in view, and slow down" (it names the longest stretch; when others run over 2 s too, ", and K more stretches run over 2 s" comes before the semicolon) | stay about 1.5 m or more from plain walls, panels and doors; keep furniture, a floor edge or the ceiling line in view; slow down; re-take that part of the loop if the stage then rejects the capture |
 | Exposure, warn | "N% of sampled frames are badly over- or under-exposed; avoid pointing at windows and lamps, and lock exposure" | close curtains, lock exposure |
 | Overlap, fail | "N% of neighbouring frames share too few features; move more slowly so views overlap" | slower walk |
 | Overlap, warn | "neighbouring frames shift by N% of the width; slow down or turn more gently" | slower walk |
@@ -202,11 +205,12 @@ On a fail or warn, each check prints a sentence. What each means and what to do:
 | Join, warn (several clips) | "`<clip>` shares no view with `<first clip>` or a clip joined to it; COLMAP may build a separate model for it; let each loop cover part of another's route" | record that loop again, starting at something an earlier loop showed |
 
 Thresholds: format warn under 60 s; frame count warn under 150, fail under 80; sharpness warn over 20 %,
-fail over 40 %; exposure warn over 20 %; overlap warn over a 25 % median shift, fail when over 10 % of pairs
+fail over 40 %; soft stretch warn over 2 s, no fail level; exposure warn over 20 %; overlap warn over a 25 % median shift, fail when over 10 % of pairs
 do not link; parallax warn over 50 %, fail over 80 % `[estimate]`. For several clips the same limits apply
 to the pooled values: the summed duration, the frames kept from all clips, the blurred and exposed shares
-over all sampled frames, and the neighbour pairs inside each clip judged together. Join has no number; it
-only warns.
+over all sampled frames, and the neighbour pairs inside each clip judged together. A soft stretch is
+measured inside one clip, never across two; the longest of any clip is compared with the limit. Join has
+no number; it only warns.
 
 A check that could not be measured prints `not_checked` with the reason. Pre-flight does not detect
 moving people, mirrors or something moved mid-capture; the report says so, and sections 2 and 3 are
@@ -232,7 +236,7 @@ results silently.
 |---|---|
 | Walking fast, or low light | blurred frames are dropped; gaps; cameras fail to register |
 | Panning on the spot | cameras register but geometry is flat or folded |
-| Bare walls filling the frame | registration breaks at that stretch |
+| Bare walls filling the frame | registration breaks at that stretch; pre-flight's Soft stretch check reports it when it lasts over 2 s (section 7) |
 | Loops not closed | the room drifts; walls doubled |
 | Little floor in view | tilted or wrongly sized world |
 | Something moved mid-capture | ghosts in the splat |
