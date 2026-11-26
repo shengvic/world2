@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
+- **Last updated:** 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -155,6 +155,7 @@ scenes through 2026-11-09 (the per-round sums are in the sections below and in `
 | smoke | `smoke` ×2–3 | 0.5 | 1.6 | 18 versions: mount layout, gsplat/torch combinations, wheel builds, three cu130 hunts |
 | recon | `recon` per scene | 4 | 0.6 | 7k MCMC steps, ≤ 1k px, cap 600k (room) / 800k (garden): 14–17 min per scene |
 | proxy | `proxy` per scene | 1.5 | 0.9 | SAM 2.1-small on `max_views` 120 (≈ 1.9 s/view on T4), lifting, OBBs, refinement; two kernels per scene |
+| reloc_real (S4 §6.7) | `reloc-real` per scene (T4, after `proxy`) | — | 0 | not run yet; recon's held-out frames searched against the proxy splat, three arms, about 107 renders per frame and arm → `real-reloc.json`; `configs/kaggle/reloc_real.yaml`: `timeout_s` 3600, `gpu_stack: true`, `upstream: [proxy]`, the capture from `--dataset world2-capture-<scene>` (an own capture) or `--upstream capture,proxy` (a benchmark scene) |
 | name_objects | `name-objects` per scene (CPU) | 0 | 0 | CLIP ViT-B/32 over ≈ 350 mask crops, ≈ 1 min; mounts the proxy + capture kernels |
 | rollouts | `rollouts` | 4 | 2.6 | room v1–v4 (1.3 h of fixes), v5 (diverse actions), v6 ×2 (press segments), garden v1; 300 × 60 frames in ≈ 19 min on 2 × T4 |
 | jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | 11.0 | features 5–6 min on 2 × T4, train 52–70 min, plan eval 17–35 min; eight rounds (room v1 → v9-reloc, garden v1 → v8) because planning took five protocol iterations (ADR-008 → ADR-014) |

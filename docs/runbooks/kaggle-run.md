@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-11-26 (§3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -57,6 +57,8 @@ make kaggle-push STAGE=proxy    SCENE=mipnerf360_room TIMEOUT=5400   # max_views
 # offline re-run of everything after SAM 2 (pull capture, recon and proxy outputs first):
 #   python -m world2.kaggle.stage --stage proxy --scene mipnerf360_room --workspace out/local \
 #     -o masks=out/kaggle/proxy/mipnerf360_room/artifacts/proxy/mipnerf360_room/masks.npz -o renderer=cpu
+uv run world2 kaggle push --stage reloc_real --scene mipnerf360_room --upstream capture,proxy \
+  -o renderer=gsplat    # T4, after proxy: real-photo re-localisation (S4 §6.7; not run yet); an own capture: §3
 make kaggle-push STAGE=rollouts SCENE=mipnerf360_room TIMEOUT=10800
 make kaggle-push STAGE=jepa_features SCENE=mipnerf360_room TIMEOUT=3600
 make kaggle-push STAGE=jepa_train    SCENE=mipnerf360_room TIMEOUT=10800
@@ -128,6 +130,14 @@ The folder's `manifest.json` must read the same stage and scene and `status: don
 file holds this machine's home directory path, the command names the files and uploads nothing; the staged copy
 under `out/kaggle/promote/world2-capture-living-room/` stays for inspection. The dataset is private, like every
 `world2-*` dataset (`docs/02-kaggle-orchestration.md` §3).
+
+Real-photo re-localisation (S4 §6.7, stage `reloc_real`, T4, after `proxy`; not run yet) mounts that dataset for
+recon's held-out frames and writes `artifacts/reloc_real/<scene>/real-reloc.json`, no image:
+
+```bash
+uv run world2 kaggle push --stage reloc_real --scene living_room --dataset world2-capture-living-room \
+  -o renderer=gsplat              # the GPU renderer or a failed run, never the CPU fallback
+```
 
 ## 4. The results page: one eval kernel per scene
 

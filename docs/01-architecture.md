@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-26 (S4; latest: proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-11-26 (S4; latest: the stage `reloc_real` and `real-reloc.json`, §6.5.2; before it, proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -405,7 +405,7 @@ is present only when the stage filled it, so other manifests keep their shape.
   `jepa/metrics.json` (horizon curve + pose-head held-out error + blocked-head AUROC / precision /
   recall), `jepa/plan_eval.json`.
 - `eval/report.json`, `eval/report.md` (with `capture`, `gpu_hours` and `private` since S4: "Capture, GPU-hours
-  and private scenes" below).
+  and private scenes" below; `real_reloc` when the `reloc_real` stage's file is found, §6.5.2).
 - **Gate register and acceptance report (S1, 2026-11-16).** `configs/gates.yaml` names every gate of
   `docs/03` §2 (ID, threshold, comparator, evidence source and key, binding or logged).
   `configs/evidence/<scene>.yaml` (the *evidence map*) names, per source, the file, its base
@@ -658,6 +658,39 @@ config `configs/kaggle/blocked_motion.yaml`, T4) runs the closed-loop planning e
     `eval.blocked_motion`.
 - Pulls and decisions live under `out/s2/<kernel-slug>-v<N>[-decision]/` (never committed). The room result is in
   `docs/03` §4.5.1 (ADR-035).
+
+### 6.5.2 reloc_real (S4 §6.7)
+The stage `reloc_real` (`world2.stages.stage_reloc_real`, config `configs/reloc_real.yaml`, kernel config
+`configs/kaggle/reloc_real.yaml`, T4 with the gsplat stack, upstream `proxy`; the capture comes as the scene's
+capture dataset) asks whether a search against the splat finds where a real photo it was not trained on was taken.
+It reads `capture` and `proxy` through `find_input` and writes no image.
+- **Frames.** Recon's held-out frames: the `val` split of `ColmapDataset` (every eighth), read with recon's
+  `downscale` and `max_image_side` from `load_stage_config("recon", scene)`, as `stage_recon` reads them; at most
+  `max_frames` (40), evenly spaced. Each frame's COLMAP camera is moved to the world frame by the proxy program's
+  `world_T_recon` (the reference; not ground truth). The map is the proxy's `splats.pt` (the whole splat in the world
+  frame) and the stage's renderer (`renderer: auto`).
+- **Search** (`eval.relocalize_real`, which imports only numpy, the stdlib, `Camera` and `eval.relocalize`).
+  `planar_pose(cam)` is `(x, y, yaw)` of the centre and the optical axis; `pose_from_planar(p, ref)` turns `ref`
+  about world z and moves it in the plane, keeping height, pitch, roll and intrinsics. `run_real_reloc(frames,
+  render, cfg)` runs `relocalize` unchanged from a start `start_offsets` draws (seeded; 0.10–0.25 m along a uniform
+  direction, 5–12° with a random sign), then, with `fine: true`, a second `relocalize` from its result at
+  `xy_m` 0.1, `yaw_deg` 5.0. Three arms on the same frames and offsets: `real` (the photo), `control_rendered` (the
+  render at the reference in place of the photo) and `control_no_offset` (the photo, started at the reference).
+  `gain_offset: true` maps every observed image, in every arm, to the reference render by one gain and offset per
+  channel first.
+- **Output** `artifacts/reloc_real/<scene>/real-reloc.json`, schema `world2.real-reloc/1`: `schema`, `status`
+  (`ok` or `too_few_frames`), `n_frames`, `frames`, `config` (the run's settings, `reloc` and `reloc_fine`),
+  `seconds`, `arms` (per arm `median_position_m`, `worst_position_m`, `median_rotation_deg`, `worst_rotation_deg`,
+  `per_frame` rows; `control_no_offset` adds `within_one_step_share`, the share within 0.1 m and 5°), and the
+  `real` arm's `median_position_m` and `median_rotation_deg` at the top; the stage adds `scene`, `renderer`,
+  `n_held_out`, `max_frames` and, when the capture's `frames/meta.json` names clips, `clips` (frame → clip name).
+  Fewer frames than `min_frames` (10): no arm runs, `arms` is empty, both medians are `null`, and the stage still
+  ends `done`. Manifest metrics: `median_position_m`, `median_rotation_deg`, `n_frames`, `seconds` (the medians are
+  left out when `null`); `diagnostics.controls` holds the two control arms without their rows.
+- **Readers.** `report.collect` adds `real_reloc` (status, `n_frames`, the four values per arm,
+  `within_one_step_share`) when the file is found, and the page a "Real-photo re-localisation" section; the
+  logged gates `S4.real_reloc_position` and `S4.real_reloc_rotation` read the top-level medians (evidence source
+  `real_reloc`). `gpu_hours` counts the stage from its manifest's `metrics.seconds`.
 
 ### 6.7 Viewer bundle (S5, ADR-032)
 (ADR-032 names this section §6.6; it was renumbered when S3's §6.6 arrived by merge.)

@@ -2014,6 +2014,78 @@ def stage_name_objects(ctx: StageContext) -> dict[str, Any]:
     return out
 
 
+@stage("reloc_real")
+def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
+    """Re-localisation on real photos (S4 §6.7): recon's held-out frames, their COLMAP poses moved to the world
+    frame, the proxy's splat as the map → ``real-reloc.json`` (``world2.real-reloc/1``). Writes no image."""
+    import dataclasses
+
+    from world2.eval.relocalize_real import RealRelocConfig, run_real_reloc
+    from world2.proxy.program import SceneProgram
+    from world2.recon.dataset import ColmapDataset
+    from world2.recon.gaussians import GaussianSet
+    from world2.recon.train import ReconConfig
+    from world2.render import edit_clips as ec
+
+    cap = ctx.input("capture")
+    prox = ctx.input("proxy")
+    assert cap is not None and prox is not None
+    # the held-out frames are recon's val split: recon's settings, read as stage_recon reads them
+    rcfg = load_stage_config("recon", ctx.scene)
+    recon_cfg = ReconConfig(**{k: v for k, v in rcfg.items() if k in ReconConfig.model_fields})
+    images = cap / "frames" / "images"
+    ds_val = ColmapDataset(
+        cap / "cameras.json", images, "val", downscale=recon_cfg.downscale, max_image_side=recon_cfg.max_image_side
+    )
+    n_held_out = len(ds_val)
+    max_frames = int(ctx.cfg.get("max_frames", 40))
+    idx = list(range(n_held_out))
+    if n_held_out > max_frames > 0:
+        idx = sorted({int(i) for i in np.linspace(0, n_held_out - 1, max_frames).round()})
+    program = SceneProgram.load(prox / "scene_program.json")
+    T = np.asarray(program.world_T_recon, dtype=np.float64)
+    gs = GaussianSet.load_pt(prox / "splats.pt")  # the whole splat in the world frame, with object ids
+    renderer = ctx.renderer()
+
+    def render(cam: Any) -> np.ndarray:
+        return np.clip(np.asarray(renderer.render(gs, cam).rgb), 0.0, 1.0)
+
+    frames: list[tuple[str, np.ndarray, Any]] = []
+    for i in idx:
+        item = ds_val[i]
+        cam = item.camera.transformed(T) if not np.allclose(T, np.eye(4)) else item.camera
+        frames.append((cam.name, item.image.numpy(), cam))
+    keys = {f.name for f in dataclasses.fields(RealRelocConfig)}
+    rr_kw: dict[str, Any] = {k: tuple(v) if isinstance(v, list) else v for k, v in ctx.cfg.items() if k in keys}
+    rr_cfg = RealRelocConfig(**rr_kw)
+    log.info("reloc_real: %d of %d held-out frames, renderer %s", len(frames), n_held_out, ec.renderer_kind(renderer))
+    result = run_real_reloc(frames, render, rr_cfg)
+    meta_path = cap / "frames" / "meta.json"
+    clips = (load_json(meta_path).get("clips") if meta_path.exists() else None) or []
+    clip_of = {n: c["name"] for c in clips for n in c.get("names", [])}
+    out: dict[str, Any] = {
+        **result,
+        "scene": ctx.scene,
+        "renderer": ec.renderer_kind(renderer),
+        "n_held_out": n_held_out,
+        "max_frames": max_frames,
+    }
+    if clip_of:
+        out["clips"] = {n: clip_of.get(n) for n in result["frames"]}
+    save_json(ctx.out / "real-reloc.json", out)
+    arms = result.get("arms") or {}
+    ctx.diagnostics["controls"] = {
+        name: {k: v for k, v in arms[name].items() if k != "per_frame"}
+        for name in ("control_rendered", "control_no_offset")
+        if name in arms
+    }
+    return {
+        "median_position_m": result["median_position_m"],
+        "median_rotation_deg": result["median_rotation_deg"],
+        "n_frames": result["n_frames"],
+    }
+
+
 @stage("fetch_models")
 def stage_fetch_models(ctx: StageContext) -> dict[str, Any]:
     """Snapshot model weights (HF + menagerie) into artifacts/fetch_models/<scene>/models for the

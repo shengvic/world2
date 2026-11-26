@@ -1,0 +1,5 @@
+accelerator: NvidiaTeslaT4
+timeout_s: 3600
+dataset_sources: [world2-src, world2-wheels]
+upstream: [proxy]            # the capture comes as the scene's capture dataset (world2 kaggle push --dataset …)
+gpu_stack: true              # gsplat from world2-wheels (the stage is not in GPU_STAGES)

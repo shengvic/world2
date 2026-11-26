@@ -1,0 +1,10 @@
+# Re-localisation on real photos (S4 §6.7): recon's held-out frames (its val split, read with recon's settings),
+# each started 0.10–0.25 m and 5–12° off its COLMAP pose in the plane, searched against the real image with the
+# proxy's splat as the map; two controls (the render instead of the image; no start offset) on the same frames.
+# Output: artifacts/reloc_real/<scene>/real-reloc.json (world2.real-reloc/1), read by the report and the S4 gates.
+seed: 0                 # start offsets
+min_frames: 10          # fewer held-out frames: status too_few_frames, no arm runs, the stage still ends done
+max_frames: 40          # evenly spaced over the held-out frames when there are more
+fine: true              # a second search from the result at 0.1 m / 5° (resolves ≈ 0.033 m / 1.7°)
+gain_offset: false      # fit each observed image to the reference render first (one gain and offset per channel)
+renderer: auto          # gsplat on the T4, the CPU stand-in in tests

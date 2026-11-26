@@ -398,11 +398,22 @@ find where it was taken?
   1. The same protocol with a rendered frame in place of the real one. This is the method's own
      limit: with the default grid the search resolves 0.1 m and 5°, so the target sits close to it.
      The builder may add a finer pass for this evaluation; the configuration used is recorded.
+     Built: after the default search (±0.3 m and ±15°, then its refine pass, which resolves 0.1 m
+     and 5°), a second `relocalize` call starts from its result with `xy_m` 0.1 and `yaw_deg` 5.0,
+     which resolves about 0.033 m and 1.7° (`fine: true`, the default of `configs/reloc_real.yaml`).
+     Every arm runs both passes; `config.reloc` and `config.reloc_fine` record them. On the CPU
+     stand-in (three SimRoom views, 64 × 48) this control reads a median of 0.015 m and 0.47°,
+     worst 0.077 m and 0.75°.
   2. No offset at the start: the result must stay within one grid step of the reference.
 - **Known weakness.** The score compares pixels. A real photo and a render differ in exposure and
   white balance; a per-frame gain and offset fit may be needed `[verify]`. If it is added, it is
   added for both the real frames and the control.
-- Output: `out/reliability/<scene>/real-reloc.json`, read by the acceptance report.
+- Output: `artifacts/reloc_real/<scene>/real-reloc.json` (schema `world2.real-reloc/1`), written by
+  the stage `reloc_real` (T4, after `proxy`) and read by the report and the acceptance report.
+  The three arms (`real`, `control_rendered`, `control_no_offset`) each give median and worst
+  position and yaw; the top-level medians are the `real` arm's. Fewer held-out frames than
+  `min_frames` (10) give `status: too_few_frames`, no arm and null medians; the stage still ends
+  `done`. The gain and offset fit is off (`gain_offset: false`); when on, it applies to every arm.
 
 ### 6.8 Paid compute option (P2; no release; ADR-027)
 

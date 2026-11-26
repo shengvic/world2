@@ -26,6 +26,7 @@ STAGES = (
     "jepa_features",
     "jepa_train",
     "jepa_plan_eval",
+    "reloc_real",
     "refiner_probe",
     "refiner_train",
     "refiner_eval",
@@ -138,6 +139,28 @@ def collect_capture(artifacts: Path, scene: str) -> dict[str, Any] | None:
     }
 
 
+REAL_RELOC_ARMS = ("real", "control_rendered", "control_no_offset")
+REAL_RELOC_KEYS = ("median_position_m", "worst_position_m", "median_rotation_deg", "worst_rotation_deg")
+REAL_RELOC_START = "Reference poses are COLMAP's; the start is the reference moved 0.10–0.25 m and 5–12° in the plane."
+
+
+def collect_real_reloc(artifacts: Path, scene: str) -> dict[str, Any] | None:
+    """The ``reloc_real`` stage's ``real-reloc.json`` (S4 §6.7), found where :func:`find_metrics` looks: each arm's
+    medians and worsts, ``n_frames``, the no-offset control's ``within_one_step_share`` and ``status``; ``None``
+    when the file is not found."""
+    p = _find_stage_file(Path(artifacts), "reloc_real", scene, "real-reloc.json")
+    if p is None:
+        return None
+    rr = _as_dict(load_json(p))
+    arms = _as_dict(rr.get("arms"))
+    return {
+        "status": rr.get("status"),
+        "n_frames": rr.get("n_frames"),
+        "arms": {a: {k: _as_dict(arms[a]).get(k) for k in REAL_RELOC_KEYS} for a in REAL_RELOC_ARMS if a in arms},
+        "within_one_step_share": _as_dict(arms.get("control_no_offset")).get("within_one_step_share"),
+    }
+
+
 def accelerator_stages(configs_root: Path) -> list[str]:
     """Stages whose ``configs/kaggle/<stage>.yaml`` names an accelerator, without :data:`NOT_IN_CHAIN`."""
     stages = [
@@ -190,8 +213,9 @@ def collect(
     stage's commit / status / finish time from its manifest, and the kernel version when ``versions``
     names it — Kaggle mounts the latest version of a kernel source, so the version is passed in by the
     push: ``-o kernel_versions.<stage>=<N>``). Also the capture source and lens (``capture``, when a capture
-    manifest is found), the summed GPU-hours (``gpu_hours``, read against ``configs_root``, default
-    ``configs/``) and ``private: true`` when the scene file sets it (S4 §6.5)."""
+    manifest is found), the real-photo re-localisation (``real_reloc``, when its ``real-reloc.json`` is found; S4
+    §6.7), the summed GPU-hours (``gpu_hours``, read against ``configs_root``, default ``configs/``) and
+    ``private: true`` when the scene file sets it (S4 §6.5)."""
     from world2.common.paths import configs_dir
     from world2.kaggle.artifacts import git_commit, read_manifest
 
@@ -223,6 +247,9 @@ def collect(
     capture = collect_capture(Path(artifacts), scene)
     if capture is not None:
         report["capture"] = capture
+    real_reloc = collect_real_reloc(Path(artifacts), scene)
+    if real_reloc is not None:
+        report["real_reloc"] = real_reloc
     report["gpu_hours"] = gpu_hours(Path(artifacts), scene, configs_root or configs_dir())
     if private:
         report["private"] = True
@@ -812,6 +839,33 @@ def gpu_hours_section(report: dict[str, Any]) -> list[str]:
     return [*lines, GPU_HOURS_LIMITS, ""]
 
 
+def real_reloc_section(report: dict[str, Any]) -> list[str]:
+    """``## Real-photo re-localisation`` (S4 §6.7): one row per arm, the start rule and the no-offset control's
+    share within one search step; nothing when the report has no ``real_reloc``."""
+    rr = report.get("real_reloc")
+    if not isinstance(rr, dict):
+        return []
+    lines = ["## Real-photo re-localisation", "", REAL_RELOC_START, ""]
+    if rr.get("status") != "ok":
+        lines += [f"Status: {rr.get('status')} ({_num(rr.get('n_frames'), '{:.0f}')} held-out frames); no arm ran.", ""]
+        return lines
+    arms = _as_dict(rr.get("arms"))
+    rows = [
+        [a, *(_num(_as_dict(arms[a]).get(k), "{:.3f}" if k.endswith("_m") else "{:.2f}") for k in REAL_RELOC_KEYS)]
+        for a in REAL_RELOC_ARMS
+        if a in arms
+    ]
+    header = ["arm", "median position (m)", "worst position (m)", "median yaw (°)", "worst yaw (°)"]
+    lines += _table(header, rows)
+    share = rr.get("within_one_step_share")
+    lines += [
+        f"{_num(rr.get('n_frames'), '{:.0f}')} held-out frames; control_no_offset within one search step "
+        f"(0.1 m and 5°): {_num(None if share is None else 100 * float(share), '{:.0f}')} %.",
+        "",
+    ]
+    return lines
+
+
 def to_markdown(
     report: dict[str, Any],
     title: str | None = None,
@@ -925,6 +979,7 @@ def to_markdown(
         lines.append("")
         lines += refiner_table(re_)
     lines += edits_section(report)
+    lines += real_reloc_section(report)
     lines += ["## All metrics per stage", ""]
     for stage, m in st.items():
         lines.append(f"### {stage}")
