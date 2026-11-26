@@ -1551,8 +1551,9 @@ with `--dataset` at push time (Task 11).
 **Report**: `report["real_reloc"]` (when the stage's `real-reloc.json` is found) holds the three
 arms' medians and worsts, `n_frames`, `within_one_step_share` and `status`; the page gets a section
 "Real-photo re-localisation" with one row per arm and the sentence "Reference poses are COLMAP's;
-the start is the reference moved 0.10–0.25 m and 5–12° in the plane." A report without the stage is
-byte for byte what it was.
+the start is the reference moved 0.10–0.25 m and 5–12° in the plane." A report without the stage has no
+`real_reloc` key and no page section; its GPU-hours block lists `reloc_real` under "Not found (listed, not
+counted)", as it does every accelerator stage outside the scene's chain.
 
 **Tests** (`tests/test_relocalize_real.py`; SimRoom, CPU renderer at 64 × 48, module-scoped
 fixtures, under 30 s)

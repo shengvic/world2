@@ -18,12 +18,14 @@ from world2.common.budget import TimeBudget
 from world2.common.camera import Camera
 from world2.common.io import load_json, save_json
 from world2.common.paths import Workspace
+from world2.common.se3 import matrix_to_pose, quat_from_yaw, quat_to_rotmat, transform_points
 from world2.eval import acceptance_report as ar
 from world2.eval import relocalize_real as rr
 from world2.eval import report as rp
 from world2.eval.gates import Gate, load_register
 from world2.eval.relocalize_real import RealRelocConfig
 from world2.kaggle.artifacts import write_manifest
+from world2.proxy.program import Pose, SceneProgram
 from world2.recon.dataset import ColmapDataset
 from world2.recon.gaussians import GaussianSet
 from world2.recon.train import ReconConfig
@@ -283,6 +285,69 @@ def test_stage_names_the_clip_of_each_frame(tmp_path: Path, stage_ws: Workspace)
     assert manifest["status"] == "done" and "median_position_m" not in manifest["metrics"]
 
 
+def _planar_transform(yaw_deg: float, x: float, y: float) -> np.ndarray:
+    """world ← recon: a turn of ``yaw_deg`` about z, then a shift (x, y) in the floor plane (z-up, floor at z = 0)."""
+    T = np.eye(4)
+    T[:3, :3] = quat_to_rotmat(quat_from_yaw(math.radians(yaw_deg)))
+    T[:2, 3] = (x, y)
+    return T
+
+
+def _moved_program(program: SceneProgram, T: np.ndarray) -> SceneProgram:
+    """``program`` moved by ``T``: floor polygon, walls, object and robot poses; ``world_T_recon`` becomes
+    ``T · world_T_recon``."""
+
+    def xy(p: list[float]) -> list[float]:
+        return [float(v) for v in transform_points(T, np.array([p[0], p[1], 0.0]))[:2]]
+
+    def pose(p: Pose) -> Pose:
+        pos, quat = matrix_to_pose(T @ p.matrix())
+        return Pose(pos=pos.tolist(), quat=quat.tolist())
+
+    room = program.room.model_copy(
+        update={
+            "floor_polygon": [xy(p) for p in program.room.floor_polygon],
+            "walls": [w.model_copy(update={"p0": xy(w.p0), "p1": xy(w.p1)}) for w in program.room.walls],
+        }
+    )
+    return program.copy_with(
+        world_T_recon=(T @ np.asarray(program.world_T_recon)).tolist(),
+        room=room,
+        objects=[o.model_copy(update={"pose": pose(o.pose)}) for o in program.objects],
+        robots=[r.model_copy(update={"pose": pose(r.pose)}) for r in program.robots],
+    )
+
+
+def test_stage_moves_the_reference_poses_to_the_world_frame(
+    tmp_path: Path, stage_ws: Workspace, proxy_artifact: Callable[[Path, Any, GaussianSet, str], Path]
+) -> None:
+    """The proxy's splat and program moved by a non-identity world_T_recon (a turn about z and a shift in the plane);
+    the capture's cameras.json stays in the recon frame. The stage moves each reference pose by world_T_recon, so the
+    photo matches the render at its reference (no-offset control at 0) and the rendered control finds its start."""
+    import shutil
+
+    ws = Workspace(tmp_path)
+    shutil.copytree(stage_ws.stage_dir("capture", "simroom", create=False), ws.stage_dir("capture", "simroom"),
+                    dirs_exist_ok=True)  # fmt: skip
+    prox = stage_ws.stage_dir("proxy", "simroom", create=False)
+    program = SceneProgram.load(prox / "scene_program.json")
+    assert np.allclose(program.world_T_recon, np.eye(4))  # SimRoom's proxy: the recon frame is the world frame
+    T = _planar_transform(35.0, 0.7, -0.4)
+    proxy_artifact(tmp_path, _moved_program(program, T), GaussianSet.load_pt(prox / "splats.pt").transformed(T),
+                   "simroom")  # fmt: skip
+    assert not np.allclose(SceneProgram.load(ws.stage_dir("proxy", "simroom") / "scene_program.json").world_T_recon,
+                           np.eye(4))  # fmt: skip
+    cfg = load_stage_config("reloc_real", "simroom", ["min_frames=2", "renderer=cpu"])  # fine search on (default)
+    run("reloc_real", "simroom", cfg, ws, TimeBudget())
+    out = load_json(ws.stage_dir("reloc_real", "simroom", create=False) / "real-reloc.json")
+    assert out["status"] == "ok" and out["n_frames"] == 2
+    rendered, no_offset = out["arms"]["control_rendered"], out["arms"]["control_no_offset"]
+    assert rendered["median_position_m"] <= 0.1, rendered
+    assert rendered["median_rotation_deg"] <= 5.0, rendered
+    assert no_offset["median_position_m"] == pytest.approx(0.0, abs=1e-6), no_offset
+    assert no_offset["median_rotation_deg"] == pytest.approx(0.0, abs=1e-6), no_offset
+
+
 def test_reloc_real_is_an_accelerator_stage() -> None:
     assert "reloc_real" in rp.accelerator_stages(ROOT / "configs")
     assert "reloc_real" in rp.STAGES and rp.STAGES.index("reloc_real") == rp.STAGES.index("jepa_plan_eval") + 1
@@ -307,12 +372,23 @@ def test_report_section_reads_the_file(stage_ws: Workspace, stage_out: tuple[dic
         assert f"| {name} |" in page
 
 
-def test_report_without_the_stage_is_unchanged(tmp_path: Path) -> None:
-    rep = rp.collect(tmp_path / "artifacts", "simroom")
+def test_report_without_the_stage_has_no_real_reloc_section(tmp_path: Path) -> None:
+    """No `real_reloc` key and no page section; the GPU-hours block lists the stage as not found, as it does every
+    accelerator stage outside the scene's chain. One accelerator stage with seconds (recon) is written so the page
+    has a GPU-hours block at all: an empty artifacts folder gives none."""
+    ws = Workspace(tmp_path)
+    write_manifest(ws.stage_dir("recon", "simroom"), "recon", "simroom", "done", {}, [], metrics={"seconds": 3600.0})
+    rep = rp.collect(ws.artifacts, "simroom")
     assert "real_reloc" not in rep
     page = rp.to_markdown(rep)
     assert "Real-photo re-localisation" not in page
     assert rp.real_reloc_section(rep) == [] and rp.real_reloc_section({"real_reloc": None}) == []
+    hours = rep["gpu_hours"]
+    assert "reloc_real" in hours["not_found"] and "reloc_real" not in hours["per_stage"]
+    assert hours["per_stage"] == {"recon": pytest.approx(1.0)}
+    prefix = "Not found (listed, not counted): "
+    listed = [ln.removeprefix(prefix).rstrip(".").split(", ") for ln in page.splitlines() if ln.startswith(prefix)]
+    assert len(listed) == 1 and "reloc_real" in listed[0]
 
 
 # --- the two logged gates -----------------------------------------------------------------------------------------
