@@ -1,7 +1,7 @@
 # S4 — Own-place capture: implementation plan
 
-- **Status:** proposed 2026-11-16, revised after review round 1 (slices 1–4 planned; slice 5 and later wait on the owner's clip). Built in its own git worktree on its own branch, created after S1 Task 2 is committed
-- **Last updated:** 2026-11-16
+- **Status:** proposed 2026-11-16, revised after review round 1 (slices 1–4 planned); Task 6 (several clips of one place) added 2026-11-26 after the owner handed over three clips; Tasks 7 and later follow. Built in its own git worktree on its own branch, created after S1 Task 2 is committed
+- **Last updated:** 2026-11-26
 - **Related:** `docs/specs/S4-phone-capture.md` (the binding spec), `docs/01-architecture.md` §6, `docs/05-prd.md` (FR-A1, FR-F1, FR-F2), `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/superpowers/plans/2026-11-16-s1-audited-baseline.md` (format model, gate register)
 
 **Spec:** `docs/specs/S4-phone-capture.md`. Where this plan and the spec disagree, the spec wins.
@@ -13,7 +13,8 @@ whole plan. Line references are to the spec as committed on 2026-11-16.
 This plan covers build slices 1–4 of spec §8: scene-file plumbing and the registration gate,
 pre-flight, lens handling, and a CPU rehearsal on a registered flat Insta360 clip. All of it runs
 on CPU with synthetic fixtures, except the rehearsal, which reads one real clip from the shared
-drive and runs nothing on a GPU. Slice 5 and later wait on the owner's clip (Task 6, a stub).
+drive and runs nothing on a GPU. Task 6 adds a source of several clips (ruling 24); slice 5 and
+later are Tasks 7 and later.
 The work is done in a separate git worktree on its own branch, created after S1 Task 2 is
 committed; conflicts with S1 in `src/world2/cli.py` are resolved at merge.
 
@@ -247,6 +248,23 @@ a hole in the spec or depart from its text; the task named in ruling 22 amends t
     model is read and saved, with no gate before it. The lens step never runs for the `dataset`
     kind (ruling 4). Kinds and pose sources outside ruling 4 keep today's order. *Cost if wrong:* a
     reordering inside one function.
+
+24. **Several clips of one place (spec amendment, §6.1, §6.2, §6.4; added 2026-11-26).** The owner
+    recorded the place as three loops at three heights, one file each. A scene names them with
+    `capture.source.paths: [a, b, c]` (kind `video` only; exactly one of `capture`, `path`, `paths`).
+    `target_frames` is then the total over all clips, taken with one stride shared by every clip, so
+    each loop contributes in proportion to its length. Frames go to one `images/` folder, numbered
+    without a gap in clip order; `meta.json` records each clip (path, sha256, frame range, rotation,
+    decoded size). Clips that decode to different frame sizes are a configuration error. COLMAP
+    still fits one shared camera; because a phone turned the other way round puts the lens centre and
+    the tangential terms on the opposite side, the registration report carries a reprojection error
+    and a registered fraction per clip, and the gate stays the overall fraction of §6.4. Pre-flight
+    pools frame count, sharpness and exposure over the clips, warns on the summed duration, keeps
+    the overlap, parallax and loop tests inside each clip, and adds one warn-only check, `join`
+    (whether the clips share matched views), which appears only for a `paths` source. No threshold
+    of §6.2 changes. The single-clip functions and their outputs stay as they are. *Cost if wrong:*
+    two code paths (one clip, several clips) to keep in step; the three-clip check may take up to
+    three times the two-minute limit of §6.2, recorded as a finding if it does.
 
 ---
 
@@ -831,26 +849,232 @@ step-4 source (that is the owner's, ADR-025, ADR-027).
 
 ---
 
-### Task 6: Stub — the owner's clip and the run (slices 5–7)
+### Task 6: Several clips of one place (`paths` source, pooled pre-flight, per-clip registration)
 
-**Spec sections:** §6.5, §6.7, §8 slices 5–7. **Acceptance criteria covered:** none until the clip
-exists; S4-A7 … A13 are listed here so they are not lost.
+**Spec sections:** §6.1 (scene file), §6.2 (pre-flight), §6.4 (registration gate), each amended by
+this task under ruling 24. **Acceptance criteria covered:** none on its own; S4-A7 needs it (the
+owner's capture is three clips).
 
-This task is not to be started until the owner hands over a clip recorded to
-`docs/runbooks/phone-capture.md` and placed under `data/captures/` (named by `capture.source.path`,
-ADR-027). Its detailed plan is written then. Known contents, TBD in detail:
+**Files**
 
-- Slice 5: scene file for the place (`camera_height_m` and the taped length as written down);
-  `capture-check`; capture stage under `enforce`; the spare take or the rehearsal clip under the
-  rule of §6.5 if both fail (S4-A7, S4-A13).
-- Slice 6: the route of the clip's frames and poses to Kaggle (§9 line 447); the chain to `eval`;
-  the five `S4.*` register entries with their `docs/03` rows, `binding: false` (ruling 17; by then
-  coordinated with S1, which owns `configs/gates.yaml`); the `private: true` scene field and the
-  report writer omitting image tiles (§6.5 line 284); real-photo re-localisation with both controls
-  (§6.7, S4-A9); summed GPU-hours from manifests (S4-A10); privacy evidence in the session log
-  (S4-A11); the report names the source and lens (S4-A13).
-- Slice 7: `docs/results/<scene>.md` generated; docs/01 checked; the runbook final; an ADR recording
-  the thresholds as measured (S4-A12).
+- Modify `src/world2/capture/source.py` (`resolve_capture_sources`).
+- Modify `src/world2/capture/ingest.py` (`ingest_clips`, `check_clip_sizes`).
+- Modify `src/world2/capture/preflight.py` (several clips, the `join` check).
+- Modify `src/world2/capture/sparse_model.py` (`image_reproj_errors`, `SparseModel.image_reproj_error`).
+- Modify `src/world2/capture/registration.py` (`per_clip`).
+- Modify `src/world2/stages.py` (`stage_capture`, `_capture_preflight`, `_capture_colmap` only).
+- Modify `src/world2/cli.py`: the `capture-check` block only.
+- Modify `src/world2/kaggle/artifacts.py` (`write_manifest` reserved keys, see the end of this task).
+- Modify `configs/capture.yaml` (`join: {}` under `preflight_thresholds`).
+- Create `tests/test_multi_clip.py`; modify `tests/test_capture_registration.py` and
+  `tests/test_stages_and_kaggle.py`.
+- Modify `docs/specs/S4-phone-capture.md` §6.1, §6.2, §6.4 (ruling 24), `docs/01-architecture.md`
+  §6.1, `docs/runbooks/phone-capture.md` (sections "Scene file" and "Check the clip", plus a short
+  part on several loops of one place); `Last updated` bumped in each.
+
+A source is *multi-clip* when the scene's `capture.source` has the key `paths`, whatever its
+length. Everything below that says "multi-clip" keys on that. A `path` or `capture` source keeps
+today's functions, outputs and tests unchanged.
+
+**`source.py`**
+
+- `resolve_capture_sources(src: dict[str, Any]) -> tuple[list[Path], Path | None]`.
+  - Exactly one of `capture`, `path`, `paths` must be present; none, or more than one, raises
+    `ValueError` naming the three keys.
+  - `paths`: kind `video` only (else `ValueError`); a non-empty list of strings without a repeated
+    entry (else `ValueError`); returns `([Path(p) for p in paths], None)` in the order given.
+  - `path` or `capture`: returns `([p], root)` from `resolve_capture_source(src)`, which stays as
+    it is, with its errors.
+
+**`ingest.py`**
+
+- `check_clip_sizes(paths: Sequence[Path]) -> None`: opens each clip and reads its first frame as
+  cv2 decodes it (so after the automatic rotation of a phone clip). A clip that does not open or
+  gives no frame is skipped (pre-flight's format check reports it). When the clips that decode do
+  not all have one size it raises `ValueError` whose text names every clip with its size as
+  `<width>x<height>` and says the loops must be recorded at one resolution and orientation.
+- `ingest_clips(sources, out_dir, max_side=1024, target_frames=120, min_sharpness=20.0) -> dict`
+  with the parameter types of `ingest`. It calls `check_clip_sizes` first.
+  - Stride, shared by all clips: `max(1, sum(n_i) // max(target_frames, 1))`, `n_i` being each
+    clip's frame count as `ingest` reads it. Each clip is sampled from its own frame 0 as `ingest`
+    samples one clip, with the shared stride in place of its own; the per-frame treatment (shrink
+    to `max_side`, sharpness test, write) is `ingest`'s own, factored out, not copied.
+  - Kept frames go to `out_dir/images/` numbered without a gap in clip order, in the name form
+    `ingest` uses.
+  - `meta.json` and the return value: `ingest`'s keys with `source` a list of the paths as
+    strings, `kind: "video"`, `fps` of the first clip, `stride` the shared stride, `total_frames`
+    the sum, `n_frames` and `names` over all clips, plus
+    `clips: [{path, name, sha256, total_frames, fps, rotation_deg, decoded_size, n_frames, names}]`
+    in clip order: `name` is the file name, `sha256` the hex digest of the whole file,
+    `rotation_deg` is `int(cap.get(cv2.CAP_PROP_ORIENTATION_META))`, `decoded_size` is
+    `[width, height]` of the first decoded frame before the shrink, `names` that clip's kept frames.
+- `ingest` itself: same output as today for the same input, and no `clips` key.
+
+**`preflight.py`**
+
+- `run_preflight(source: Path | Sequence[Path], kind: str, settings: CaptureSettings) -> dict`.
+  A `Path` gives exactly today's report (the eight `CHECKS`, no `clips` key). A sequence gives the
+  multi-clip report, also for one element.
+- `MULTI_CHECKS = CHECKS + ("join",)`; `JOIN_SAMPLES = 12`. `DEFAULT_THRESHOLDS` and
+  `configs/capture.yaml` gain `join: {}` (no number: the check uses `MIN_LINK_MATCHES` as the
+  loop check does), and `merge_thresholds` accepts it.
+- `_decode_video(path, settings, stride: int | None = None)`: `None` keeps today's rule; the
+  multi-clip report passes the shared stride of `ingest_clips` (same formula, from the frame
+  counts of the clips that open). The `MAX_DECODED` cap applies to each clip.
+- The multi-clip report, schema still `world2.preflight/1`:
+  - `format`: each clip through `_check_format`. A clip that fails makes the entry `fail`, its
+    sentence naming the clip(s), and every other check `not_checked`, as today. Otherwise the value
+    is the summed duration and the warn limit applies to the sum.
+  - `projection`: each clip; the worst status, its sentence naming the clip(s).
+  - `frame_count`: `_check_frame_count` on the sum of each clip's `_kept_count`.
+  - `sharpness`, `exposure`: pooled over the clips, each clip's share weighted by its
+    `_Sample.total`, against the same thresholds.
+  - `overlap`, `parallax`: `_pair_tests` runs once per clip on that clip's kept frames, so no
+    pair spans two clips; the pairs are put in one list for `_check_overlap` and `_check_parallax`.
+  - `loop`: `_check_loop` per clip. `warn` when any clip warns (sentence names them), else `pass`
+    when any passes, else `not_checked`; value: the per-clip values in clip order.
+  - `join`: every pair of clips is tested: up to `JOIN_SAMPLES` kept frames of each, evenly spaced,
+    each frame of one against each of the other with the same link rule as the loop check
+    (`_Matcher.links`), stopping at the first link. Value
+    `{"links": [[name_a, name_b], …], "unjoined": [name, …]}`, `unjoined` being the clips with no
+    chain of links to the first clip. `pass` when `unjoined` is empty; `warn` otherwise, the
+    sentence naming the clips and saying COLMAP may build a separate model for them; never `fail`;
+    `not_checked` for one clip, or on a feature error (as ruling 11).
+  - Report keys: today's, with `source` the clip file names joined by `", "`, and
+    `clips: [{name, duration_s, frames, sampled, kept, blurred_share, loop}]` (`frames` the clip's
+    frame count, `sampled` its `_Sample.total`, `kept` its `_kept_count`, `loop` that clip's
+    loop status).
+
+**`sparse_model.py`, `registration.py`**
+
+- `image_reproj_errors(rec) -> dict[str, float]`: for each registered image of a pycolmap
+  reconstruction, the mean distance in pixels between each observation that has a 3D point and
+  that point projected through the image's pose and camera; keyed by the camera name that
+  `read_pycolmap_reconstruction` gives the image; an image with no such observation is left out.
+- `SparseModel` gains `image_reproj_error: dict[str, float]` (default empty), filled by
+  `read_pycolmap_reconstruction`.
+- `registration_report(..., clips: Sequence[Mapping[str, Any]] | None = None,
+  image_reproj_error: Mapping[str, float] | None = None)`. With `clips` (the `clips` list of
+  `meta.json`) the report gains
+  `per_clip: [{name, n_ingested, n_registered, registered_frac, mean_reproj_error}]` in clip order;
+  `mean_reproj_error` is the mean of the per-image values of the clip's registered frames, `None`
+  when there is none. Without `clips` the report is today's, with no `per_clip` key. `passed` and
+  `registered_frac` stay the overall figures of §6.4.
+- `rejection_message`: with `per_clip` in the report it adds one line per clip,
+  `<name>: <n_registered> of <n_ingested> frames registered`.
+
+**`stages.py`, `cli.py`**
+
+- `stage_capture` (kinds `video`, `photos`) and `capture-check` call `resolve_capture_sources`.
+  Multi-clip: `check_clip_sizes(sources)` before pre-flight (in `capture-check` inside the existing
+  `try`, so a size mismatch and every source error exit 2), then `run_preflight(sources, …)`, then
+  in the stage `ingest_clips(sources, …)`. Otherwise today's calls on `sources[0]`.
+- `_capture_colmap` passes `meta.get("clips")` and `sm.image_reproj_error` to
+  `registration_report`. The stage's `metrics` gain `n_clips` for a multi-clip source only.
+- `capture-check` prints one line per clip (name, duration, kept frames) before the checks for a
+  multi-clip source.
+- The order of ruling 23 holds. The matcher, the single shared camera and the lens step are not
+  changed.
+
+**`write_manifest` (two findings deferred from the merge review)**
+
+- `diagnostics` is a reserved manifest key whether or not the `diagnostics` argument is filled:
+  `extra` containing `diagnostics`, or any standard key, raises `ValueError` as today's check does
+  for the standard keys.
+
+**Tests**
+
+`tests/test_multi_clip.py` (module-scoped clip fixture from `world2.capture.synthetic_clip`,
+written under `tmp_path_factory`; fixture values chosen by this plan and open to retuning as in
+ruling 9: `walk_a` = `walk_loop(96)` at 256 × 192, `walk_b` = `walk_loop(96, radius=(1.2, 0.9),
+target=(0, 0, 0.6))` at 256 × 192 with the same `texture_seed`, `other` = `walk_loop(96)` rendered
+with a different `texture_seed`, `small` = `walk_loop(24)` at 160 × 120, 2 fps each; module under
+30 s):
+
+- `test_resolve_sources_exactly_one_of`: `path` with `paths`, `capture` with `paths`, and none of
+  the three each raise `ValueError`; so do `paths: []`, `paths: "a.mp4"`, `paths: [1]`, a repeated
+  entry, and `paths` with kind `photos`; a valid `paths` returns the paths in order and `None`;
+  a `path` source returns `([Path(path)], None)`.
+- `test_ingest_clips_shared_stride_and_names`: clips of 96 and 24 frames (`walk_a` and a 24-frame
+  walk loop at 256 × 192 made for this test), `target_frames=30`,
+  `min_sharpness=0.0`: `stride == 4`, `total_frames == 120`, clip `n_frames` are 24 and 6,
+  `names` is the two clips' `names` in order and equals the numbering of a 30-frame single ingest,
+  every named file exists, each clip entry has exactly the nine keys, `sha256` equals
+  `hashlib.sha256` of the file, `decoded_size == [256, 192]`, `rotation_deg == 0`.
+- `test_ingest_single_source_unchanged`: `ingest(walk_a, …)` returns exactly the keys
+  `source, max_side, kind, fps, stride, total_frames, n_frames, names`, `source` a string.
+- `test_check_clip_sizes`: `[walk_a, walk_b]` returns `None`; `[walk_a, small]` raises `ValueError`
+  whose text holds both file names, `256x192` and `160x120`; a path that does not exist beside
+  `walk_a` does not raise.
+- `test_preflight_two_loops_join`: `run_preflight([walk_a, walk_b], "video", settings)` with
+  `target_frames=192`: check names equal `MULTI_CHECKS` in order; `join` is `pass` with
+  `unjoined == []` and `links == [["walk_a.mp4", "walk_b.mp4"]]`; the `frame_count` value equals
+  the sum of `clips[i]["kept"]` and is `pass` while `run_preflight(walk_a, …)` alone with
+  `target_frames=96` is `warn` on `frame_count` (pooling); `source == "walk_a.mp4, walk_b.mp4"`;
+  `len(clips) == 2`; `status != "fail"`.
+- `test_preflight_join_warns_on_unrelated_clip`: `[walk_a, other]`: `join` is `warn`,
+  `unjoined == ["other.mp4"]`, the sentence holds `other.mp4`, `"join" not in failed_checks(report)`
+  and `status != "fail"`. If the two texture seeds still link, use a noise clip for `other`, drop
+  the last assertion and say so in the report.
+- `test_pair_tests_stay_inside_a_clip`: with `preflight._pair_tests` wrapped by a recorder, the
+  two-clip run calls it once per clip, each call on a matcher holding that clip's kept frames only.
+- `test_single_clip_report_unchanged`: `run_preflight(walk_a, …)`: check names equal `CHECKS`,
+  no `clips` key, `source == "walk_a.mp4"`.
+- `test_one_element_paths`: `run_preflight([walk_a], …)`: nine checks, `join` is `not_checked`,
+  one `clips` entry.
+- `test_capture_check_multi_exit_codes`: a scene with `paths: [walk_a, small]` exits 2; with
+  `path` and `paths` both exits 2; with `paths: [walk_a, walk_b]` exits 0 and writes a
+  `preflight.json` with nine checks.
+
+`tests/test_preflight.py`: `test_default_thresholds_match_config` still passes with `join: {}` on
+both sides; a test that pins a key set changes only by the `join` key.
+
+`tests/test_capture_registration.py` (its own helpers; noise clips, `preflight: report`):
+
+- `test_registration_report_per_clip`: ten ingested names, clips `a.mp4` (first six) and `b.mp4`
+  (last four), registered = the six of `a` and two of `b`, per-image errors 1.0 for `a` and 3.0 for
+  `b`: `per_clip` equals `[{a.mp4, 6, 6, 1.0, 1.0}, {b.mp4, 4, 2, 0.5, 3.0}]` under the five keys;
+  the same call without `clips` has no `per_clip` key and equals today's report.
+- `test_image_reproj_errors`: a small in-memory pycolmap reconstruction (as
+  `test_read_reconstruction_intrinsics_per_model` builds one) with image A observed exactly at the
+  projections and image B's observations each moved by (3, 4) px: `{A: 0.0, B: 5.0}` within 1e-6;
+  `read_pycolmap_reconstruction` puts the same values on `SparseModel.image_reproj_error`.
+- `test_stage_capture_multi_clip`: the capture stage on a `paths` scene of two clips with the fake
+  COLMAP registering every frame: status ok, `metrics["n_clips"] == 2`, the manifest's
+  `diagnostics.registration.per_clip` has two entries named after the files whose `n_ingested` sum
+  to `metrics["n_frames"]`, `diagnostics.preflight` has the `join` check, `frames/meta.json` has
+  `clips`. With the fake COLMAP registering all of the first clip and none of the second: the
+  stage is rejected, `per_clip` reads fractions 1.0 and 0.0, and the rejection text names the
+  second clip.
+
+`tests/test_stages_and_kaggle.py`:
+
+- `test_write_manifest_extra_and_diagnostics`: `extra={"note": 1}` with `diagnostics={"k": 2}`
+  writes both; `extra={"diagnostics": {}}` raises `ValueError` with and without the `diagnostics`
+  argument; `extra={"stage": "x"}` raises `ValueError`.
+
+**Out of scope for this task:** the `living_room` scene file and any run on the owner's clips; the
+matcher (a clip-aware matcher is decided after the exhaustive time is measured); a camera per clip;
+tone mapping of HLG footage; `paths` for kind `photos` or for registered capture IDs; any threshold
+of §6.2 or §6.4; existing scene files.
+
+---
+
+### Tasks 7 and later: the place and the run (slices 5–7)
+
+**Spec sections:** §6.5, §6.7, §8 slices 5–7. Planned in detail on 2026-11-26, after Task 6, and
+added below this heading task by task. Known contents:
+
+- Slice 5: `configs/scene/living_room.yaml` (three clips, `camera_height_m: 1.40`);
+  `capture-check`; capture stage under `enforce`; per-clip camera heights and reprojection errors
+  recorded (S4-A7, S4-A13).
+- Slice 6: the route of the frames and poses to Kaggle (§9); the chain to `eval`; the five `S4.*`
+  register entries with their `docs/03` rows, `binding: false` (ruling 17); the `private: true`
+  scene field and the report writer omitting image tiles (§6.5); real-photo re-localisation with
+  both controls (§6.7, S4-A9); summed GPU-hours from manifests (S4-A10); privacy evidence in the
+  session log (S4-A11); the report names the source and lens (S4-A13).
+- Slice 7: `docs/results/living_room.md` generated; docs/01 checked; the runbook final; an ADR
+  recording the thresholds as measured (S4-A12).
 - After v1.0: scale check (S4-R10) and the second place (S4-R12), both v1.1.
 
 ---
@@ -865,11 +1089,11 @@ ADR-027). Its detailed plan is written then. Known contents, TBD in detail:
 | S4-A4 registration gate at 80 % fails, 95 % passes, diagnostics | Task 1 |
 | S4-A5 scene keys reach their code | Task 3 |
 | S4-A6 existing scenes: `make check`, `make e2e-cpu` | Task 3 (kept green by every task) |
-| S4-A7 team capture passes pre-flight and registration | waits on the owner's clip (Task 6, slice 5) |
-| S4-A8 chain capture → eval, acceptance report | waits on the owner's clip (Task 6, slice 6) |
-| S4-A9 real-photo re-localisation | waits on the owner's clip (Task 6, slice 6) |
-| S4-A10 summed GPU-hours ≤ 6 | waits on the owner's clip (Task 6, slice 6) |
-| S4-A11 privacy evidence | waits on the owner's clip (Task 6, slices 5–6) |
-| S4-A12 results page, docs/01, runbook, ADR | waits on the owner's clip (Task 6, slice 7); docs/01 parts and the runbook start in Tasks 1–4 |
-| S4-A13 report names source and lens | waits on the owner's clip (Task 6, slice 6) |
+| S4-A7 team capture passes pre-flight and registration | Task 6 (several clips), then Tasks 7 and later (slice 5) |
+| S4-A8 chain capture → eval, acceptance report | Tasks 7 and later (slice 6) |
+| S4-A9 real-photo re-localisation | Tasks 7 and later (slice 6) |
+| S4-A10 summed GPU-hours ≤ 6 | Tasks 7 and later (slice 6) |
+| S4-A11 privacy evidence | Tasks 7 and later (slices 5–6) |
+| S4-A12 results page, docs/01, runbook, ADR | Tasks 7 and later (slice 7); docs/01 parts and the runbook start in Tasks 1–4 |
+| S4-A13 report names source and lens | Tasks 7 and later (slice 6) |
 | S4-R14 paid compute option | out of the development plan (ADR-027, ADR-028; spec §8 slice 8) |
