@@ -1,11 +1,11 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-11-26
+- **Last updated:** 2026-11-27 (§9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 This is the guide for the person holding the phone (S4 §5, carried over unchanged), then the steps to
-register the clip, check it and hand it over. It needs no code until "Check the clip". The owner
+register the clip, check it and hand it over. It needs no code until section 6, the scene file. The owner
 records the step-4 clip (ADR-027). The numbers are first proposals: no phone clip has been through
 the pipeline yet.
 
@@ -182,17 +182,23 @@ report lists each clip as well.
 | fail | the clip is refused; the capture stage stops before COLMAP when `preflight: enforce` | 1 |
 | (none) | a configuration or source error: the scene's kind is not `video` or `photos`, the source names none or more than one of `capture`, `path` and `paths`, a registered capture cannot be resolved, a threshold key is unknown, or the clips of `paths` decode at different sizes ("the clips decode at different sizes (…); record every loop at one resolution and orientation"). A `path` that does not open is a format fail (exit 1) | 2 |
 
-On a fail or warn, each check prints a sentence. What each means and what to do:
+Every check prints its status and a sentence, whatever the status; on a pass the sentence says what was
+measured (for example "N frames would be kept"). The sentences of a warn or a fail, what each means and
+what to do:
 
 | Check | Sentence (as printed) | What to do |
 |---|---|---|
 | Format, fail | "`<file>` is an Insta360 .insv file; export it to a flat .mp4 first" | export a flat `.mp4` |
 | Format, fail | "`<file>` does not open as a video; record a phone .mp4 or .mov clip" | copy the original file again, or re-record |
+| Format, fail | "`<file>` opens but no frame decodes; re-export the clip as H.264 .mp4" | re-export the clip as H.264 `.mp4` |
+| Format, fail | "`<file>` could not be read (`<error>`); check the file" | copy the original file again |
+| Format, fail (photos) | "`<folder>` is not a folder of photos; point the source at the folder" | point `path` at the folder that holds the photos |
+| Format, fail (photos) | "no readable photo in `<folder>`; use .jpg or .png files" | put `.jpg` or `.png` photos in the folder |
 | Format, warn | "the clip is N s long, under 60 s; walk the place more slowly or cover more of it" | walk more slowly |
 | Projection, fail | "equirectangular 360 footage is not supported" | use the phone's flat main lens (360 waits for S6) |
 | Frame count, fail | "only N frames would be kept, under 80; record a longer, steadier clip" | record again, slower and steadier |
 | Frame count, warn | "N frames would be kept, under 150; a longer or slower walk gives a better world" | optional: a slower walk |
-| Sharpness, warn or fail | "N% of sampled frames are blurred (sharpness under 20); move more slowly, add light, hold the phone steady, and stay back from plain walls and doors" | warn above 20 %, fail above 40 % `[estimate]` |
+| Sharpness, warn or fail | "N% of sampled frames are blurred (sharpness under 20); move more slowly, add light, hold the phone steady, and stay back from plain walls and doors" | record again: slower, with more light, the phone held steady, about 1.5 m or more from plain walls and doors |
 | Soft stretch, warn | "`<clip>` has no sharp frame for N s (A–B s); COLMAP can lose the walk there: stay back from plain walls and doors, keep furniture or an edge in view, and slow down" (it names the longest stretch; when others run over 2 s too, ", and K more stretches run over 2 s" comes before the semicolon) | stay about 1.5 m or more from plain walls, panels and doors; keep furniture, a floor edge or the ceiling line in view; slow down; re-take that part of the loop if the stage then rejects the capture |
 | Exposure, warn | "N% of sampled frames are badly over- or under-exposed; avoid pointing at windows and lamps, and lock exposure" | close curtains, lock exposure |
 | Overlap, fail | "N% of neighbouring frames share too few features; move more slowly so views overlap" | slower walk |
@@ -204,9 +210,13 @@ On a fail or warn, each check prints a sentence. What each means and what to do:
 | Loop, warn (several clips) | "the end of the walk does not see its start in `<clip>`; finish each loop where you began" | close that loop |
 | Join, warn (several clips) | "`<clip>` shares no view with `<first clip>` or a clip joined to it; COLMAP may build a separate model for it; let each loop cover part of another's route" | record that loop again, starting at something an earlier loop showed |
 
-Thresholds: format warn under 60 s; frame count warn under 150, fail under 80; sharpness warn over 20 %,
-fail over 40 %; soft stretch warn over 2 s, no fail level; exposure warn over 20 %; overlap warn over a 25 % median shift, fail when over 10 % of pairs
-do not link; parallax warn over 50 %, fail over 80 % `[estimate]`. For several clips the same limits apply
+Thresholds (`configs/capture.yaml` under `preflight_thresholds`; a scene file may override them key by key,
+section 6): format warn under 60 s; projection fail when width ÷ height is 2:1 within 2 % (the limit
+included); frame count warn under 150, fail under 80; sharpness warn over 20 %, fail over 40 %; soft stretch
+warn over 2 s, no fail level; exposure warn when over 20 % of sampled frames are badly exposed, a frame
+being badly exposed when over 10 % of its pixels are clipped (grey level 5 or below, or 250 or above);
+overlap warn over a 25 % median shift, fail when over 10 % of pairs do not link; parallax warn over 50 %,
+fail over 80 % `[estimate]`. For several clips the same limits apply
 to the pooled values: the summed duration, the frames kept from all clips, the blurred and exposed shares
 over all sampled frames, and the neighbour pairs inside each clip judged together. A soft stretch is
 measured inside one clip, never across two; the longest of any clip is compared with the limit. Join has
@@ -220,6 +230,11 @@ If the stage stops after pre-flight because COLMAP registered less than `min_reg
 frames, the message names the lost stretches by frame name and suggests, in order: `matcher: exhaustive`,
 a higher `target_frames`, the spare take. There is no automatic retry. For several clips the message
 adds one line per clip, `<clip>: <n> of <m> frames registered`.
+
+After a pass or a warn, run the capture stage on this machine, `uv run world2 stage capture --scene <name>`
+(on macOS as its own command, below), then promote its output and run the later stages on Kaggle as
+`docs/runbooks/kaggle-run.md` sets out: section 3, "An own capture", for the promotion, and section 2 for
+the stages in order.
 
 ### On macOS
 
@@ -244,4 +259,77 @@ results silently.
 
 ## 9. Rehearsal findings
 
-To be filled after the first rehearsal (S4 task 5).
+First rehearsal, 2026-11-26 (S4 §8 slice 4), on the CPU of the development machine (macOS). The clip is the
+registered Insta360 clip `VID_20260819_110911_00_004`, in flat form: 3840 × 2176, 159.3 s, 4775 frames at
+29.97 fps. The scene file is `configs/scene/rehearsal_flat.yaml`: `target_frames: 240`, `max_side: 1280`,
+`matcher: sequential`, `camera_model: OPENCV`, `undistort: auto`, `preflight: report`, `private: true`.
+There was one capture run, with no change to a threshold or a default. The owner has not looked through
+the clip, and nothing of it left `artifacts/`.
+
+**Pre-flight** (`capture-check`): overall warn, exit 0. The report took 239.1 s (258 s wall); inside
+the stage it took 252.2 s.
+
+| Check | Status | Value |
+|---|---|---|
+| format | pass | 159.33 s |
+| projection | pass | 1.7647 (3840 × 2176) |
+| frame_count | pass | 252 frames would be kept (stride 19) |
+| sharpness | pass | 0 % blurred |
+| soft_run | pass | 0.0 s; `soft_runs` empty |
+| exposure | pass | 0 % badly exposed |
+| overlap | pass | median shift 1.66 % of the width; 0 % of pairs unlinked |
+| parallax | pass | 1.67 % of moves are turns on the spot |
+| loop | warn | the end of the walk does not see the start |
+
+**Capture stage** (`uv run world2 stage capture --scene rehearsal_flat`): status `done` in 1035.6 s
+(17.3 min). The phases, from the log:
+
+- pre-flight: 252 s;
+- ingest of 252 frames at 1280 × 725: about 213 s;
+- SIFT extraction: about 104 s;
+- sequential matching: about 149 s;
+- mapping: about 293 s;
+- lens step and resampling: about 5 s.
+
+| Figure | Value |
+|---|---|
+| `registered_frac` | 1.0 (252 of 252; gate 0.9: passed) |
+| models, `model_sizes` | 1, [252] |
+| lost stretches | none (`unregistered` empty) |
+| `mean_reproj_error` | 0.527 px; 72,280 points |
+| `camera_model`, params | `OPENCV`: fx 431.90, fy 1902.94, cx 640.0, cy 362.5, k1 −0.09803, k2 0.009804, p1 −0.0000143, p2 −0.000759 |
+| `max_distortion_px` | 226.25 px, so `undistort: auto` resampled the frames: `undistorted` true |
+| size before → after | 1280 × 725 → 1280 × 725 |
+| `valid_area_frac`, `source_used_frac` | 1.0, 0.7837 |
+| `crop_unsuitable` | false (the smaller share, 0.784, is above 2/3) |
+| ingest record | `world2-20261126T170859Z-fdd61a` |
+
+**Findings**
+
+1. The lens fit is not physical. The frames have square pixels (3840 × 2176 scaled by one third), so fx and fy
+   should be nearly equal. COLMAP's `OPENCV` fit gives fy 4.41 times fx. With those values the field of view is
+   112° across and 22° high; with fy equal to fx it would be 80° high. The cause is the motion:
+   - the camera's vertical axis stays within 0.43° of one direction in every registered frame (median 0.15°);
+   - the camera centres move 0.013 model units vertically against 5.74 across;
+   - the view turns through 114°, about that one axis only.
+
+   For a level walk that only turns left and right, scaling the world's height and fy together changes
+   no projection except through the distortion terms. That leaves fy almost free, and `OPENCV` fits fx and
+   fy separately; `SIMPLE_RADIAL` and `RADIAL` share one focal length. The Insta360 export keeps its horizon
+   level `[verify]`; a phone held level may come close to that. So `max_distortion_px`, both crop shares,
+   the poses and the sparse points of this run rest on a fit that is not physical. The 0.527 px
+   reprojection error does not show the fault. The capture stage does not check the fit, and the spec
+   (§6.3) prescribes `OPENCV` for phone and wide-lens scenes, `living_room` included. Whether to tie fy to
+   fx or check the fit is a decision for the spec, not for this rehearsal; nothing was changed.
+2. The lens path runs end to end on real wide-angle footage: COLMAP `OPENCV`, the distortion figure, the
+   decision under `auto`, the resampling, the crop shares, and the ingest record in the registry.
+3. Pre-flight took 239 to 252 s on this 159 s 4K clip, read from the USB drive while another CPU-heavy
+   process was running. The spec estimates under two minutes (S4-R2 `[estimate]`, §6.2); it was about twice
+   that.
+4. No code fault stopped the run. The only warning was COLMAP's notice that SIFT extraction uses every
+   CPU thread.
+
+**Qualification as the second option (§6.5).** The clip passes pre-flight (warn) and registration (1.0, one
+model). The §9 crop rule reads "not unsuitable", but that figure comes from the fit in finding 1, so the
+rule is not settled. On this run, therefore, the clip does not qualify. It could once the lens question
+is decided and a run gives a physical fit. The owner must also look through it before any upload (§6.5).

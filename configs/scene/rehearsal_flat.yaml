@@ -1,0 +1,14 @@
+# Rehearsal of the capture stage (S4 §8 slice 4): one registered Insta360 clip in flat form, CPU only.
+# Named by its registry ID on the shared data root (SLI_DATA_ROOT); no image of the place enters git.
+# The owner has not looked through this clip, so the scene is private (S4 §6.5).
+private: true
+capture:
+  source:
+    kind: video
+    capture: VID_20260819_110911_00_004
+    target_frames: 240
+    max_side: 1280
+    matcher: sequential
+    camera_model: OPENCV
+    undistort: auto
+  preflight: report
