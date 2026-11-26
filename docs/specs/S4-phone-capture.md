@@ -1,7 +1,7 @@
 # S4 — Own-place capture (roadmap step 4)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022); not started. Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-26 (§6.2: the pre-flight check Soft stretch, `soft_run`, warn only; the report lists every soft stretch, `soft_runs`)
+- **Last updated:** 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
 - **Related:** `docs/05-prd.md` (FR-A1, FR-F1 … FR-F5, NFR-1, NFR-4, NFR-10), `docs/01-architecture.md` (capture), `docs/runbooks/kaggle-run.md`, `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/specs/S1-audited-baseline.md` (acceptance report), `docs/specs/S6-360-footage.md` (360 footage, v1.1), `src/world2/stages.py`, `src/world2/capture/`, `src/world2/eval/relocalize.py`
 
 ## 1. Intent
@@ -302,12 +302,20 @@ The distortion is removed from the pictures, not carried in the camera.
    new pinhole intrinsics and size; the crop keeps valid pixels only.
 4. With `undistort: false` and `max_distortion_px` above 1.0 `[estimate]`, the stage fails:
    "lens distortion of N px would be ignored". This closes the silent path found in §2.
-5. The manifest records `camera_model`, the fitted parameters, `max_distortion_px`, `undistorted`,
-   the size before and after, `valid_area_frac` (output area ÷ source area) and `source_used_frac`
-   (the share of the source frame the undistorted output samples).
+5. A fit whose two focal lengths differ by more than 10 % `[estimate]` (`focal_aspect` = fy ÷ fx
+   outside 0.90 to 1.10) fails the stage in every `undistort` mode, before any resampling: "the
+   fitted lens has unequal focal lengths". On square pixels such a fit is not physical; the usual
+   cause is a level walk that only turns, which leaves one `OPENCV` focal length free (the
+   rehearsal fitted fy/fx = 4.41, `docs/runbooks/phone-capture.md` section 9). The way out is
+   `camera_model: RADIAL` (one focal length) or loops at more than one camera height. When both
+   this and step 4 hold, this sentence is the one given.
+6. The manifest records `camera_model`, the fitted parameters, `focal_aspect` (null for a model
+   with one focal length), `max_distortion_px`, `undistorted`, the size before and after,
+   `valid_area_frac` (output area ÷ source area) and `source_used_frac` (the share of the source
+   frame the undistorted output samples).
 
 Scenes whose poses are fetched or supplied (`pose_source: cameras_json | colmap_dir`, kind
-`fetched`) skip steps 2–4 unless their camera file carries distortion terms. Of these only a
+`fetched`) skip steps 2–5 unless their camera file carries distortion terms. Of these only a
 supplied COLMAP model (`colmap_dir`) can carry them; its camera names must then be the ingested
 frame names. The `dataset` kind runs no lens step. Steps, limits and fields as built:
 `docs/01-architecture.md` §6.1 (Lens).
@@ -536,6 +544,7 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 | No ordinary phone capture exists; the registered clips are wide-angle Insta360 exports | Rehearse on one (slice 4) to exercise the lens path. The acceptance run uses a fresh capture by the guide; the rehearsed clip is the second option (ADR-025, §6.5). |
 | Undistorting a wide lens crops away much of the view | Report the size before and after. If more than a third is lost (measured as the smaller of the output-area share and the share of the source frame used), treat the clip as unsuitable and say so. |
 | COLMAP loses a stretch of bare wall or a dark corner | The pre-flight overlap and soft-stretch checks, the guide, the spare take, `matcher: exhaustive`. |
+| A level walk that only turns leaves one `OPENCV` focal length free; the fit registers every frame and is not physical | The lens step refuses a fit whose fy ÷ fx lies outside 0.90 to 1.10 (§6.3 step 5). The way out is `camera_model: RADIAL` (one focal length), or loops at more than one camera height. |
 | Proxy defaults were tuned on two scenes; a cluttered real room may fail the object gates | Report the failures. Per-scene settings go in the scene file. No shared default changes on one scene's evidence. |
 | Real photos differ from renders in exposure, so the photometric search misleads | The rendered-frame control separates method limit from real-photo gap; gain and offset fit if needed. |
 | Rolling shutter and motion blur on a phone | Slow walking (guide); blur filter; not modelled. |

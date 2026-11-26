@@ -1,7 +1,7 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-11-27 (§9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
+- **Last updated:** 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 This is the guide for the person holding the phone (S4 §5, carried over unchanged), then the steps to
@@ -256,6 +256,7 @@ results silently.
 | Little floor in view | tilted or wrongly sized world |
 | Something moved mid-capture | ghosts in the splat |
 | Ultra-wide or 360 lens | refused, or bent geometry |
+| A level walk that only turns, with `camera_model: OPENCV` | the capture stage stops: "the fitted lens has unequal focal lengths"; use `camera_model: RADIAL`, or record loops at more than one height |
 
 ## 9. Rehearsal findings
 
@@ -321,6 +322,8 @@ the stage it took 252.2 s.
    reprojection error does not show the fault. The capture stage does not check the fit, and the spec
    (§6.3) prescribes `OPENCV` for phone and wide-lens scenes, `living_room` included. Whether to tie fy to
    fx or check the fit is a decision for the spec, not for this rehearsal; nothing was changed.
+   Since then the capture stage refuses such a fit (S4 §6.3 step 5: `focal_aspect`, fy ÷ fx, outside 0.90
+   to 1.10); this rehearsal has not been run again.
 2. The lens path runs end to end on real wide-angle footage: COLMAP `OPENCV`, the distortion figure, the
    decision under `auto`, the resampling, the crop shares, and the ingest record in the registry.
 3. Pre-flight took 239 to 252 s on this 159 s 4K clip, read from the USB drive while another CPU-heavy

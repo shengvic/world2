@@ -237,7 +237,7 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         metrics.update(
             {
                 k: lens_record[k]
-                for k in ("valid_area_frac", "source_used_frac", "crop_unsuitable")
+                for k in ("focal_aspect", "valid_area_frac", "source_used_frac", "crop_unsuitable")
                 if lens_record[k] is not None
             }
         )
@@ -410,6 +410,8 @@ def _capture_lens(
     action = lens.decide(record)
     if action == "reject":
         params = {**record_params, "max_distortion_px": record["max_distortion_px"], "undistorted": False}
+        if record["focal_aspect"] is not None:
+            params["focal_aspect"] = record["focal_aspect"]
         _reject_capture(ctx, sli_root, capture_id, params, lens.rejection_message(record))
     if action == "undistort":
         plan = lens.undistort_plan(sm.camera_model, sm.camera_params, width, height)

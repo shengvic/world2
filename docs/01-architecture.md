@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-26 (S4; latest: the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before it, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-11-27 (S4; latest: the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before it, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -232,15 +232,23 @@ is present only when the stage filled it, so other manifests keep their shape.
   `camera_model` and parameter list at the ingested frame size (the model's camera size must equal it)
   gives `max_distortion_px` = max |p − K_pinhole·cam_from_img(p)| over the border pixels and an 8 px
   interior grid (0 without pycolmap when no distortion term; fisheye models always count as distorted;
-  a model that cannot be inverted over the frame raises `ValueError`); the record goes to
-  `diagnostics.lens` before the decision. (2) `decide`: `auto` (default) undistorts above 0.5 px,
-  `true` whenever there is a distortion term (a no-op otherwise), `false` fails above 1.0 px with
-  `CaptureRejected` "lens distortion of N px would be ignored" (N to one decimal) plus the hint
-  `undistort: auto`, after a `failed` registry record when a capture ID was used (registration counts,
-  `max_distortion_px`, `undistorted: false`). (3) Undistortion: a pinhole camera with the same focal
-  lengths, cropped to the valid rectangle (left = ceil of the largest x of the mapped left edge, right
-  = floor of the smallest x of the mapped right edge, likewise top and bottom, clipped to the frame so
-  a frame never grows); principal point = old − crop offset; `cv2.remap` bilinear, black outside;
+  a model that cannot be inverted over the frame raises `ValueError`), and `focal_aspect` = fy ÷ fx for
+  the models with two focal lengths (`PINHOLE`, `OPENCV`, `FULL_OPENCV`, `OPENCV_FISHEYE`; null for the
+  others; a focal length that is not finite or not above zero raises `ValueError`); the record goes to
+  `diagnostics.lens` before the decision. (2) `decide`: first, a `focal_aspect` further than 0.10
+  `[estimate]` from 1 (`lens.FOCAL_ASPECT_LIMIT`) fails in every mode, before any resampling, with
+  `CaptureRejected` "the fitted lens has unequal focal lengths (fy/fx = A; …)" (A to two decimals),
+  naming the model, the accepted band 0.90 to 1.10 and the way out (`capture.source.camera_model:
+  RADIAL`, or loops at more than one camera height); this sentence wins when the figure is over the
+  `false` limit too. Otherwise `auto` (default) undistorts above 0.5 px, `true` whenever there is a
+  distortion term (a no-op otherwise), `false` fails above 1.0 px with `CaptureRejected` "lens
+  distortion of N px would be ignored" (N to one decimal) plus the hint `undistort: auto`. Either
+  failure comes after a `failed` registry record when a capture ID was used (registration counts,
+  `max_distortion_px`, `undistorted: false` and, when not null, `focal_aspect`). (3) Undistortion: a
+  pinhole camera with the same focal lengths, cropped to the valid rectangle (left = ceil of the
+  largest x of the mapped left edge, right = floor of the smallest x of the mapped right edge,
+  likewise top and bottom, clipped to the frame so a frame never grows); principal point = old −
+  crop offset; `cv2.remap` bilinear, black outside;
   originals move to `frames/distorted/` and resampled frames take their names in `frames/images/`;
   `cameras.json` and `colmap/cameras.json` get the new `w h fx fy cx cy` with poses untouched (one
   shared camera only: distinct camera intrinsics raise `ValueError`). `colmap/sparse/` and
@@ -252,13 +260,13 @@ is present only when the stage filled it, so other manifests keep their shape.
   `crop_unsuitable` is set and a warning names both shares lost; it does not fail. For the video and
   photos kinds a re-run removes `frames/distorted/` and `frames/images/` right after source
   resolution, before pre-flight and ingest (neither holds resume state). Record (`diagnostics.lens`):
-  `camera_model`, `params`, `undistort`, `max_distortion_px`, `size_before` `[w, h]`, `undistorted`,
-  `size_after`, `valid_area_frac`, `source_used_frac`, `crop_unsuitable` (the last four `null` when
-  not resampled). Metrics gain `camera_model`, `max_distortion_px`, `undistorted` and, when not null,
-  `valid_area_frac`, `source_used_frac` and `crop_unsuitable`; the success registry record's params
-  gain `max_distortion_px`, `undistorted` and, when not null, `valid_area_frac` and
-  `source_used_frac`. pycolmap is imported only inside `lens._model_maps` (it cannot
-  share a process with torch on macOS); tests run the real maths in a torch-free child process.
+  `camera_model`, `params`, `focal_aspect`, `undistort`, `max_distortion_px`, `size_before` `[w, h]`,
+  `undistorted`, `size_after`, `valid_area_frac`, `source_used_frac`, `crop_unsuitable` (the last four
+  `null` when not resampled). Metrics gain `camera_model`, `max_distortion_px`, `undistorted` and, when
+  not null, `focal_aspect`, `valid_area_frac`, `source_used_frac` and `crop_unsuitable`; the success
+  registry record's params gain `max_distortion_px`, `undistorted` and, when not null,
+  `valid_area_frac` and `source_used_frac`. pycolmap is imported only inside `lens._model_maps` (it
+  cannot share a process with torch on macOS); tests run the real maths in a torch-free child process.
 - `colmap/colmap_info.json`: `registered`, `images`, `points`, `matcher`, `maps`, `model_sizes`,
   `mean_reproj_error` (largest model, px), `camera_model` and `params` (its single camera's model and
   full COLMAP parameter list). Intrinsics are read per model through `pycolmap.Camera`'s focal length

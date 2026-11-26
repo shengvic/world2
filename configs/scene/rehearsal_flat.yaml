@@ -9,6 +9,8 @@ capture:
     target_frames: 240
     max_side: 1280
     matcher: sequential
+    # With OPENCV this clip's fit is refused by the lens step (fy/fx 4.41, runbook section 9);
+    # a new run needs camera_model: RADIAL.
     camera_model: OPENCV
     undistort: auto
   preflight: report

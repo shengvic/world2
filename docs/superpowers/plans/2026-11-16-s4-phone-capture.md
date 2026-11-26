@@ -1,7 +1,7 @@
 # S4 — Own-place capture: implementation plan
 
 - **Status:** proposed 2026-11-16, revised after review round 1 (slices 1–4 planned); Task 6 (several clips of one place) added 2026-11-26 after the owner handed over three clips; Tasks 7–12 (the place and the run, slices 5–7) added 2026-11-26. Built in its own git worktree on its own branch, created after S1 Task 2 is committed
-- **Last updated:** 2026-11-26
+- **Last updated:** 2026-11-27
 - **Related:** `docs/specs/S4-phone-capture.md` (the binding spec), `docs/01-architecture.md` §6, `docs/05-prd.md` (FR-A1, FR-F1, FR-F2), `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/superpowers/plans/2026-11-16-s1-audited-baseline.md` (format model, gate register)
 
 **Spec:** `docs/specs/S4-phone-capture.md`. Where this plan and the spec disagree, the spec wins.
@@ -392,6 +392,24 @@ a hole in the spec or depart from its text; the task named in ruling 22 amends t
     level:* it would be tuned on one capture; it waits for a second one. No existing threshold
     changes and the schema stays `world2.preflight/1`. *Cost if wrong:* a warning that should not
     have been printed; a warn never stops a stage.
+40. **The lens step refuses a fit with unequal focal lengths (`focal_aspect`).** The rehearsal on a
+    registered flat clip (Task 5) registered 252 of 252 frames at 0.527 px, and COLMAP's `OPENCV` fit
+    gave fx 431.90 and fy 1902.94: fy is 4.41 times fx on frames with square pixels. `OPENCV` fits
+    the two focal lengths separately, and a level walk that only turns left and right leaves one of
+    them almost free. Neither the reprojection error nor the registration gate shows the fault, and
+    the distortion figure, the crop shares, the poses and the sparse points all rest on that fit.
+    The owner's phone clips (three heights) fitted fy/fx = 0.993 on both runs, so `OPENCV` stays the
+    model for phone scenes (spec §6.3). Task 7c adds `focal_aspect` = fy ÷ fx to the lens record for
+    the models with two focal lengths, and the lens step stops the stage, in every `undistort` mode,
+    when it lies more than 0.10 `[estimate]` from 1. The sentence names the figure, the cause and the
+    way out: `capture.source.camera_model: RADIAL` (one focal length), or loops at more than one
+    camera height. *Why 0.10:* camera pixels are square, so a sound fit sits within about one per
+    cent of 1 (0.993 here); ten per cent is far outside any real lens and far inside the fault
+    (4.41). The number comes from pixel geometry, not from one capture. *Why a constant and not a
+    scene key:* a key that switches the check off would let the fault through again, and no source
+    in hand needs it. It is a stage setting, not a gate of `docs/03`; no threshold of
+    `configs/gates.yaml` changes. *Cost if wrong:* a source with non-square pixels is refused until
+    a scene key is added; a fit that is wrong by less than ten per cent still passes.
 
 ---
 

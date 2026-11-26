@@ -3,7 +3,9 @@
 ``cameras.json`` is pinhole-only, so COLMAP's distortion terms would be lost on the way downstream. This module
 measures how far they move a pixel (``max_distortion_px``), decides from the scene's ``undistort`` setting what to
 do, and when needed resamples the frames to a pinhole camera with the same focal lengths, cropped to the valid
-rectangle. The per-model camera maths is ``pycolmap.Camera``'s; pycolmap is imported only inside ``_model_maps``
+rectangle. Before that it checks the fit itself: a model with two focal lengths whose ratio ``focal_aspect`` (fy ÷
+fx) is far from 1 is not physical on square pixels, and stops the stage in every ``undistort`` mode. The per-model
+camera maths is ``pycolmap.Camera``'s; pycolmap is imported only inside ``_model_maps``
 (it cannot share a process with torch on macOS), and the zero-distortion paths never reach it.
 
 Pixel conventions: COLMAP puts the centre of pixel index ``i`` at ``i + 0.5`` and ``cameras.json`` keeps COLMAP's
@@ -27,6 +29,7 @@ from world2.common.io import load_json, save_json
 AUTO_LIMIT_PX = 0.5  # `undistort: auto` resamples above this figure
 REJECT_LIMIT_PX = 1.0  # `undistort: false` stops the stage above this figure
 CROP_UNSUITABLE_BELOW = 2 / 3  # a crop keeping less of the frame, or of the source view, is flagged (not failed)
+FOCAL_ASPECT_LIMIT = 0.10  # [estimate] a fit whose fy ÷ fx is further than this from 1 stops the stage
 GRID_STEP_PX = 8  # interior sample spacing of the distortion figure
 BORDER_SAMPLES_PER_PX = 4  # density of the output-border polygon behind the source share
 
@@ -55,6 +58,20 @@ def has_distortion(camera_model: str, params: Sequence[float]) -> bool:
     if camera_model in _FISHEYE:
         return True  # an equidistant projection is not a pinhole one even with zero terms
     return any(float(v) != 0.0 for v in list(params)[_N_PINHOLE_PARAMS[camera_model] :])
+
+
+def focal_aspect(camera_model: str, params: Sequence[float]) -> float | None:
+    """fy ÷ fx for a model with two focal lengths (``params[0]`` and ``params[1]``); None for a single-focal one."""
+    if camera_model not in _N_PINHOLE_PARAMS:
+        raise ValueError(f"unknown camera model {camera_model!r}; known: {', '.join(_N_PINHOLE_PARAMS)}")
+    if _N_PINHOLE_PARAMS[camera_model] != 4:
+        return None
+    fx, fy = float(params[0]), float(params[1])
+    if not (math.isfinite(fx) and math.isfinite(fy) and fx > 0 and fy > 0):
+        raise ValueError(
+            f"the {camera_model} fit has focal lengths fx {fx} and fy {fy}; both must be finite and above zero"
+        )
+    return fy / fx
 
 
 def _model_maps(camera_model: str, params: Sequence[float], width: int, height: int) -> Maps:
@@ -253,6 +270,7 @@ def measure_lens(
     return {
         "camera_model": camera_model,
         "params": [float(v) for v in params],
+        "focal_aspect": focal_aspect(camera_model, params),
         "undistort": _undistort_name(undistort),
         "max_distortion_px": max_distortion_px(camera_model, params, width, height),
         "size_before": [int(width), int(height)],
@@ -264,9 +282,17 @@ def measure_lens(
     }
 
 
+def _unequal_focal(record: dict[str, Any]) -> bool:
+    aspect = record["focal_aspect"]
+    return aspect is not None and abs(float(aspect) - 1.0) > FOCAL_ASPECT_LIMIT
+
+
 def decide(record: dict[str, Any]) -> Decision:
-    """S4 §6.3 step 2: ``auto`` resamples above 0.5 px; ``true`` whenever there is a distortion term (a no-op
-    otherwise); ``false`` stops the stage above 1.0 px and passes smaller figures through."""
+    """S4 §6.3 steps 3–5: first, a fit whose ``focal_aspect`` (fy ÷ fx) is further than 0.10 from 1 stops the
+    stage in every mode. Otherwise ``auto`` resamples above 0.5 px; ``true`` whenever there is a distortion term (a
+    no-op otherwise); ``false`` stops the stage above 1.0 px and passes smaller figures through."""
+    if _unequal_focal(record):
+        return "reject"
     figure = float(record["max_distortion_px"])
     mode = _undistort_name(record["undistort"])
     if mode == "auto":
@@ -277,6 +303,14 @@ def decide(record: dict[str, Any]) -> Decision:
 
 
 def rejection_message(record: dict[str, Any]) -> str:
+    if _unequal_focal(record):  # wins when the figure is over the limit as well
+        return (
+            f"the fitted lens has unequal focal lengths (fy/fx = {float(record['focal_aspect']):.2f}; "
+            f"{record['camera_model']} fits the two separately, and a fit within {1 - FOCAL_ASPECT_LIMIT:.2f} to "
+            f"{1 + FOCAL_ASPECT_LIMIT:.2f} is accepted): on square pixels this fit is not physical. The usual cause "
+            "is a level walk that only turns, which leaves one focal length free; set capture.source.camera_model: "
+            "RADIAL (one focal length), or record loops at more than one camera height"
+        )
     return (
         f"lens distortion of {float(record['max_distortion_px']):.1f} px would be ignored "
         f"({record['camera_model']} lens, undistort: false allows {REJECT_LIMIT_PX:.1f} px; cameras.json is "

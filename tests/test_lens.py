@@ -334,11 +334,12 @@ def test_has_distortion() -> None:
 
 
 # ------------------------------------------------------------------------------------- the decision rule
-def _record(figure: float, undistort: str, distorted: bool = True) -> dict[str, Any]:
+def _record(figure: float, undistort: str, distorted: bool = True, focal_aspect: float | None = 1.0) -> dict[str, Any]:
     params = [100.0, 100.0, 48.0, 36.0, 0.01 if distorted else 0.0, 0.0, 0.0, 0.0]
     return {
         "camera_model": "OPENCV",
         "params": params,
+        "focal_aspect": focal_aspect,
         "undistort": undistort,
         "max_distortion_px": figure,
         "size_before": [96, 72],
@@ -366,6 +367,60 @@ def test_decide_rule(stand_in: None) -> None:
     assert "lens distortion of 3.0 px would be ignored" in msg and "undistort: auto" in msg
 
 
+def test_focal_aspect() -> None:
+    """Ruling 40: fy ÷ fx for the models with two focal lengths, null for the single-focal ones."""
+    rehearsal = [431.8995, 1902.9411, 640.0, 362.5, -0.098025, 0.0098042, -1.4276e-05, -0.00075907]
+    phone = [1173.7113, 1165.5075, 360.0, 640.0, 0.0822, -0.1553, 0.0, 0.0]
+    assert lens.focal_aspect("OPENCV", rehearsal) == pytest.approx(4.4060, abs=1e-3)
+    assert lens.focal_aspect("OPENCV", phone) == pytest.approx(0.9930, abs=1e-3)
+    assert lens.focal_aspect("PINHOLE", [100.0, 100.0, 48.0, 36.0]) == 1.0
+    assert lens.focal_aspect("SIMPLE_RADIAL", [100.0, 48.0, 36.0, 0.01]) is None
+    assert lens.focal_aspect("RADIAL", [100.0, 48.0, 36.0, 0.01, 0.001]) is None
+    with pytest.raises(ValueError, match="NOPE"):
+        lens.focal_aspect("NOPE", [1.0])
+    with pytest.raises(ValueError, match=r"fx 0\.0 and fy 100\.0"):
+        lens.focal_aspect("OPENCV", [0.0, 100.0, 48.0, 36.0, 0.0, 0.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match=r"fx 100\.0 and fy nan"):
+        lens.focal_aspect("OPENCV", [100.0, float("nan"), 48.0, 36.0, 0.0, 0.0, 0.0, 0.0])
+    # The record carries it right after the parameters; null for a single-focal model.
+    rec = lens.measure_lens("SIMPLE_RADIAL", [100.0, 48.0, 36.0, 0.0], 96, 72, "auto")
+    assert list(rec)[:3] == ["camera_model", "params", "focal_aspect"] and rec["focal_aspect"] is None
+
+
+def test_decide_rejects_unequal_focal() -> None:
+    """Ruling 40: a fit far from square pixels is refused first, in every `undistort` mode; near it, nothing changes."""
+    unchanged = {
+        ("auto", 0.0): "pass_through",
+        ("auto", 5.0): "undistort",
+        ("true", 0.0): "undistort",
+        ("true", 5.0): "undistort",
+        ("false", 0.0): "pass_through",
+        ("false", 5.0): "reject",
+    }
+    for (mode, figure), before in unchanged.items():
+        for aspect in (4.406, 1.11, 0.89):
+            assert lens.decide(_record(figure, mode, focal_aspect=aspect)) == "reject", (mode, figure, aspect)
+        for aspect in (1.09, 0.91, 0.993, None):
+            assert lens.decide(_record(figure, mode, focal_aspect=aspect)) == before, (mode, figure, aspect)
+
+
+def test_unequal_focal_message() -> None:
+    """Ruling 40: one line naming fy/fx, the model, the accepted band and the way out; it wins over the figure."""
+    msg = lens.rejection_message(_record(5.0, "false", focal_aspect=4.406))  # both faults hold
+    parts = ("unequal focal lengths", "fy/fx = 4.41", "OPENCV", "0.90 to 1.10", "capture.source.camera_model: RADIAL")
+    for part in parts:
+        assert part in msg, part
+    assert "would be ignored" not in msg
+    assert msg == (
+        "the fitted lens has unequal focal lengths (fy/fx = 4.41; OPENCV fits the two separately, and a fit within "
+        "0.90 to 1.10 is accepted): on square pixels this fit is not physical. The usual cause is a level walk that "
+        "only turns, which leaves one focal length free; set capture.source.camera_model: RADIAL (one focal length), "
+        "or record loops at more than one camera height"
+    )
+    figure_only = lens.rejection_message(_record(5.0, "false", focal_aspect=1.0))
+    assert "lens distortion of 5.0 px would be ignored" in figure_only
+
+
 # ------------------------------------------------------------------------------------- stage runs
 @pytest.fixture(scope="module")
 def photos(tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -384,8 +439,13 @@ def _fake_colmap(
     camera_model: str,
     terms: tuple[float, float, float, float] | None,
     calls: list[dict[str, Any]] | None = None,
+    fy_scale: float = 1.0,
 ) -> None:
-    """Replace ``run_colmap`` with a fake that registers every frame with one camera of the named model."""
+    """Replace ``run_colmap`` with a fake that registers every frame with one camera of the named model.
+
+    ``fy_scale`` multiplies fy (fy = fy_scale × fx). ``SIMPLE_RADIAL`` gets one focal length and a zero term (the
+    stand-in maps cover ``OPENCV`` and ``PINHOLE`` only), so ``terms`` must be None for it.
+    """
     from world2.capture import colmap
     from world2.capture.sparse_model import SparseModel
     from world2.common.camera import Camera
@@ -403,10 +463,15 @@ def _fake_colmap(
             calls.append({"matcher": matcher, "camera_model": kw.get("camera_model", camera_model_arg)})
         files = sorted(Path(images_dir).glob("*.jpg"))
         h, w = cv2.imread(str(files[0])).shape[:2]
-        params = _opencv_params(w, h, terms or (0.0, 0.0, 0.0, 0.0))
+        k = _opencv_params(w, h, terms or (0.0, 0.0, 0.0, 0.0))
+        k[1] *= fy_scale
+        params = k
         if camera_model == "PINHOLE":
-            params = params[:4]
-        cams = [Camera(p.stem, w, h, *params[:4], np.eye(3), np.zeros(3)) for p in files]
+            params = k[:4]
+        elif camera_model == "SIMPLE_RADIAL":
+            assert terms is None and fy_scale == 1.0, "the fake's SIMPLE_RADIAL camera has no terms and one focal"
+            params = [k[0], k[2], k[3], 0.0]
+        cams = [Camera(p.stem, w, h, *k[:4], np.eye(3), np.zeros(3)) for p in files]
         sm = SparseModel(
             cams,
             np.zeros((0, 3)),
@@ -443,6 +508,7 @@ def _photos_cfg(photos: Path, **source: Any) -> dict[str, Any]:
 FAILURE_FIELDS = {
     "camera_model",
     "params",
+    "focal_aspect",
     "undistort",
     "max_distortion_px",
     "size_before",
@@ -497,6 +563,63 @@ def test_lens_rejection_registry_record(tmp_path: Path, monkeypatch: pytest.Monk
     p = rec["params"]
     assert rec["status"] == "failed" and p["undistorted"] is False and p["max_distortion_px"] > 1.0
     assert p["registered_frac"] == 1.0 and p["n_models"] == 1
+
+
+def test_unequal_focal_fit_stops_the_stage(
+    photos: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stand_in: None
+) -> None:
+    """Ruling 40: the rehearsal's fit (fy 4.41 × fx) stops the stage under `undistort: auto`, nothing resampled."""
+    _fake_colmap(monkeypatch, "OPENCV", BEND, fy_scale=4.406)
+    with pytest.raises(CaptureRejected, match="unequal focal lengths"):
+        _run_stage(tmp_path, "s", _photos_cfg(photos, camera_model="OPENCV", undistort="auto"))
+    m = _manifest(tmp_path, "s")
+    rec = m["diagnostics"]["lens"]
+    assert m["status"] == "failed" and set(rec) == FAILURE_FIELDS
+    assert rec["focal_aspect"] == pytest.approx(4.406, abs=1e-3)
+    assert rec["undistorted"] is False
+    assert not (tmp_path / "artifacts" / "capture" / "s" / "frames" / "distorted").exists()
+
+
+def test_sound_fit_records_focal_aspect(
+    photos: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stand_in: None
+) -> None:
+    """Ruling 40: a fit near square pixels (the owner's phone clips, 0.993) passes and records fy/fx; a model with one
+    focal length records null and puts no `focal_aspect` in the metrics."""
+    _fake_colmap(monkeypatch, "OPENCV", BEND, fy_scale=0.993)
+    metrics = _run_stage(tmp_path / "opencv", "s", _photos_cfg(photos, camera_model="OPENCV", undistort="auto"))
+    m = _manifest(tmp_path / "opencv", "s")
+    assert m["status"] == "done"
+    assert metrics["focal_aspect"] == pytest.approx(0.993, abs=1e-3)
+    assert m["diagnostics"]["lens"]["focal_aspect"] == metrics["focal_aspect"]
+    _fake_colmap(monkeypatch, "SIMPLE_RADIAL", None)
+    metrics = _run_stage(tmp_path / "radial", "s", _photos_cfg(photos, camera_model="SIMPLE_RADIAL"))
+    rec = _manifest(tmp_path / "radial", "s")["diagnostics"]["lens"]
+    assert rec["camera_model"] == "SIMPLE_RADIAL" and metrics["camera_model"] == "SIMPLE_RADIAL"
+    assert "focal_aspect" not in metrics and rec["focal_aspect"] is None
+
+
+def test_unequal_focal_registry_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stand_in: None) -> None:
+    """Ruling 40: a refused fit with a capture ID writes a failed record whose params carry `focal_aspect`."""
+    from world2.capture import sli_sources as sli
+
+    root = tmp_path / "6.SLI"
+    clip = root / "sources/sli-data/DCIM/Camera01/clip.mp4"
+    clip.parent.mkdir(parents=True)
+    vw = cv2.VideoWriter(str(clip), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (PHOTO_W, PHOTO_H))
+    rng = np.random.default_rng(1)
+    for _ in range(10):
+        vw.write(rng.integers(0, 255, (PHOTO_H, PHOTO_W, 3), dtype=np.uint8))
+    vw.release()
+    sli.scan(root)
+    monkeypatch.setenv("SLI_DATA_ROOT", str(root))
+    _fake_colmap(monkeypatch, "OPENCV", BEND, fy_scale=4.406)
+    src = {"kind": "video", "capture": "clip", "min_sharpness": 0, "camera_model": "OPENCV", "undistort": "auto"}
+    with pytest.raises(CaptureRejected, match="unequal focal lengths"):
+        _run_stage(tmp_path / "ws", "s", {"source": src, "preflight": "report"})
+    (rec,) = sli.read_ingests(root, "world2")
+    p = rec["params"]
+    assert rec["status"] == "failed" and p["undistorted"] is False
+    assert p["focal_aspect"] == pytest.approx(4.406, abs=1e-3)
 
 
 def test_auto_undistorts_and_records(
