@@ -1324,8 +1324,8 @@ ADR)"; "scale error against one taped length <= 0.10 [estimate] (v1.1; logged un
 
 **`docs/03` §2 rows** (columns `ID | milestone | area | Gate | evidence`; each Gate cell shows the
 comparator and number the register holds, and ends "logged, not binding until an ADR confirms it"):
-`≥ 0.9 [estimate]` (S4-R3), `≤ 10 cm [estimate]` (S4-R8), `≤ 5° [estimate]` (S4-R8),
-`≤ 10 % [estimate]` (S4-R10, v1.1), `≤ 6 GPU-h [estimate]` (S4-R7). The estimate tags are in
+`≥ 0.9 [estimate]` (S4-R4), `≤ 10 cm [estimate]` (S4-R7), `≤ 5° [estimate]` (S4-R7),
+`≤ 10 % [estimate]` (S4-R10, v1.1), `≤ 6 GPU-h [estimate]` (S4-R8). The estimate tags are in
 backticks as in the S3 rows. The `docs/03` header counts are not changed by this task (no report
 is regenerated).
 
