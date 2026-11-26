@@ -170,11 +170,13 @@ A new place is one file. Keys marked *new* do not exist today.
 
 ```yaml
 # configs/scene/<name>.yaml
+private: true                            # new: numbers-only results page, no image of the place (§6.5)
 capture:
   source:
     kind: video
     capture: <registered capture ID>     # or  path: data/captures/<file>.mp4
                                          # or  paths: [data/captures/<a>.mp4, data/captures/<b>.mp4]
+    device: iPhone 15, main camera       # new, optional: free text; the report prints it as stated
     target_frames: 240
     max_side: 1280                       # the guide's size; the code default stays 1024
     min_sharpness: 20.0                  # new: passed to ingest
@@ -195,6 +197,10 @@ eval:
 ```
 
 `camera_height_m` is the height written down during the capture, not the default.
+
+`private` (top level, default `false`) makes the results page numbers only (§6.5). `device` names the
+phone and lens in the owner's words; the report prints it "as stated in the scene file" and checks
+nothing against it.
 
 Several clips of one place, for example loops at different heights, are named by `paths` (kind
 `video` only), in the order they were walked. Exactly one of `capture`, `path` and `paths` is
@@ -319,8 +325,22 @@ frame names. The `dataset` kind runs no lens step. Steps, limits and fields as b
 - New entries in the gate register for this step, `binding: false` until an ADR confirms them:
   `S4.registered_frac`, `S4.real_reloc_position`, `S4.real_reloc_rotation`, `S4.scale_error`,
   `S4.gpu_hours`.
-- GPU-hours come from the stage manifests `[verify]` and are summed by the report. One clean room
-  chain took about 2.5 hours on a T4; the target for a new place is 6.
+- GPU-hours are summed by the report (`gpu_hours` in `eval/report.json`, a "GPU-hours" section on
+  the page): `total` is the sum of `metrics.seconds` ÷ 3600 from the manifest of each of this
+  scene's stages whose `configs/kaggle/<stage>.yaml` names an accelerator (`smoke`, `fetch_data`,
+  `fetch_models` and `synthetic_dense_alignment` are not part of a scene's chain; `reloc_real`
+  counts once its kernel configuration exists). Each stage's value is rounded to four places; the
+  total sums the unrounded values. A stage with an accelerator whose manifest (with
+  `metrics.seconds`) is not found is listed under `gpu_hours.not_found`, not counted. Limits,
+  stated on the page: it is stage time inside the kernel from the stage's last session (a resumed
+  stage is under-counted), without kernel start-up or a kernel that was run again, counted as
+  session time on one T4, not Kaggle's quota unit; the quota read before and after the chain is
+  written in the session log beside it. One clean room chain took about 2.5 hours on a T4; the
+  target for a new place is 6.
+- The page has a "Capture" section when a capture manifest is found: the source ("own clip",
+  "own clips (N)", "own photos" or "registered clip <ID>"; never a file path), the device as
+  stated in the scene file, the lens (`camera_model`, the largest distortion in pixels, whether
+  the frames were undistorted) and the share of ingested frames registered.
 - **Source (ADR-025).** The scene is a fresh phone clip recorded to the guide in §5. The second
   option is a registered Insta360 clip in flat (single-lens) form. It is used in two cases: no
   fresh clip is available once slices 1–4 are built; or the fresh clip and its spare take both
@@ -331,8 +351,10 @@ frame names. The `dataset` kind runs no lens step. Steps, limits and fields as b
   owner's go-ahead was given on 2026-11-14 (PRD §11 Q5). The room has nothing sensitive in view.
   A registered clip, if used, is looked through by the owner before upload. No image of the place
   enters git: no frame, splat, render or thumbnail. `docs/results/<scene>.md` carries numbers
-  only, and the report writer omits image tiles for a scene whose scene file says
-  `private: true` (the field name is the builder's call).
+  only. The field is the top-level `private: true` of the scene file (§6.1): the eval stage and
+  `world2 report` read it, and the page then carries no image reference (no `![`, no image or
+  video file name, no link to the page of images) and says so in one sentence; every number and
+  table stays. A test fails when git tracks an image, clip or splat under a private scene's name.
 
 ### 6.6 Scale check (P0 in v1.1)
 

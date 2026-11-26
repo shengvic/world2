@@ -1834,7 +1834,8 @@ def stage_eval(ctx: StageContext) -> dict[str, Any]:
     from world2.eval.report import write_report
 
     versions = ctx.cfg.get("kernel_versions") or {}
-    rep = write_report(ctx.ws.artifacts, ctx.scene, ctx.out, versions=dict(versions))
+    private = bool((ctx.cfg.get("scene_meta") or {}).get("private", False))
+    rep = write_report(ctx.ws.artifacts, ctx.scene, ctx.out, versions=dict(versions), private=private)
     for stage, src in rep["sources"].items():
         log.info(
             "eval: %s ← %s (%s, commit %s)",

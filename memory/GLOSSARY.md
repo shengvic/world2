@@ -1,7 +1,7 @@
 # Glossary
 
 - **Status:** living document
-- **Last updated:** 2026-11-18
+- **Last updated:** 2026-11-26
 - **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`, `docs/05-prd.md`, `docs/specs/`
 
 | Term | Meaning in this repo |
@@ -51,6 +51,8 @@
 | **Order check** | A diagnostic: PSNR between a render and one with an object's rows moved last. Below 100 dB means the composite depends on row order among depth ties, not that the depth sort is unstable. |
 | **Pre-flight check** | `world2 capture-check --scene <name>`: CPU checks on a video or photo capture (format, projection, frame count, sharpness, exposure, overlap, parallax, loop) before GPU time is spent; writes `preflight.json` (`world2.preflight/1`). The capture stage runs the same checks before COLMAP. Built in S4 (docs/01 §6.1). |
 | **Registered fraction** | Frames in the largest COLMAP model ÷ frames ingested. Proposed in S4 as the capture stage's pass condition for own captures. |
+| **Private scene** | A scene whose scene file sets the top-level `private: true` (S4 §6.1, §6.5; ADR-025). Its results page is numbers only: no image reference, no image or video file name, no link to the page of images, and one sentence saying so; every number and table stays. A test fails when git tracks an image, clip or splat under its name. |
+| **GPU-hours (summed)** | The report's `gpu_hours.total`: `metrics.seconds` ÷ 3600 summed over the manifests of a scene's stages whose `configs/kaggle/<stage>.yaml` names an accelerator (S4 §6.5). Stage time inside the kernel from each stage's last session, on one T4; not kernel start-up, not a kernel run again, not Kaggle's billed quota. Stages without a manifest are listed under `not_found`, not counted. Read by the logged gate `S4.gpu_hours`. |
 | **Viewer bundle** | Static folder from `world2 viewer export` (`world2.viewer-bundle/1`, ADR-032): the program, one splat piece per object in its own frame plus the background, rollout tracks, optional label overlay and media, and the built viewer unless `--data-only`. Built in S5: the exporter and the viewer that opens it (`docs/runbooks/viewer.md`). |
 | **Bundle hash** | `sha256` of a bundle's `bundle.json`, which lists every file with its hash and holds no timestamp or absolute path; it identifies a bundle (ADR-032). |
 | **Legacy hash form** | A named historical way a scene program was hashed, with the object defaults that must hold for it to apply (today `pre-adr015`: without `cls_source` / `cls_confidence`). A rollout attaches to a program only through `current` or such a form (ADR-032). |

@@ -360,8 +360,11 @@ def report(
     """Collect stage metrics into one markdown/json report (or re-render a pulled ``report.json``).
 
     ``--add-artifacts`` merges stages the eval kernel does not mount (the ``edit`` stage) into ``--json``;
-    every check runs before anything is written, and a refused merge exits 2."""
+    every check runs before anything is written, and a refused merge exits 2. A scene file
+    (``configs/scene/<scene>.yaml``) that sets ``private: true`` gives a numbers-only page (ADR-025)."""
+    from world2.common.config import load_yaml
     from world2.common.io import load_json, save_json
+    from world2.common.paths import configs_dir
     from world2.eval.report import ReportMergeError, collect, to_markdown
     from world2.eval.report import add_artifacts as merge_artifacts
 
@@ -371,7 +374,9 @@ def report(
     if add_artifacts is not None and from_json is None:
         typer.echo("--add-artifacts needs --json (the report to add the stages to)", err=True)
         raise typer.Exit(2)
-    rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene)
+    scene_file = configs_dir() / "scene" / f"{scene}.yaml"
+    private = bool(load_yaml(scene_file).get("private", False)) if scene_file.exists() else False
+    rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene, private=private)
     if add_artifacts is not None:
         try:
             kernels = _key_values(add_kernel or [], "--add-kernel", str)
@@ -402,6 +407,7 @@ def report(
         eval_version=eval_version,
         evidence_files=files,
         page_file=page_file,
+        private=private,
     )
     out.write_text(page, encoding="utf-8")
     save_json(out.with_suffix(".json"), rep)

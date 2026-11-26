@@ -397,7 +397,8 @@ is present only when the stage filled it, so other manifests keep their shape.
 - `jepa/predictor.pt {state_dict, cfg, step, norm, train_cfg, pose_trained, blocked_trained}`,
   `jepa/metrics.json` (horizon curve + pose-head held-out error + blocked-head AUROC / precision /
   recall), `jepa/plan_eval.json`.
-- `eval/report.json`, `eval/report.md`.
+- `eval/report.json`, `eval/report.md` (with `capture`, `gpu_hours` and `private` since S4: "Capture, GPU-hours
+  and private scenes" below).
 - **Gate register and acceptance report (S1, 2026-11-16).** `configs/gates.yaml` names every gate of
   `docs/03` §2 (ID, threshold, comparator, evidence source and key, binding or logged).
   `configs/evidence/<scene>.yaml` (the *evidence map*) names, per source, the file, its base
@@ -586,6 +587,22 @@ is present only when the stage filled it, so other manifests keep their shape.
   added stage, a value that does not parse, or `--add-artifacts` without `--json` exits 2 before anything is
   written. The room evidence map declares `edit`, so `M6.report_regenerated` reads the
   page's `sources.edit` once the page is rebuilt this way.
+- **Capture, GPU-hours and private scenes (S4 §6.5, 2026-11-26).** `collect` adds three keys. `capture`
+  (`collect_capture`, only when a `capture` manifest is found): `source` ("own clip", "own clips (N)", "own photos",
+  "registered clip <ID>"; never a file path), `kind`, `device` (the scene file's free text, or `null`), `n_clips`,
+  `camera_model`, `max_distortion_px`, `undistorted`, `valid_area_frac`, `registered_frac`, read from the manifest's
+  `config.source` and `metrics`. `gpu_hours` (`gpu_hours`, always): `per_stage` (hours per stage, 4 places),
+  `total` (the sum of the unrounded hours, 4 places), `not_found` and `rule`; the stages are those whose
+  `configs/kaggle/<stage>.yaml` names an accelerator, less `smoke`, `fetch_data`, `fetch_models` and
+  `synthetic_dense_alignment`, and the hours are the manifest's `metrics.seconds` / 3600 (stage time inside the
+  kernel from its last session, not Kaggle's billed quota); a stage whose manifest or `metrics.seconds` is not found
+  is listed in `not_found`, not counted. `private: true` only when the scene file's top-level `private` is true
+  (`stage_eval` reads `scene_meta.private`; `world2 report` reads `configs/scene/<scene>.yaml`). `to_markdown` prints
+  `## Capture` (source, device "as stated in the scene file", lens, registered share) and `## GPU-hours` (a row per
+  counted stage, the total, the stages not found and one sentence of limits; absent when no stage is counted) after
+  Sources. With `private` (the argument or `report["private"]`) the page has no `![`, no image or video file name
+  (metric rows naming one are left out) and no link to the page of images, and says so in one sentence; every
+  number and table stays. A report with none of the three keys, or with no stage counted, renders as before.
 
 ### 6.5.1 blocked_motion (S2)
 The stage `blocked_motion` (`world2.stages.stage_blocked_motion`, config `configs/blocked_motion.yaml`, kernel

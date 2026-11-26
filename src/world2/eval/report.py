@@ -9,11 +9,13 @@ protocol with its ablation columns (ADR-014), the refiner LPIPS table, then ever
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from world2.common.config import load_yaml
 from world2.common.io import load_json, save_json
 
 STAGES = (
@@ -39,13 +41,10 @@ PLANNING_PROTOCOLS = (
 )
 
 
-def find_metrics(artifacts: Path, stage: str, scene: str) -> Path | None:
-    """``metrics.json`` of a stage: under ``<artifacts>/<stage>/<scene>/`` (a workspace), under the
-    layout ``kaggle kernels output`` pulls (``<root>/<stage>/<scene>/artifacts/<stage>/<scene>/``),
-    or through ``find_input`` (mounted upstream kernel outputs inside the eval kernel)."""
+def _find_stage_file(artifacts: Path, stage: str, scene: str, name: str) -> Path | None:
     candidates = [
-        artifacts / stage / scene / "metrics.json",
-        artifacts / stage / scene / "artifacts" / stage / scene / "metrics.json",
+        artifacts / stage / scene / name,
+        artifacts / stage / scene / "artifacts" / stage / scene / name,
     ]
     for p in candidates:
         if p.exists():
@@ -54,9 +53,118 @@ def find_metrics(artifacts: Path, stage: str, scene: str) -> Path | None:
     from world2.kaggle.artifacts import find_input
 
     d = find_input(stage, scene, Workspace(artifacts.parent))
-    if d is not None and (d / "metrics.json").exists():
-        return d / "metrics.json"
+    if d is not None and (d / name).exists():
+        return d / name
     return None
+
+
+def find_metrics(artifacts: Path, stage: str, scene: str) -> Path | None:
+    """``metrics.json`` of a stage: under ``<artifacts>/<stage>/<scene>/`` (a workspace), under the
+    layout ``kaggle kernels output`` pulls (``<root>/<stage>/<scene>/artifacts/<stage>/<scene>/``),
+    or through ``find_input`` (mounted upstream kernel outputs inside the eval kernel)."""
+    return _find_stage_file(artifacts, stage, scene, "metrics.json")
+
+
+def find_manifest(artifacts: Path, stage: str, scene: str) -> Path | None:
+    """``manifest.json`` of a stage, found where :func:`find_metrics` looks."""
+    return _find_stage_file(artifacts, stage, scene, "manifest.json")
+
+
+# ---- capture source and GPU-hours (S4 §6.5) ----------------------------------------------------------
+
+# stages with an accelerator that are not part of a scene's chain (ruling 30)
+NOT_IN_CHAIN = ("smoke", "fetch_data", "fetch_models", "synthetic_dense_alignment")
+GPU_HOURS_RULE = (
+    "sum of metrics.seconds / 3600 from the manifest of each of this scene's stages whose "
+    "configs/kaggle/<stage>.yaml names an accelerator; stage time inside the kernel from the stage's last "
+    "session (no kernel start-up, no kernel run again), session time on one T4, not Kaggle's billed quota; "
+    "a stage whose manifest (with metrics.seconds) is not found is listed under not_found, not counted"
+)
+GPU_HOURS_LIMITS = (
+    "Limits: this is stage time inside the kernel from each stage's last session (a resumed stage is "
+    "under-counted), without kernel start-up or a kernel run again, counted as session time on one T4, "
+    "not Kaggle's quota unit."
+)
+NUMBERS_ONLY = "Numbers only: the scene file sets `private: true`; no image of the place is published (ADR-025)."
+_MEDIA = re.compile(r"!\[|\.(png|jpe?g|gif|webp|mp4|mov)\b", re.IGNORECASE)
+
+
+def _pipeline_order(stage: str) -> tuple[int, str]:
+    return (STAGES.index(stage) if stage in STAGES else len(STAGES), stage)
+
+
+def _as_dict(v: Any) -> dict[str, Any]:
+    return v if isinstance(v, dict) else {}
+
+
+def _capture_source(src: dict[str, Any], n_clips: int) -> str:
+    """What the page says the capture came from; never a file path (ruling 29)."""
+    if src.get("capture") is not None:
+        return f"registered clip {src['capture']}"
+    kind = str(src.get("kind") or "unknown")
+    if kind == "photos":
+        return "own photos"
+    if src.get("paths") is not None:
+        return f"own clips ({n_clips})"
+    if src.get("path") is not None:
+        return "own clip"
+    return kind
+
+
+def collect_capture(artifacts: Path, scene: str) -> dict[str, Any] | None:
+    """Where the capture came from and its lens, from the capture stage's manifest (``config.source`` and
+    ``metrics``); ``None`` when no capture manifest is found. Names the source and the number of clips, never a
+    path; ``device`` is the scene file's own words."""
+    p = find_manifest(Path(artifacts), "capture", scene)
+    if p is None:
+        return None
+    manifest = _as_dict(load_json(p))
+    src = _as_dict(_as_dict(manifest.get("config")).get("source"))
+    m = _as_dict(manifest.get("metrics"))
+    paths = src.get("paths")
+    n_clips = m.get("n_clips")
+    if not isinstance(n_clips, int) or isinstance(n_clips, bool):
+        n_clips = len(paths) if isinstance(paths, list) else 1
+    return {
+        "source": _capture_source(src, n_clips),
+        "kind": src.get("kind"),
+        "device": src.get("device"),
+        "n_clips": n_clips,
+        "camera_model": m.get("camera_model"),
+        "max_distortion_px": m.get("max_distortion_px"),
+        "undistorted": m.get("undistorted"),
+        "valid_area_frac": m.get("valid_area_frac"),
+        "registered_frac": m.get("registered_frac"),
+    }
+
+
+def accelerator_stages(configs_root: Path) -> list[str]:
+    """Stages whose ``configs/kaggle/<stage>.yaml`` names an accelerator, without :data:`NOT_IN_CHAIN`."""
+    stages = [
+        p.stem
+        for p in sorted((Path(configs_root) / "kaggle").glob("*.yaml"))
+        if p.stem not in NOT_IN_CHAIN and load_yaml(p).get("accelerator") is not None
+    ]
+    return sorted(stages, key=_pipeline_order)
+
+
+def gpu_hours(artifacts: Path, scene: str, configs_root: Path) -> dict[str, Any]:
+    """Summed GPU-hours of this scene's chain (ruling 30): ``metrics.seconds`` / 3600 of each accelerator stage's
+    manifest, rounded to 4 places; ``total`` is the sum of the unrounded hours, rounded to 4 places. A stage whose
+    manifest or ``metrics.seconds`` is not found goes under ``not_found`` and is not counted."""
+    per_stage: dict[str, float] = {}
+    not_found: list[str] = []
+    total = 0.0
+    for stage in accelerator_stages(configs_root):
+        p = find_manifest(Path(artifacts), stage, scene)
+        metrics = load_json(p).get("metrics") if p is not None else None
+        sec = metrics.get("seconds") if isinstance(metrics, dict) else None
+        if not isinstance(sec, (int, float)) or isinstance(sec, bool):
+            not_found.append(stage)
+            continue
+        per_stage[stage] = round(sec / 3600, 4)
+        total += sec / 3600
+    return {"per_stage": per_stage, "total": round(total, 4), "not_found": not_found, "rule": GPU_HOURS_RULE}
 
 
 def kernel_of(path: Path | str) -> str | None:
@@ -71,11 +179,20 @@ def kernel_of(path: Path | str) -> str | None:
     return None
 
 
-def collect(artifacts: Path, scene: str, versions: dict[str, Any] | None = None) -> dict[str, Any]:
+def collect(
+    artifacts: Path,
+    scene: str,
+    versions: dict[str, Any] | None = None,
+    configs_root: Path | None = None,
+    private: bool = False,
+) -> dict[str, Any]:
     """Every stage's ``metrics.json`` plus where it came from (``sources[stage]``: path, kernel slug, the
     stage's commit / status / finish time from its manifest, and the kernel version when ``versions``
     names it — Kaggle mounts the latest version of a kernel source, so the version is passed in by the
-    push: ``-o kernel_versions.<stage>=<N>``)."""
+    push: ``-o kernel_versions.<stage>=<N>``). Also the capture source and lens (``capture``, when a capture
+    manifest is found), the summed GPU-hours (``gpu_hours``, read against ``configs_root``, default
+    ``configs/``) and ``private: true`` when the scene file sets it (S4 §6.5)."""
+    from world2.common.paths import configs_dir
     from world2.kaggle.artifacts import git_commit, read_manifest
 
     report: dict[str, Any] = {
@@ -103,6 +220,12 @@ def collect(artifacts: Path, scene: str, versions: dict[str, Any] | None = None)
         report["sources"][stage] = src
     if isinstance(report["stages"].get("edit"), dict):
         _embed_edit_metrics(report["stages"]["edit"], Path(report["sources"]["edit"]["path"]).parent)
+    capture = collect_capture(Path(artifacts), scene)
+    if capture is not None:
+        report["capture"] = capture
+    report["gpu_hours"] = gpu_hours(Path(artifacts), scene, configs_root or configs_dir())
+    if private:
+        report["private"] = True
     return report
 
 
@@ -646,6 +769,49 @@ def edits_section(report: dict[str, Any]) -> list[str]:
     return lines
 
 
+def capture_section(report: dict[str, Any]) -> list[str]:
+    """``## Capture`` (S4 §6.5): the source (never a path), the device as the scene file states it, the lens and
+    the registered share; nothing when the report has no ``capture``."""
+    cap = report.get("capture")
+    if not isinstance(cap, dict):
+        return []
+    lines = ["## Capture", "", f"- Source: {cap.get('source')}"]
+    if cap.get("device"):
+        lines.append(f"- Device: {cap['device']} (as stated in the scene file)")
+    if cap.get("camera_model") is not None:
+        dist = cap.get("max_distortion_px")
+        dist_s = f"{dist:.1f} px" if isinstance(dist, (int, float)) and not isinstance(dist, bool) else "n/m"
+        undist = _yes_nm(cap.get("undistorted"))
+        lines.append(f"- Lens: {cap['camera_model']}, largest distortion {dist_s}, undistorted: {undist}")
+    frac = cap.get("registered_frac")
+    if isinstance(frac, (int, float)) and not isinstance(frac, bool):
+        lines.append(f"- Registered: {100 * frac:.1f} % of ingested frames")
+    return [*lines, ""]
+
+
+def gpu_hours_section(report: dict[str, Any]) -> list[str]:
+    """``## GPU-hours`` (ruling 30): one row per stage found, the total, the stages not found and the limits of the
+    sum; nothing when no accelerator stage was found."""
+    gh = report.get("gpu_hours")
+    per_stage = gh.get("per_stage") if isinstance(gh, dict) else None
+    if not isinstance(gh, dict) or not isinstance(per_stage, dict) or not per_stage:
+        return []
+    lines = [
+        "## GPU-hours",
+        "",
+        "Summed from the stage manifests: `metrics.seconds` / 3600 of each of this scene's stages whose "
+        "`configs/kaggle/<stage>.yaml` names an accelerator.",
+        "",
+    ]
+    rows = [[str(s), _num(per_stage[s], "{:.4f}")] for s in sorted(per_stage, key=_pipeline_order)]
+    rows.append(["**total**", f"**{_num(gh.get('total'), '{:.4f}')}**"])
+    lines += _table(["stage", "GPU-hours"], rows)
+    not_found = gh.get("not_found") or []
+    if not_found:
+        lines += [f"Not found (listed, not counted): {', '.join(str(s) for s in not_found)}.", ""]
+    return [*lines, GPU_HOURS_LIMITS, ""]
+
+
 def to_markdown(
     report: dict[str, Any],
     title: str | None = None,
@@ -654,11 +820,15 @@ def to_markdown(
     eval_version: int | None = None,
     evidence_files: dict[str, str] | None = None,
     page_file: str | None = None,
+    private: bool = False,
 ) -> str:
     """The results page; with `acceptance` (a `<scene>.acceptance.json`) the page also holds the marked gate block
     that `world2 docs-sync` keeps current. `eval_kernel` / `eval_version` name the kernel whose `report.json` this
     is; with `evidence_files` (source name -> file, from the scene's evidence map) and `page_file` (this page's
-    JSON) the page lists the gates the acceptance report reads from other files."""
+    JSON) the page lists the gates the acceptance report reads from other files. With `private` (or a report that
+    holds `private: true`) the page is numbers only: no image, image file name or link to the page of images
+    (ADR-025, ruling 28)."""
+    private = private or report.get("private") is True
     # pipeline order, whatever order the JSON came back in (save_json sorts keys)
     st = dict(sorted(report.get("stages", {}).items(), key=lambda kv: STAGES.index(kv[0]) if kv[0] in STAGES else 99))
     report = {**report, "stages": st}
@@ -685,15 +855,18 @@ def to_markdown(
     kernel = "the eval kernel"
     if eval_kernel:
         kernel = f"eval kernel `{eval_kernel}`" + (f" v{eval_version}" if eval_version is not None else "")
+    images = "" if private else "`docs/results/README.md` (images and commentary), "
     lines = [f"# {title or 'Results — ' + str(report['scene'])}", ""]
     lines += [
         f"- **Status:** generated by `world2 report` from the `report.json` of {kernel} ({found}); "
         f"every number comes from a stage's `metrics.json`, nothing is typed by hand{status_extra}",
         f"- **Last updated:** {when}{at}",
-        "- **Related:** `docs/03-eval-plan.md` (gates), `docs/results/README.md` (images and commentary), "
+        f"- **Related:** `docs/03-eval-plan.md` (gates), {images}"
         "`docs/02-kaggle-orchestration.md` (kernel history), `memory/SESSION_LOG.md`",
         "",
     ]
+    if private:
+        lines += [NUMBERS_ONLY, ""]
     if acceptance is not None:
         from world2.eval.docs_sync import ACCEPTANCE, _markers, gate_block
 
@@ -713,6 +886,8 @@ def to_markdown(
             "",
         ]
         lines += sources_table(report)
+    lines += capture_section(report)
+    lines += gpu_hours_section(report)
     outside = outside_evidence(acceptance, evidence_files, page_file) if acceptance and evidence_files else []
     if outside:
         lines += [
@@ -758,14 +933,18 @@ def to_markdown(
         lines.append("|---|---|")
         # the edit stage's per-edit detail is in `## Edits`; here only the index's own scalars
         for k, v in flatten(m, depth=0 if stage == "edit" else 2):
+            if private and (_MEDIA.search(k) or _MEDIA.search(_fmt(v))):
+                continue  # a private page names no image or video file
             lines.append(f"| {k} | {_fmt(v)} |")
         lines.append("")
     return "\n".join(lines)
 
 
-def write_report(artifacts: Path, scene: str, out_dir: Path, versions: dict[str, Any] | None = None) -> dict[str, Any]:
-    rep = collect(artifacts, scene, versions)
+def write_report(
+    artifacts: Path, scene: str, out_dir: Path, versions: dict[str, Any] | None = None, private: bool = False
+) -> dict[str, Any]:
+    rep = collect(artifacts, scene, versions, private=private)
     out_dir.mkdir(parents=True, exist_ok=True)
     save_json(out_dir / "report.json", rep)
-    (out_dir / "report.md").write_text(to_markdown(rep), encoding="utf-8")
+    (out_dir / "report.md").write_text(to_markdown(rep, private=private), encoding="utf-8")
     return rep
