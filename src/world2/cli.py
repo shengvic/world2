@@ -385,6 +385,8 @@ def report(
         except (ReportMergeError, ValueError) as e:
             typer.echo(f"report: {e}; nothing written", err=True)
             raise typer.Exit(2) from e
+    if private:
+        rep["private"] = True  # the saved <out>.json renders numbers only on its own too
     acc = dict(load_json(acceptance)) if acceptance else None
     files: dict[str, str] | None = None
     page_file: str | None = None

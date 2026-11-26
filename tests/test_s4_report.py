@@ -89,9 +89,9 @@ def test_private_page_has_no_image_reference() -> None:
         assert needle not in private, needle
     assert NUMBERS_ONLY in private
     assert "| psnr | 24.1 |" in private and "| grid.n | 4 |" in private  # numbers stay
-    public = rp.to_markdown(rep, private=False)
-    assert public == rp.to_markdown(rep)
+    public = rp.to_markdown(rep)  # no `private` argument: the page every scene got before S4
     assert NUMBERS_ONLY not in public and ".png" in public and "images and commentary" in public
+    assert rp.to_markdown(rep, private=False) == public
 
 
 def test_report_marked_private_renders_numbers_only() -> None:
@@ -227,6 +227,16 @@ def test_gpu_hours_total_sums_unrounded_values(tmp_path: Path) -> None:
     assert gh["total"] == 0.0008 and gh["not_found"] == []
 
 
+def test_gpu_hours_manifest_not_a_mapping_is_not_found(tmp_path: Path) -> None:
+    """A manifest whose top level is a JSON list is listed under `not_found`, like a missing one."""
+    art = tmp_path / "artifacts"
+    _stage(art, "recon", {"seconds": 3600.0})
+    (art / "rollouts" / SCENE).mkdir(parents=True)
+    (art / "rollouts" / SCENE / "manifest.json").write_text(json.dumps([{"metrics": {"seconds": 60.0}}]))
+    gh = rp.gpu_hours(art, SCENE, _configs(tmp_path))
+    assert gh["per_stage"] == {"recon": 1.0} and gh["not_found"] == ["rollouts", "reloc_real"]
+
+
 def test_gpu_hours_reads_the_pulled_layout(tmp_path: Path) -> None:
     """`kaggle kernels output` nests the stage under `<root>/<stage>/<scene>/artifacts/<stage>/<scene>/`."""
     art = tmp_path / "pulled"
@@ -268,6 +278,21 @@ def test_report_command_reads_private_from_the_scene_file(tmp_path: Path, scene:
     assert "Source: own clips (3)" in page and "data/captures" not in page
 
 
+@pytest.mark.parametrize(("scene", "private"), [("living_room", True), (SCENE, False)])
+def test_report_command_json_records_private(tmp_path: Path, scene: str, private: bool) -> None:
+    """Re-rendering a pulled `report.json` (`--json`) for a private scene writes `private: true` into the saved
+    `<out>.json`, so a later render from that file alone is numbers only too."""
+    pulled = tmp_path / "report.json"
+    save_json(pulled, {**_report_with_tiles(), "scene": scene})
+    out = tmp_path / "page" / f"{scene}.md"
+    result = CliRunner().invoke(app, ["report", "--json", str(pulled), "--scene", scene, "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    saved = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    assert (saved.get("private") is True) is private and ("private" in saved) is private
+    again = rp.to_markdown(saved)
+    assert (NUMBERS_ONLY in again) is private and (".png" in again) is not private
+
+
 # --- the S4 gates -------------------------------------------------------------------------------------
 
 
@@ -284,7 +309,7 @@ def test_s4_gates_in_register() -> None:
         "S4.real_reloc_position": ("reloc_real", "<=", 0.10, "real_reloc", "median_position_m"),
         "S4.real_reloc_rotation": ("reloc_real", "<=", 5.0, "real_reloc", "median_rotation_deg"),
         "S4.scale_error": ("scale_check", "<=", 0.10, "scale_check", "scale_error"),
-        "S4.gpu_hours": ("eval", "<=", 6.0, "eval_report", "gpu_hours.total"),
+        "S4.gpu_hours": ("capture", "<=", 6.0, "eval_report", "gpu_hours.total"),
     }
     for gate_id, (stage, comparator, threshold, source, key) in expected.items():
         g = gates[gate_id]
@@ -354,8 +379,26 @@ def test_scale_error_not_in_scope_without_stage(tmp_path: Path) -> None:
 
 
 def test_gpu_hours_gate_reads_the_eval_report(tmp_path: Path) -> None:
+    """The gate needs the `capture` stage (an own place's chain, ruling 38) and reads the eval report."""
     art = tmp_path / "artifacts"
     _stage(art, "recon", {"seconds": 3600.0})
     _stage(art, "reloc_real", {"seconds": 1800.0})
     save_json(tmp_path / "ev" / "eval" / SCENE / "report.json", rp.collect(art, SCENE, configs_root=_configs(tmp_path)))
     assert _status(_build(tmp_path, "S4.gpu_hours", ["capture", "eval"]), "S4.gpu_hours") == "pass"
+    report = _build(tmp_path, "S4.gpu_hours", ["recon", "eval"])
+    assert report["gates"] == []
+    assert report["not_in_scope"] == [{"id": "S4.gpu_hours", "reason": "scene declares no capture stage"}]
+
+
+def test_committed_room_and_garden_maps_put_every_s4_gate_out_of_scope(tmp_path: Path) -> None:
+    """The committed room and garden evidence maps declare no `capture`, `reloc_real` or `scale_check` stage, so
+    the acceptance report puts all five S4 gates out of scope there: their reports gain no pending gate."""
+    maps = {n: ar.load_evidence_map(ROOT / "configs" / "evidence" / f"{n}.yaml")
+            for n in ("mipnerf360_room", "mipnerf360_garden", "simroom")}  # fmt: skip
+    context = ar.Context(evidence_root=tmp_path, repo_root=ROOT, attestations=[], attestations_path="a.yaml")
+    gates = _committed(*S4_IDS)
+    expected = [{"id": g.id, "reason": f"scene declares no {g.requires_stage} stage"} for g in gates]
+    for scene in ("mipnerf360_room", "mipnerf360_garden"):
+        report = ar.build_report(gates, [], maps[scene], context, reference=maps["simroom"], generated=CLEAN)
+        assert report["gates"] == [], scene
+        assert report["not_in_scope"] == expected, scene

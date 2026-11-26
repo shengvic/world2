@@ -157,7 +157,7 @@ def gpu_hours(artifacts: Path, scene: str, configs_root: Path) -> dict[str, Any]
     total = 0.0
     for stage in accelerator_stages(configs_root):
         p = find_manifest(Path(artifacts), stage, scene)
-        metrics = load_json(p).get("metrics") if p is not None else None
+        metrics = _as_dict(load_json(p)).get("metrics") if p is not None else None
         sec = metrics.get("seconds") if isinstance(metrics, dict) else None
         if not isinstance(sec, (int, float)) or isinstance(sec, bool):
             not_found.append(stage)

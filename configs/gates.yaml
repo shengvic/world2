@@ -426,7 +426,8 @@
 # --- S4 ---------------------------------------------------------------------------------------------
 # The phone capture of one own place (docs/specs/S4-phone-capture.md §6.5). Logged, not binding until an
 # ADR confirms them; the thresholds are `[estimate]`. A scene whose evidence map declares no `capture`,
-# `reloc_real`, `scale_check` or `eval` stage puts the gate that needs it out of scope. `S4.gpu_hours`
+# `reloc_real` or `scale_check` stage puts the gate that needs it out of scope. `S4.gpu_hours` needs the
+# `capture` stage (it measures the chain of an own place, so room and garden leave it out; ruling 38) and
 # reads the eval report's `gpu_hours.total`: stage time inside the kernel summed from the stage manifests
 # (ruling 30), not Kaggle's billed quota; a report without it reads as missing, so the gate is pending.
 - id: S4.registered_frac
@@ -477,7 +478,7 @@
   milestone: S4
   text: "summed T4 hours of the chain, from stage manifests <= 6 [estimate] (logged until an ADR)"
   scope: scene
-  requires_stage: eval
+  requires_stage: capture
   comparator: "<="
   threshold: 6.0
   binding: false

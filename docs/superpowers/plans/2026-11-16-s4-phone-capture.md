@@ -371,6 +371,13 @@ a hole in the spec or depart from its text; the task named in ruling 22 amends t
     child process. `KMP_DUPLICATE_LIB_OK` stays unset. *Why:* the first route of §9 runs the
     capture stage on this machine, and the repository already imports GPU stacks lazily. *Cost if
     wrong:* a later import puts torch back on the capture path; the test fails then.
+38. **`S4.gpu_hours` requires the stage `capture`, not `eval`.** The gate measures the chain capture →
+    eval of an own place (§6.5). With `eval` it came into scope on room and garden, whose committed
+    eval reports hold no `gpu_hours.total`, and would have read `pending` there at their next
+    regeneration. Its evidence is unchanged (`{source: eval_report, key: gpu_hours.total}`), and a
+    test asserts that the committed room and garden evidence maps put all five S4 gates out of
+    scope. *Cost if wrong:* an own-place evidence map that leaves out `capture` loses this gate,
+    but it loses `S4.registered_frac` too, so the gap is visible.
 
 ---
 
@@ -1307,7 +1314,7 @@ covered:** the code for S4-A10, S4-A11 (numbers-only page) and S4-A13; the regis
 | `S4.real_reloc_position` | `reloc_real` | `<=` | 0.10 | `{source: real_reloc, key: median_position_m}` |
 | `S4.real_reloc_rotation` | `reloc_real` | `<=` | 5.0 | `{source: real_reloc, key: median_rotation_deg}` |
 | `S4.scale_error` | `scale_check` | `<=` | 0.10 | `{source: scale_check, key: scale_error}` |
-| `S4.gpu_hours` | `eval` | `<=` | 6.0 | `{source: eval_report, key: gpu_hours.total}` |
+| `S4.gpu_hours` | `capture` | `<=` | 6.0 | `{source: eval_report, key: gpu_hours.total}` |
 
 Texts: "share of ingested frames registered in the largest model >= 0.9 [estimate] (logged until
 an ADR)"; "real-photo re-localisation, median planar position error <= 0.10 m [estimate] (logged
