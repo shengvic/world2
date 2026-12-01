@@ -1,7 +1,7 @@
 # S4 — Own-place capture (roadmap step 4)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022); not started. Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
+- **Last updated:** 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
 - **Related:** `docs/05-prd.md` (FR-A1, FR-F1 … FR-F5, NFR-1, NFR-4, NFR-10), `docs/01-architecture.md` (capture), `docs/runbooks/kaggle-run.md`, `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/specs/S1-audited-baseline.md` (acceptance report), `docs/specs/S6-360-footage.md` (360 footage, v1.1), `src/world2/stages.py`, `src/world2/capture/`, `src/world2/eval/relocalize.py`
 
 ## 1. Intent
@@ -251,6 +251,7 @@ uv run world2 capture-check --scene <name> [--out out/preflight]
 |---|---|---|---|
 | Format | opens; duration, frame rate, size | under 60 s | does not open; `.insv` |
 | Projection | width ÷ height | — | 2:1 within 2 %: "equirectangular 360 footage is not supported" |
+| Orientation | frame width and height as decoded (after the phone's rotation) | taller than wide (portrait): a portrait frame sees less to each side | no fail level |
 | Frame count | frames kept after sampling and the blur filter | under 150 | under 80 |
 | Sharpness | share of sampled frames below `min_sharpness` | over 20 % | over 40 % |
 | Soft stretch | the longest run of consecutive sampled frames below `min_sharpness`, in seconds, per clip | over 2 s `[estimate]` | no fail level |
@@ -268,6 +269,7 @@ as follows, with the thresholds of the table:
 - Format: every clip is checked. One clip that fails fails the row, the sentence naming it, and
   every other check is not checked. Otherwise the warning applies to the summed duration.
 - Projection: every clip; the worst status, the sentence naming the clip.
+- Orientation: every clip; warn when any clip is portrait, the sentence naming each portrait clip.
 - Frame count: the sum of the frames kept in each clip.
 - Sharpness, Exposure: each clip's share, weighted by the frames sampled from it.
 - Soft stretch: measured inside each clip; the longest of any clip.
@@ -279,8 +281,9 @@ as follows, with the thresholds of the table:
   other clip with the loop test's link rule. It never fails. It is not checked for a `paths` of
   one clip, and does not appear for `path` or `capture`.
 
-The Projection row describes v1.0. Once S6 lands (v1.1), a 2:1 file is routed to the 360 path
-and checked by S6 §6.7; it is no longer refused.
+The Orientation check is not run on a photo folder, which may mix orientations; the report marks
+it not checked. The Projection row describes v1.0. Once S6 lands (v1.1), a 2:1 file is routed to
+the 360 path and checked by S6 §6.7; it is no longer refused.
 
 - Thresholds live in `configs/capture.yaml` under `preflight_thresholds:` (`preflight:` holds the
   mode); a scene file may override them key by key.
@@ -543,7 +546,7 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 |---|---|
 | No ordinary phone capture exists; the registered clips are wide-angle Insta360 exports | Rehearse on one (slice 4) to exercise the lens path. The acceptance run uses a fresh capture by the guide; the rehearsed clip is the second option (ADR-025, §6.5). |
 | Undistorting a wide lens crops away much of the view | Report the size before and after. If more than a third is lost (measured as the smaller of the output-area share and the share of the source frame used), treat the clip as unsuitable and say so. |
-| COLMAP loses a stretch of bare wall or a dark corner | The pre-flight overlap and soft-stretch checks, the guide, the spare take, `matcher: exhaustive`. |
+| COLMAP loses a stretch of bare wall or a dark corner | The pre-flight overlap, soft-stretch and orientation checks, the guide, the spare take, `matcher: exhaustive`. |
 | A level walk that only turns leaves one `OPENCV` focal length free; the fit registers every frame and is not physical | The lens step refuses a fit whose fy ÷ fx lies outside 0.90 to 1.10 (§6.3 step 5). The way out is `camera_model: RADIAL` (one focal length), or loops at more than one camera height. |
 | Proxy defaults were tuned on two scenes; a cluttered real room may fail the object gates | Report the failures. Per-scene settings go in the scene file. No shared default changes on one scene's evidence. |
 | Real photos differ from renders in exposure, so the photometric search misleads | The rendered-frame control separates method limit from real-photo gap; gain and offset fit if needed. |

@@ -1,7 +1,7 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
+- **Last updated:** 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 This is the guide for the person holding the phone (S4 §5, carried over unchanged), then the steps to
@@ -196,6 +196,7 @@ what to do:
 | Format, fail (photos) | "no readable photo in `<folder>`; use .jpg or .png files" | put `.jpg` or `.png` photos in the folder |
 | Format, warn | "the clip is N s long, under 60 s; walk the place more slowly or cover more of it" | walk more slowly |
 | Projection, fail | "equirectangular 360 footage is not supported" | use the phone's flat main lens (360 waits for S6) |
+| Orientation, warn | "the frames are W × H, portrait: a portrait frame sees less to each side, so a close wall can fill it and frames stop linking; hold the phone in landscape (the capture guide)" | record again with the phone held in landscape |
 | Frame count, fail | "only N frames would be kept, under 80; record a longer, steadier clip" | record again, slower and steadier |
 | Frame count, warn | "N frames would be kept, under 150; a longer or slower walk gives a better world" | optional: a slower walk |
 | Sharpness, warn or fail | "N% of sampled frames are blurred (sharpness under 20); move more slowly, add light, hold the phone steady, and stay back from plain walls and doors" | record again: slower, with more light, the phone held steady, about 1.5 m or more from plain walls and doors |
@@ -212,9 +213,10 @@ what to do:
 
 Thresholds (`configs/capture.yaml` under `preflight_thresholds`; a scene file may override them key by key,
 section 6): format warn under 60 s; projection fail when width ÷ height is 2:1 within 2 % (the limit
-included); frame count warn under 150, fail under 80; sharpness warn over 20 %, fail over 40 %; soft stretch
-warn over 2 s, no fail level; exposure warn when over 20 % of sampled frames are badly exposed, a frame
-being badly exposed when over 10 % of its pixels are clipped (grey level 5 or below, or 250 or above);
+included); orientation warn when the decoded frame is taller than wide (portrait), no number and no fail
+level (not checked for a photo folder); frame count warn under 150, fail under 80; sharpness warn over
+20 %, fail over 40 %; soft stretch warn over 2 s, no fail level; exposure warn when over 20 % of sampled
+frames are badly exposed, a frame being badly exposed when over 10 % of its pixels are clipped (grey level 5 or below, or 250 or above);
 overlap warn over a 25 % median shift, fail when over 10 % of pairs do not link; parallax warn over 50 %,
 fail over 80 % `[estimate]`. For several clips the same limits apply
 to the pooled values: the summed duration, the frames kept from all clips, the blurred and exposed shares
@@ -256,6 +258,7 @@ results silently.
 | Little floor in view | tilted or wrongly sized world |
 | Something moved mid-capture | ghosts in the splat |
 | Ultra-wide or 360 lens | refused, or bent geometry |
+| The phone was held upright | pre-flight warns `orientation`; record in landscape |
 | A level walk that only turns, with `camera_model: OPENCV` | the capture stage stops: "the fitted lens has unequal focal lengths"; use `camera_model: RADIAL`, or record loops at more than one height |
 
 ## 9. Rehearsal findings

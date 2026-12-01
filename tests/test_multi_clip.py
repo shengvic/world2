@@ -193,6 +193,25 @@ def test_preflight_join_warns_on_unrelated_clip(reports: dict[str, dict[str, Any
     assert "join" not in failed_checks(report) and report["status"] != "fail", _summary(report)
 
 
+def _noise_clip(path: Path, n: int, w: int, h: int, seed: int = 0) -> Path:
+    rng = np.random.default_rng(seed)
+    return sc.write_clip(path, [rng.integers(0, 255, (h, w, 3), dtype=np.uint8) for _ in range(n)], 10.0)
+
+
+def test_pooled_orientation(reports: dict[str, dict[str, Any]], tmp_path: Path) -> None:
+    two = _check(reports["two"], "orientation")
+    assert two["status"] == "pass" and two["value"] == [[CLIP_W, CLIP_H], [CLIP_W, CLIP_H]], two
+    tall = [_noise_clip(tmp_path / f"tall_{k}.mp4", 4, 96, 160, seed) for k, seed in (("a", 0), ("b", 1))]
+    pooled = _check(run_preflight(tall, "video", CaptureSettings()), "orientation")
+    assert pooled["status"] == "warn" and pooled["value"] == [[96, 160], [96, 160]], pooled
+    assert "tall_a.mp4" in pooled["sentence"] and "tall_b.mp4" in pooled["sentence"]
+    # run_preflight itself accepts clips of different sizes (the size check is the command's and the stage's).
+    wide = _noise_clip(tmp_path / "wide.mp4", 4, 160, 96, 2)
+    mixed = _check(run_preflight([wide, tall[0]], "video", CaptureSettings()), "orientation")
+    assert mixed["status"] == "warn" and mixed["value"] == [[160, 96], [96, 160]], mixed
+    assert "tall_a.mp4" in mixed["sentence"] and "wide.mp4" not in mixed["sentence"]
+
+
 def test_pair_tests_stay_inside_a_clip(clips: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[np.ndarray]] = []
     original = preflight._pair_tests
@@ -220,7 +239,7 @@ def test_single_clip_report_unchanged(reports: dict[str, dict[str, Any]]) -> Non
 
 def test_one_element_paths(reports: dict[str, dict[str, Any]]) -> None:
     report, single = reports["one"], reports["single"]
-    assert [c["name"] for c in report["checks"]] == list(MULTI_CHECKS) and len(report["checks"]) == 10
+    assert [c["name"] for c in report["checks"]] == list(MULTI_CHECKS) and len(report["checks"]) == 11
     assert _check(report, "join")["status"] == "not_checked" and len(report["clips"]) == 1
     # Pooling one clip gives that clip's own figures.
     for name in CHECKS:
@@ -281,7 +300,7 @@ def test_capture_check_multi_exit_codes(clips: dict[str, Path], tmp_path: Path) 
     assert "`paths`" in both.output and not (out / "both").exists()
     two = check("two")
     assert two.exit_code == 0, two.output
-    assert len(json.loads((out / "two" / "preflight.json").read_text())["checks"]) == 10
+    assert len(json.loads((out / "two" / "preflight.json").read_text())["checks"]) == 11
     lines = two.output.splitlines()
     clip_lines = [i for i, line in enumerate(lines) if "walk_a.mp4" in line or "walk_b.mp4" in line]
     first_check = next(i for i, line in enumerate(lines) if line.strip().startswith("format"))

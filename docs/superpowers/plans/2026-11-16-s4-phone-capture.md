@@ -1,7 +1,7 @@
 # S4 — Own-place capture: implementation plan
 
 - **Status:** proposed 2026-11-16, revised after review round 1 (slices 1–4 planned); Task 6 (several clips of one place) added 2026-11-26 after the owner handed over three clips; Tasks 7–12 (the place and the run, slices 5–7) added 2026-11-26. Built in its own git worktree on its own branch, created after S1 Task 2 is committed
-- **Last updated:** 2026-11-27
+- **Last updated:** 2026-12-01
 - **Related:** `docs/specs/S4-phone-capture.md` (the binding spec), `docs/01-architecture.md` §6, `docs/05-prd.md` (FR-A1, FR-F1, FR-F2), `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/superpowers/plans/2026-11-16-s1-audited-baseline.md` (format model, gate register)
 
 **Spec:** `docs/specs/S4-phone-capture.md`. Where this plan and the spec disagree, the spec wins.
@@ -410,6 +410,18 @@ a hole in the spec or depart from its text; the task named in ruling 22 amends t
     in hand needs it. It is a stage setting, not a gate of `docs/03`; no threshold of
     `configs/gates.yaml` changes. *Cost if wrong:* a source with non-square pixels is refused until
     a scene key is added; a fit that is wrong by less than ten per cent still passes.
+41. **Pre-flight warns on a portrait clip (`orientation`).** The capture guide asks for landscape
+    (spec §5). Both of the owner's recordings of the living room were portrait (1080 × 1920 as
+    decoded) and neither pre-flight nor the orchestrator said so. They registered 0.64 (2026-11-26)
+    and 0.50 (2026-12-01, a re-take at one height) against the 0.9 gate. In both, the frames that
+    left the main model were close passes by plain surfaces in good light. A portrait frame of the
+    fitted camera sees about 34° to the sides against about 57° in landscape, so a wall at arm's
+    length fills it sooner. Task 7d adds the check `orientation` after `projection`: `warn` when the
+    decoded frame is taller than wide, `pass` otherwise, `not_checked` for a photo folder. It has no
+    number and no fail level: portrait is a cause that makes a capture harder, it is not proof that
+    a capture fails, and a person may accept the warn in the session log (S4-A7). No existing
+    threshold, gate or scene file changes. If wrong: a person reads one warn on a portrait capture
+    that would have registered anyway.
 
 ---
 

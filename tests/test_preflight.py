@@ -189,7 +189,7 @@ def test_insv_and_unreadable_fail_on_format(clips: dict[str, Path], tmp_path: Pa
     for path in (insv, garbage, tmp_path / "missing.mp4"):
         report = run_preflight(path, "video", CaptureSettings())
         assert report["status"] == "fail", path
-        assert [c["status"] for c in report["checks"]] == ["fail"] + ["not_checked"] * 8, path
+        assert [c["status"] for c in report["checks"]] == ["fail"] + ["not_checked"] * 9, path
         assert report["checks"][0]["name"] == "format" and report["checks"][0]["sentence"]
         assert report["soft_runs"] == [], path
     photos = run_preflight(tmp_path / "missing", "photos", CaptureSettings())
@@ -204,6 +204,7 @@ def test_report_lists_not_checked_items(runs: dict[str, dict[str, Any]]) -> None
     assert [c["name"] for c in report["checks"]] == [
         "format",
         "projection",
+        "orientation",
         "frame_count",
         "sharpness",
         "soft_run",
@@ -230,6 +231,38 @@ def test_projection_tolerance_is_inclusive(tmp_path: Path) -> None:
     assert _check(n150, "frame_count")["value"] == 150 and _check(n150, "frame_count")["status"] == "pass"
     n80 = run_preflight(_noise_clip(tmp_path / "n80.mp4", 80, 32, 24), "video", settings)
     assert _check(n80, "frame_count")["value"] == 80 and _check(n80, "frame_count")["status"] == "warn"
+
+
+def test_orientation_passes_landscape_warns_portrait(runs: dict[str, dict[str, Any]], tmp_path: Path) -> None:
+    walk = _check(runs["walk"]["report"], "orientation")
+    assert walk["status"] == "pass" and walk["value"] == [CLIP_W, CLIP_H], walk
+    assert walk["threshold"] == {} and "not portrait" in walk["sentence"]
+    tall = _check(
+        run_preflight(_noise_clip(tmp_path / "tall.mp4", 4, 96, 160), "video", CaptureSettings()), "orientation"
+    )
+    assert tall["status"] == "warn" and tall["value"] == [96, 160], tall
+    assert "96 × 160" in tall["sentence"] and "portrait" in tall["sentence"] and "landscape" in tall["sentence"]
+    square = run_preflight(_noise_clip(tmp_path / "square.mp4", 4, 96, 96), "video", CaptureSettings())
+    assert _check(square, "orientation")["status"] == "pass" and _check(square, "orientation")["value"] == [96, 96]
+
+
+def test_orientation_alone_reads_warn(tmp_path: Path) -> None:
+    from world2.capture.synthetic import simroom_program
+
+    program = simroom_program()
+    walk = [sc.render_frame(program, cam, TEXTURE_SEED) for cam in sc.walk_loop(CLIP_FRAMES, CLIP_H, CLIP_W)]
+    report = run_preflight(sc.write_clip(tmp_path / "portrait.mp4", walk, CLIP_FPS), "video", CaptureSettings())
+    assert _check(report, "orientation")["status"] == "warn", _summary(report)
+    assert report["status"] != "pass", _summary(report)
+    others = {c["name"]: c["status"] for c in report["checks"] if c["name"] != "orientation"}
+    assert set(others.values()) == {"pass"}, _summary(report)  # measured: every other check passes
+    assert report["status"] == "warn", _summary(report)
+
+
+def test_orientation_not_checked_for_photos(walk_photos: Path) -> None:
+    orient = _check(run_preflight(walk_photos, "photos", CaptureSettings()), "orientation")
+    assert orient["status"] == "not_checked" and orient["value"] is None, orient
+    assert "photo folder" in orient["sentence"]
 
 
 def test_scene_threshold_override_merges_key_by_key(clips: dict[str, Path]) -> None:
@@ -433,6 +466,22 @@ def test_capture_check_prints_soft_stretches(clips: dict[str, Path], tmp_path: P
     assert line in lines, res.output
     last_check = max(i for i, text in enumerate(lines) if text.strip().startswith("loop"))
     assert lines.index(line) > last_check, res.output  # after the per-check lines
+
+
+def test_capture_check_prints_orientation(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from world2.cli import app
+
+    root = tmp_path / "configs"
+    (root / "scene").mkdir(parents=True)
+    (root / "capture.yaml").write_text("preflight: enforce\n")
+    source = {"kind": "video", "path": str(_noise_clip(tmp_path / "tall.mp4", 4, 96, 160))}
+    (root / "scene" / "tall.yaml").write_text(json.dumps({"capture": {"source": source}}))
+    out = tmp_path / "out"
+    res = CliRunner().invoke(app, ["capture-check", "--scene", "tall", "--out", str(out), "--configs", str(root)])
+    lines = [line.split() for line in res.output.splitlines()]
+    assert any(words[:2] == ["orientation", "warn"] for words in lines), res.output
 
 
 # ------------------------------------------------------------------------------------- the stage hook

@@ -1,12 +1,12 @@
 """Pre-flight: a fast CPU check that a clip or photo folder is fit to build a world from (S4 §6.2).
 
-It predicts what ``ingest`` will keep (plan ruling 8), then tests format, projection, frame count,
-sharpness, soft stretches, exposure, overlap, parallax and loop closure against the §6.2 table
+It predicts what ``ingest`` will keep (plan ruling 8), then tests format, projection, orientation, frame
+count, sharpness, soft stretches, exposure, overlap, parallax and loop closure against the §6.2 table
 (``DEFAULT_THRESHOLDS``, equal to ``configs/capture.yaml`` ``preflight_thresholds``; a scene's partial
 mapping is merged over it key by key). It never raises on a bad file: it reports ``fail`` (ruling 11).
 numpy and cv2 only.
 
-Several clips of one place (a ``paths`` source) give one pooled report with a tenth check, ``join``: the
+Several clips of one place (a ``paths`` source) give one pooled report with an eleventh check, ``join``: the
 clips are sampled with the shared stride of ``ingest_clips``, neighbour pairs never span two clips, and
 ``join`` tells whether every clip shares a view with the others.
 """
@@ -29,12 +29,24 @@ from world2.capture.ingest import IMAGE_EXTS, frame_stride, video_frame_count
 from world2.capture.settings import CaptureSettings
 
 SCHEMA = "world2.preflight/1"
-CHECKS = ("format", "projection", "frame_count", "sharpness", "soft_run", "exposure", "overlap", "parallax", "loop")
+CHECKS = (
+    "format",
+    "projection",
+    "orientation",
+    "frame_count",
+    "sharpness",
+    "soft_run",
+    "exposure",
+    "overlap",
+    "parallax",
+    "loop",
+)
 MULTI_CHECKS = CHECKS + ("join",)  # several clips of one place (S4 §6.2)
 
 DEFAULT_THRESHOLDS: dict[str, dict[str, Any]] = {
     "format": {"warn_min_duration_s": 60},
     "projection": {"fail_aspect": 2.0, "fail_tolerance": 0.02},
+    "orientation": {},  # warn only: a portrait frame; there is no number to set (plan ruling 41)
     "frame_count": {"warn_below": 150, "fail_below": 80},
     "sharpness": {"warn_share_above": 0.20, "fail_share_above": 0.40},
     "soft_run": {"warn_seconds_above": 2.0},  # warn only: no fail level (plan ruling 39)
@@ -208,6 +220,21 @@ def _check_projection(sample: _Sample, th: dict[str, Any]) -> dict:
     if abs(aspect - target) <= float(th["fail_tolerance"]) * target + _FLOAT_EPS:  # inclusive: "within 2 %"
         return _entry("projection", "fail", round(aspect, 4), th, "equirectangular 360 footage is not supported")
     return _entry("projection", "pass", round(aspect, 4), th, f"the frames are {w} × {h}, a flat projection")
+
+
+def _check_orientation(sample: _Sample, th: dict[str, Any]) -> dict:
+    """Warn when the decoded frame (after a phone clip's rotation) is taller than wide; never ``fail``."""
+    if sample.photos:
+        return _entry("orientation", "not_checked", None, th, "a photo folder may mix orientations")
+    assert sample.size is not None
+    w, h = sample.size
+    if h > w:
+        msg = (
+            f"the frames are {w} × {h}, portrait: a portrait frame sees less to each side, so a close wall can "
+            "fill it and frames stop linking; hold the phone in landscape (the capture guide)"
+        )
+        return _entry("orientation", "warn", [w, h], th, msg)
+    return _entry("orientation", "pass", [w, h], th, f"the frames are {w} × {h}, not portrait")
 
 
 def _kept_count(sample: _Sample, min_sharpness: float) -> int:
@@ -435,6 +462,7 @@ def _single_checks(
     soft, soft_runs = _check_soft_run([(source.name, sample)], ms, th["soft_run"])
     checks += [
         _check_projection(sample, th["projection"]),
+        _check_orientation(sample, th["orientation"]),
         _check_frame_count(_kept_count(sample, ms), th["frame_count"]),
         _check_sharpness(_blurred_share(sample, ms), ms, th["sharpness"]),
         soft,
@@ -478,6 +506,13 @@ def _pool_projection(names: list[str], samples: list[_Sample], th: dict[str, Any
     worst = "fail" if any(e["status"] == "fail" for e in entries) else "pass"
     named = [f"{n}: {e['sentence']}" for n, e in zip(names, entries, strict=True) if e["status"] == worst]
     return _entry("projection", worst, [e["value"] for e in entries], th, "; ".join(named))
+
+
+def _pool_orientation(names: list[str], samples: list[_Sample], th: dict[str, Any]) -> dict:
+    entries = [_check_orientation(s, th) for s in samples]
+    worst = "warn" if any(e["status"] == "warn" for e in entries) else "pass"
+    named = [f"{n}: {e['sentence']}" for n, e in zip(names, entries, strict=True) if e["status"] == worst]
+    return _entry("orientation", worst, [e["value"] for e in entries], th, "; ".join(named))
 
 
 def _pool_loop(names: list[str], entries: list[dict], th: dict[str, Any]) -> dict:
@@ -545,7 +580,7 @@ def _clip_entry(name: str, frames: int, sample: _Sample | None, min_sharpness: f
 def _multi_checks(
     paths: list[Path], kind: str, settings: CaptureSettings, th: dict[str, Any]
 ) -> tuple[list[dict], list[dict[str, Any]], list[dict[str, Any]]]:
-    """The ten pooled checks, the per-clip entries and the soft stretches for several clips of one place."""
+    """The eleven pooled checks, the per-clip entries and the soft stretches for several clips of one place."""
     ms = settings.min_sharpness
     names = [p.name for p in paths]
     counts = [video_frame_count(p) for p in paths]
@@ -567,6 +602,7 @@ def _multi_checks(
     checks = [
         _pool_format(samples, th["format"]),
         _pool_projection(names, samples, th["projection"]),
+        _pool_orientation(names, samples, th["orientation"]),
         _check_frame_count(sum(_kept_count(s, ms) for s in samples), th["frame_count"]),
         _check_sharpness(_pooled([_blurred_share(s, ms) for s in samples], samples), ms, th["sharpness"]),
         soft,

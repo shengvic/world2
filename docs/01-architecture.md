@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-27 (S4; latest: the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before it, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-12-01 (S4; latest: the pre-flight check `orientation` warns on a portrait clip, §6.1; before it, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -134,10 +134,10 @@ is present only when the stage filled it, so other manifests keep their shape.
   `video` file or `photos` folder on CPU (numpy and cv2; no pycolmap) and never raises on a bad file.
   Report `preflight.json`, schema `world2.preflight/1`: `schema`, `source` (file name only), `kind`,
   `status` (`pass | warn | fail`: fail if any check fails, else warn if any warns), `seconds`,
-  `checks` (in order format, projection, frame_count, sharpness, soft_run, exposure, overlap, parallax,
-  loop; each `name`, `status` `pass | warn | fail | not_checked`, `value`, `threshold`, `sentence`),
+  `checks` (in order format, projection, orientation, frame_count, sharpness, soft_run, exposure, overlap,
+  parallax, loop; each `name`, `status` `pass | warn | fail | not_checked`, `value`, `threshold`, `sentence`),
   `soft_runs` and `not_checked` (moving people, mirrors, something moved mid-capture). When format fails
-  (does not open, no frame decodes, or a `.insv` suffix) the other eight are `not_checked`. `soft_run`
+  (does not open, no frame decodes, or a `.insv` suffix) the other nine are `not_checked`. `soft_run`
   (warn only, no fail level): a soft stretch is a maximal run of consecutive sampled frames under
   `min_sharpness`, from the source time of its first frame to that of the next sampled frame (or the
   clip's duration when none follows); the value is the longest, in seconds; it warns above
@@ -148,7 +148,10 @@ is present only when the stage filled it, so other manifests keep their shape.
   `DEFAULT_THRESHOLDS` (a test keeps them equal); a scene's partial mapping is merged over it key by
   key, and an unknown check or key raises `ValueError`. The projection comparison is inclusive
   (`|w/h − 2| ≤ 0.02 × 2`: 2 × 1.02 fails); every other comparison is strict (exactly 150 kept frames
-  does not warn). Sampling predicts `ingest`: stride `max(1, n // target_frames)` (several clips: the
+  does not warn). `orientation` (thresholds `{}`, warn only, no fail level) reads the size of the first decoded
+  full-resolution frame, after cv2's automatic rotation of a phone clip: value `[w, h]`, `warn` when taller
+  than wide (portrait), else `pass` (a square frame passes); `not_checked` with value `None` for a photo folder,
+  which may mix orientations. Sampling predicts `ingest`: stride `max(1, n // target_frames)` (several clips: the
   shared stride, below), Laplacian variance on the full-resolution grey frame against `min_sharpness`;
   photos count every readable image. Each sampled frame keeps its source frame index, and the clip its
   frame rate, for the soft-stretch times.
@@ -202,13 +205,15 @@ is present only when the stage filled it, so other manifests keep their shape.
   `n_frames`, `names` and `clips`, one entry per clip: `path`, `name`, `sha256`, `total_frames`, `fps`,
   `rotation_deg` (cv2 `CAP_PROP_ORIENTATION_META`), `decoded_size` `[w, h]`, `n_frames`, `names`.
   **Pre-flight:** `run_preflight` given a sequence of clips returns the pooled report: the checks of
-  `MULTI_CHECKS` (the nine, then `join`), `source` the clip names joined by `, `, and `clips`, one entry
+  `MULTI_CHECKS` (the ten, then `join`), `source` the clip names joined by `, `, and `clips`, one entry
   per clip (`name`, `duration_s`, `frames`, `sampled`, `kept`, `blurred_share`, `loop` status). Each clip
   is decoded with the shared stride. Pooling: format fails when any clip fails (value: the failed clip
-  names; the nine others `not_checked`), else warns on the summed duration; projection takes the worst
-  clip (value: one per clip); frame count sums the kept frames; sharpness and exposure weight each clip's
-  share by its sampled frames; soft_run is measured inside each clip (a stretch never spans two clips) and
-  takes the longest of any clip; overlap and parallax judge the neighbour pairs of all clips together, no
+  names; the ten others `not_checked`), else warns on the summed duration; projection takes the worst
+  clip (value: one per clip); orientation warns when any clip warns, else passes (value: each clip's
+  `[w, h]` in clip order; the sentence joins `<file name>: <sentence>` of the clips with that status);
+  frame count sums the kept frames; sharpness and exposure weight each clip's share by its sampled
+  frames; soft_run is measured inside each clip (a stretch never spans two clips) and takes the longest
+  of any clip; overlap and parallax judge the neighbour pairs of all clips together, no
   pair spanning two clips; loop warns when any clip warns, else passes when any clip passes, else is
   `not_checked`. `join` (thresholds `{}`, never `fail`): up to `JOIN_SAMPLES` = 12 kept frames of each
   clip, evenly spaced; two clips are linked when any pair of their samples links by the loop rule

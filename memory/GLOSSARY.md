@@ -1,7 +1,7 @@
 # Glossary
 
 - **Status:** living document
-- **Last updated:** 2026-11-26
+- **Last updated:** 2026-12-01
 - **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`, `docs/05-prd.md`, `docs/specs/`
 
 | Term | Meaning in this repo |
@@ -49,7 +49,7 @@
 | **Transient ID** | An object ID created and removed within the same edit file; listed in `meta.edit.transient` and never materialised as Gaussians. |
 | **Edit index** | The edit stage's `metrics.json` (`world2.edit-index/1`), merged across runs: one entry per edit name, plus a top-level copy of the last edit's `gates` (`gates_of` names that edit; `last_run` names the last run, `edit:<name>` or `scan`). The S3 gates of the register read `edits.demo.gates` (source `edit_metrics`), never the top-level copy. |
 | **Order check** | A diagnostic: PSNR between a render and one with an object's rows moved last. Below 100 dB means the composite depends on row order among depth ties, not that the depth sort is unstable. |
-| **Pre-flight check** | `world2 capture-check --scene <name>`: CPU checks on a video or photo capture (format, projection, frame count, sharpness, exposure, overlap, parallax, loop) before GPU time is spent; writes `preflight.json` (`world2.preflight/1`). The capture stage runs the same checks before COLMAP. Built in S4 (docs/01 §6.1). |
+| **Pre-flight check** | `world2 capture-check --scene <name>`: CPU checks on a video or photo capture (format, projection, orientation, frame count, sharpness, soft stretch, exposure, overlap, parallax, loop; with several clips, join) before GPU time is spent; writes `preflight.json` (`world2.preflight/1`). The capture stage runs the same checks before COLMAP. Built in S4 (docs/01 §6.1). |
 | **Registered fraction** | Frames in the largest COLMAP model ÷ frames ingested. Proposed in S4 as the capture stage's pass condition for own captures. |
 | **Private scene** | A scene whose scene file sets the top-level `private: true` (S4 §6.1, §6.5; ADR-025). Its results page is numbers only: no image reference, no image or video file name, no link to the page of images, and one sentence saying so; every number and table stays. A test fails when git tracks an image, clip or splat under its name. |
 | **GPU-hours (summed)** | The report's `gpu_hours.total`: `metrics.seconds` ÷ 3600 summed over the manifests of a scene's stages whose `configs/kaggle/<stage>.yaml` names an accelerator (S4 §6.5). Stage time inside the kernel from each stage's last session, on one T4; not kernel start-up, not a kernel run again, not Kaggle's billed quota. Stages without a manifest are listed under `not_found`, not counted. Read by the logged gate `S4.gpu_hours`. |
