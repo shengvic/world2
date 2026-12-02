@@ -1,7 +1,7 @@
 # S4 — Own-place capture (roadmap step 4)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022); not started. Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
+- **Last updated:** 2026-12-02 (§6.4: the mapper runs with the stop at 20 shared frames lifted and at most 6 models); 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
 - **Related:** `docs/05-prd.md` (FR-A1, FR-F1 … FR-F5, NFR-1, NFR-4, NFR-10), `docs/01-architecture.md` (capture), `docs/runbooks/kaggle-run.md`, `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/specs/S1-audited-baseline.md` (acceptance report), `docs/specs/S6-360-footage.md` (360 footage, v1.1), `src/world2/stages.py`, `src/world2/capture/`, `src/world2/eval/relocalize.py`
 
 ## 1. Intent
@@ -339,6 +339,12 @@ frame names. The `dataset` kind runs no lens step. Steps, limits and fields as b
   stays the overall fraction above. All clips share one fitted camera, so a clip whose lens
   centre lies elsewhere (the phone turned the other way round) shows as a higher error for that
   clip.
+- The mapper runs with COLMAP's stop at shared frames lifted (`max_model_overlap` 100000;
+  COLMAP's default stops a model once it shares 20 registered frames with the models
+  before it) and with at most 6 models (`max_num_models` `[estimate]`; the default is 50), so a
+  later model can grow through every frame it links to. These are mapper settings, not
+  thresholds: the fraction is still counted on the largest model, and a capture that maps into
+  one model reads as before.
 - No automatic retry. The message suggests, in order: `matcher: exhaustive`, a higher
   `target_frames`, the spare take.
 

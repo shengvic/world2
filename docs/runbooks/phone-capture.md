@@ -1,7 +1,7 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
+- **Last updated:** 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 This is the guide for the person holding the phone (S4 §5, carried over unchanged), then the steps to
@@ -254,6 +254,7 @@ results silently.
 | Walking fast, or low light | blurred frames are dropped; gaps; cameras fail to register |
 | Panning on the spot | cameras register but geometry is flat or folded |
 | Bare walls filling the frame | registration breaks at that stretch; pre-flight's Soft stretch check reports it when it lasts over 2 s (section 7) |
+| Two parts of the place joined only through a stretch that does not link | COLMAP makes several models (the manifest's `n_models`, `model_sizes`); the fraction counts the largest. The mapper lets a later model grow through every frame it links to, so parts that link somewhere else end in one model; the frames of the dead stretch still do not register |
 | Loops not closed | the room drifts; walls doubled |
 | Little floor in view | tilted or wrongly sized world |
 | Something moved mid-capture | ghosts in the splat |

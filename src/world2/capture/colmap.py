@@ -11,6 +11,9 @@ from world2.common.log import get_logger
 
 log = get_logger("world2.capture")
 
+MAPPER_MAX_MODEL_OVERLAP = 100_000  # COLMAP's default is 20, which stops a model at 20 frames shared with earlier ones
+MAPPER_MAX_NUM_MODELS = 6  # COLMAP's default is 50; bounded, as each model may now grow to the whole place [estimate]
+
 
 class ColmapNoModel(RuntimeError):  # noqa: N818 - name fixed by the S4 plan
     """``incremental_mapping`` produced no model at all."""
@@ -23,8 +26,13 @@ def run_colmap(
     single_camera: bool = True,
     max_num_features: int = 8192,
     camera_model: str = "SIMPLE_RADIAL",
+    max_model_overlap: int = MAPPER_MAX_MODEL_OVERLAP,
+    max_num_models: int = MAPPER_MAX_NUM_MODELS,
 ) -> SparseModel:
-    """Runs pycolmap (CPU SIFT) and writes ``sparse/0`` + ``cameras.json`` + ``points.npz`` [verify API on 4.x]."""
+    """Runs pycolmap (CPU SIFT) and writes ``sparse/0`` + ``cameras.json`` + ``points.npz`` [verify API on 4.x].
+
+    The mapper runs with ``max_model_overlap`` and ``max_num_models`` set as given and every other option at
+    COLMAP's default."""
     import pycolmap
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -50,7 +58,10 @@ def run_colmap(
         pycolmap.match_exhaustive(str(db))
     sparse = out_dir / "sparse"
     sparse.mkdir(exist_ok=True)
-    maps = pycolmap.incremental_mapping(str(db), str(images_dir), str(sparse))
+    mapper = pycolmap.IncrementalPipelineOptions()
+    mapper.max_model_overlap = max_model_overlap
+    mapper.max_num_models = max_num_models
+    maps = pycolmap.incremental_mapping(str(db), str(images_dir), str(sparse), options=mapper)
     if not maps:
         raise ColmapNoModel("COLMAP registered no images")
     model_sizes = sorted((int(m.num_reg_images()) for m in maps.values()), reverse=True)
@@ -73,6 +84,7 @@ def run_colmap(
         "mean_reproj_error": sm.mean_reproj_error,
         "camera_model": sm.camera_model,
         "params": sm.camera_params,
+        "mapper": {"max_model_overlap": max_model_overlap, "max_num_models": max_num_models},
     }
     save_json(out_dir / "colmap_info.json", info)
     log.info("COLMAP: %s", info)

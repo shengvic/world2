@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-12-01 (S4; latest: the pre-flight check `orientation` warns on a portrait clip, §6.1; before it, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-12-02 (S4; latest: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -130,6 +130,13 @@ is present only when the stage filled it, so other manifests keep their shape.
   the threshold, the number and sizes of models, the lost stretches by frame name (`00003–00007`) and,
   in order, the suggestions `matcher: exhaustive`, a higher `target_frames`, the spare take. No
   automatic retry.
+- **Mapper options.** `run_colmap` passes `pycolmap.IncrementalPipelineOptions` to
+  `incremental_mapping` with `max_model_overlap` = `MAPPER_MAX_MODEL_OVERLAP` (100000; COLMAP's default
+  20 stops a model once it shares 20 registered frames with the models before it) and `max_num_models`
+  = `MAPPER_MAX_NUM_MODELS` (6 `[estimate]`; COLMAP's default 50); every other mapper option keeps
+  COLMAP's default. Both are keyword arguments of `run_colmap`, not scene keys. With the stop lifted a
+  model may grow through every frame it links to, so mapping time grows with the number of models COLMAP
+  starts; that is why the number is bounded. The registration gate above still counts the largest model.
 - **Pre-flight (S4 §6.2).** `world2.capture.preflight.run_preflight(source, kind, settings)` checks a
   `video` file or `photos` folder on CPU (numpy and cv2; no pycolmap) and never raises on a bad file.
   Report `preflight.json`, schema `world2.preflight/1`: `schema`, `source` (file name only), `kind`,
@@ -274,7 +281,8 @@ is present only when the stage filled it, so other manifests keep their shape.
   cannot share a process with torch on macOS); tests run the real maths in a torch-free child process.
 - `colmap/colmap_info.json`: `registered`, `images`, `points`, `matcher`, `maps`, `model_sizes`,
   `mean_reproj_error` (largest model, px), `camera_model` and `params` (its single camera's model and
-  full COLMAP parameter list). Intrinsics are read per model through `pycolmap.Camera`'s focal length
+  full COLMAP parameter list), `mapper` (`max_model_overlap`, `max_num_models`: the values the run
+  used). Intrinsics are read per model through `pycolmap.Camera`'s focal length
   and principal point, so `RADIAL` and `RADIAL_FISHEYE` read correctly; the distortion terms never
   reach `cameras.json`.
 - `colmap/database.db`, `colmap/sparse/0/{cameras,images,points3D}.bin`, `colmap/points.ply`.

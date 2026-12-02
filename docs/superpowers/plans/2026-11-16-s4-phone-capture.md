@@ -1,7 +1,7 @@
 # S4 — Own-place capture: implementation plan
 
 - **Status:** proposed 2026-11-16, revised after review round 1 (slices 1–4 planned); Task 6 (several clips of one place) added 2026-11-26 after the owner handed over three clips; Tasks 7–12 (the place and the run, slices 5–7) added 2026-11-26. Built in its own git worktree on its own branch, created after S1 Task 2 is committed
-- **Last updated:** 2026-12-01
+- **Last updated:** 2026-12-02 (ruling 42: the mapper's two options, Task 7e)
 - **Related:** `docs/specs/S4-phone-capture.md` (the binding spec), `docs/01-architecture.md` §6, `docs/05-prd.md` (FR-A1, FR-F1, FR-F2), `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/superpowers/plans/2026-11-16-s1-audited-baseline.md` (format model, gate register)
 
 **Spec:** `docs/specs/S4-phone-capture.md`. Where this plan and the spec disagree, the spec wins.
@@ -422,6 +422,26 @@ a hole in the spec or depart from its text; the task named in ruling 22 amends t
     a capture fails, and a person may accept the warn in the session log (S4-A7). No existing
     threshold, gate or scene file changes. If wrong: a person reads one warn on a portrait capture
     that would have registered anyway.
+42. **The mapper no longer stops a model at 20 shared frames (`max_model_overlap`); the number of
+    models is bounded (`max_num_models`).** COLMAP's incremental mapper may start several models.
+    By default it stops growing a model once that model shares 20 registered frames with
+    the models before it, and it starts up to 50. A capture that breaks at one stretch then stays
+    in pieces, however well the pieces link elsewhere. The owner's third recording of the living
+    room (2026-12-02, four landscape clips) registered 0.48 and 0.47 against the 0.9 gate, in 3 and
+    5 models. In a diagnostic mapping of 962 of its frames with COLMAP's defaults there were 9
+    models, the largest of 369 frames, and the later models ended at 20 frames shared with earlier
+    ones. With the stop lifted and at most 6 models, the largest model of the same 962 frames held
+    715. On the 593 frames the capture stage itself had ingested, lifting the stop changed nothing
+    (278 before and after): there the pieces do not link at all, and that recording stays rejected.
+    Task 7e makes `run_colmap` pass `pycolmap.IncrementalPipelineOptions` with `max_model_overlap`
+    100000 and `max_num_models` 6 `[estimate]` (the two values the diagnostics ran with) and record
+    both in `colmap_info.json`. The bound is there because, with the stop lifted, every model may
+    grow to the size of the room, so mapping time grows with the number of models (480 s and 638 s
+    for 608 and 725 frames with six models on the development machine). These are mapper settings:
+    no gate, pre-flight threshold or scene key changes, `registered_frac` is still counted on the
+    largest model, and a capture that maps into one model reads as before. If wrong: a capture that
+    splits takes longer to map than before and reads the same fraction, or a seventh model that
+    would have been the largest is never started.
 
 ---
 
