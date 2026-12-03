@@ -1,13 +1,13 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
+- **Last updated:** 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 This is the guide for the person holding the phone (S4 §5, carried over unchanged), then the steps to
 register the clip, check it and hand it over. It needs no code until section 6, the scene file. The owner
-records the step-4 clip (ADR-027). The numbers are first proposals: no phone clip has been through
-the pipeline yet.
+records the step-4 clip (ADR-027). The guide's numbers are first proposals. What the first clips showed is
+in section 9 (the rehearsal) and section 10 (the owner's living room).
 
 ## 1. Set up the phone
 
@@ -340,3 +340,137 @@ the stage it took 252.2 s.
 model). The §9 crop rule reads "not unsuitable", but that figure comes from the fit in finding 1, so the
 rule is not settled. On this run, therefore, the clip does not qualify. It could once the lens question
 is decided and a run gives a physical fit. The owner must also look through it before any upload (§6.5).
+
+## 10. Own-place findings
+
+The owner's living room, recorded on an iPhone 15 with the main lens, on the CPU of the development machine
+(macOS). The scene file is `configs/scene/living_room.yaml`: `target_frames: 720`, `max_side: 1280`,
+`min_sharpness: 20.0`, `matcher: exhaustive`, `camera_model: OPENCV`, `undistort: auto`,
+`min_registered_frac: 0.9`, `preflight: enforce`, `private: true`. The room was recorded four times. The
+first three recordings did not pass and were not used; no threshold, pre-flight limit or scene default was
+changed for any of them. Everything here is a number: no image of the place is in git.
+
+### The four recordings
+
+| | First, 2026-11-24 | Re-take, 2026-12-01 | Third, 2026-12-02 | Fourth, 2026-12-03 |
+|---|---|---|---|---|
+| Clips | 3 (`IMG_1622`, `1624`, `1625`) | 3 (`IMG_1798` … `1800`) | 4 (`IMG_1805` … `1808`) | 2 of 4 (`IMG_1820`, `1821`) |
+| Held | portrait | portrait | landscape | landscape |
+| Heights | chest, above head, below knee | chest | not stated | chest |
+| Length in all | 178.1 s | 229.1 s | 318.8 s | 221.2 s |
+| HDR video | on (HLG) | on (HLG) | on (HLG) | off (`bt709`) |
+| Pre-flight | warn | **fail** | **fail** | warn |
+| Blurred share (warn 0.20, fail 0.40) | 0.385 | 0.385 | 0.283 | 0.174 |
+| Neighbours that do not link (fail above 0.10) | 0.054 | 0.126 | 0.124 | 0.096 |
+| Frames kept | 469 | 471 | 530 | 610 |
+| `registered_frac` (gate 0.9) | 0.648 (304) | 0.501 (236) | 0.48 (256) | **0.926 (565)** |
+| Models, sizes | 4: 304, 105, 19, 3 | 5: 236, 132, 27, 19, 2 | 3: 256, 234, 2 | 1: 565 |
+| Mean reprojection error | 0.682 px | 0.651 px | 0.658 px | 0.638 px |
+
+- The first recording was run once more at `target_frames: 960`, the one retry allowed: 0.642 (429 of
+  668), four models. More frames did not join the lost part of the room.
+- The re-take and the third recording failed pre-flight, which stops a capture of record. Each was mapped
+  once with `-o preflight=report` to measure what pre-flight had predicted; the third was mapped again
+  with `-o source.min_sharpness=12` (0.47, 278 of 593, five models). These are diagnostic runs, not
+  captures.
+- The fourth recording holds two more clips (`IMG_1822`, `IMG_1823`, 183.9 s, chest height) held in
+  portrait. They are not used: the clips of one capture must decode to one frame size (section 6), and the
+  guide asks for landscape.
+
+### Why the first three failed
+
+1. **Plain surfaces.** In each of them the walk passed a stretch where a plain wall, a wardrobe or a
+   cabinet door filled the frame, or where a turn blurred it. In the first recording the frames there
+   hold a median of 22 to 70 keypoints, many of them under 20, against a median of 2,422 on the frames
+   that registered. The sharpness limit drops most of them, and those that stay do not match their
+   neighbours, so the chain of frames breaks at both ends of the stretch and COLMAP builds the room in
+   pieces. In the third recording 74.7 s, 23 % of the footage, was of this kind.
+2. **Portrait.** The first two recordings were held upright. The fitted camera then sees 34° sideways
+   against 57° in landscape, so less of the room carries from one frame to the next. Pre-flight did not
+   check it then; it warns now (`orientation`, section 7).
+3. **A mapper default, in part.** COLMAP stops a later model once it shares 20 frames with an earlier
+   one, so two halves of a room that do link can stay two models. On the third recording's own frames
+   lifting that stop changed nothing (largest model 278 of 593 either way). With 369 more frames added
+   through the turns it moved the largest model from 369 to 715 of 962 frames (0.74): more, and still
+   under the gate. The capture stage now runs with the stop lifted and at most six models (section 8).
+   The fourth recording was mapped with it and not without it, so its share in that result is not
+   measured.
+
+Denser sampling (720 to 960 frames, first recording: 0.64), a lower sharpness limit (20 to 12, third
+recording: 0.47) and extra frames inside the weak stretches (third recording: 0.74 of 962 frames; 0.84 of
+725 when only frames that link to a neighbour were added, at the lower sharpness limit) were each tried on
+footage in hand. None placed 0.9 of the frames. The cause was in the recording, not in the settings.
+
+### The capture of record (fourth recording, 2026-12-03)
+
+**Pre-flight** (`capture-check`): overall warn, exit 0, 30.2 s (32.4 s wall); 39.6 s inside the stage.
+
+| Check | Status | Value |
+|---|---|---|
+| format | pass | 221.24 s in all (125.32 s and 95.92 s; 1920 × 1080, 30 frames a second) |
+| projection | pass | 1.7778, both clips |
+| orientation | pass | landscape, both clips |
+| frame_count | pass | 610 frames would be kept (stride 9) |
+| sharpness | pass | 17.4 % blurred (17.1 % and 17.9 % by clip) |
+| soft_run | **warn** | longest 5.7 s (`IMG_1821`, 28.8–34.5 s); six more over 2 s (2.1 to 3.6 s) |
+| exposure | pass | 2.1 % badly exposed |
+| overlap | pass | 9.6 % of neighbours do not link (fail above 10 %); median shift 2.8 % of the width |
+| parallax | pass | 37.9 % of moves are turns on the spot |
+| loop | pass | both loops close |
+| join | pass | the two clips link; none unjoined |
+
+The `soft_run` warning was accepted: the mapping held one model above the gate, and the frames that did not
+register come in runs of nine at most.
+
+**Capture stage** (`uv run world2 stage capture --scene living_room`): status `done` in 1872.8 s
+(31.2 min), one run, no retry.
+
+| Figure | Value |
+|---|---|
+| frames kept | 610 of 6,636 (345 from `IMG_1820`, 265 from `IMG_1821`) |
+| `registered_frac` | 0.9262 (565 of 610; gate 0.9: passed) |
+| by clip | `IMG_1820` 0.9362 (323 of 345); `IMG_1821` 0.9132 (242 of 265) |
+| models, `model_sizes` | 1, [565] |
+| lost stretches | 45 frames in 8 runs of 1 to 9 frames: four in each clip |
+| `mean_reproj_error` | 0.638 px over all observations; 61,405 points |
+| by clip (mean over images) | 0.758 px and 0.788 px, both under twice the overall mean |
+| `camera_model`, params | `OPENCV`: fx 1180.56, fy 1176.00, cx 640.0, cy 360.0, k1 0.07973, k2 −0.13452, p1 −0.00171, p2 −0.00075 |
+| `focal_aspect` | 0.9961 (allowed 0.90 to 1.10) |
+| `max_distortion_px` | 9.92 px, so `undistort: auto` resampled the frames: `undistorted` true |
+| size before → after | 1280 × 720 → 1263 × 710 |
+| `valid_area_frac`, `source_used_frac` | 0.9730, 0.9934 |
+| `crop_unsuitable` | false |
+| mapper | `max_model_overlap` 100000, `max_num_models` 6 |
+
+Both clips are at chest height, so `proxy.camera_height_clip` is left unset and the world's size comes from
+the median height of every camera, set to `camera_height_m: 1.40`.
+
+### Findings
+
+1. A phone recording of an ordinary room can pass the capture gate with the settings above, on the fourth
+   attempt. The same room, phone and settings gave 0.48 to 0.65 three times before. What differed in the
+   recording that passed: landscape, HDR off, a blurred share of 17 % against 28 to 39 %, and 9.6 % of
+   neighbours unlinked against 12.4 to 12.6 % in the two that failed pre-flight.
+2. The margin is small on both counts: 0.926 against 0.9, and 9.6 % unlinked against a fail line of 10 %.
+3. Pre-flight's overlap check sorted the four recordings the right way round at its fail line: the two it
+   failed mapped at 0.50 and 0.48, and the one it passed with this warning mapped at 0.926. The first
+   recording passed it at 5.4 % and still mapped at 0.65; it was portrait, with the plain stretch in
+   every loop. `soft_run` was added after it and `orientation` after the re-take, for those two causes.
+4. The fit is physical: fy ÷ fx is 0.9961 on two loops at one height. The level-walk fault of the
+   rehearsal (section 9, finding 1) did not appear.
+5. Pre-flight took 41 s, 60 s, 209 s and 30 s on the four recordings (three, three, four and two 1080p
+   clips): 52 s a clip at most, inside the two minutes a clip of S4 §6.2 `[estimate]`.
+6. Loops at three heights were recorded only once, in the recording that also had the other faults, so
+   this capture does not say whether the guide's head-height and low loops help or hurt registration.
+
+### Proposals for the guide
+
+These are proposals for sections 1 to 3 (S4 §5). The guide is not changed here.
+
+- Say plainly: never let a plain wall, a door or a cupboard front fill the frame. Step back, or turn so
+  that furniture or a corner stays in view. The fourth loop, "facing outward along the walls", invites
+  exactly this in a room with plain walls.
+- Turn slowly at corners; turns are where the blur was.
+- Make "HDR video off" a firm step, with where the switch is on the phone.
+- Record one trial loop and run `capture-check` on it before recording the rest.
+- Say that every clip of one capture must be held the same way round, in landscape.

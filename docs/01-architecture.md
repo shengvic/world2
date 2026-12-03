@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-12-02 (S4; latest: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-12-03 (S4; latest: §6.3, `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -317,12 +317,13 @@ is present only when the stage filled it, so other manifests keep their shape.
   `world_T_recon` is then a similarity (`GaussianSet.transformed` / `Camera.transformed` handle it)
   and `metrics.metric_scale` records the factor (0.445 on `mipnerf360_room`). A capture of several clips
   held at different heights (S4 §5) names the clip the prior is measured on with `proxy.camera_height_clip`
-  (a clip file name from the capture's `frames/meta.json`, e.g. `IMG_1622.MOV` at 1.40 m on `living_room`):
+  (a clip file name from the capture's `frames/meta.json`, e.g. `IMG_1622.MOV`):
   the median is then taken over that clip's cameras only (`proxy/metric_scale.py`). An unknown name, a
   capture without a clip list or a clip with no registered camera stops the stage. Unset, every camera
-  counts, as before. Whenever the capture lists clips, `diagnostics.clip_heights` in the proxy manifest
-  gives each clip's camera count and median, min and max height above the floor in the scaled world frame
-  (the cameras of the `max_views` subset).
+  counts, as before (`living_room`: both clips of its capture are at chest height, 1.40 m). Whenever the
+  capture lists clips, `diagnostics.clip_heights` in the proxy manifest gives each clip's camera count and
+  median, min and max height above the floor in the scaled world frame (the cameras of the `max_views`
+  subset).
 - Room rectangle (`planes.estimate_room_layout`): the largest connected patch of floor Gaussians
   (a hallway floor beyond a doorway is a separate patch) gives the visible floor; each side is pushed
   outward to the strongest vertical plane within 2.5 m (the wall behind the sofa), else by 0.3 m;
