@@ -1,7 +1,7 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
+- **Last updated:** 2026-12-04 (§10: the chain on Kaggle, the results of `living_room`, the camera height as measured, whether the pre-flight warnings were right); 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 This is the guide for the person holding the phone (S4 §5, carried over unchanged), then the steps to
@@ -460,8 +460,158 @@ the median height of every camera, set to `camera_height_m: 1.40`.
    rehearsal (section 9, finding 1) did not appear.
 5. Pre-flight took 41 s, 60 s, 209 s and 30 s on the four recordings (three, three, four and two 1080p
    clips): 52 s a clip at most, inside the two minutes a clip of S4 §6.2 `[estimate]`.
-6. Loops at three heights were recorded only once, in the recording that also had the other faults, so
-   this capture does not say whether the guide's head-height and low loops help or hurt registration.
+6. The capture of record has one camera height, not the guide's three. Loops at three heights were
+   recorded only in the first recording, which failed for the other reasons above. The re-take and the
+   fourth recording are at chest height only (owner, 2026-12-01 and 2026-12-03); the third recording's
+   heights were not stated. After the re-take the owner was asked for a chest-height trial loop first, on
+   the same route. What was measured is that one height. The proxy's floor fit took the thin-floor path on
+   the capture's 61,405 sparse points (3,221 inliers, tilt 1.54° to the camera-up hint, no warning) and
+   reads the median camera 1.4596 capture units above the floor, spread 0.1605 ((p95 − p5) / median). The
+   owner's chest height of 1.40 m (stated 2026-11-24, not taped) then gives a metric scale of 0.9592. On
+   the proxy's 120 views the two clips' median heights are 1.363 m (`IMG_1820`, 69 cameras) and 1.426 m
+   (`IMG_1821`, 51 cameras). The scale is not checked against a taped length (`S4.scale_error`, v1.1),
+   and this capture does not say whether the guide's head-height and low loops help or hurt
+   registration.
+7. Whether the pre-flight warnings were right. First recording: `warn` (blurred share 0.385, over the
+   0.20 warn line), accepted then because a warning does not stop a capture; it mapped at 0.648, so the
+   warning was borne out. Re-take and third recording: `fail` on overlap (12.6 % and 12.4 % of neighbours
+   unlinked); mapped for diagnosis only, at 0.50 and 0.48, so the fails were right. The third also warned on
+   sharpness (0.283) and `soft_run`. Fourth recording: `warn` on `soft_run` only (longest soft stretch
+   5.7 s against 2.0 s `[estimate]`), accepted on 2026-12-03 because the mapping placed 0.926 of the frames
+   in one model, both clips above 0.91, with no lost run longer than nine frames. That warning did not stop
+   registration; one capture does not say whether its 2.0 s line is too strict.
+
+### The chain on Kaggle (2026-12-03 and 2026-12-04)
+
+The capture was uploaded as the private dataset `world2-capture-living-room` (v1); every kernel of the chain
+is private as well (checked 2026-12-04). The results page is `docs/results/living_room.md`; the acceptance
+report reads **`fail`**: 16 pass, 1 fail, 6 pending, 1 exception, 9 not in scope. The binding fail is
+`M4.planning`; the logged `S4.real_reloc_position` fails too.
+
+**Commands.** An own capture is a private dataset, not a kernel, so the stages whose config lists `capture`
+upstream are pushed without it: `--upstream ""` for recon, `--upstream recon` for proxy and
+`--upstream proxy` for name_objects; the later stages keep their configured upstreams.
+
+**Versions and times.** recon ran at `world2-src` 65 (commit `cb0a1fe`), every later stage at 67
+(`4814eeb`); proxy is kernel v3 and name_objects v2, the rest v1. The times are each manifest's
+`metrics.seconds` and the end of each kernel log (session time). Every manifest of this chain has
+`started` equal to `finished`, so neither is read from those two stamps. name_objects and eval run on CPU
+(`accelerator: null`) and are not GPU time.
+
+| stage | `seconds` | log end (s) | GPU-hours on the page |
+|---|---|---|---|
+| recon | 726.55 | 783.7 | 0.2018 |
+| proxy (v3) | 513.87 | 569.9 | 0.1427 |
+| name_objects (v2, CPU) | 256.48 | 314.7 | — |
+| rollouts | 743.00 | 798.3 | 0.2064 |
+| reloc_real | 1380.61 | 1432.8 | 0.3835 |
+| jepa_features | 248.52 | 319.8 | 0.0690 |
+| jepa_train | 4290.96 | 4361.0 | 1.1919 |
+| jepa_plan_eval | 210.13 | 302.3 | 0.0584 |
+| eval (CPU) | 12.97 | 80.9 | — |
+| total | | | **2.2538** (gate `S4.gpu_hours` 2.254, ≤ 6 `[estimate]`: pass, logged) |
+
+The rule is the eval report's: the sum of `metrics.seconds` ÷ 3600 over the stages whose
+`configs/kaggle/<stage>.yaml` names an accelerator, kernel start-up left out. Beside it, not in it: the two
+failed proxy sessions below took 435.1 s (0.1209 h, to the last line of its log) and 598.7 s (0.1663 h),
+0.2872 h together. Kaggle's own counter read 0.00 h used of 30 on 2026-12-03 and 2.67 h used on 2026-12-04
+after the chain. rollouts and reloc_real each waited about 78 to 80 minutes in Kaggle's queue before they
+started; the last three kernels did not wait.
+
+**Proxy: two failed sessions and their fixes.**
+
+1. Kernel v1 (`cb0a1fe`) was killed for memory after about 418 s; its manifest still reads `running`. The
+   floor fit had run on the splat's Gaussian means, which hold floaters under the floor (8.65 % of the
+   means lie more than 0.05 capture units under it, measured in a local check, 2026-12-04): it found 11
+   inliers and a metric scale of 0.077 (0.9592 on the run of record), and at that scale `main_cluster`'s
+   pair list grew past memory. The old fit on the capture's sparse points would not have been safe either: it
+   gave a slab tilted 25.64° with 12.43 % of the points under it (local check, 2026-12-03). The RANSAC
+   tolerances are in capture units, not metres. Fixes: a thin-floor path on the capture's sparse points
+   (`7f95613`; the RANSAC path is unchanged), and `main_cluster` keeps its pair list only up to 5,000,000
+   pairs and uses grid cells beyond that, with the same result (`923195e`; 96.8 million pairs at the right
+   scale against 11.28 billion at the wrong one, peak 0.57 GB, local check 2026-12-04).
+2. Kernel v2 (`923195e`) finished but failed the settle check: `sim_sanity.ok` false, `max_speed` 8.1016,
+   object 46 moved 15.79 m. Object 46, dynamic, overlapped the smaller static object 27 by about 0.2 m on
+   every axis and was launched out of the room: the overlap pass skipped every neighbour of smaller volume,
+   against its own docstring and `docs/01` §6 (measured in a local diagnosis, 2026-12-04). Its manifest reads
+   `done` all the same. Fix (`4814eeb`): a dynamic box that overlaps a neighbour by more than 3 cm on every
+   axis is fixed, whatever the two sizes; of two dynamic boxes that overlap, both are fixed. Object 46 of
+   `living_room` is now static, and object 11 of `mipnerf360_room` would become static on its next proxy
+   run; no stored evidence was run again.
+
+**Proxy v3, the world of record.** 69 objects (87 raw boxes, 128 groups, 4 walls), 10 dynamic. Mobility:
+22 on the floor, 5 supported, 21 fixed for want of support, 3 fixed for overlap, 6 fixed as thin. The floor
+polygon is 129.36 m² and the room bounds −7.25 to 8.15 m by −3.82 to 4.58 m: far larger than the room,
+because they follow the splat's extent, floaters included. The ceiling is the 2.6 m default. Mask
+agreement: median 0.511 (`M2.mask_iou` ≥ 0.5: passes narrowly), mean 0.2925 before refinement and 0.4957
+after, on 120 of 565 views. The settle check passes (`M2.mjcf_settles`; deterministic, largest penetration
+3.733e-05 m, largest final speed 0.001819 m/s), **but two objects still move far while it settles**: object
+51 by 1.489 m and object 25 by 0.114 m (`sim_sanity.moved`); the rest move under 6 mm. Naming (CLIP, kernel
+v2): 11 of 69 objects named (0.159), mean confidence 0.452: table 4, bush 2, box, cabinet, sofa, television
+and trash_bin 1 each. "bush" is an outdoor label in a living room.
+
+**Rollouts.** 300 rollouts, 18,000 frames (A* 135, press 108, walk 57), deterministic. 46 % of the steps
+are stopped, 36 % turning and 11.5 % blocked (108 rollouts, 2,071 blocked steps); the mean speed is
+0.137 m/s. The robot's coverage mask blocks 63.6 % of its 0.1 m grid (measured in a local diagnosis,
+2026-12-04), so the robot moves in a few small pieces of floor. The M4 gates that pass
+(`M4.latent_gain` 0.3798, `M4.pose_error` 0.06706 m, `M4.critic_auroc` 0.8404, logged `M4.blocked_auroc`
+0.9599) were measured on that motion. They say less about this world than the same gates say about the
+room scene. How many A* rollouts found no path was not measured.
+
+**Training and critic.** jepa_train is the largest GPU item (1.1919 of 2.2538 h). On the rollout split the
+gate reads, 630 held-out windows, the latent gain over copy-last is 0.4429, 0.4277, 0.3990, 0.3798, 0.3569
+and 0.3511 at horizons 1 to 6; the pose head reads 0.06706 m and 2.367°; the blocked head 0.9599 AUROC
+(precision 0.7589, recall 0.7759). The window split, reported beside it and not the gate's split, reads
+far better (blocked AUROC 0.9961, pose 0.01821 m): windows of one rollout sit on both sides of it. The
+critic's 0.8404 is a mean over three kinds of wrong clip: reversed 0.9922, shuffled 0.9778 and
+wrong actions 0.5511, which is near chance.
+
+**Planning: no episode ran.** `M4.planning` reads 0.0, and that 0.0 is a reading from zero episodes: in all
+four arms the evaluation asked for 20 goals and skipped all 20 (`n_requested_goals` 20, `n_skipped_goals`
+20, `n_goals` 0). The page prints it as "0 / 0" and "nan from nan". The cause was measured in a local
+diagnosis on the proxy v3 program with the stage's settings (0.1 m cells, inflation 0.35 m, robot radius
+0.3 m, coverage `min_frac` 0.1), 2026-12-04. The coverage mask keeps 56.52 m² of the grid (a region 14.4 by
+6.8 m); box footprints, walls and cells outside the polygon take 23.37 m² of that. Free floor inside the
+coverage, by inflation:
+
+| inflation (m) | free floor (m²) | pieces | largest piece (m²) |
+|---|---|---|---|
+| 0 | 33.15 | 13 | 19.33 |
+| 0.05 and 0.10 | 19.42 | 23 | 5.60 |
+| 0.15 and 0.20 | 8.17 | 27 | 1.43 |
+| 0.25 and 0.30 | 3.06 | 18 | 0.92 |
+| 0.35 and 0.40 | 0.72 | 6 | 0.43 (0.9 by 1.0 m) |
+
+At the stage's inflation under 1 m² of floor is free, in six pieces, the largest 0.9 by 1.0 m. The evaluation's sampler on that grid gave 0, 0 and 1 of 20 episodes for seeds 0, 1 and
+2; without the coverage mask, or with it and no inflation, it gave 20 of 20. Rollouts still move because
+their goal sampler differs: at least 1.0 m apart with no upper limit, the longest of up to 40 tries,
+against 1.0 to 3.0 m and 50 tries in the evaluation. Ruling of 2026-12-04: zero episodes is a measured
+result of this place; nothing is tuned and nothing is run again.
+
+**Re-localisation on real photos.** 40 of the 71 held-out frames, each started from its COLMAP pose moved
+0.10 to 0.25 m and 5 to 12° in the plane (median start offset 0.1917 m and 10.07°), with a fine pass at
+0.1 m and 5°; `gain_offset` off; gsplat.
+
+| arm | median (m / °) | worst (m / °) | within 0.1 m | within 5° | both |
+|---|---|---|---|---|---|
+| real photos | 0.2242 / 3.299 | 0.567 / 10.89 | 0.20 | 0.875 | 0.175 |
+| control_rendered | 0.2316 / 3.246 | 0.588 / 7.10 | 0.225 | 0.85 | 0.225 |
+| control_no_offset | 0.000 / 0.00 | 0.137 / 0.00 | 0.95 within one search step | | |
+
+`S4.real_reloc_position` (≤ 0.1 m `[estimate]`) fails and `S4.real_reloc_rotation` (≤ 5° `[estimate]`)
+passes; both are logged. The rendered control, which puts the splat's render at the reference in place of the photo,
+misses the position limit by as much as the real photos, and the no-offset control holds. The miss is in the search
+from an offset start, not in the photos. Ruling of 2026-12-04: no re-run with `gain_offset`.
+
+**Owner statements.** Nothing sensitive is in view: 2026-11-24 (first recording), 2026-12-01 (re-take)
+and 2026-12-03 (the fourth recording, the capture of record; this is the statement that covers what was
+uploaded). The third recording has no statement; neither it nor anything made from it was uploaded.
+
+**Not measured here.** Pending: `M0.check_green` (no green CI run of a commit), `M1.ply_opens` (owner
+attestation), `M1.resume_steps` and `M1.resume_psnr` (no resume run of this scene), `M3.silhouette_alignment`
+(owner decision), `M3.throughput` (no throughput run). Exception: `M3.depth_alignment`, read from the
+ADR-024 dense profile. Nine gates are not in scope (`M4.blocked_motion`, the three M5 refiner gates, the
+four S3 edit gates and `S4.scale_error`, which is v1.1).
 
 ### Proposals for the guide
 

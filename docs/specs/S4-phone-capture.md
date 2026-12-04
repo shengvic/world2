@@ -1,7 +1,7 @@
 # S4 — Own-place capture (roadmap step 4)
 
-- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022); not started. Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-12-02 (§6.4: the mapper runs with the stop at 20 shared frames lifted and at most 6 models); 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022); not started. Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Built and reviewed 2026-12-04 on the branch `s4/phone-capture`, not accepted: the owner's fourth recording (two landscape clips, 2026-12-03) ran capture to eval as `living_room`, and its acceptance report reads `fail` (16 pass, 1 fail, 6 pending, 1 exception, 9 not in scope). The binding `M4.planning` reads 0.0 from zero episodes (the evaluation skipped 20 of 20 requested goals; no episode ran), and the logged `S4.real_reloc_position` fails at 0.2242 m, with the rendered control missing it too (§7). ADR-039 (proposed) records the S4 thresholds as measured; the owner accepts. Thresholds tagged `[estimate]` await the owner
+- **Last updated:** 2026-12-04 (Status; §7: each criterion's state; §6.7 and §10: the `[verify]` marks this run settled); 2026-12-02 (§6.4: the mapper runs with the stop at 20 shared frames lifted and at most 6 models); 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
 - **Related:** `docs/05-prd.md` (FR-A1, FR-F1 … FR-F5, NFR-1, NFR-4, NFR-10), `docs/01-architecture.md` (capture), `docs/runbooks/kaggle-run.md`, `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/specs/S1-audited-baseline.md` (acceptance report), `docs/specs/S6-360-footage.md` (360 footage, v1.1), `src/world2/stages.py`, `src/world2/capture/`, `src/world2/eval/relocalize.py`
 
 ## 1. Intent
@@ -426,8 +426,12 @@ find where it was taken?
      worst 0.077 m and 0.75°.
   2. No offset at the start: the result must stay within one grid step of the reference.
 - **Known weakness.** The score compares pixels. A real photo and a render differ in exposure and
-  white balance; a per-frame gain and offset fit may be needed `[verify]`. If it is added, it is
-  added for both the real frames and the control.
+  white balance; a per-frame gain and offset fit may be needed. If it is added, it is
+  added for both the real frames and the control. Settled on `living_room` (2026-12-04): the fit is
+  built (`gain_offset`, off by default) and was not run. The rendered control, which has no exposure
+  or white-balance difference, misses the position limit by about as much as the real photos (0.2316
+  against 0.2242 m median), so the miss lies in the search from an offset start, not in the photo's
+  colour; no re-run with the fit was made (ADR-039).
 - Output: `artifacts/reloc_real/<scene>/real-reloc.json` (schema `world2.real-reloc/1`), written by
   the stage `reloc_real` (T4, after `proxy`) and read by the report and the acceptance report.
   The three arms (`real`, `control_rendered`, `control_no_offset`) each give median and worst
@@ -496,34 +500,67 @@ part).
 - [ ] **S4-A1** CPU: on a SimRoom clip the pre-flight passes; on a blurred copy it fails naming
       sharpness; on a 2:1 file it fails naming 360 footage; on a clip that only turns it warns or
       fails naming parallax. Each run takes under 2 minutes and writes `preflight.json`.
+      State (2026-12-04): met on the CPU (`tests/test_preflight.py`). On the owner's four recordings
+      pre-flight took 30.2 s to 209.3 s (at most 52 s a clip).
 - [ ] **S4-A2** CPU: SimRoom frames bent with a known radial term, then undistorted with that
       term, match the straight renders at ≥ 35 dB `[estimate]` inside the valid area; the written
       `cameras.json` holds pinhole fields only.
+      State: met on the CPU (`tests/test_lens.py`).
 - [ ] **S4-A3** CPU: given distortion above the limit and `undistort: false`, the stage fails and
       the message carries the pixel figure.
+      State: met on the CPU (`tests/test_lens.py`).
 - [ ] **S4-A4** CPU: given a sparse model with 80 % of frames registered, the stage ends `failed`
       and the manifest and registry record carry the fraction, the model sizes and the lost frame
       names; at 95 % it passes.
+      State: met on the CPU (`tests/test_capture_registration.py`).
 - [ ] **S4-A5** CPU: `min_sharpness`, `camera_model`, `undistort`, `min_registered_frac` and
       `preflight` set in a scene file reach the code that uses them.
+      State: met on the CPU (`tests/test_lens.py`).
 - [ ] **S4-A6** Existing scenes: `make check` and `make e2e-cpu` pass with no scene file changed.
+      State: met; `make check` and `make e2e-cpu` pass on the branch head (2026-12-04).
 - [ ] **S4-A7** Team capture: pre-flight ends pass, or warn with each warning accepted in the
       session log; `registered_frac` ≥ 0.9 `[estimate]`.
+      State: met on the capture of record (fourth recording, two clips): pre-flight warn on `soft_run`
+      (longest soft stretch 5.7 s), accepted in the session log of 2026-12-04 with the reason;
+      `registered_frac` 0.9262 (565 of 610). The capture has one camera height (chest), not the guide's
+      three; the runbook says why.
 - [ ] **S4-A8** Team capture: the chain capture → eval completes with one new scene file and no
       scene-specific code; the acceptance report exists; each scene gate passes or is listed as
       failed with its evidence.
+      State: the chain ran capture to eval on `living_room` with one new scene file and no
+      scene-specific code; the acceptance report `docs/results/living_room.acceptance.json` exists and
+      reads `fail`. The binding gate that fails is `M4.planning`: 0.0 from zero episodes (20 of 20
+      requested goals skipped, every arm; `jepa_plan_eval` `success_rate`). `M2.mjcf_settles` passes
+      while object 51 moves 1.489 m and object 25 moves 0.114 m during the settle (`sim_sanity.moved`);
+      the M4 gates that pass were measured on rollouts confined to small pieces of floor (`docs/03`
+      §4.8).
 - [ ] **S4-A9** Team capture: re-localisation on ≥ 10 held-out real frames is reported with both
       controls; median ≤ 10 cm and ≤ 5° `[estimate]`, or the miss is recorded as a finding.
+      State: measured on 40 held-out real frames with both controls (`real-reloc.json`): real 0.2242 m
+      and 3.299° median; the logged position gate fails, rotation passes. The rendered control reads
+      0.2316 m and 3.246° (it misses the position limit too); the no-offset control stays at the
+      reference (median 0 m). Recorded as a finding (ADR-039).
 - [ ] **S4-A10** Summed GPU-hours ≤ 6 `[estimate]`, from manifests.
+      State: 2.254 GPU-hours (`report.json` `gpu_hours.total`), under 6. The two failed proxy sessions
+      (0.2872 h together) are stated beside it, not inside it (`docs/03` §4.8).
 - [ ] **S4-A11** No file from the capture is tracked by git, and no image of the place either
       (frame, splat, render or thumbnail); the results page carries numbers only; the Kaggle
       dataset is private; the session log records who looked through the clip before upload and
       that nothing sensitive was in view (ADR-025).
+      State: met. `git ls-files` holds no capture file and no image of the place; the page carries
+      numbers only; the capture dataset and every kernel are private (checked 2026-12-04); the owner's
+      statement of 2026-12-03 covers the capture of record (session log, 2026-12-04).
 - [ ] **S4-A12** `docs/results/<scene>.md` is generated; `docs/01` describes lens handling and the
       registration gate; the guide is a runbook; an ADR records the thresholds as measured.
+      State: met by this branch: `docs/results/living_room.md` is generated; `docs/01` §6 describes lens
+      handling and the registration gate; the guide is `docs/runbooks/phone-capture.md`; ADR-039
+      (proposed) records the thresholds as measured.
 - [ ] **S4-A13** The report names the capture source (fresh phone clip, or registered flat clip)
       and its lens. If the second option was used, the session log says which of the two cases
       in §6.5 applied.
+      State: met; the page's Capture section names the source (own clips, two), the device as the scene
+      file states it, and the lens (`OPENCV`, largest distortion 9.9 px, undistorted). The second option
+      was not used.
 
 ## 8. Build order
 
@@ -592,7 +629,8 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 
 **Left to the builder**
 
-- The undistortion call (pycolmap's own, or OpenCV with the fitted terms) `[verify]`.
+- The undistortion call (pycolmap's own, or OpenCV with the fitted terms). Built: the maps come from
+  `pycolmap.Camera` with the fitted model, and `cv2.remap` samples the frames (`capture/lens.py`).
 - The feature matcher used by the overlap and parallax checks.
 - Whether the gain and offset fit is needed, and the finer search pass.
 - The exact wording of each pre-flight sentence.

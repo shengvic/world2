@@ -25,10 +25,11 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   needs a green CI run of its commit, none yet), garden `M1.resume_*` and `M3.throughput` (no garden run). Room
   blocked motion fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013;
   measured again by S2, below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass;
-  garden M4 gates are split `legacy`. Latest checks: 986 CPU tests pass in `make check` on `c5a27c5` (2026-11-23),
-  full CPU e2e passes (2026-11-18), and CI on `main` (`173bfb5`) fails in two test defects (`viewer` passes).
+  garden M4 gates are split `legacy`. Latest checks: 1151 CPU tests pass in `make check` on the Task 11 head
+  `6cdf205` of `s4/phone-capture` (2026-12-04), full CPU e2e passes (2026-12-04), and CI on `main` (`173bfb5`)
+  fails in two test defects (`viewer` passes).
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are on `main` (below); S4
-  waits on the owner in `.worktrees/s4-phone-capture`. The owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` =
+  is built on its branch (below), not merged. The owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` =
   `173bfb5`); that accepts ADR-036 (ADR-037) and no spec. The two CI defects are in tests only; the fix is on the
   branch `fix/ci-linux-tests` (`c5a27c5`, not pushed). The spec branches and `codex/new-approach` are not pushed.
 - **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; on `main`, not accepted):**
@@ -52,12 +53,24 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   splat, object boxes and names, replays rollout tracks, previews and exports an edit file `world2.edits/1`, and
   `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 and ADR-033 are proposed.
   S5-A10 awaits the owner's bench on the reference device; the CI viewer job in `.github/` awaits owner review.
+- **S4 own-place capture (built and reviewed 2026-12-04, branch `s4/phone-capture` in
+  `.worktrees/s4-phone-capture`; not merged, not accepted):** plan `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`,
+  Tasks 1–12. Scene `living_room`: the fourth recording of the owner's living room (two landscape clips at chest
+  height, 2026-12-03; owner's privacy statement of that day), run on the free T4; acceptance `fail` (16 pass,
+  1 fail, 6 pending, 1 exception, 9 not in scope; page `docs/results/living_room.md`, numbers only). The binding
+  `M4.planning` reads 0.0 from zero episodes: no episode ran (20 of 20 requested goals skipped), because under
+  1 m² of free floor is left at the stage's clearance. The logged `S4.real_reloc_position` fails (0.2242 m
+  against 0.1 m `[estimate]`; the rendered control misses too, 0.2316 m). The passing M4 gates were measured on
+  rollouts confined to small pieces of floor; `M2.mjcf_settles` passes while object 51 moves 1.489 m and object 25
+  0.114 m during the settle. GPU: `S4.gpu_hours` 2.254 of 6; beside it, two failed proxy sessions took 0.2872 h,
+  fixed by the thin-floor path, a bounded-memory `main_cluster` and the overlap rule. ADR-039 is proposed
+  (`docs/runbooks/phone-capture.md` §10, `docs/03` §4.8).
 - **Integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`; PR #3 against `main`, merged by the owner
   2026-11-23; no spec accepted):** S2, S3 and S5 are merged on top of S1. The merge re-recorded S2's three
   value goldens after S3's stable tie order in the CPU renderer (428 floats moved, no discrete value) and
   regenerated the viewer's edit schema from S3's final `EditFile` model. S4 (phone capture) is not in the merge:
-  its Tasks 5–6 wait on the owner's drive and clip. A whole-branch review (0 Critical, 3 Important, 7 Minor) and
-  one fix wave followed; the re-review reads every finding addressed. On 2026-11-23 `main` was merged in with the
+  at the time its Tasks 5–6 waited on the owner's drive and clip (S4 bullet above). A whole-branch review
+  (0 Critical, 3 Important, 7 Minor) and one fix wave followed; the re-review reads every finding addressed. On 2026-11-23 `main` was merged in with the
   v1.0 tree kept: Part H of `main` is not carried (ADR-036, accepted by the merge, ADR-037). Record: the last
   three entries of `memory/SESSION_LOG.md`.
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
@@ -98,7 +111,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   sensitive in view is not captured during development. The free T4 stays the default and the
   reference.
 - Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033,
-  ADR-035, ADR-036 and ADR-037; ADR-034 is unused).
+  ADR-035, ADR-036, ADR-037 and ADR-039; ADR-034 is unused; ADR-038 is reserved by the check-tier branch).
 
 ## Doc map
 | Doc | What it decides |
