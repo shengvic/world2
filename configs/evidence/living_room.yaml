@@ -1,0 +1,81 @@
+# Evidence map for `living_room`, the owner's phone capture (spec S4 §6; S4 plan task 11). Paths are relative
+# to their base: `evidence` = the --evidence-root (default out/, never committed), `repo` = a committed file of
+# this repository. `kernel` names the Kaggle kernel that wrote the file (owner/slug; the version is the one
+# pulled). `world2 acceptance --scene living_room` reads this map.
+#
+# Each source is one stage's own metrics.json as pulled from its kernel (text files only: no image, splat or
+# weight of the place is kept), so the register's default keys apply and this map has no overrides. Kernel
+# versions pulled: recon v1, proxy v3, name_objects v2, rollouts v1, reloc_real v1, jepa_features v1,
+# jepa_train v1, jepa_plan_eval v1, eval v1. recon ran at world2-src v65, every later stage at v67 (the two
+# proxy fixes lie between them and do not touch recon). The capture stage ran on the owner's machine
+# (registration is CPU work); its manifest is under capture/living_room/.
+#
+# The proxy kernel ran three times. v1 was killed for memory and v2 failed the settle check; both were code
+# defects, fixed on the branch, and neither is evidence here. Their pulled text stays beside the session of
+# record (kaggle/living_room/proxy/, attempts/proxy-v1/, proxy-v2/) and their GPU time is stated beside
+# S4.gpu_hours on the results page, not inside it.
+#
+# The predictor is trained on the rollout split; jepa_train states it (`split`) and jepa_plan_eval states the
+# split of the weights it loaded (`held_out.trained_split`).
+#
+# The planning evaluation ran no episode on this place: all 20 requested goals were skipped (`n_goals` 0,
+# `n_skipped_goals` 20), because the robot's grid has almost no free floor inside the covered part of the
+# room. `success_rate` 0.0 is therefore a reading from zero episodes, and M4.planning fails on it. Nothing
+# was tuned and the stage was not run again.
+#
+# Not run on this place, so not in this map: the resume test and its shared-prefix diagnostic (M1.resume_*)
+# and the throughput verification (M3.throughput) stay pending. No refiner, no edit, no blocked-motion
+# evaluation and no scale check: those gates are not in scope.
+scene: living_room
+kind: real
+stages: [capture, recon, name_objects, proxy, rollouts, jepa_features, jepa_train, jepa_plan_eval, reloc_real,
+         eval]
+synthetic: simroom
+sources:
+  # --- M0 (repo gates) ---
+  smoke_metrics:
+    path: kaggle/smoke/simroom/artifacts/smoke/simroom/metrics.json
+    base: evidence
+    kernel: shengruan/world2-smoke-simroom
+  check_record:
+    path: validation/check-record.json
+    base: evidence
+  # --- the capture, registered on the owner's machine ---
+  capture_manifest:
+    path: capture/living_room/manifest.json
+    base: evidence
+  # --- one source per stage kernel ---
+  recon_metrics:
+    path: kaggle/living_room/recon/artifacts/recon/living_room/metrics.json
+    base: evidence
+    kernel: shengruan/world2-recon-living-room
+  name_objects_metrics:
+    path: kaggle/living_room/name_objects/artifacts/name_objects/living_room/metrics.json
+    base: evidence
+    kernel: shengruan/world2-name-objects-living-room
+  proxy_metrics:
+    path: kaggle/living_room/proxy-v3/artifacts/proxy/living_room/metrics.json
+    base: evidence
+    kernel: shengruan/world2-proxy-living-room
+  rollouts_metrics:
+    path: kaggle/living_room/rollouts/artifacts/rollouts/living_room/metrics.json
+    base: evidence
+    kernel: shengruan/world2-rollouts-living-room
+  jepa_metrics:
+    path: kaggle/living_room/jepa_train/artifacts/jepa_train/living_room/metrics.json
+    base: evidence
+    kernel: shengruan/world2-jepa-train-living-room
+    split_key: split
+  jepa_plan_eval:
+    path: kaggle/living_room/jepa_plan_eval/artifacts/jepa_plan_eval/living_room/metrics.json
+    base: evidence
+    kernel: shengruan/world2-jepa-plan-eval-living-room
+    split_key: held_out.trained_split
+  real_reloc:
+    path: kaggle/living_room/reloc_real/artifacts/reloc_real/living_room/real-reloc.json
+    base: evidence
+    kernel: shengruan/world2-reloc-real-living-room
+  eval_report:
+    path: kaggle/living_room/eval/artifacts/eval/living_room/report.json
+    base: evidence
+    kernel: shengruan/world2-eval-living-room
