@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-12-03 (S4; latest: §6.3, `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-12-04 (S4; latest: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -309,9 +309,16 @@ is present only when the stage filled it, so other manifests keep their shape.
   co-occurrence = `MᵀM`, votes = `M·S`); the refiner sees the `refine_max_views` largest masks per object
   and at most `refine_max_fev` Powell evaluations. The floor is the lowest RANSAC plane (local-neighbour
   hypotheses, heights along the camera-up hint) with ≥ 25 % of the best plane's inliers and every camera
-  ≥ 0.3 m above it; the best-supported plane within 0.2 m of it wins. Room estimation ignores Gaussians
-  more than 0.3 m under the floor. SAM 2 gives no labels, so real-scene objects are `object_<id>` with
-  size-based priors.
+  ≥ 0.3 m above it; the best-supported plane within 0.2 m of it wins. When no RANSAC plane holds 5 % of the
+  points (a floor seen thinly, e.g. under furniture, with floaters beneath it), the thin-floor path takes over:
+  over a cone of 15° around the camera-up hint (1° rings, 24 azimuths) it scores each height window of width
+  IQR/8 (IQR of the point heights along the hint) by its points minus every point beneath it, keeps the best
+  window that lies below every camera and refines the plane by at most 4 least-squares rounds inside the
+  window. It is fitted on the capture's sparse points (`points.npz`, at least 100) when the capture has them,
+  because floaters of the splat sit below the floor; without them it runs on the Gaussian means and the stage
+  logs a warning. It assumes the mean camera up is within about 10° of the floor normal. The RANSAC path is
+  unchanged. Room estimation ignores Gaussians more than 0.3 m under the floor. SAM 2 gives no labels, so
+  real-scene objects are `object_<id>` with size-based priors.
 - Metric scale: COLMAP frames are not metric. With `metric_scale: camera_height` the floor-aligned
   cloud is scaled so the median camera height equals `camera_height_m` (1.5 m, hand-held capture);
   `world_T_recon` is then a similarity (`GaussianSet.transformed` / `Camera.transformed` handle it)
@@ -324,6 +331,13 @@ is present only when the stage filled it, so other manifests keep their shape.
   capture lists clips, `diagnostics.clip_heights` in the proxy manifest gives each clip's camera count and
   median, min and max height above the floor in the scaled world frame (the cameras of the `max_views`
   subset).
+  `diagnostics.floor_fit` in the proxy manifest records the fit whenever the floor is fitted: `path`
+  (`candidate` or `thin_floor`), `fit_points` and `check_points` (`gaussians` or `sparse_points`),
+  `n_check_points`, `inliers`, `tilt_deg` (to the camera-up hint), `band` (the window width in capture
+  units; null on the RANSAC path), `below_frac` (share of the check points more than 3 % of the median
+  camera height under the plane), `camera_height_median` (capture units), `camera_height_spread`
+  ((p95 − p5) / median) and `warnings` (`points_below_floor` when `below_frac` exceeds 0.10 `[estimate]`,
+  `cameras_below_floor`, `thin_floor_on_gaussians`).
 - Room rectangle (`planes.estimate_room_layout`): the largest connected patch of floor Gaussians
   (a hallway floor beyond a doorway is a separate patch) gives the visible floor; each side is pushed
   outward to the strongest vertical plane within 2.5 m (the wall behind the sofa), else by 0.3 m;

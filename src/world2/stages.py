@@ -548,6 +548,8 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         estimate_room_layout,
         fit_floor,
         floor_alignment,
+        floor_fit_diagnostics,
+        load_floor_support,
         yaw_matrix,
     )
     from world2.proxy.program import RobotSpec, SceneProgram
@@ -604,7 +606,37 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     else:
         up_hint = np.mean([c.up for c in cams], axis=0)
         cam_pos = np.stack([c.position for c in cams])
-        plane = fit_floor(means, up_hint, above=cam_pos)
+        # the thin-floor path is fitted on the capture's sparse points when it has them: floaters of the splat
+        # sit below the floor (a RANSAC candidate does not use them)
+        support = load_floor_support(cap)
+        plane = fit_floor(means, up_hint, above=cam_pos, support=support)
+        check_name = "gaussians" if support is None else "sparse_points"
+        floor_fit = floor_fit_diagnostics(plane, up_hint, cam_pos, means if support is None else support, check_name)
+        ctx.diagnostics["floor_fit"] = floor_fit
+        log.info(
+            "proxy: floor fit path %s on %s, checked on %s (%d points), band %s, below_frac %s",
+            floor_fit["path"],
+            floor_fit["fit_points"],
+            floor_fit["check_points"],
+            floor_fit["n_check_points"],
+            floor_fit["band"],
+            floor_fit["below_frac"],
+        )
+        for warning in floor_fit["warnings"]:
+            if warning == "points_below_floor":
+                log.warning(
+                    "proxy: floor fit: %.1f %% of the %s lie under the floor plane (points_below_floor); "
+                    "the floor may be fitted too high or tilted",
+                    100 * floor_fit["below_frac"],
+                    "Gaussian means" if support is None else "sparse points",
+                )
+            elif warning == "cameras_below_floor":
+                log.warning("proxy: floor fit: the median camera is not above the floor plane (cameras_below_floor)")
+            else:
+                log.warning(
+                    "proxy: floor fit: the thin-floor path ran on the Gaussian means because the capture has no "
+                    "usable points.npz (thin_floor_on_gaussians); floaters under the floor can pull it down"
+                )
         T = floor_alignment(plane)
         means = means @ T[:3, :3].T + T[:3, 3]
         # COLMAP frames have no metric scale: a hand-held capture's camera height is the prior
