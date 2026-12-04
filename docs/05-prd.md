@@ -311,7 +311,7 @@ releases only by ADR. "State" is as of 2026-11-13.
 | ID | Requirement | Rel | Pri | Acceptance criterion | State |
 |---|---|---|---|---|---|
 | FR-F1 | A team capture runs end to end. | v1.0 | P0 | Capture → report with only a new scene YAML; the M1–M4 real-scene gates pass. | run 2026-12-04 on `living_room` with a new scene YAML only; acceptance `fail`: `M4.planning` reads 0.0 from zero episodes (20 of 20 requested goals skipped) |
-| FR-F2 | Bad captures are rejected early. | v1.0 | P0 | A CPU pre-flight check gives pass, warn or fail with a reason in under 2 minutes `[estimate]`, before any GPU stage. | built (`world2 capture-check`); 30 s to 209 s on the owner's four recordings, at most 52 s a clip |
+| FR-F2 | Bad captures are rejected early. | v1.0 | P0 | A CPU pre-flight check gives pass, warn or fail with a reason in under 2 minutes `[estimate]`, before any GPU stage. | built (`world2 capture-check`); 40 s to 209 s on the owner's four recordings, at most 52 s a clip |
 | FR-F3 | The splat matches the real camera, not only its own renders. | v1.0 | P0 | Held-out real frames re-localise against the splat within 10 cm and 5° median `[estimate]`. | measured on `living_room`: 0.2242 m and 3.299° median; position fails, and the rendered control misses it too (ADR-039) |
 | FR-F4 | Metric scale is checked. | v1.1 | P0 | One measured length in each own-place scene is within 10 % `[estimate]`. | not measured |
 | FR-F5 | A second, different place. | v1.1 | P0 | Same gates on a second own capture. It may be the 360 scene of step 6. | — |

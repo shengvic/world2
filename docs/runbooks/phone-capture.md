@@ -403,7 +403,8 @@ footage in hand. None placed 0.9 of the frames. The cause was in the recording, 
 
 ### The capture of record (fourth recording, 2026-12-03)
 
-**Pre-flight** (`capture-check`): overall warn, exit 0, 30.2 s (32.4 s wall); 39.6 s inside the stage.
+**Pre-flight** (`capture-check`): overall warn, exit 0, 30.2 s (32.4 s wall), read at the time from a local
+`capture-check` run; 39.6 s inside the stage (`out/capture/living_room/preflight.json`, `seconds`).
 
 | Check | Status | Value |
 |---|---|---|
@@ -458,8 +459,10 @@ the median height of every camera, set to `camera_height_m: 1.40`.
    every loop. `soft_run` was added after it and `orientation` after the re-take, for those two causes.
 4. The fit is physical: fy ÷ fx is 0.9961 on two loops at one height. The level-walk fault of the
    rehearsal (section 9, finding 1) did not appear.
-5. Pre-flight took 41 s, 60 s, 209 s and 30 s on the four recordings (three, three, four and two 1080p
-   clips): 52 s a clip at most, inside the two minutes a clip of S4 §6.2 `[estimate]`.
+5. Pre-flight took 54.3 s, 60.0 s, 209.3 s and 39.6 s on the four recordings (three, three, four and two
+   1080p clips; `seconds` in the pulled files under `out/capture/living_room/`: the first and the fourth
+   from the stage's `preflight.json`, the second and the third from `preflight-capture-check.json`): 52 s a
+   clip at most, inside the two minutes a clip of S4 §6.2 `[estimate]`.
 6. The capture of record has one camera height, not the guide's three. Loops at three heights were
    recorded only in the first recording, which failed for the other reasons above. The re-take and the
    fourth recording are at chest height only (owner, 2026-12-01 and 2026-12-03); the third recording's
@@ -539,8 +542,12 @@ started; the last three kernels did not wait.
    `living_room` is now static, and object 11 of `mipnerf360_room` would become static on its next proxy
    run; no stored evidence was run again.
 
-**Proxy v3, the world of record.** 69 objects (87 raw boxes, 128 groups, 4 walls), 10 dynamic. Mobility:
-22 on the floor, 5 supported, 21 fixed for want of support, 3 fixed for overlap, 6 fixed as thin. The floor
+**Proxy v3, the world of record.** 69 objects (87 raw boxes, 128 groups, 4 walls), 10 dynamic. Mobility
+(proxy `metrics.json`, `mobility`, counted by `settle_mobility` over all 69 objects): 22 rest on the floor and
+5 on another object, whatever their mobility; of the 42 that rest on neither, the 21 still dynamic were fixed
+(`fixed_unsupported`) and the rest were static already. Of the 27 that rest, 13 were dynamic; 3 of them
+overlapped a neighbour by more than 3 cm on every axis and were fixed (`fixed_overlap`), which leaves the 10
+dynamic. `fixed_thin` (6) counts the static boxes thinner than 0.1 m, whatever made them static. The floor
 polygon is 129.36 m² and the room bounds −7.25 to 8.15 m by −3.82 to 4.58 m: far larger than the room,
 because they follow the splat's extent, floaters included. The ceiling is the 2.6 m default. Mask
 agreement: median 0.511 (`M2.mask_iou` ≥ 0.5: passes narrowly), mean 0.2925 before refinement and 0.4957
@@ -552,8 +559,8 @@ and trash_bin 1 each. "bush" is an outdoor label in a living room.
 
 **Rollouts.** 300 rollouts, 18,000 frames (A* 135, press 108, walk 57), deterministic. 46 % of the steps
 are stopped, 36 % turning and 11.5 % blocked (108 rollouts, 2,071 blocked steps); the mean speed is
-0.137 m/s. The robot's coverage mask blocks 63.6 % of its 0.1 m grid (measured in a local diagnosis,
-2026-12-04), so the robot moves in a few small pieces of floor. The M4 gates that pass
+0.137 m/s. The robot's coverage mask blocks 63.6 % of its 0.1 m grid (measured in the local diagnosis of
+2026-12-04 described under "Planning" below), so the robot moves in a few small pieces of floor. The M4 gates that pass
 (`M4.latent_gain` 0.3798, `M4.pose_error` 0.06706 m, `M4.critic_auroc` 0.8404, logged `M4.blocked_auroc`
 0.9599) were measured on that motion. They say less about this world than the same gates say about the
 room scene. How many A* rollouts found no path was not measured.
@@ -570,7 +577,8 @@ wrong actions 0.5511, which is near chance.
 four arms the evaluation asked for 20 goals and skipped all 20 (`n_requested_goals` 20, `n_skipped_goals`
 20, `n_goals` 0). The page prints it as "0 / 0" and "nan from nan". The cause was measured in a local
 diagnosis on the proxy v3 program with the stage's settings (0.1 m cells, inflation 0.35 m, robot radius
-0.3 m, coverage `min_frac` 0.1), 2026-12-04. The coverage mask keeps 56.52 m² of the grid (a region 14.4 by
+0.3 m, coverage `min_frac` 0.1), 2026-12-04; its text is kept in
+`out/diagnosis/living_room/plan-eval-free-floor/` (`sweep.txt`, `diag.txt`). The coverage mask keeps 56.52 m² of the grid (a region 14.4 by
 6.8 m); box footprints, walls and cells outside the polygon take 23.37 m² of that. Free floor inside the
 coverage, by inflation:
 

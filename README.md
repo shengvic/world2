@@ -25,7 +25,7 @@ Acceptance is measured gate by gate against `configs/gates.yaml` and recorded in
 [`mipnerf360_garden`](docs/results/mipnerf360_garden.acceptance.json),
 [`living_room`](docs/results/living_room.acceptance.json)). The last row of the
 [scoreboard](#scoreboard-acceptance-gates) gives each scene's counts and status as those reports state them; a gate is
-`pending` while its evidence is missing, so no scene is accepted yet. On the three scenes of S1 no gate fails: since
+`pending` while its evidence is missing, so no scene is accepted yet. On the three scenes of S1 no binding gate fails: since
 the S1 closure the room page is built from the clean eval kernel v3, which mounts `refiner_probe`. The owner's own
 place, `living_room` (S4, branch `s4/phone-capture`), reads `fail`: the binding `M4.planning` reads 0.0 from zero
 episodes (no episode ran; 20 of 20 requested goals skipped) and the logged `S4.real_reloc_position` fails
