@@ -54,7 +54,7 @@
           "source": "check_record"
         },
         "passes": null,
-        "reason": "record is of commit 8f177d413f6fb49008bc4410eb45eec197e3c911, HEAD is 4814eeb7581c8af965366eb60592e1c433b65ed6",
+        "reason": "record is of commit 8f177d413f6fb49008bc4410eb45eec197e3c911, HEAD is 3f2153a7e3b288cd2ec7a97aa4c096088b2e3d41",
         "threshold": true,
         "value": null
       },
@@ -673,9 +673,9 @@
     }
   ],
   "generated": {
-    "commit": "4814eeb7581c8af965366eb60592e1c433b65ed6",
+    "commit": "3f2153a7e3b288cd2ec7a97aa4c096088b2e3d41",
     "dirty": false,
-    "when": "2026-12-04T13:47:24+00:00"
+    "when": "2026-12-04T14:06:33+00:00"
   },
   "not_in_scope": [
     {
