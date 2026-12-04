@@ -239,7 +239,8 @@ def settle_mobility(
     ceiling things SAM 2 found floating); a dynamic box that still overlaps a neighbour deeper than
     ``overlap_depth`` on every axis is fixed too instead of being shot out by the solver, and so is
     a slab thinner than ``min_dynamic_thickness`` (cables, papers, rug edges: SAM 2 fragments that
-    topple)."""
+    topple). The overlap rule holds whatever the two sizes and whether the neighbour is fixed or
+    dynamic: of two dynamic boxes that overlap, both are fixed."""
     boxes = {o.id: _aabb(o) for o in objects}
     counts = {"on_floor": 0, "supported": 0, "fixed_unsupported": 0, "fixed_overlap": 0, "fixed_thin": 0}
     objects = [
@@ -286,13 +287,14 @@ def settle_mobility(
                 fixed.add(o.id)
                 counts["fixed_unsupported"] += 1
         out.append(new)
-    # deep overlaps between a dynamic box and anything else: fix the smaller (later) one
+    # a dynamic box deep in any other box is fixed, whatever the sizes or the other's mobility (tested before this
+    # pass): fixing only the smaller of a pair leaves the larger dynamic inside a fixed box, and the solver launches it
     final: list[SceneObject] = []
     for o in out:
         if o.mobility == "dynamic":
             lo, hi = boxes[o.id]
             for k in out:
-                if k.id == o.id or float(np.prod(k.bbox_size())) < float(np.prod(o.bbox_size())):
+                if k.id == o.id:
                     continue
                 if bool(np.all(_overlap(lo, hi, *boxes[k.id]) > overlap_depth)):
                     o = o.model_copy(update={"mobility": "static"})
