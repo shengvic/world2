@@ -10,19 +10,73 @@ from world2.proxy.priors import prior_for
 from world2.proxy.program import BoxShape, Pose, Room, SceneObject
 from world2.recon.gaussians import GaussianSet
 
+# Above this many point pairs within the radius the pair list is not built (grid cells instead, bounded memory).
+MAIN_CLUSTER_MAX_PAIRS = 5_000_000
 
-def main_cluster(pts: np.ndarray, radius: float) -> np.ndarray:
-    """Largest connected component of the radius graph (drops stray Gaussians of other objects)."""
+
+def _main_cluster_bounded(pts: np.ndarray, radius: float) -> np.ndarray:
+    """Largest component of the radius graph by grid cells; same labels, order and tie rule as the pair list."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+
+    # Cell diagonal strictly under the radius: all points of one cell are linked, so one cell is one component.
+    s = radius / np.sqrt(3.0) * (1.0 - 1e-9)
+    cell = np.floor((pts - pts.min(0)) / s).astype(np.int64)
+    # Period-5 classes: any 5x5x5 block of cells holds one cell of each class.
+    cls = (cell % 5) @ np.array([1, 5, 25])
+    _, cid = np.unique(cell, axis=0, return_inverse=True)
+    cid = cid.reshape(-1)
+    n_cells = int(np.max(cid)) + 1
+    comp = np.arange(n_cells)
+    # query()'s distance_upper_bound is strict while query_pairs is inclusive: step the bound up by one ulp.
+    bound = np.nextafter(radius, np.inf)
+    for x in np.unique(cls):
+        in_x = np.flatnonzero(cls == x)
+        q = np.flatnonzero(cls < x)  # each cell pair is checked once, from the lower class
+        if q.size == 0:
+            continue
+        d, j = cKDTree(pts[in_x]).query(pts[q], k=1, distance_upper_bound=bound)
+        hit = np.isfinite(d)
+        a = comp[cid[q[hit]]]
+        b = comp[cid[in_x[j[hit]]]]
+        keep = a != b
+        if not keep.any():
+            continue
+        e = np.unique(a[keep] * n_cells + b[keep])  # distinct component pairs only
+        g = coo_matrix((np.ones(e.shape[0], dtype=np.int8), (e // n_cells, e % n_cells)), shape=(n_cells, n_cells))
+        _, lab = connected_components(g, directed=False)
+        comp = lab[comp]
+    labels = comp[cid]
+    _, first, inv = np.unique(labels, return_index=True, return_inverse=True)
+    rank = np.empty(first.shape[0], dtype=np.int64)
+    # Labels ordered by their lowest point index, as scipy's connected_components numbers them: same tie rule.
+    rank[np.argsort(first)] = np.arange(first.shape[0])
+    labels = rank[inv.reshape(-1)]
+    best = int(np.argmax(np.bincount(labels)))
+    return pts[labels == best]
+
+
+def main_cluster(pts: np.ndarray, radius: float, max_pairs: int = MAIN_CLUSTER_MAX_PAIRS) -> np.ndarray:
+    """Largest connected component of the radius graph (drops stray Gaussians of other objects).
+
+    Up to ``max_pairs`` point pairs within ``radius`` the pair list is built; above it a grid-cell method with
+    bounded memory runs instead. Both return the same points in the same order, with the same tie rule.
+    """
     if pts.shape[0] < 8:
         return pts
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
 
-    pairs = cKDTree(pts).query_pairs(radius, output_type="ndarray")
-    if pairs.shape[0] == 0:
-        return pts
     n = pts.shape[0]
+    tree = cKDTree(pts)
+    n_pairs = (int(tree.count_neighbors(tree, radius)) - n) // 2
+    if n_pairs == 0:
+        return pts
+    if n_pairs > max_pairs:
+        return _main_cluster_bounded(pts, radius)
+    pairs = tree.query_pairs(radius, output_type="ndarray")
     g = coo_matrix((np.ones(pairs.shape[0]), (pairs[:, 0], pairs[:, 1])), shape=(n, n))
     _, labels = connected_components(g, directed=False)
     best = int(np.argmax(np.bincount(labels)))
