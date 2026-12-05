@@ -426,3 +426,132 @@ def test_real_reloc_gates_read_the_file(
     report = _gate_report(tmp_path, {"median_position_m": position, "median_rotation_deg": rotation})
     got = {g["id"]: g["status"] for g in report["gates"]}
     assert got == {"S4.real_reloc_position": status, "S4.real_reloc_rotation": status}
+
+
+# --- the time budget: stop between frames, partial record, resume ----------------------------------------------------
+
+
+class StopAfter(TimeBudget):
+    """A budget whose ``should_stop`` answers no ``n`` times, then yes."""
+
+    def __init__(self, n: int) -> None:
+        super().__init__()
+        self.left = n
+
+    def should_stop(self) -> bool:
+        self.left -= 1
+        return self.left < 0
+
+
+def _without_seconds(record: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in record.items() if k != "seconds"}
+
+
+def _stopped_run(
+    sim_frames: list[tuple[str, np.ndarray, Camera]], render: CachedRender, k: int
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The three frames with a budget that lets ``k`` frames run; returns the record and the checkpoint the
+    ``on_frame`` callback was given last (through JSON, as the stage writes and reads it)."""
+    import json
+
+    saved: dict[str, Any] = {}
+
+    def on_frame(done: dict[str, Any]) -> None:
+        saved.clear()
+        saved.update(json.loads(json.dumps(done)))
+
+    out = rr.run_real_reloc(
+        sim_frames, render, RealRelocConfig(min_frames=3), should_stop=StopAfter(k).should_stop, on_frame=on_frame
+    )
+    return out, saved
+
+
+def test_budget_stop_gives_a_partial_record(
+    sim_run: dict[str, Any], sim_frames: list[tuple[str, np.ndarray, Camera]], render: CachedRender
+) -> None:
+    out, saved = _stopped_run(sim_frames, render, 1)
+    assert out["schema"] == "world2.real-reloc/1" and out["status"] == "partial"
+    assert out["n_frames"] == 3 and out["n_done"] == 1 and out["frames"] == sim_run["frames"]
+    assert out["median_position_m"] is None and out["median_rotation_deg"] is None  # the gates read pending
+    assert out["arms"] == {}
+    measured = out["partial_arms"]  # what was measured, under another key
+    assert set(measured) == set(ARMS)
+    for name in ARMS:
+        assert [r["name"] for r in measured[name]["per_frame"]] == [sim_run["frames"][0]], name
+        assert measured[name]["per_frame"][0] == sim_run["arms"][name]["per_frame"][0], name
+    assert sorted(saved) == ["0"] and saved["0"]["name"] == sim_run["frames"][0]
+
+
+def test_resume_gives_the_uninterrupted_record(
+    sim_run: dict[str, Any], sim_frames: list[tuple[str, np.ndarray, Camera]], render: CachedRender
+) -> None:
+    _, saved = _stopped_run(sim_frames, render, 1)
+    calls: list[int] = []
+
+    def counting(cam: Camera) -> np.ndarray:
+        calls.append(1)
+        return render(cam)
+
+    done = rr.run_real_reloc(sim_frames, counting, RealRelocConfig(min_frames=3), done=saved)
+    assert _without_seconds(done) == _without_seconds(sim_run)
+    first = sum(r["n_renders"] for arm in ARMS for r in sim_run["arms"][arm]["per_frame"][:1])
+    every = sum(r["n_renders"] for arm in ARMS for r in sim_run["arms"][arm]["per_frame"])
+    assert len(calls) == every - first + 2  # the frame done before is not searched again (one reference render each)
+    # a checkpoint of other frames is not used
+    other = {"0": {**saved["0"], "name": "not_this_frame"}}
+    again = rr.run_real_reloc(sim_frames, render, RealRelocConfig(min_frames=3), done=other)
+    assert _without_seconds(again) == _without_seconds(sim_run)
+
+
+def test_a_complete_record_reads_as_before(sim_run: dict[str, Any]) -> None:
+    """The keys of a complete record are those it had before the budget (``n_done`` is the one addition)."""
+    before = {"schema", "status", "n_frames", "frames", "config", "arms", "median_position_m",
+              "median_rotation_deg", "seconds"}  # fmt: skip
+    assert set(sim_run) == before | {"n_done"} and sim_run["n_done"] == sim_run["n_frames"]
+    assert sim_run["status"] == "ok" and "partial_arms" not in sim_run
+
+
+def test_a_partial_record_reads_pending_and_the_page_says_so(
+    tmp_path: Path, sim_frames: list[tuple[str, np.ndarray, Camera]], render: CachedRender
+) -> None:
+    out, _ = _stopped_run(sim_frames, render, 2)
+    report = _gate_report(tmp_path, {k: v for k, v in out.items() if k != "schema"})
+    got = {g["id"]: g["status"] for g in report["gates"]}
+    assert got == {"S4.real_reloc_position": "pending", "S4.real_reloc_rotation": "pending"}
+    ws = Workspace(tmp_path / "ws")
+    save_json(ws.stage_dir("reloc_real", "den") / "real-reloc.json", out)
+    write_manifest(ws.stage_dir("reloc_real", "den"), "reloc_real", "den", "partial", {}, [])
+    rep = rp.collect(ws.artifacts, "den")
+    assert rep["real_reloc"]["status"] == "partial" and rep["real_reloc"]["n_done"] == 2
+    section = "\n".join(rp.real_reloc_section(rep))
+    assert "Status: partial" in section and "2 of 3 held-out frames" in section and "no arm ran" not in section
+
+
+def test_stage_stops_on_the_budget_and_resumes(
+    tmp_path: Path, stage_ws: Workspace, stage_out: tuple[dict[str, Any], Path]
+) -> None:
+    """The stage asks the budget before each frame: stopped after one of two frames, the manifest reads `partial`
+    and the record has no median; a second run in the same workspace resumes from the checkpoint and writes the
+    record of the uninterrupted run (`stage_out`, same settings)."""
+    import shutil
+
+    ws = Workspace(tmp_path)
+    for stage in ("capture", "proxy"):
+        shutil.copytree(stage_ws.stage_dir(stage, "simroom", create=False), ws.stage_dir(stage, "simroom"),
+                        dirs_exist_ok=True)  # fmt: skip
+    cfg = load_stage_config("reloc_real", "simroom", ["min_frames=2", "fine=false", "renderer=cpu"])
+    d = ws.stage_dir("reloc_real", "simroom")
+    run("reloc_real", "simroom", cfg, ws, StopAfter(1))
+    first = load_json(d / "real-reloc.json")
+    assert first["status"] == "partial" and first["n_done"] == 1 and first["median_position_m"] is None
+    manifest = load_json(d / "manifest.json")
+    assert manifest["status"] == "partial" and "median_position_m" not in manifest["metrics"]
+    assert (d / "real-reloc.progress.json").is_file()
+    run("reloc_real", "simroom", cfg, ws, TimeBudget())
+    second = load_json(d / "real-reloc.json")
+    assert _without_seconds(second) == _without_seconds(load_json(stage_out[1] / "real-reloc.json"))
+    assert load_json(d / "manifest.json")["status"] == "done"
+    # a checkpoint made with other settings is not used
+    other = load_stage_config("reloc_real", "simroom", ["min_frames=2", "fine=false", "renderer=cpu", "seed=1"])
+    run("reloc_real", "simroom", other, ws, StopAfter(0))
+    assert load_json(d / "real-reloc.json")["n_done"] == 0

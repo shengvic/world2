@@ -2,6 +2,9 @@
 # each started 0.10–0.25 m and 5–12° off its COLMAP pose in the plane, searched against the real image with the
 # proxy's splat as the map; two controls (the render instead of the image; no start offset) on the same frames.
 # Output: artifacts/reloc_real/<scene>/real-reloc.json (world2.real-reloc/1), read by the report and the S4 gates.
+# The time budget is asked before each frame; each finished frame goes to real-reloc.progress.json at once. A run
+# the budget stops writes a partial record (status partial, n_done of n_frames, no median, so the S4 gates read
+# pending) and ends partial; a re-run with the same frames and settings resumes from that file.
 seed: 0                 # start offsets
 min_frames: 10          # fewer held-out frames: status too_few_frames, no arm runs, the stage still ends done
 max_frames: 40          # evenly spaced over the held-out frames when there are more

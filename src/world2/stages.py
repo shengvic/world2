@@ -2053,8 +2053,10 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     """Re-localisation on real photos (S4 §6.7): recon's held-out frames, their COLMAP poses moved to the world
     frame, the proxy's splat as the map → ``real-reloc.json`` (``world2.real-reloc/1``). Writes no image."""
     import dataclasses
+    import json
 
-    from world2.eval.relocalize_real import RealRelocConfig, run_real_reloc
+    from world2.eval.relocalize_real import RealRelocConfig, record_config, run_real_reloc
+    from world2.kaggle.artifacts import input_roots
     from world2.proxy.program import SceneProgram
     from world2.recon.dataset import ColmapDataset
     from world2.recon.gaussians import GaussianSet
@@ -2093,7 +2095,36 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     rr_kw: dict[str, Any] = {k: tuple(v) if isinstance(v, list) else v for k, v in ctx.cfg.items() if k in keys}
     rr_cfg = RealRelocConfig(**rr_kw)
     log.info("reloc_real: %d of %d held-out frames, renderer %s", len(frames), n_held_out, ec.renderer_kind(renderer))
-    result = run_real_reloc(frames, render, rr_cfg)
+    # Resume: the frames done by an earlier run of this stage (this folder, or an input root as
+    # ``_seed_rollouts`` reads one) are taken from its checkpoint when it was made on the same frames
+    # with the same settings and renderer; any other checkpoint is ignored.
+    progress_name = "real-reloc.progress.json"
+    key = json.loads(json.dumps({
+        "schema": "world2.real-reloc-progress/1", "scene": ctx.scene, "renderer": ec.renderer_kind(renderer),
+        "frames": [name for name, _, _ in frames], "config": record_config(rr_cfg),
+    }))  # fmt: skip
+    done: dict[str, Any] = {}
+    seen: set[Path] = set()
+    for path in [ctx.out / progress_name] + [r / ctx.stage / ctx.scene / progress_name for r in input_roots(ctx.ws)]:
+        if not path.is_file() or path.resolve() in seen:
+            continue
+        seen.add(path.resolve())
+        prev = load_json(path)
+        if isinstance(prev, dict) and prev.get("key") == key and isinstance(prev.get("frames"), dict):
+            done = prev["frames"]
+            log.info("reloc_real: resuming from %s (%d frames done)", path, len(done))
+            break
+        log.warning("reloc_real: %s was made on other frames or settings; not used", path)
+
+    def on_frame(checkpoint: dict[str, Any]) -> None:
+        save_json(ctx.out / progress_name, {"key": key, "frames": checkpoint})
+
+    result = run_real_reloc(frames, render, rr_cfg, should_stop=ctx.budget.should_stop, done=done, on_frame=on_frame)
+    if result["status"] == "partial":
+        log.warning(
+            "reloc_real: the time budget stopped the run after %d of %d frames; the record is partial (no median)",
+            result["n_done"], result["n_frames"],
+        )  # fmt: skip
     meta_path = cap / "frames" / "meta.json"
     clips = (load_json(meta_path).get("clips") if meta_path.exists() else None) or []
     clip_of = {n: c["name"] for c in clips for n in c.get("names", [])}
@@ -2117,6 +2148,8 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
         "median_position_m": result["median_position_m"],
         "median_rotation_deg": result["median_rotation_deg"],
         "n_frames": result["n_frames"],
+        "n_done": result["n_done"],
+        "complete": result["status"] != "partial",
     }
 
 

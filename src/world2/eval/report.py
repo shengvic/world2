@@ -146,19 +146,22 @@ REAL_RELOC_START = "Reference poses are COLMAP's; the start is the reference mov
 
 def collect_real_reloc(artifacts: Path, scene: str) -> dict[str, Any] | None:
     """The ``reloc_real`` stage's ``real-reloc.json`` (S4 §6.7), found where :func:`find_metrics` looks: each arm's
-    medians and worsts, ``n_frames``, the no-offset control's ``within_one_step_share`` and ``status``; ``None``
-    when the file is not found."""
+    medians and worsts, ``n_frames``, the no-offset control's ``within_one_step_share`` and ``status`` (with
+    ``n_done`` when the status is ``partial``); ``None`` when the file is not found."""
     p = _find_stage_file(Path(artifacts), "reloc_real", scene, "real-reloc.json")
     if p is None:
         return None
     rr = _as_dict(load_json(p))
     arms = _as_dict(rr.get("arms"))
-    return {
+    out = {
         "status": rr.get("status"),
         "n_frames": rr.get("n_frames"),
         "arms": {a: {k: _as_dict(arms[a]).get(k) for k in REAL_RELOC_KEYS} for a in REAL_RELOC_ARMS if a in arms},
         "within_one_step_share": _as_dict(arms.get("control_no_offset")).get("within_one_step_share"),
     }
+    if rr.get("status") == "partial":  # stopped by the time budget: how many frames ran
+        out["n_done"] = rr.get("n_done")
+    return out
 
 
 def accelerator_stages(configs_root: Path) -> list[str]:
@@ -846,6 +849,13 @@ def real_reloc_section(report: dict[str, Any]) -> list[str]:
     if not isinstance(rr, dict):
         return []
     lines = ["## Real-photo re-localisation", "", REAL_RELOC_START, ""]
+    if rr.get("status") == "partial":
+        lines += [
+            f"Status: partial ({_num(rr.get('n_done'), '{:.0f}')} of {_num(rr.get('n_frames'), '{:.0f}')} held-out "
+            "frames, stopped by the time budget); no median is reported.",
+            "",
+        ]
+        return lines
     if rr.get("status") != "ok":
         lines += [f"Status: {rr.get('status')} ({_num(rr.get('n_frames'), '{:.0f}')} held-out frames); no arm ran.", ""]
         return lines

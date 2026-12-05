@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -107,35 +107,79 @@ def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def run_real_reloc(
-    frames: list[Frame], render: Callable[[Camera], np.ndarray], cfg: RealRelocConfig | None = None
-) -> dict[str, Any]:
-    """The three arms on ``frames`` (name, image, reference camera); ``render(camera)`` is the splat's RGB at a
-    camera, the same size as the images. Returns the ``world2.real-reloc/1`` record."""
-    cfg = cfg or RealRelocConfig()
-    started = time.perf_counter()
+def record_config(cfg: RealRelocConfig) -> dict[str, Any]:
+    """The ``config`` of the record: ``cfg`` with the coarse and (if on) the fine search settings."""
     coarse = RelocConfig()
     fine = RelocConfig(xy_m=cfg.fine_xy_m, yaw_deg=cfg.fine_yaw_deg) if cfg.fine else None
+    return {**asdict(cfg), "reloc": asdict(coarse), "reloc_fine": asdict(fine) if fine else None}
+
+
+def _arm_summaries(rows: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    arms = {arm: _summary(rows[arm]) for arm in ARMS}
+    near = [r for r in rows["control_no_offset"]
+            if r["position_m"] <= ONE_STEP_M + 1e-9 and r["rotation_deg"] <= ONE_STEP_DEG + 1e-9]  # fmt: skip
+    arms["control_no_offset"]["within_one_step_share"] = len(near) / len(rows["control_no_offset"])
+    return arms
+
+
+def run_real_reloc(
+    frames: list[Frame],
+    render: Callable[[Camera], np.ndarray],
+    cfg: RealRelocConfig | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    done: Mapping[str, Mapping[str, Any]] | None = None,
+    on_frame: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """The three arms on ``frames`` (name, image, reference camera); ``render(camera)`` is the splat's RGB at a
+    camera, the same size as the images. Returns the ``world2.real-reloc/1`` record.
+
+    The frames run one after another. ``should_stop()`` (the stage's time budget) is asked before each frame that
+    still has to run; once it answers yes no further frame starts. ``done`` is a checkpoint of an earlier run on
+    the same frames and settings, ``{str(index): {"name": frame name, "rows": {arm: row}}}``: a frame found there
+    under its own name is not searched again, its rows are taken as they are. ``on_frame(checkpoint)`` is called
+    after each frame searched here with the checkpoint of every frame done so far, in that form, for the caller
+    to write. The start offsets are drawn for all frames at once, as before, so a resumed run gives the record an
+    uninterrupted run gives (``seconds`` aside).
+
+    A record that covers every frame has status ``ok`` and ``n_done == n_frames``. One that does not (the budget
+    stopped it) has status ``partial``, ``arms`` empty and both medians ``None`` (so the S4 gates read pending),
+    and keeps what it measured under ``partial_arms`` (the arm summaries over the ``n_done`` frames done)."""
+    cfg = cfg or RealRelocConfig()
+    started = time.perf_counter()
+    config = record_config(cfg)
+    coarse = RelocConfig(**config["reloc"])
+    fine = RelocConfig(**config["reloc_fine"]) if config["reloc_fine"] else None
     out: dict[str, Any] = {
         "schema": SCHEMA,
         "status": "ok",
         "n_frames": len(frames),
         "frames": [name for name, _, _ in frames],
-        "config": {**asdict(cfg), "reloc": asdict(coarse), "reloc_fine": asdict(fine) if fine else None},
+        "config": config,
     }
     if len(frames) < max(cfg.min_frames, 1):
-        out.update(status="too_few_frames", arms={}, median_position_m=None, median_rotation_deg=None)
+        out.update(status="too_few_frames", n_done=0, arms={}, median_position_m=None, median_rotation_deg=None)
         out["seconds"] = time.perf_counter() - started
         return out
 
-    rows: dict[str, list[dict[str, Any]]] = {arm: [] for arm in ARMS}
-    for (name, image, ref), off in zip(frames, start_offsets(len(frames), cfg), strict=True):
+    checkpoint: dict[str, Any] = {
+        str(i): {"name": str(entry["name"]), "rows": {arm: dict(entry["rows"][arm]) for arm in ARMS}}
+        for i, entry in (done or {}).items()
+        if i.isdigit() and int(i) < len(frames) and entry.get("name") == frames[int(i)][0]
+    }
+    stopped = False
+    for i, ((name, image, ref), off) in enumerate(zip(frames, start_offsets(len(frames), cfg), strict=True)):
+        if str(i) in checkpoint or stopped:
+            continue
+        if should_stop is not None and should_stop():
+            stopped = True
+            continue
         ref_p = planar_pose(ref)
         rendered_ref = np.asarray(render(ref))
 
         def render_planar(p: np.ndarray, ref: Camera = ref) -> np.ndarray:
             return render(pose_from_planar(p, ref))
 
+        frame_rows: dict[str, dict[str, Any]] = {}
         for arm in ARMS:
             observed = rendered_ref if arm == "control_rendered" else image
             if cfg.gain_offset:
@@ -148,15 +192,23 @@ def run_real_reloc(
                 n_renders += int(rec["n_renders"])
             m, deg = planar_error(pose, ref_p)
             start_m, start_deg = planar_error(start, ref_p)
-            rows[arm].append({
+            frame_rows[arm] = {
                 "name": name, "position_m": m, "rotation_deg": deg,
                 "start_position_m": start_m, "start_rotation_deg": start_deg, "n_renders": n_renders,
-            })  # fmt: skip
+            }  # fmt: skip
+        checkpoint[str(i)] = {"name": name, "rows": frame_rows}
+        if on_frame is not None:
+            on_frame(checkpoint)
 
-    arms = {arm: _summary(rows[arm]) for arm in ARMS}
-    near = [r for r in rows["control_no_offset"]
-            if r["position_m"] <= ONE_STEP_M + 1e-9 and r["rotation_deg"] <= ONE_STEP_DEG + 1e-9]  # fmt: skip
-    arms["control_no_offset"]["within_one_step_share"] = len(near) / len(frames)
+    order = sorted(checkpoint, key=int)
+    rows = {arm: [checkpoint[i]["rows"][arm] for i in order] for arm in ARMS}
+    out["n_done"] = len(order)
+    if len(order) < len(frames):
+        out.update(status="partial", arms={}, median_position_m=None, median_rotation_deg=None)
+        out["partial_arms"] = _arm_summaries(rows) if order else {}
+        out["seconds"] = time.perf_counter() - started
+        return out
+    arms = _arm_summaries(rows)
     out["arms"] = arms
     out["median_position_m"] = arms["real"]["median_position_m"]
     out["median_rotation_deg"] = arms["real"]["median_rotation_deg"]
