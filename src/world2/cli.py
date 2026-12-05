@@ -468,21 +468,24 @@ def capture_check(
     from world2.common.paths import configs_dir
     from world2.stages import load_stage_config
 
-    cfg = load_stage_config("capture", scene, configs_root=configs or configs_dir())
-    src = cfg.get("source") or {"kind": "simroom"}
-    kind = src.get("kind", "simroom")
-    if kind not in ("video", "photos"):
-        typer.echo(f"pre-flight applies to video and photo captures only; scene {scene!r} has kind {kind!r}", err=True)
-        raise typer.Exit(2)
-    multi = src.get("paths") is not None  # several clips of one place (S4 §6.1)
     try:  # a configuration or source problem is exit 2, not a failed clip (exit 1)
+        cfg = load_stage_config("capture", scene, configs_root=configs or configs_dir())
+        src = cfg.get("source") or {"kind": "simroom"}
+        kind = src.get("kind", "simroom")
+        if kind not in ("video", "photos"):
+            raise ValueError(f"pre-flight applies to video and photo captures only; scene {scene!r} has kind {kind!r}")
+        multi = src.get("paths") is not None  # several clips of one place (S4 §6.1)
         sources, _ = resolve_capture_sources(src)
+        missing = [str(p) for p in sources if not p.exists()]
+        if missing:  # not there at all; a file that is there and does not open is a format fail (exit 1)
+            raise FileNotFoundError(f"capture source not found: {', '.join(missing)}")
         if multi:
             check_clip_sizes(sources)
         settings = capture_settings(cfg)
         merge_thresholds(settings.preflight_thresholds)
-    except (ValueError, RuntimeError) as e:
-        typer.echo(f"capture-check {scene}: {e}", err=True)
+    except (KeyError, OSError, ValueError, RuntimeError) as e:
+        message = e.args[0] if isinstance(e, KeyError) and e.args else e  # a KeyError's str() is its repr
+        typer.echo(f"capture-check {scene}: {message}", err=True)
         raise typer.Exit(2) from None
     report = run_preflight(sources if multi else sources[0], kind, settings)
     path = write_preflight(report, out / scene / "preflight.json")

@@ -618,3 +618,34 @@ def test_capture_check_source_and_config_errors_exit_2(tmp_path: Path, monkeypat
         assert res.exit_code == 2, (name, res.output, res.exception)
         assert words in res.output and "Traceback" not in res.output, (name, res.output)
     assert not (tmp_path / "o").exists()
+
+
+def test_capture_check_missing_clip_and_unknown_id_exit_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A clip named in `paths` that is not there, an id the registry does not hold and a scene with no file are
+    configuration or source errors: exit 2 with the message, no traceback, no report (S4 §6.2)."""
+    from typer.testing import CliRunner
+
+    from world2.cli import app
+
+    root = tmp_path / "configs"
+    (root / "scene").mkdir(parents=True)
+    clip = _noise_clip(tmp_path / "n.mp4", 4, 32, 24)
+    missing = tmp_path / "gone.mp4"
+    scenes = {
+        "gone": {"source": {"kind": "video", "paths": [str(clip), str(missing)]}},
+        "unknown": {"source": {"kind": "video", "capture": "no-such-capture"}},
+    }
+    for name, cfg in scenes.items():
+        (root / "scene" / f"{name}.yaml").write_text(json.dumps({"capture": cfg}))
+    data_root = tmp_path / "sli"
+    data_root.mkdir()
+    monkeypatch.setenv("SLI_DATA_ROOT", str(data_root))
+    runner = CliRunner()
+    expected = {"gone": "gone.mp4", "unknown": "no-such-capture", "noscene": "noscene"}
+    for name, words in expected.items():
+        res = runner.invoke(
+            app, ["capture-check", "--scene", name, "--out", str(tmp_path / "o"), "--configs", str(root)]
+        )
+        assert res.exit_code == 2, (name, res.output, res.exception)
+        assert words in res.output and "Traceback" not in res.output, (name, res.output)
+    assert not (tmp_path / "o").exists()
