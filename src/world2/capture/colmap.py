@@ -32,13 +32,25 @@ def run_colmap(
     """Runs pycolmap (CPU SIFT) and writes ``sparse/0`` + ``cameras.json`` + ``points.npz`` [verify API on 4.x].
 
     The mapper runs with ``max_model_overlap`` and ``max_num_models`` set as given and every other option at
-    COLMAP's default."""
+    COLMAP's default.
+
+    Everything an earlier run left in ``out_dir`` is removed first (``database.db`` and its journal, WAL and
+    shared-memory files, ``sparse/``, ``cameras.json``, ``points.npz``, ``colmap_info.json``), so ``sparse/``
+    holds only this run's models, each once: the best model (most registered images) in ``sparse/0``, where
+    readers expect it, and COLMAP's model 0 in the best model's folder; every other model keeps its index.
+    ``colmap_info.json`` records the best model's COLMAP index (``best_model_index``) and, per folder, the
+    COLMAP index of the model it holds (``sparse_folders``)."""
+    import shutil
+
     import pycolmap
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in out_dir.glob("database.db*"):
+        stale.unlink()
+    shutil.rmtree(out_dir / "sparse", ignore_errors=True)
+    for name in ("cameras.json", "points.npz", "colmap_info.json"):
+        (out_dir / name).unlink(missing_ok=True)
     db = out_dir / "database.db"
-    if db.exists():
-        db.unlink()
     extraction = pycolmap.FeatureExtractionOptions()
     extraction.sift.max_num_features = max_num_features
     reader = pycolmap.ImageReaderOptions()
@@ -57,7 +69,7 @@ def run_colmap(
     else:
         pycolmap.match_exhaustive(str(db))
     sparse = out_dir / "sparse"
-    sparse.mkdir(exist_ok=True)
+    sparse.mkdir()
     mapper = pycolmap.IncrementalPipelineOptions()
     mapper.max_model_overlap = max_model_overlap
     mapper.max_num_models = max_num_models
@@ -67,9 +79,20 @@ def run_colmap(
     model_sizes = sorted((int(m.num_reg_images()) for m in maps.values()), reverse=True)
     best_idx = max(maps, key=lambda k: maps[k].num_reg_images())
     rec = maps[best_idx]
-    model_dir = sparse / "0"
-    model_dir.mkdir(exist_ok=True)
-    rec.write(str(model_dir))
+    # The mapper writes each model to sparse/<index>. The models are written again from the returned
+    # reconstructions into a clean folder, the best and COLMAP's model 0 exchanging folders, so no model is
+    # lost and none is stored twice.
+    folder_of = {k: k for k in maps}
+    if best_idx != 0:
+        folder_of[best_idx] = 0
+        if 0 in maps:
+            folder_of[0] = best_idx
+    shutil.rmtree(sparse)
+    sparse.mkdir()
+    for k, model in maps.items():
+        model_dir = sparse / str(folder_of[k])
+        model_dir.mkdir()
+        model.write(str(model_dir))
     sm = read_pycolmap_reconstruction(rec)
     sm.model_sizes = model_sizes
     sm.save(out_dir)
@@ -81,6 +104,8 @@ def run_colmap(
         "matcher": matcher,
         "maps": len(maps),
         "model_sizes": model_sizes,
+        "best_model_index": int(best_idx),
+        "sparse_folders": {str(folder_of[k]): int(k) for k in sorted(maps, key=lambda k: folder_of[k])},
         "mean_reproj_error": sm.mean_reproj_error,
         "camera_model": sm.camera_model,
         "params": sm.camera_params,
