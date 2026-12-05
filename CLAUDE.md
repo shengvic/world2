@@ -25,8 +25,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   needs a green CI run of its commit, none yet), garden `M1.resume_*` and `M3.throughput` (no garden run). Room
   blocked motion fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013;
   measured again by S2, below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass;
-  garden M4 gates are split `legacy`. Latest checks: 1151 CPU tests pass in `make check` on the Task 11 head
-  `6cdf205` of `s4/phone-capture` (2026-12-04), full CPU e2e passes (2026-12-04), and CI on `main` (`173bfb5`)
+  garden M4 gates are split `legacy`. Latest checks: 1211 CPU tests pass in `make check` on the S4 fix-wave tree
+  of `s4/phone-capture` (2026-12-05), full CPU e2e passes (2026-12-05), and CI on `main` (`173bfb5`)
   fails in two test defects (`viewer` passes).
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are on `main` (below); S4
   is built on its branch (below), not merged. The owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` =
@@ -53,7 +53,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   splat, object boxes and names, replays rollout tracks, previews and exports an edit file `world2.edits/1`, and
   `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 and ADR-033 are proposed.
   S5-A10 awaits the owner's bench on the reference device; the CI viewer job in `.github/` awaits owner review.
-- **S4 own-place capture (built and reviewed 2026-12-04, branch `s4/phone-capture` in
+- **S4 own-place capture (built and reviewed 2026-12-04, final review and one fix wave 2026-12-05, branch `s4/phone-capture` in
   `.worktrees/s4-phone-capture`; not merged, not accepted):** plan `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`,
   Tasks 1–12. Scene `living_room`: the fourth recording of the owner's living room (two landscape clips at chest
   height, 2026-12-03; owner's privacy statement of that day), run on the free T4; acceptance `fail` (16 pass,

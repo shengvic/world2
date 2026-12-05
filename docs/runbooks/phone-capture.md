@@ -1,7 +1,7 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-12-04 (§10: the chain on Kaggle, the results of `living_room`, the camera height as measured, whether the pre-flight warnings were right); 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
+- **Last updated:** 2026-12-05 (§6: COLMAP starts from an empty result, the folders moved by hand on 2026-12-03; §7: the exit codes of an unknown id and a missing clip, what a promotion leaves out and refuses; §10: each number with its source, the re-localisation search's start and end distances, the carried-over camera height, the claims worded as measured); 2026-12-04 (§10: the chain on Kaggle, the results of `living_room`, the camera height as measured, whether the pre-flight warnings were right); 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 This is the guide for the person holding the phone (S4 §5, carried over unchanged), then the steps to
@@ -130,7 +130,11 @@ under 2/3. It warns and does not fail the run. If it is true, record again with 
 less.
 
 Re-running ingest clears `frames/images/` and `frames/distorted/` for a `photos` or `video` source,
-so frames from an earlier run never mix with the new ones.
+so frames from an earlier run never mix with the new ones. COLMAP likewise starts from an empty
+`colmap/` result: the database, `sparse/` and the pose files of an earlier run are removed first, so
+`sparse/` holds only this run's models (the best in `sparse/0`; `colmap_info.json` records COLMAP's own
+index of each). On 2026-12-03 the code did not do this yet: four model folders left by a diagnostic run of the
+third recording were moved out of `living_room`'s capture folder by hand before it was promoted.
 
 ### Several loops of one place
 
@@ -180,7 +184,7 @@ report lists each clip as well.
 | pass | every check is within its limits | 0 |
 | warn | the clip can be used; something is worth fixing | 0 |
 | fail | the clip is refused; the capture stage stops before COLMAP when `preflight: enforce` | 1 |
-| (none) | a configuration or source error: the scene's kind is not `video` or `photos`, the source names none or more than one of `capture`, `path` and `paths`, a registered capture cannot be resolved, a threshold key is unknown, or the clips of `paths` decode at different sizes ("the clips decode at different sizes (…); record every loop at one resolution and orientation"). A `path` that does not open is a format fail (exit 1) | 2 |
+| (none) | a configuration or source error: the scene's kind is not `video` or `photos`, the source names none or more than one of `capture`, `path` and `paths`, a registered capture cannot be resolved (an unknown ID included), a threshold key is unknown, a `path` or an entry of `paths` does not exist ("capture source not found: …"), or the clips of `paths` decode at different sizes ("the clips decode at different sizes (…); record every loop at one resolution and orientation"). A file that exists but does not open is a format fail (exit 1) | 2 |
 
 Every check prints its status and a sentence, whatever the status; on a pass the sentence says what was
 measured (for example "N frames would be kept"). The sentences of a warn or a fail, what each means and
@@ -236,7 +240,9 @@ adds one line per clip, `<clip>: <n> of <m> frames registered`.
 After a pass or a warn, run the capture stage on this machine, `uv run world2 stage capture --scene <name>`
 (on macOS as its own command, below), then promote its output and run the later stages on Kaggle as
 `docs/runbooks/kaggle-run.md` sets out: section 3, "An own capture", for the promotion, and section 2 for
-the stages in order.
+the stages in order. The promotion leaves out `colmap/database.db*` and `frames/distorted/`, and refuses to
+upload when a text file of the folder holds an absolute local path; it does not look at what else the folder
+holds, so read the folder before you promote it.
 
 ### On macOS
 
@@ -330,8 +336,8 @@ the stage it took 252.2 s.
    to 1.10); this rehearsal has not been run again.
 2. The lens path runs end to end on real wide-angle footage: COLMAP `OPENCV`, the distortion figure, the
    decision under `auto`, the resampling, the crop shares, and the ingest record in the registry.
-3. Pre-flight took 239 to 252 s on this 159 s 4K clip, read from the USB drive while another CPU-heavy
-   process was running. The spec estimates under two minutes (S4-R2 `[estimate]`, §6.2); it was about twice
+3. Pre-flight took 239 to 252 s on this 159 s 4K clip, read from the USB drive, probably while another
+   CPU-heavy process was running (the machine's load was not measured). The spec estimates under two minutes (S4-R2 `[estimate]`, §6.2); it was about twice
    that.
 4. No code fault stopped the run. The only warning was COLMAP's notice that SIFT extraction uses every
    CPU thread.
@@ -379,14 +385,16 @@ changed for any of them. Everything here is a number: no image of the place is i
 
 ### Why the first three failed
 
-1. **Plain surfaces.** In each of them the walk passed a stretch where a plain wall, a wardrobe or a
-   cabinet door filled the frame, or where a turn blurred it. In the first recording the frames there
+1. **Plain surfaces.** In the first and the third recording, the two where it was measured, the walk
+   passed a stretch where a plain wall, a wardrobe or a cabinet door filled the frame, or where a turn
+   blurred it. In the first recording the frames there
    hold a median of 22 to 70 keypoints, many of them under 20, against a median of 2,422 on the frames
    that registered. The sharpness limit drops most of them, and those that stay do not match their
    neighbours, so the chain of frames breaks at both ends of the stretch and COLMAP builds the room in
    pieces. In the third recording 74.7 s, 23 % of the footage, was of this kind.
 2. **Portrait.** The first two recordings were held upright. The fitted camera then sees 34° sideways
-   against 57° in landscape, so less of the room carries from one frame to the next. Pre-flight did not
+   against 57° in landscape, so less of the room should carry from one frame to the next; this is inferred
+   from the field of view, and portrait was not tested on its own. Pre-flight did not
    check it then; it warns now (`orientation`, section 7).
 3. **A mapper default, in part.** COLMAP stops a later model once it shares 20 frames with an earlier
    one, so two halves of a room that do link can stay two models. On the third recording's own frames
@@ -443,15 +451,23 @@ register come in runs of nine at most.
 | `crop_unsuitable` | false |
 | mapper | `max_model_overlap` 100000, `max_num_models` 6 |
 
+Pre-flight's split of the 610 frames (347 and 263) differs from the stage's (345 and 265). Pre-flight
+decodes at most 240 frames a clip and scales its kept count to the frames its stride gives (418 and 320,
+`clips[].sampled` in `out/capture/living_room/preflight.json`), so its split is an estimate; the
+difference was not looked into further.
+
 Both clips are at chest height, so `proxy.camera_height_clip` is left unset and the world's size comes from
-the median height of every camera, set to `camera_height_m: 1.40`.
+the median height of every camera, set to `camera_height_m: 1.40`: the owner's chest height as stated on
+2026-11-24 for the first recording, carried over to this one and not measured again.
 
 ### Findings
 
 1. A phone recording of an ordinary room can pass the capture gate with the settings above, on the fourth
    attempt. The same room, phone and settings gave 0.48 to 0.65 three times before. What differed in the
    recording that passed: landscape, HDR off, a blurred share of 17 % against 28 to 39 %, and 9.6 % of
-   neighbours unlinked against 12.4 to 12.6 % in the two that failed pre-flight.
+   neighbours unlinked against 12.4 to 12.6 % in the two that failed pre-flight. These factors, and the
+   mapper option of "Why the first three failed" item 3 and the use of two clips of four, were not measured
+   apart, so which of them made the difference is not known.
 2. The margin is small on both counts: 0.926 against 0.9, and 9.6 % unlinked against a fail line of 10 %.
 3. Pre-flight's overlap check sorted the four recordings the right way round at its fail line: the two it
    failed mapped at 0.50 and 0.48, and the one it passed with this warning mapped at 0.926. The first
@@ -460,9 +476,12 @@ the median height of every camera, set to `camera_height_m: 1.40`.
 4. The fit is physical: fy ÷ fx is 0.9961 on two loops at one height. The level-walk fault of the
    rehearsal (section 9, finding 1) did not appear.
 5. Pre-flight took 54.3 s, 60.0 s, 209.3 s and 39.6 s on the four recordings (three, three, four and two
-   1080p clips; `seconds` in the pulled files under `out/capture/living_room/`: the first and the fourth
-   from the stage's `preflight.json`, the second and the third from `preflight-capture-check.json`): 52 s a
-   clip at most, inside the two minutes a clip of S4 §6.2 `[estimate]`.
+   1080p clips): 52 s a clip at most, inside the two minutes a clip of S4 §6.2 `[estimate]`. The figures
+   are `seconds` in these pulled files under `out/capture/living_room/`:
+   - first: `attempts/run3-target960/preflight.json` (the stage's);
+   - re-take: `attempts/run4-retake-target720/preflight-capture-check.json`;
+   - third: `attempts/run5-take3-target720/preflight-capture-check.json`;
+   - fourth: `preflight.json` (the stage's).
 6. The capture of record has one camera height, not the guide's three. Loops at three heights were
    recorded only in the first recording, which failed for the other reasons above. The re-take and the
    fourth recording are at chest height only (owner, 2026-12-01 and 2026-12-03); the third recording's
@@ -470,7 +489,7 @@ the median height of every camera, set to `camera_height_m: 1.40`.
    the same route. What was measured is that one height. The proxy's floor fit took the thin-floor path on
    the capture's 61,405 sparse points (3,221 inliers, tilt 1.54° to the camera-up hint, no warning) and
    reads the median camera 1.4596 capture units above the floor, spread 0.1605 ((p95 − p5) / median). The
-   owner's chest height of 1.40 m (stated 2026-11-24, not taped) then gives a metric scale of 0.9592. On
+   owner's chest height of 1.40 m (stated 2026-11-24, not taped, carried over) then gives a metric scale of 0.9592. On
    the proxy's 120 views the two clips' median heights are 1.363 m (`IMG_1820`, 69 cameras) and 1.426 m
    (`IMG_1821`, 51 cameras). The scale is not checked against a taped length (`S4.scale_error`, v1.1),
    and this capture does not say whether the guide's head-height and low loops help or hurt
@@ -536,7 +555,8 @@ started; the last three kernels did not wait.
 2. Kernel v2 (`923195e`) finished but failed the settle check: `sim_sanity.ok` false, `max_speed` 8.1016,
    object 46 moved 15.79 m. Object 46, dynamic, overlapped the smaller static object 27 by about 0.2 m on
    every axis and was launched out of the room: the overlap pass skipped every neighbour of smaller volume,
-   against its own docstring and `docs/01` §6 (measured in a local diagnosis, 2026-12-04). Its manifest reads
+   against its own docstring and `docs/01` §6 (measured in a local diagnosis, 2026-12-04, whose text was not
+   kept). Its manifest reads
    `done` all the same. Fix (`4814eeb`): a dynamic box that overlaps a neighbour by more than 3 cm on every
    axis is fixed, whatever the two sizes; of two dynamic boxes that overlap, both are fixed. Object 46 of
    `living_room` is now static, and object 11 of `mipnerf360_room` would become static on its next proxy
@@ -578,8 +598,8 @@ four arms the evaluation asked for 20 goals and skipped all 20 (`n_requested_goa
 20, `n_goals` 0). The page prints it as "0 / 0" and "nan from nan". The cause was measured in a local
 diagnosis on the proxy v3 program with the stage's settings (0.1 m cells, inflation 0.35 m, robot radius
 0.3 m, coverage `min_frac` 0.1), 2026-12-04; its text is kept in
-`out/diagnosis/living_room/plan-eval-free-floor/` (`sweep.txt`, `diag.txt`). The coverage mask keeps 56.52 m² of the grid (a region 14.4 by
-6.8 m); box footprints, walls and cells outside the polygon take 23.37 m² of that. Free floor inside the
+`out/diagnosis/living_room/plan-eval-free-floor/` (`sweep.txt`, `diag.txt`). The coverage mask keeps
+56.52 m² of the grid (a region 14.4 by 6.8 m); box footprints, walls and cells outside the polygon take 23.37 m² of that. Free floor inside the
 coverage, by inflation:
 
 | inflation (m) | free floor (m²) | pieces | largest piece (m²) |
@@ -609,7 +629,10 @@ result of this place; nothing is tuned and nothing is run again.
 `S4.real_reloc_position` (≤ 0.1 m `[estimate]`) fails and `S4.real_reloc_rotation` (≤ 5° `[estimate]`)
 passes; both are logged. The rendered control, which puts the splat's render at the reference in place of the photo,
 misses the position limit by as much as the real photos, and the no-offset control holds. The miss is in the search
-from an offset start, not in the photos. Ruling of 2026-12-04: no re-run with `gain_offset`.
+from an offset start, not in the photos. The search ended closer to the COLMAP pose than it started in 15 of
+the 40 frames (37.5 %) on the real photos and in 13 (32.5 %) on the rendered control; the median distance
+went from 0.1917 m at the start to 0.2242 m (real) and 0.2316 m (control) at the end (`arms.<arm>.per_frame`,
+`start_position_m` and `position_m`, in the pulled `real-reloc.json`). Ruling of 2026-12-04: no re-run with `gain_offset`.
 
 **Owner statements.** Nothing sensitive is in view: 2026-11-24 (first recording), 2026-12-01 (re-take)
 and 2026-12-03 (the fourth recording, the capture of record; this is the statement that covers what was

@@ -6,7 +6,7 @@ capture:
     kind: video
     paths:
       # The fourth recording of 2026-12-03, its two landscape clips. The first clips (IMG_1622/1624/1625) registered
-      # 0.64, the re-take (IMG_1798/1799/1800) 0.50 and the third recording (IMG_1805…1808) 0.48; none was used.
+      # 0.648, the re-take (IMG_1798/1799/1800) 0.501 and the third recording (IMG_1805…1808) 0.48; none was used.
       - data/captures/living_room/IMG_1820.MOV
       - data/captures/living_room/IMG_1821.MOV
     device: iPhone 15, main camera

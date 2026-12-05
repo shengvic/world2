@@ -240,7 +240,7 @@ def settle_mobility(
     ``overlap_depth`` on every axis is fixed too instead of being shot out by the solver, and so is
     a slab thinner than ``min_dynamic_thickness`` (cables, papers, rug edges: SAM 2 fragments that
     topple). The overlap rule holds whatever the two sizes and whether the neighbour is fixed or
-    dynamic: of two dynamic boxes that overlap, both are fixed."""
+    dynamic: of two dynamic boxes that overlap deeper than ``overlap_depth`` on every axis, both are fixed."""
     boxes = {o.id: _aabb(o) for o in objects}
     counts = {"on_floor": 0, "supported": 0, "fixed_unsupported": 0, "fixed_overlap": 0, "fixed_thin": 0}
     objects = [

@@ -1691,3 +1691,47 @@ in this tree (ADR-036).]
   stage reports the free floor; `random_navigation_timeline` records `astar` when no path was found; `run_real_reloc`
   has no budget check; `run_colmap` must empty `sparse/` first; the proxy manifest reads done when `sim_sanity`
   fails; manifests carry `started` equal to `finished`.
+
+## 2026-12-05 — S4 final review and its one fix wave: `sparse/` cleared, promote guard, `reloc_real` budget
+
+- Review: the whole-branch review of `s4/phone-capture` against `2471a41` found 0 Critical, 3 Important and
+  15 Minor; verdict "with fixes". One fix wave (W1–W9) followed, on the branch, not pushed or merged. No
+  acceptance report or results page was regenerated, no threshold changed, and nothing ran on a real scene.
+- W1, `run_colmap`: it now removes `database.db*`, `sparse/` and the stage-level `cameras.json`, `points.npz` and
+  `colmap_info.json` of an earlier run first, then writes each model once: the best in `sparse/0`, COLMAP's model 0
+  in the best model's folder. `colmap_info.json` gains `best_model_index` and `sparse_folders` (folder → COLMAP's
+  index). The four stale folders of 2026-12-03 were moved by hand at the time (runbook §6); the code now does it.
+- W2, `promote --from-dir`: `--subdir` and `--suffix` are refused before anything is copied; the search finds any
+  absolute local path (home, `/Users`, `/home`, `/Volumes`, `/private`, `/mnt`, `/media`, a Windows drive), not a
+  URL, a `/kaggle/` path, a relative path or a fraction; `.yml` is searched; `colmap/database.db*` is left out; a
+  malformed manifest names the file.
+- W3, `reloc_real`: it asks the time budget before each frame, writes `real-reloc.progress.json` atomically after
+  each, resumes from it (its own folder or an input root, matching key only) and gives the uninterrupted record. A
+  record short of frames has `status: partial`, `n_done`, `partial_arms`, empty `arms` and null medians, so the two
+  S4 gates read pending; the manifest is `partial`; the page says so. A complete record only gains `n_done`; the
+  pulled `living_room` record and every committed report stay as they were.
+- W4–W7: the `living_room` evidence-map comment says where the failed sessions' GPU time is stated and names
+  `attempts/name_objects-v1/`; `capture-check` exits 2 on an unknown capture id or a missing clip (1 stays a check
+  fail); `rehearsal_flat.yaml` says at its top that it records the refused Task 5 run and a new run needs
+  `camera_model: RADIAL`; the plan evaluation logs how many goals it skipped and when no episode remains (log only).
+- W8–W9, documents: `docs/01`, `docs/02`, `docs/03`, both runbooks, the S4 spec §9 (one row per item left for
+  later with a trigger), ADR-039 (one sentence: the search ended closer than it started in 15 of 40 frames real,
+  13 of 40 control; median 0.1917 m at the start, 0.2242 m real and 0.2316 m control at the end), the
+  `settle_mobility` docstring, the `living_room` scene comment (0.648, 0.501). The planning diagnosis of
+  2026-12-04 is kept at `out/diagnosis/living_room/plan-eval-free-floor/`; the overlap-rule diagnosis text was
+  not kept.
+- Checks: `make check` on the fix-wave tree: 1211 passed, 1 deselected; `make e2e-cpu` passes; `make
+  docs-check` reads no stale block.
+- Left for later, bound to a trigger (S4 spec §9): before another scene runs the chain, what a zero-episode plan
+  evaluation reports (ADR-039), the free floor of the robot grid, `random_navigation_timeline` recording `astar`
+  with no path; before a private scene runs `edit` or the refiner, the media filter covers only "All metrics";
+  before `reloc_real` runs on a scene whose recon was pushed with overrides, it reads recon's file config; before
+  the next eval run, 20 bare `NaN` in the report JSON, the "not found" list naming stages outside the chain, the
+  constant start-offset sentence with copied arm names; once, `run_colmap` with real pycolmap (Kaggle session or
+  marked slow test).
+- Left for later, no trigger: lens leftovers (review Minor 11); floor-fit leftovers (Minor 12); setting and
+  pre-flight items of the ledger; manifests with `started` equal to `finished`; the `--from-dir` paragraph sits
+  under "Resuming a partial stage" in `docs/runbooks/kaggle-run.md`; stale dated room rows in `docs/05` §5 and §9;
+  the proxy manifest reads done while an object moves in the settle check (the owner decides with ADR-039).
+- This entry supersedes the sentence "Code items for the fix wave" of the 2026-12-04 entry, which stays as written.
+- Next: the owner reads ADR-039 and the review; the merge of `s4/phone-capture` on the owner's word.

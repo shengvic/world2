@@ -1,6 +1,8 @@
 # Rehearsal of the capture stage (S4 §8 slice 4): one registered Insta360 clip in flat form, CPU only.
 # Named by its registry ID on the shared data root (SLI_DATA_ROOT); no image of the place enters git.
 # The owner has not looked through this clip, so the scene is private (S4 §6.5).
+# This file records the rehearsal run of S4 Task 5 as it was made: its lens fit was refused (camera_model
+# OPENCV below, runbook section 9). A new run of this clip needs camera_model: RADIAL.
 private: true
 capture:
   source:

@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
+- **Last updated:** 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -74,7 +74,7 @@ The commit SHA and the config are templated into `run.py`, so every kernel versi
 | `world2-models` | `hf/facebook/sam2.1-hiera-small/` and `hf/facebook/vjepa2-vitl-fpc64-256/` as plain files (`snapshot_download(local_dir=…)`, `original/*` skipped: the Hub cache layout's blob links do not survive a kernel-output download), menagerie `unitree_go2` under `menagerie/`; since 2026-11-08 (Part F) `torch/hub/checkpoints/alexnet-owt-7be5be79.pth` (the LPIPS AlexNet backbone, found through `TORCH_HOME`) and `hf/openai/clip-vit-base-patch32/` (0.6 GB, object naming, ADR-015); since 2026-11-07 (ADR-011) `hf/Wan-AI/Wan2.1-T2V-1.3B-Diffusers/` with the transformer in fp16, VAE, scheduler, tokenizer and **`prompt_embeds.pt`** (the fixed prompt encoded once on CPU with umT5-XXL; the text encoder itself is not stored). Models already mounted are skipped by the kernel and kept by `make kaggle-promote-models` (`--merge`) | `fetch_models` CPU kernel (`make kaggle-push STAGE=fetch_models`) → `make kaggle-promote-models` |
 | `world2-refiner-latents-<scene>` | the refiner's VAE-encoded (proxy, target, context) latents of one rollouts version and recipe (`train/`, `val/` with `meta.json` signatures; ≈ 110 MB on room), so a `refiner_train` kernel mounted with `--dataset world2-refiner-latents-<scene>` skips the ≈ 27 min encode | `make kaggle-promote-latents SCENE=… SUFFIX=…` from a train kernel's output |
 | `world2-data` | Mip-NeRF 360 `room` + `garden` at `images_4` with their COLMAP sparse models; SimRoom renders; Deep Blending `playroom` as backup | `fetch_data` CPU kernel (`make kaggle-push STAGE=fetch_data SCENE=…`) → `make kaggle-promote-data SCENE=…` |
-| `world2-capture-<scene>` (private) | an own capture (S4): the capture stage's folder `artifacts/capture/<scene>/` as made on the development machine (frames, `cameras.json`, `points.npz`, `frames/meta.json`, COLMAP's sparse model, manifest), without `colmap/database.db` and `frames/distorted/`; never the clips | the capture stage run locally → `world2 kaggle promote --from-dir artifacts/capture/<scene>` (below) |
+| `world2-capture-<scene>` (private) | an own capture (S4): the capture stage's folder `artifacts/capture/<scene>/` as made on the development machine (frames, `cameras.json`, `points.npz`, `frames/meta.json`, COLMAP's sparse model, manifest), without `colmap/database.db*` and `frames/distorted/`; never the clips | the capture stage run locally → `world2 kaggle promote --from-dir artifacts/capture/<scene>` (below) |
 
 **An own capture, promoted from a local folder (S4 §9).** The capture stage is CPU work, so an own
 capture is made on the development machine and only its output travels to Kaggle:
@@ -84,14 +84,18 @@ uv run world2 kaggle promote --stage capture --scene living_room \
     --dataset world2-capture-living-room --from-dir artifacts/capture/living_room
 ```
 
-`--from-dir` pulls no kernel output. The folder's `manifest.json` must name the same stage and scene
-and read `status: done`, else the command stops and names each field that differs. The folder is
+`--from-dir` pulls no kernel output, and it refuses `--subdir` and `--suffix` before anything is
+staged (the exclusions below are relative to the stage folder; a local folder has no kernel
+version). The folder's `manifest.json` must be a JSON object that names the same stage and scene
+and reads `status: done`, else the command stops and names each field that differs. The folder is
 staged under `out/kaggle/promote/<dataset>/artifacts/capture/<scene>/` (the artifacts layout, so
 `find_input` finds it in any kernel that mounts the dataset) without the files in
-`PROMOTE_EXCLUDE` (`colmap/database.db`, `frames/distorted/`): no stage downstream reads them.
-Before the upload every staged `.json`, `.txt`, `.md`, `.log` and `.yaml` file is searched for this
-machine's home directory path (also in its JSON-escaped form). A hit stops the command, names the
-files and uploads nothing; the staged folder stays for inspection. How the scene's kernels mount
+`PROMOTE_EXCLUDE` (`colmap/database.db*`, i.e. the database with its journal, WAL and shared-memory
+files, and `frames/distorted/`): no stage downstream reads them. Before the upload every staged
+`.json`, `.txt`, `.md`, `.log`, `.yaml` and `.yml` file is searched for an absolute local path: a
+POSIX path of two or more segments that starts a token and does not start with `/kaggle/`, a
+Windows drive path, or this machine's home directory path (also in its JSON-escaped form). A hit
+stops the command, names the files and uploads nothing; the staged folder stays for inspection. How the scene's kernels mount
 the dataset is the Kaggle chain's business (S4 slice 6), not the promote's.
 
 **Dataset versions in kernel-metadata.** By default a `dataset_sources` entry is `<user>/<slug>` and the kernel
@@ -155,7 +159,7 @@ scenes through 2026-11-09 (the per-round sums are in the sections below and in `
 | smoke | `smoke` ×2–3 | 0.5 | 1.6 | 18 versions: mount layout, gsplat/torch combinations, wheel builds, three cu130 hunts |
 | recon | `recon` per scene | 4 | 0.6 | 7k MCMC steps, ≤ 1k px, cap 600k (room) / 800k (garden): 14–17 min per scene |
 | proxy | `proxy` per scene | 1.5 | 0.9 | SAM 2.1-small on `max_views` 120 (≈ 1.9 s/view on T4), lifting, OBBs, refinement; two kernels per scene |
-| reloc_real (S4 §6.7) | `reloc-real` per scene (T4, after `proxy`) | — | 0 | not run yet; recon's held-out frames searched against the proxy splat, three arms, about 107 renders per frame and arm → `real-reloc.json`; `configs/kaggle/reloc_real.yaml`: `timeout_s` 3600, `gpu_stack: true`, `upstream: [proxy]`, the capture from `--dataset world2-capture-<scene>` (an own capture) or `--upstream capture,proxy` (a benchmark scene) |
+| reloc_real (S4 §6.7) | `reloc-real` per scene (T4, after `proxy`) | — | 0 | run once, on `living_room` (kernel v1, 2026-12-04; after this table's window, so not in its sums): 40 frames, 1380.61 s of search (`metrics.seconds`, 0.3835 GPU-h), 1432.8 s to the end of its log; recon's held-out frames searched against the proxy splat, three arms, about 107 renders per frame and arm → `real-reloc.json`; the budget is asked before each frame and every finished frame is kept in `real-reloc.progress.json`, so a stopped run ends `partial` with a partial record (no median: the S4 gates read pending) and a re-run with the same frames and settings resumes; `configs/kaggle/reloc_real.yaml`: `timeout_s` 3600, `gpu_stack: true`, `upstream: [proxy]`, the capture from `--dataset world2-capture-<scene>` (an own capture) or `--upstream capture,proxy` (a benchmark scene) |
 | name_objects | `name-objects` per scene (CPU) | 0 | 0 | CLIP ViT-B/32 over ≈ 350 mask crops, ≈ 1 min; mounts the proxy + capture kernels |
 | rollouts | `rollouts` | 4 | 2.6 | room v1–v4 (1.3 h of fixes), v5 (diverse actions), v6 ×2 (press segments), garden v1; 300 × 60 frames in ≈ 19 min on 2 × T4 |
 | jepa | `jepa-features`, `jepa-train`, `jepa-plan-eval` | 8 | 11.0 | features 5–6 min on 2 × T4, train 52–70 min, plan eval 17–35 min; eight rounds (room v1 → v9-reloc, garden v1 → v8) because planning took five protocol iterations (ADR-008 → ADR-014) |

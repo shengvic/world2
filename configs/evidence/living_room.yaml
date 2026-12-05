@@ -12,8 +12,10 @@
 #
 # The proxy kernel ran three times. v1 was killed for memory and v2 failed the settle check; both were code
 # defects, fixed on the branch, and neither is evidence here. Their pulled text stays beside the session of
-# record (kaggle/living_room/proxy/, attempts/proxy-v1/, proxy-v2/) and their GPU time is stated beside
-# S4.gpu_hours on the results page, not inside it.
+# record (kaggle/living_room/proxy/, attempts/proxy-v1/, proxy-v2/), and so does the text of name_objects v1
+# (attempts/name_objects-v1/; it named the v2 program and is superseded by v2). Their GPU time is not inside
+# S4.gpu_hours and is not on the results page: the documents state it (docs/runbooks/phone-capture.md §10,
+# docs/03-eval-plan.md §4.8 and the session log).
 #
 # The predictor is trained on the rollout split; jepa_train states it (`split`) and jepa_plan_eval states the
 # split of the weights it loaded (`held_out.trained_split`).
