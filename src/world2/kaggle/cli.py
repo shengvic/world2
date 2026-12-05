@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -326,11 +328,21 @@ def src_dataset(user: str | None = None, build: Path | None = None) -> Path:
 
 
 #: Left out of a promote from a local stage folder (S4 §9, ruling 31), relative to that folder; an entry
-#: ending in ``/`` is a folder. No later stage reads them: COLMAP's feature database and the original
-#: frames of an undistorted capture.
-PROMOTE_EXCLUDE: tuple[str, ...] = ("colmap/database.db", "frames/distorted/")
-#: Text files searched for the home directory before a local promote uploads anything (ruling 31).
-PROMOTE_TEXT_SUFFIXES: tuple[str, ...] = (".json", ".txt", ".md", ".log", ".yaml")
+#: ending in ``/`` is a folder, any other entry is a file name pattern (``fnmatch``). No later stage reads
+#: them: COLMAP's feature database with its journal, WAL and shared-memory files, and the original frames of
+#: an undistorted capture.
+PROMOTE_EXCLUDE: tuple[str, ...] = ("colmap/database.db*", "frames/distorted/")
+#: Text files searched for an absolute local path before a local promote uploads anything (ruling 31).
+PROMOTE_TEXT_SUFFIXES: tuple[str, ...] = (".json", ".txt", ".md", ".log", ".yaml", ".yml")
+
+_PATH_CHAR = r"""[^\s/\\"'`<>|:*?]"""  # a character of a path segment
+#: An absolute local path (see ``_local_path_hits``).
+_LOCAL_PATH = re.compile(
+    # POSIX: "/" at the start of a token, then two segments; the first segment is not "kaggle"
+    rf"""(?:(?<![^\s"'`=(\[{{,;:<>|])|(?<=file://))/(?!kaggle/){_PATH_CHAR}+/{_PATH_CHAR}"""
+    # Windows: a drive letter at the start of a token, ":", then "\", "\\" (JSON-escaped) or "/"
+    rf"""|(?<![A-Za-z0-9_])[A-Za-z]:(?:\\{{1,2}}|/){_PATH_CHAR}"""
+)
 
 
 def _promote_ignore(root: Path, exclude: tuple[str, ...]) -> Callable[[str, list[str]], set[str]]:
@@ -343,29 +355,51 @@ def _promote_ignore(root: Path, exclude: tuple[str, ...]) -> Callable[[str, list
             path = (rel / n).as_posix()
             is_dir = (Path(directory) / n).is_dir()
             for e in exclude:
-                if (e.endswith("/") and is_dir and path == e.rstrip("/")) or (not e.endswith("/") and path == e):
+                if e.endswith("/"):
+                    if is_dir and path == e.rstrip("/"):
+                        dropped.add(n)
+                elif fnmatch.fnmatchcase(path, e):
                     dropped.add(n)
         return dropped
 
     return ignore
 
 
-def _home_path_hits(folder: Path) -> list[Path]:
-    """Staged text files that contain the home directory path (a local absolute path may not be uploaded)."""
+def _local_path_hits(folder: Path) -> list[Path]:
+    """Staged text files (``PROMOTE_TEXT_SUFFIXES``) that hold an absolute local path, which may not be uploaded.
+
+    The rule: a ``/`` that starts a token (at the start of the text, or after white space, a quote, a backtick,
+    ``=``, ``:``, ``,``, ``;``, ``|``, ``<``, ``>`` or an opening bracket, or right after ``file://``) followed
+    by two path segments, ``/a/b``, unless the first segment is ``kaggle`` (``/kaggle/input/…`` and
+    ``/kaggle/working/…`` are paths inside a Kaggle session, not on this machine); or a drive letter that starts
+    a token, then ``:`` and ``\\``, a JSON-escaped ``\\\\`` or ``/``. So ``/Users/…``, ``/home/…``,
+    ``/Volumes/…``, ``/private/…``, ``/mnt/…``, ``/media/…``, ``/tmp/…``, ``C:\\…`` and ``file:///…`` are found;
+    a URL (``https://host/a/b``: its path follows the host name), a relative path (``data/…``, ``./…``), a
+    fraction (``565/610``) and a single-segment ``/x`` are not. The home directory path is also matched as
+    written and JSON-escaped, wherever it stands.
+    """
     home = str(Path.home())
-    needles = {home.encode(), json.dumps(home)[1:-1].encode()}  # as written, and JSON-escaped
-    return [
-        p
-        for p in sorted(folder.rglob("*"))
-        if p.is_file() and p.suffix.lower() in PROMOTE_TEXT_SUFFIXES and any(n in p.read_bytes() for n in needles)
-    ]
+    needles = (home, json.dumps(home)[1:-1])
+    hits = []
+    for p in sorted(folder.rglob("*")):
+        if not (p.is_file() and p.suffix.lower() in PROMOTE_TEXT_SUFFIXES):
+            continue
+        text = p.read_bytes().decode("utf-8", errors="replace")
+        if _LOCAL_PATH.search(text) or any(n in text for n in needles):
+            hits.append(p)
+    return hits
 
 
 def _check_local_manifest(from_dir: Path, stage: str, scene: str) -> None:
     path = from_dir / "manifest.json"
     if not path.is_file():
         raise ValueError(f"{path}: no manifest.json, so {from_dir} is not a finished {stage}/{scene} stage folder")
-    manifest = json.loads(path.read_text())
+    try:
+        manifest = json.loads(path.read_text())
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise ValueError(f"{path}: not a stage manifest (not valid JSON: {e})") from e
+    if not isinstance(manifest, dict):
+        raise ValueError(f"{path}: not a stage manifest (a JSON {type(manifest).__name__}, not an object)")
     want = {"stage": stage, "scene": scene, "status": "done"}
     differs = [f"{k} {manifest.get(k)!r} (expected {v!r})" for k, v in want.items() if manifest.get(k) != v]
     if differs:
@@ -446,20 +480,32 @@ def promote(
 
     ``from_dir`` publishes a stage folder made on this machine instead of a kernel output (S4 §9: a capture
     run locally, ``world2-capture-<scene>``). Its ``manifest.json`` must name this stage and scene with
-    status ``done``; ``PROMOTE_EXCLUDE`` is left out; nothing is uploaded when a staged text file holds the
-    home directory path.
+    status ``done``; ``PROMOTE_EXCLUDE`` is left out; nothing is uploaded when a staged text file holds an
+    absolute local path (``_local_path_hits``). ``subdir`` and ``suffix`` are refused with ``from_dir``, before
+    anything is staged: ``subdir`` would apply ``PROMOTE_EXCLUDE`` to a subfolder, where it matches nothing,
+    and ``suffix`` names a kernel version, which a local folder does not have.
     """
     name = dataset or f"world2-artifacts-{stage.replace('_', '-')}"
     if from_dir is None:
         folder = _promote_folder(output(stage, scene, user, suffix), stage, scene, name, user, flat, subdir, merge)
     else:
+        if subdir is not None:
+            raise ValueError(
+                "--subdir cannot be used with --from-dir: the exclusion list (colmap/database.db*, "
+                "frames/distorted/) is relative to the stage folder and would not apply to a subfolder"
+            )
+        if suffix:
+            raise ValueError(
+                f"--suffix cannot be used with --from-dir: it names a kernel version ({suffix!r}), and a local "
+                "folder is published as it is"
+            )
         _check_local_manifest(from_dir, stage, scene)
         folder = _promote_folder(from_dir, stage, scene, name, user, flat, subdir, merge, exclude=PROMOTE_EXCLUDE)
-        hits = _home_path_hits(folder)
+        hits = _local_path_hits(folder)
         if hits:
             raise ValueError(
                 f"not uploaded: {', '.join(p.relative_to(folder).as_posix() for p in hits)} in {folder} "
-                f"hold the home directory path {Path.home()}"
+                "hold an absolute local path"
             )
     dataset_version(folder, name, f"world2 {name}", f"{stage}/{scene} {git_commit()[:12]}", user)
 

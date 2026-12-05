@@ -61,7 +61,7 @@ def test_from_dir_stages_without_excluded(uploads: list[dict[str, Any]], tmp_pat
 
 
 def test_exclusion_list() -> None:
-    assert kcli.PROMOTE_EXCLUDE == ("colmap/database.db", "frames/distorted/")
+    assert kcli.PROMOTE_EXCLUDE == ("colmap/database.db*", "frames/distorted/")
 
 
 @pytest.mark.parametrize(
@@ -170,3 +170,115 @@ def test_cli_passes_from_dir(monkeypatch: pytest.MonkeyPatch) -> None:
             {"from_dir": Path("artifacts/capture/living_room")},
         )
     ]
+
+
+# --- the guard of --from-dir (final review I2) ---
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "flag"),
+    [({"subdir": "colmap"}, "--subdir"), ({"subdir": "frames"}, "--subdir"), ({"suffix": "-v2"}, "--suffix")],
+)
+def test_from_dir_refuses_subdir_and_suffix(
+    uploads: list[dict[str, Any]], tmp_path: Path, kwargs: dict[str, str], flag: str
+) -> None:
+    src = _stage_folder(tmp_path / "cap")
+    with pytest.raises(ValueError, match=rf"{flag} cannot be used with --from-dir"):
+        kcli.promote("capture", "living_room", "tester", dataset="world2-capture-living-room", from_dir=src, **kwargs)
+    assert uploads == []
+    assert not (tmp_path / "out").exists()  # refused before anything was staged
+
+
+def test_cli_refuses_subdir_with_from_dir(uploads: list[dict[str, Any]], tmp_path: Path) -> None:
+    from world2.cli import app
+
+    src = _stage_folder(tmp_path / "cap")
+    argv = ["kaggle", "promote", "--stage", "capture", "--scene", "living_room", "--user", "tester"]
+    argv += ["--dataset", "world2-capture-living-room", "--from-dir", str(src), "--subdir", "colmap"]
+    res = CliRunner().invoke(app, argv)
+    assert res.exit_code != 0
+    assert "--subdir cannot be used with --from-dir" in str(res.exception)
+    assert uploads == [] and not (tmp_path / "out").exists()
+
+
+# The home-directory examples are built from parts so that the repository hygiene test
+# (tests/test_repo_hygiene.py) does not read them as a real home path in a tracked file.
+_USERS, _HOME = "/" + "Users", "/" + "home"
+LOCAL_PATHS = [
+    _USERS + "/someone/clips/IMG_1622.MOV",
+    _HOME + "/someone/clips/a.mp4",
+    "/Volumes/Drive/captures/c1/clip.mp4",
+    "/private/var/folders/x/T/frames",
+    "/mnt/data/captures/a.mp4",
+    "/media/someone/disk/a.mp4",
+    "/tmp/world2/frames",
+    "C:\\Users\\someone\\clips\\a.mp4",
+    "D:/captures/a.mp4",
+    "file://" + _USERS + "/someone/a.mp4",
+]
+
+
+@pytest.mark.parametrize("path", LOCAL_PATHS)
+@pytest.mark.parametrize("where", ["manifest.json", "frames/meta.json", "colmap/notes.yml"])
+def test_from_dir_rejects_any_absolute_local_path(
+    uploads: list[dict[str, Any]], tmp_path: Path, path: str, where: str
+) -> None:
+    src = _stage_folder(tmp_path / "cap")
+    if where.endswith(".json"):
+        save_json(src / where, {"stage": "capture", "scene": "living_room", "status": "done", "source": path})
+    else:
+        (src / where).parent.mkdir(parents=True, exist_ok=True)
+        (src / where).write_text(f"source: {path}\n")
+    with pytest.raises(ValueError, match=rf"{where.replace('.', r'[.]')}.*absolute local path"):
+        kcli.promote("capture", "living_room", "tester", dataset="world2-capture-living-room", from_dir=src)
+    assert uploads == []
+
+
+NOT_LOCAL_PATHS = [
+    "https://example.org/a/b/c.json",
+    "http://localhost:8000/data/x",
+    "/kaggle/input/world2-src/world2",
+    "/kaggle/working/artifacts/capture/living_room",
+    "data/captures/living_room/clip1.mp4",
+    "./frames/images/00000.jpg",
+    "../out/kaggle/promote",
+    "out/kaggle/living_room/report.json",
+    "registered 565/610 frames",
+    "565 / 610",
+    "1/40 frames, 2026/12/03",
+    "m/s and and/or",
+]
+
+
+@pytest.mark.parametrize("text", NOT_LOCAL_PATHS)
+def test_local_path_search_ignores_what_is_not_a_local_path(tmp_path: Path, text: str) -> None:
+    (tmp_path / "a.json").write_text(f'{{"note": "{text}"}}')
+    (tmp_path / "b.yml").write_text(f"note: {text}\n")
+    (tmp_path / "c.txt").write_text(f"{text}\n")
+    assert kcli._local_path_hits(tmp_path) == []
+
+
+def test_local_path_search_reads_yml_and_finds_the_home_directory(tmp_path: Path) -> None:
+    (tmp_path / "a.yml").write_text(f"source: {Path.home() / 'clip.mp4'}\n")
+    assert kcli._local_path_hits(tmp_path) == [tmp_path / "a.yml"]
+
+
+def test_from_dir_excludes_the_database_and_its_side_files(uploads: list[dict[str, Any]], tmp_path: Path) -> None:
+    src = _stage_folder(tmp_path / "cap")
+    for name in ("database.db-journal", "database.db-wal", "database.db-shm"):
+        (src / "colmap" / name).write_bytes(b"sqlite side file")
+    (src / "colmap" / "sparse" / "0").mkdir(parents=True)
+    (src / "colmap" / "sparse" / "0" / "cameras.bin").write_bytes(b"model")
+    kcli.promote("capture", "living_room", "tester", dataset="world2-capture-living-room", from_dir=src)
+    tree = uploads[0]["tree"]
+    assert not any("database.db" in f for f in tree)
+    assert "artifacts/capture/living_room/colmap/sparse/0/cameras.bin" in tree
+
+
+@pytest.mark.parametrize("text", ["{not json", "[1, 2]", ""])
+def test_from_dir_malformed_manifest_names_the_file(uploads: list[dict[str, Any]], tmp_path: Path, text: str) -> None:
+    src = _stage_folder(tmp_path / "cap")
+    (src / "manifest.json").write_text(text)
+    with pytest.raises(ValueError, match=r"manifest\.json: not a stage manifest"):
+        kcli.promote("capture", "living_room", "tester", dataset="world2-capture-living-room", from_dir=src)
+    assert uploads == []
