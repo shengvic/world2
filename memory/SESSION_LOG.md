@@ -1733,5 +1733,14 @@ in this tree (ADR-036).]
   pre-flight items of the ledger; manifests with `started` equal to `finished`; the `--from-dir` paragraph sits
   under "Resuming a partial stage" in `docs/runbooks/kaggle-run.md`; stale dated room rows in `docs/05` §5 and §9;
   the proxy manifest reads done while an object moves in the settle check (the owner decides with ADR-039).
+- Re-review of the fix wave (`2471a41..ee2d23f`, the one scoped re-review): every item W1–W9 addressed, no
+  Critical or Important breakage. Three Minor items are parked, not fixed (there is one fix wave): (1) the
+  `reloc_real` resume key names the scene, the renderer, the frame names and the settings but not the map, and
+  `real-reloc.progress.json` stays after a complete run, so a re-run in the same workspace after a new proxy,
+  recon or capture (or with an earlier `reloc_real` output mounted as an input) takes the old rows and writes
+  them as a new record; before any such re-run, delete the progress file or fix the key (S4 spec §9). The pulled
+  `living_room` record was made before this code and is not affected. (2) `docs/01` §6.5.2 does not list the
+  manifest metric `complete`. (3) The "Latest checks" sentence of `CLAUDE.md` names the tree, not a commit.
+  `make check` was run again on `ee2d23f`: 1211 passed, 1 deselected, no stale block.
 - This entry supersedes the sentence "Code items for the fix wave" of the 2026-12-04 entry, which stays as written.
 - Next: the owner reads ADR-039 and the review; the merge of `s4/phone-capture` on the owner's word.

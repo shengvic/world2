@@ -614,6 +614,7 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 | Left out of the S4 fix wave, before `reloc_real` runs on a scene whose recon was pushed with overrides: the stage reads recon's file config, not the run's | Read the run's settings (its manifest) before such a run. |
 | Left out of the S4 fix wave, before the next eval run of any scene: 20 bare `NaN` in the committed report JSON; the "not found" list names stages outside the scene's chain; the page's start-offset sentence is a constant and its arm names are copied | Fix the report writer and the page before that run, which regenerates them. |
 | Left out of the S4 fix wave, once: `run_colmap` with real pycolmap is tested only through stand-ins | Run it once on a small synthetic clip, in a Kaggle session or a marked slow test. |
+| Parked at the re-review of the S4 fix wave (2026-12-05), before `reloc_real` is re-run in a workspace, or with an earlier `reloc_real` output mounted, after the proxy, recon or capture changed: the resume key of `real-reloc.progress.json` names the scene, renderer, frame names and settings but not the map, and the file stays after a complete run, so the old rows would be written as a new record | Delete the progress file before such a re-run, or add the upstream identity to the key (or remove the file when a run completes). |
 
 ## 10. Calls made by the designer, and what is left to the builder
 
