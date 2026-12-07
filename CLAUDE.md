@@ -33,7 +33,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   limit of NFR-2. `make check-fast` is the edit loop and carries NFR-2's limit (ADR-038, accepted with
   corrections by ADR-040 on 2026-12-07): 42 to 46 s for 848 of 989 tests on `d85f87e` (2026-11-23); 72 s, 40 s and
   40 s for 1111 of 1339 tests on the tree with S4 integrated (2026-12-07, load average 18 falling to 11; branch
-  `int/s4-adr-038-039`, not merged). `make check`, `make test`, `make check-record` and CI stay the full suite.
+  `int/s4-adr-038-039`, not merged). `make check`, `make test`, `make check-record` and CI stay the full suite. On that
+  branch at `7e88ef4`, `make check` passes 1339 CPU tests (483 s of pytest, 2026-12-07) and full CPU e2e passes; neither
+  is a result for `main`, and CI has not run on it.
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are on `main` (below); S4
   is built on its branch (below), not merged. The owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` =
   `173bfb5`); that accepts ADR-036 (ADR-037) and no spec. The first CI run of `173bfb5` failed in two test

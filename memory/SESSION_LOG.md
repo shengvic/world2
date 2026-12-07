@@ -1821,3 +1821,68 @@ in this tree (ADR-036).]
   `make check` was run again on `ee2d23f`: 1211 passed, 1 deselected, no stale block.
 - This entry supersedes the sentence "Code items for the fix wave" of the 2026-12-04 entry, which stays as written.
 - Next: the owner reads ADR-039 and the review; the merge of `s4/phone-capture` on the owner's word.
+
+## 2026-12-07 — ADR-038 accepted with corrections (ADR-040); ADR-039 split (ADR-041 accepted, ADR-042 proposed); evaluation validity fixed (ADR-043)
+
+- Instruction: the owner's message of 2026-12-07 after the review of ADR-038, ADR-039 and the `living_room`
+  evaluation. It accepts ADR-038 with corrections, splits ADR-039 into observations and decisions, and orders
+  the evaluation fixes. It forbids a merge into `main`, a push, a GPU job, an upload and any regeneration of
+  stored evidence. None of those was done.
+- Tree: branch `int/s4-adr-038-039` in `.worktrees/int-s4`, made from `chore/check-fast-tier` (`ee3e568`) with
+  `s4/phone-capture` (`57decc5`) merged in (`b02aec2`). Commits on it: `63f7704`
+  (evaluation fixes, ADR-041, 042, 043), `7e88ef4` (slow marks, ADR-040, tier documents), then this entry. The
+  main tree, `.worktrees/int-v1` and `.worktrees/s4-phone-capture` are as they were.
+- ADR-040 (accepted): `make check-fast` is the edit loop and carries NFR-2's limit of 2 minutes; `make check`,
+  `make test`, `make check-record` and CI stay the full CPU suite, and the Darwin/arm64 value goldens of S2 stay
+  in the local full run. It withdraws "this cannot close a gap of 3 times" (faster fixtures stay an open
+  option) and replaces the undo clause (targets, the 140 marks added for the tier, two tests, the documents,
+  NFR-2, the reading of S5-A11). ADR-038 keeps its text, with a note.
+- Fast tier with S4 integrated: 81 `@pytest.mark.slow` lines added (43 on six S4 test files, 25 on the tests of
+  the evaluation fixes, 13 after two profiles of the tier). 1340 tests collected, 1339 run by `make check`, 1111
+  in the fast tier, 228 slow. `make check-fast`: 72 s, 40 s and 40 s wall (pytest 67.10 s, 36.83 s, 37.15 s;
+  1-minute load average 18.6 → 18.7, 18.7 → 13.1, 13.1 → 10.6), and 40 s with `node`, `npm` and `npx` absent
+  from `PATH` (load 9.3 → 7.6); Darwin/arm64, 8 cores, machine not idle. Reading taken under load, the
+  orchestrator's: a test is marked when it met the 1 s rule in every profile; 68 tests met it in one or two of
+  three profiles and are not marked (41 of them only through the fixture `viewer_ws`: 1.21 s, 0.77 s, 0.36 s).
+  ADR-040 lists them and leaves the stricter reading to the owner.
+- ADR-039: its text is kept and it stays `proposed` as written, with a note that it is split. ADR-041 (accepted)
+  is the measurement record of the one `living_room` run: provenance, the failed attempts, the controls, the
+  limits and the recorded acceptance `fail`. It accepts neither S4 nor a threshold and promotes no logged gate.
+  It corrects one reading: the rendered control fails as the photos do, so the error cannot be put on the
+  photos alone; that does not show that the capture has no effect. ADR-042 (proposed) holds the decisions: the
+  changes that keep behaviour apart from the contract changes (capture, report, proxy), GPU accounting, the
+  floor fit, and the overlap rule with its effect on future physics (`mipnerf360_room` object 11 becomes
+  static on a re-run), compatibility, validation and rollback steps.
+- ADR-043 (accepted) and its code: `M4.planning` is judged only on 20 completed goals (`count_key`,
+  `min_count` in `configs/gates.yaml`), else `pending` with a reason; the threshold stays 0.5. The planning
+  block counts requested, sampled, completed, sampling-skipped and budget-unexecuted goals; with no completed
+  goal every rate is `null` with `not_measurable_reason`. The stage writes `planning_status` and is `partial`
+  on a budget cut. `real-reloc.progress.json` is schema `/2`, keyed by a fingerprint of the images, cameras,
+  `splats.pt`, `scene_program.json` and the effective settings (recon settings read from the producing
+  manifest when it states them); legacy and unequal checkpoints are rejected with a logged reason. Reports are
+  strict JSON (`null` for NaN and infinite values, `nonfinite_nulls`); the real-photo text and arm labels come
+  from the record; `gpu_hours` separates stages outside the declared chain from declared stages that are
+  missing, and keeps its definition; the scoreboard shows the largest move during the settle (object 51,
+  1.489 m on `living_room`) as information, with no new gate.
+- Stored evidence: nothing under `docs/results/` changed (`git diff --stat b02aec2 HEAD -- docs/results` is
+  empty). `living_room.acceptance.json` keeps `fail` and 0.0 for `M4.planning`, and `living_room.json` keeps its
+  20 `NaN`. On the same evidence the new code reads the scene `pending` (checked in a scratch directory with
+  `--no-docs`); only an explicit `make acceptance SCENE=living_room` by the owner writes that.
+- Judgment calls to confirm: (1) a planning run whose goals were all skipped at sampling writes a `done`
+  manifest with `planning_status: not_measurable`; `partial` is kept for budget cuts (alternative in ADR-043).
+  (2) the slow marks follow the lowest time over the profiles (ADR-040).
+- Checks, all on this machine (Darwin/arm64, 8 cores, not idle): targeted runs while building (the three new test
+  files, the acceptance, stage, report and re-localisation tests, the tier tests) pass. On `7e88ef4`: `make check`
+  exits 0 in 486 s wall, ruff and mypy clean (126 source files), `1339 passed, 1 deselected in 483.26s`, no
+  stale generated block (1-minute load 11.1 at the start, 8.6 at the end); `make e2e-cpu` exits 0 in 158 s wall
+  and reads `acceptance simroom: pass`, and its `report.json` and acceptance report parse as strict JSON.
+  `make check-fast`: the times above, each run `1111 passed, 229 deselected`. After this entry: `make lint` and
+  `make docs-check` on the final commit.
+- Not claimed: no new `living_room` measurement, no GPU validation, no acceptance of S4 or S5. Limits as built:
+  the headline planning run has no stop check between goals (the `partial` path is tested by injecting a
+  stop); stage `metrics.json` files may still hold NaN (only reports are strict); a gate reason can read "got
+  nan"; nothing enforces the 1 s rule or the 2-minute limit; no idle-machine time exists.
+- Next: the owner reads ADR-042 (proposed) and decides its groups; says whether the empty planning run is
+  `done` or `partial` and whether the 68 near-limit tests are marked; then the merge of `int/s4-adr-038-039`
+  (or of its parts) on the owner's word, `make check-fast` timed on `main` after it (S5-A11), and
+  `make acceptance SCENE=living_room` if the stored reading is to be replaced.
