@@ -1886,3 +1886,42 @@ in this tree (ADR-036).]
   `done` or `partial` and whether the 68 near-limit tests are marked; then the merge of `int/s4-adr-038-039`
   (or of its parts) on the owner's word, `make check-fast` timed on `main` after it (S5-A11), and
   `make acceptance SCENE=living_room` if the stored reading is to be replaced.
+
+## 2026-12-07 — ADR-042 reviewed; ADR-044 (proposed) supersedes it
+- **Done:** the owner asked for a review of ADR-042, then for its eight findings to be fixed in a superseding
+  proposed ADR. ADR-044 (proposed) restates every item of ADR-042 in three parts: A, the two changes that keep
+  behaviour; B, four decisions the owner may take one by one (B1 capture and report rulings, B2 GPU
+  accounting, B3 the thin-floor path, B4 the overlap rule), each with its reach, how it can fail, a complete
+  rollback and a recommendation; C, the open questions of ADR-042's group 3, unchanged. ADR-042 keeps its
+  text and heading, with a note of supersession under it. Documents only: no code, gate, threshold, config or
+  stored report changed.
+- What ADR-044 adds over ADR-042, by finding: (1) the rollback of the overlap rule is six places by hand, not
+  `git revert 4814eeb` (its `objects.py` and `docs/01` hunks no longer apply in reverse); (2) the thin-floor
+  path can stop the proxy stage with a `ValueError` the earlier fallback never raised, and has its own
+  refinement; (3) `S4.gpu_hours` reads `gpu_hours.total` alone, so a declared GPU stage with no manifest can
+  leave it `pass`; a rule is proposed and not built (judge only when `gpu_hours.missing` is empty); the twelve
+  counted stages and the four names in `NOT_IN_CHAIN` are stated; (4) a recommendation on each of B1 to B4
+  (accept as built; build the `S4.gpu_hours` rule before that gate is ever binding); (5) the room's object 11
+  with figures; (6) reach, compatibility and rollback of rulings 40 and 42 (clip and photo scenes only; not
+  fetched scenes, not SimRoom); (7) the census with the path and SHA-256 of each program read, the garden's
+  marked as a `name_objects` program; (8) five gates added, four thresholds measured; proxy v2 wrote
+  `sim_sanity.ok` false under a manifest that reads `done`.
+- Local checks (CPU, this machine, stored programs under the main tree's `out/`, read only; indications, not
+  gate evidence): object 11 of `mipnerf360_room` (dynamic) overlaps the smaller static object 29 by 0.152,
+  0.528 and 0.040 m, the case the earlier pass skipped. Settle check on the stored room program, 2 s: as
+  stored `ok` true, 9 dynamic, object 11 moves 0.3844 m (equal to the stored `sim_sanity`); with object 11
+  static, and with the present pass over all objects, `ok` true, 8 dynamic, and the moves above 1 cm are
+  object 52 (0.198 m) and object 12 (0.0187 m). The pass is not idempotent on a stored program (it raises
+  object 43 by 0.1497 m), so a census is not a re-run.
+- Two statements of the review are corrected in ADR-044: the thin path does have a least-squares refinement
+  of its own (at most four rounds inside the window); the room's floor path cannot be closed from stored
+  inputs (no recon means in the capture frame and no capture cameras under `out/`), so it stays `[verify]`.
+- Checks: `make docs-check` and `make lint` on the commit of this entry. No test was run again: no code changed.
+- Not claimed: no new `living_room` measurement, no GPU validation, no acceptance of S4; nothing accepted by
+  ADR-044.
+- **Next:** the owner decides B1, B2, B3 and B4 of ADR-044, says whether the `S4.gpu_hours` rule is to be
+  built, and answers part C. The earlier open items stand (the all-skipped planning run `done` or `partial`,
+  the 68 near-limit tests, the merge of `int/s4-adr-038-039`, S5-A11).
+- **Open threads:** the room's floor path (`[verify]`: a room proxy re-run from this tree, or its recon and
+  capture outputs pulled from Kaggle); the garden's census row rests on a `name_objects` program `[verify]`;
+  whether the fourth recording registers under COLMAP's default mapper options was not measured `[verify]`.

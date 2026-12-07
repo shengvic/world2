@@ -74,8 +74,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   0.114 m during the settle. GPU: `S4.gpu_hours` 2.254 of 6; beside it, two failed proxy sessions took 0.2872 h,
   fixed by the thin-floor path, a bounded-memory `main_cluster` and the overlap rule. ADR-039 (proposed) was split
   on 2026-12-07 and its text kept: ADR-041 (accepted) is the measurement record of this run and accepts neither S4
-  nor a threshold; ADR-042 (proposed) holds the capture, report and proxy contract changes, the floor-fit
-  behaviour, GPU accounting and the overlap rule (`docs/runbooks/phone-capture.md` §10, `docs/03` §4.8).
+  nor a threshold; ADR-044 (proposed, in place of ADR-042, whose text is kept) holds the capture, report and
+  proxy contract changes, the floor-fit behaviour, GPU accounting and the overlap rule, each with its reach,
+  failure mode, rollback and a recommendation (`docs/runbooks/phone-capture.md` §10, `docs/03` §4.8).
 - **Evaluation validity (2026-12-07, branch `int/s4-adr-038-039` in `.worktrees/int-s4`: `chore/check-fast-tier`
   with `s4/phone-capture` merged in; not pushed, not merged into `main`):** ADR-043 (accepted): `M4.planning` is
   judged only on 20 completed goals (`count_key: planning.n_goals`, `min_count: 20`), otherwise `pending` with a
@@ -132,7 +133,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   reference.
 - Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033,
   ADR-035, ADR-036 and ADR-037; ADR-038 (accepted with corrections by ADR-040) and ADR-039 (split: its text is
-  history); then ADR-040, ADR-041 and ADR-043 (accepted 2026-12-07) and ADR-042 (proposed); ADR-034 is unused).
+  history); then ADR-040, ADR-041 and ADR-043 (accepted 2026-12-07), ADR-042 (superseded by ADR-044; its text is history)
+  and ADR-044 (proposed); ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |

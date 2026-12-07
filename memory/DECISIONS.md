@@ -1708,6 +1708,16 @@ it changes what a rollout can contain.
 - For the owner: accept or reject group 2 (the overlap rule may be decided apart from the rest), and answer
   group 3.
 
+> Note 2026-12-07: superseded by ADR-044 (proposed). The text above is unchanged and stays `proposed` as
+> written; it is no longer the place to decide from. A review on the same day found that its rollback for the
+> overlap rule is incomplete and is not a plain revert, that the thin-floor path's new way to stop the proxy
+> stage and the reach of rulings 40 and 42 are not stated, that `S4.gpu_hours` can pass on an incomplete sum,
+> that it gives no recommendation on group 2, and that the census names no source. Three wordings above do not
+> stand as written: ruling 26 against "the four S4 thresholds" (five gates were added; `S4.scale_error` belongs
+> to v1.1), "proxy v2 failed the settle check" (its `sim_sanity.ok` is false while its manifest reads `done`),
+> and `7f95613` named under both group 1 and group 2 without saying which part of the commit is which. ADR-044
+> restates every item.
+
 ## ADR-043 — Evaluation validity: a planning run needs 20 completed goals to be judged, real-photo resume is bound to its inputs, and report JSON is strict (accepted, 2026-12-07)
 
 **Context.** The review of ADR-039 and of the `living_room` evaluation (2026-12-06/07) found three defects in
@@ -1795,3 +1805,265 @@ The owner's instruction of 2026-12-07 decides the contract; this ADR records it.
   which starts again, so reverting needs no migration; (4)–(6) revert the report commits; older readers ignore
   the added keys. Tests: `tests/test_planning_validity.py`, `tests/test_relocalize_real_resume.py`,
   `tests/test_report_correctness.py`.
+
+## ADR-044 — ADR-042 restated: the S4 contract changes with their reach, failure modes, complete rollback and a recommendation each (proposed, 2026-12-07)
+
+**Context.** ADR-042 holds the decisions ADR-039 left open. A review of it on 2026-12-07 found eight gaps:
+(1) the rollback of the overlap rule names three files of six and is not a plain revert; (2) the thin-floor
+path can stop the proxy stage where the earlier fallback never did, and refines its plane differently;
+(3) `S4.gpu_hours` reads the total alone, so it can pass on an incomplete sum, and the stages the sum leaves
+out by name are not stated; (4) group 2 carries no recommendation, and `7f95613` stands in two groups;
+(5) the room's own evidence on object 11 is missing; (6) rulings 40 and 42 have no reach, compatibility or
+rollback; (7) the census names no source, and the garden's is not a proxy artifact; (8) three wordings are
+loose. This ADR supersedes ADR-042 as the place to decide from. ADR-042's text is kept, with a note.
+
+The figures marked "local check" were made on 2026-12-07 on this machine, on the CPU, from stored programs
+under the main tree's `out/` (not in git) with the code of `int/s4-adr-038-039` at `adf13ce`. They are
+indications, not gate evidence. No stage was re-run, no GPU job was started, and nothing under `out/` or
+`docs/results/` was written.
+
+**Decision (proposed).** Part A states two facts. Part B holds four decisions, each with what changes, whom it
+reaches, how it can fail, how to take it back and a recommendation. Part C holds the questions left open. The
+owner may decide B1 to B4 one by one.
+
+**Part A — behaviour that is kept (nothing to decide).**
+- `main_cluster` runs in bounded memory (`923195e`). Both paths return the same points in the same order;
+  `tests/test_main_cluster.py` holds them equal to a copy of the earlier code.
+- `7f95613` has two parts. In `fit_floor` it changed one branch only, the one taken when no RANSAC candidate
+  exists. The hypothesis loop, the choice among candidates and the final least-squares fit on the inliers are
+  as before, and `tests/test_floor_thin.py` holds the candidate path equal to goldens. That part is the fact
+  listed here. The branch it replaced is the contract change B3.
+
+**Part B — contract changes.**
+
+**B1. Capture and report (plan `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`).**
+- 24: several clips of one place are one source (`capture.source.paths`): one stride, one camera, a per-clip
+  registration report, and the warn-only pre-flight check `join`.
+- 26: S4 adds five gates to the register, all logged: `S4.registered_frac`, `S4.real_reloc_position`,
+  `S4.real_reloc_rotation`, `S4.gpu_hours` and `S4.scale_error`. The fifth belongs to v1.1 and is not measured
+  on `living_room` (its stored reason: "scene declares no scale_check stage"). So four thresholds have a
+  measurement and are the ones part C asks about.
+- 28: `private: true` is a top-level scene key; a private scene's page carries numbers only.
+- 31: the capture travels to Kaggle as its own private dataset (`world2-capture-<scene>`), without the clips.
+- 32: `proxy.camera_height_clip` takes the metric scale from one clip's cameras; unset by default.
+- 34: real-photo re-localisation is the T4 stage `reloc_real`, with a finer second pass (0.1 m, 5°) on every arm.
+- 39: pre-flight check `soft_run`; warns above 2.0 s `[estimate]`; no fail level.
+- 40: the lens step stops the capture stage when `focal_aspect` (fy ÷ fx) lies more than 0.10 `[estimate]`
+  from 1 (`FOCAL_ASPECT_LIMIT` in `src/world2/capture/lens.py`, `5a785ca`, 2026-11-27).
+- 41: pre-flight check `orientation` warns on a portrait clip.
+- 42: the COLMAP mapper runs with `max_model_overlap` 100000 and `max_num_models` 6 `[estimate]`
+  (`MAPPER_MAX_MODEL_OVERLAP`, `MAPPER_MAX_NUM_MODELS` in `src/world2/capture/colmap.py`, `171881d`,
+  2026-12-02). COLMAP's own defaults are 20 and 50.
+
+*Reach of 40 and 42.* Both are constants in the code, not gates and not config keys, so they hold for every
+scene that reaches them. The capture stage returns early for a `fetched` and for a `simroom` source, before
+either step. The mapper runs only when the stage fits the poses itself (`pose_source: colmap`, the default);
+the lens step runs after the mapper, or for a `colmap_dir` source whose camera model has distortion. Of the
+scenes in `configs/scene/` that is `living_room` and `rehearsal_flat` (`kind: video`), and every later clip or
+photo scene. `mipnerf360_room`, `mipnerf360_garden`, `playroom` and SimRoom are not reached.
+
+*Compatibility.* The `living_room` capture of record was made with both (runbook §10 lists the mapper
+options). A capture stage run on a clip before `171881d` may register another set of frames than the same clip
+does now, because a model is no longer stopped at 20 frames shared with an earlier one. A lens fit that passed
+before `5a785ca` with unequal focal lengths now stops the stage; none is known. The S1 evidence of the room,
+the garden and SimRoom (reports of 2026-11-16) predates both commits and is not reached by them.
+
+*Rollback.* 40: remove the check in `lens.py` with its tests in `tests/test_lens.py`, and its sentences in
+`docs/01` §6.1, S4 spec §6.3 step 5 and §9, and the runbook; the recorded figure `focal_aspect` may stay, it
+only adds a key. 42: set the two constants back to 20 and 50 in `colmap.py`, with `tests/test_colmap_mapper.py`
+and the sentences in `docs/01` §6.1, S4 spec §6.4 and the runbook's settings table. Neither is a plain
+`git revert`: checked on 2026-12-07, the document hunks of both commits and the `colmap.py` and test hunks of
+`171881d` no longer apply in reverse, because later commits changed the same lines. Whether the fourth
+recording still registers with COLMAP's defaults was not measured `[verify]`; if it does not, the
+`living_room` capture of record cannot be made again after a rollback of 42. The other eight rulings are S4's
+own work and have no smaller unit than the S4 branch.
+
+*Recommendation.* Accept B1 as built. Both figures stay `[estimate]`.
+
+**B2. GPU accounting (ruling 30).**
+- The definition is unchanged from ADR-042 and ADR-043 item 5. `gpu_hours.total` is the sum of
+  `metrics.seconds` ÷ 3600 over the manifests of this scene's stages whose `configs/kaggle/<stage>.yaml` names
+  an accelerator. It is stage time inside the kernel from each stage's last session. It leaves out kernel
+  start-up, an earlier session of a resumed stage and a failed session, and it is not Kaggle's quota.
+- Twelve stages are counted today: `recon`, `proxy`, `rollouts`, `jepa_features`, `jepa_train`,
+  `jepa_plan_eval`, `reloc_real`, `refiner_probe`, `refiner_train`, `refiner_eval`, `edit`, `blocked_motion`
+  (`accelerator_stages`, local check). `capture`, `name_objects` and `eval` name no accelerator. Four names are
+  left out by a constant whatever their config (`NOT_IN_CHAIN` in `src/world2/eval/report.py`): `smoke`,
+  `fetch_data`, `fetch_models`, `synthetic_dense_alignment`. Of these, `smoke` and
+  `synthetic_dense_alignment` do name a T4; their time is in no scene's sum.
+- The gate reads the total alone (`configs/gates.yaml`: `evidence: {source: eval_report, key:
+  gpu_hours.total}`, `<=` 6.0, logged). Neither `src/world2/eval/gates.py` nor `acceptance_report.py` reads
+  `gpu_hours.missing`. A stage whose manifest is not found is not counted, so the sum can only be short, and
+  the gate compares it with an upper limit. A chain with a declared GPU stage whose manifest is not found can
+  therefore read `pass`. The results page says the total is a lower bound in that case (ADR-043); the gate
+  does not.
+- This did not happen on `living_room`. Its stored report (made before the split of ADR-043) lists five stages
+  under `not_found`: `refiner_probe`, `refiner_train`, `refiner_eval`, `edit`, `blocked_motion`. Read against
+  `configs/evidence/living_room.yaml`, all five lie outside the declared chain, so 2.2538 h is the whole sum of
+  the declared chain by the definition. Beside it, the two failed proxy sessions took 0.2872 h (ADR-041) and
+  are in no sum.
+
+*Proposed rule, not built.* `S4.gpu_hours` is judged only when `gpu_hours.missing` is an empty list. When it
+names a stage the gate is `pending` with the reason "incomplete sum: no manifest for <stages>"; when the scene
+declares no chain (`missing` is null) it is `pending` with "no declared chain". The threshold and the
+definition of the sum do not change. The register needs a new field for it: `count_key` and `min_count`
+(ADR-043) test a least count and do not fit. A report written before ADR-043 has no `missing` key; the
+acceptance step holds both `not_found` and the evidence map, so it can make the split itself, and should, so
+that a stored report is not turned `pending` by its age alone. It would be its own change with its tests; no
+stored report is rewritten by it.
+
+*Recommendation.* Accept the definition as it stands. Build the rule before `S4.gpu_hours` is ever made
+binding; while the gate is logged the page's sentence is the guard. A limit on spend is another quantity and
+is still not proposed.
+
+**B3. Floor fit: the thin-floor path (`7f95613`, the replaced branch).**
+- What changes: when no RANSAC plane holds 5 % of the searched points, `fit_floor` returns the thin-floor plane
+  (`fit_thin_floor`) in place of the earlier plane through the lowest tenth of the points. It is fitted on the
+  capture's sparse points (`points.npz`) when at least 100 are finite, else on the searched points. The proxy
+  manifest records `diagnostics.floor_fit`.
+- New way to stop: `fit_thin_floor` raises `ValueError("fit_floor: no floor window lies below every camera")`
+  when, for every normal within 15° of the camera-up hint, no height window lies under the lowest camera
+  position. The earlier fallback always returned a plane. The proxy stage calls `fit_floor` without catching
+  the error (`src/world2/stages.py`, proxy stage), so the stage ends with it and writes no world.
+  `tests/test_floor_thin.py` holds the raise. The window search starts six interquartile ranges under the
+  median height, so the case needs a camera position far under the cloud, for example a wrongly registered
+  frame `[estimate]`. It was not seen in any run.
+- Another refinement: the thin path returns before the candidate path's final least-squares fit on every
+  point within `tol`. It has its own: at most four least-squares rounds on the fit points inside the window,
+  each kept only within 30° of the hint, and none with fewer than 10 points in the window. When the sparse
+  points are used, the Gaussian means do not enter the plane at all.
+- Reach: every scene whose proxy fits the floor (not `align: none`, and not a scene with a ground-truth
+  program under `align: auto`, which is SimRoom) and whose search finds no candidate. `living_room` took it in
+  both stored sessions: `path` `thin_floor`, fitted and checked on the sparse points, 3,221 inliers, tilt
+  1.5427° (proxy v2 and v3 manifests, `diagnostics.floor_fit`). A scene whose fit takes a candidate is not
+  changed.
+- The room and the garden: their stored proxy manifests were written before `diagnostics.floor_fit` existed,
+  so the path they took is not recorded `[verify]`. It cannot be closed from what is stored locally: the room's
+  stored proxy output holds the aligned splats (`metrics.aligned` true), and neither its recon means in the
+  capture frame nor its capture cameras are under `out/`. Either of two things closes it: a room proxy re-run
+  from this tree, which writes `diagnostics.floor_fit`, or the room's recon and capture outputs pulled from
+  Kaggle and `fit_floor` run on them on the CPU. If the path reads `candidate`, B3 does not reach the room. If
+  it reads `thin_floor`, the room gets another floor and another alignment on its next proxy run.
+- Rollback: put the lowest-tenth fallback back in `fit_floor` (`src/world2/proxy/planes.py`), drop the
+  `support` argument at the call in `stages.py`, and revert `tests/test_floor_thin.py` and the text in
+  `docs/01` §6.3 and the runbook §10. The two source hunks still apply in reverse; the test and `docs/01` hunks
+  do not (`7e88ef4` added slow marks to the test; later commits changed the document). After a rollback the
+  `living_room` proxy cannot be made again: the earlier fit found 11 inliers and a metric scale of 0.077, and
+  kernel v1 was killed for memory (runbook §10).
+
+*Recommendation.* Accept B3 as built, the stop included. A stage that stops with a named reason is the better
+answer when no floor lies under the cameras; the earlier fallback returned a plane there without a warning.
+This is a recommendation, not a measured comparison. The room's path stays `[verify]` until one of the two
+steps above is done; it is not a condition of accepting.
+
+**B4. The overlap rule (`4814eeb`).**
+- What changes: in `settle_mobility`, a dynamic box that overlaps any other box by more than 3 cm
+  (`overlap_depth`) on every axis is made static, whatever the two sizes and whether the neighbour is static
+  or dynamic; of two dynamic boxes that overlap so, both are fixed. Before, the pass skipped every neighbour
+  of smaller volume. No threshold or default changed. `settle_mobility` has one caller, the proxy stage.
+- It decides which objects the simulator may move, so it changes what a rollout of a future scene can hold.
+
+*Census, local check.* The present `settle_mobility` applied to each stored program:
+
+| scene | program read (under the main tree's `out/`) | SHA-256 | objects | dynamic | newly static |
+|---|---|---|---|---|---|
+| `mipnerf360_room` | `s5/room-inputs/proxy-v2/artifacts/proxy/mipnerf360_room/scene_program.json` | `7470506a7ff65dd1…` | 67 | 9 → 8 | 11 |
+| `living_room` | `kaggle/living_room/proxy-v2/artifacts/proxy/living_room/scene_program.json` | `f7c7f839e69b0c1e…` | 69 | 11 → 10 | 46 |
+| `living_room` | `kaggle/living_room/proxy-v3/artifacts/proxy/living_room/scene_program.json` | `c80fdc45220dc9ab…` | 69 | 10 → 10 | none |
+| `mipnerf360_garden` | `reliability/results/naming/artifacts/reliability/naming/mipnerf360_garden/original/artifacts/name_objects/mipnerf360_garden/scene_program.json` | `aa2d0d465f268c4e…` | 39 | 5 → 5 | none |
+| SimRoom | `e2e/artifacts/proxy/simroom/scene_program.json` | `0f7a449256cb1590…` | 8 | 2 → 2 | none |
+
+The garden's file is a `name_objects` program, not a proxy artifact; no garden proxy output is stored locally,
+so its row assumes that naming left boxes and mobility as the proxy wrote them `[verify]`. A census reads a
+stored program, which is already settled. The pass is not idempotent on one: on the room's it also raises
+object 43 by 0.1497 m. So a census shows which objects the rule fixes; it does not give the program of a
+re-run, which may differ in more than this.
+
+*The room's object 11, local check.* Object 11 (dynamic, 0.968 × 0.278 × 0.138 m, 0.0371 m³) overlaps object 29
+(static, 0.901 × 0.279 × 0.142 m, 0.0356 m³) by 0.152, 0.528 and 0.040 m on the three axes. Object 29 is the
+smaller of the two, so the earlier pass skipped it and left object 11 dynamic inside a fixed box. This is the
+case that launched object 46 of `living_room` (dynamic, inside the smaller static object 27; runbook §10).
+
+Settle check on the stored room program (`sim_sanity`, 2 s):
+
+| program | `ok` | dynamic | max penetration | max speed | moved more than 1 cm |
+|---|---|---|---|---|---|
+| A: as stored | true | 9 | 0.00011 m | 0.00272 m/s | object 11 0.3844 m, object 52 0.198 m, object 12 0.0187 m |
+| B: object 11 static, nothing else | true | 8 | 0.00011 m | 0.00272 m/s | object 52 0.198 m, object 12 0.0187 m |
+| C: the present pass over all objects | true | 8 | 0.00011 m | 0.00272 m/s | object 52 0.198 m, object 12 0.0187 m |
+
+Row A is equal to the `sim_sanity` block stored in the room proxy's `metrics.json`, so the check reads the
+program the way the stage did. All three rows are deterministic. Under the rule the room still passes, and its
+largest move during the settle (object 11, 0.384 m, out of the box it sat in) is gone. Object 52 moves
+0.198 m with or without the rule.
+
+*Compatibility.* The `scene_program.json` schema stays v1. A room proxy re-run from this tree gives another
+program: object 11 static, so another program hash. Rollouts are deterministic per seed and program hash, so
+the rollouts, the JEPA features and training, the plan evaluation, the critic and the edit and viewer evidence
+built on the stored program do not carry over to the new one. The stored room evidence stays valid for the
+program it names and for no other. No stored evidence was re-run under the rule; the room's and the garden's
+acceptance reports were made before it.
+
+*Validation before any room evidence is made again.* Re-run the room proxy from this tree; read `mobility`,
+the dynamic count, `diagnostics.floor_fit` (B3) and `sim_sanity` (`ok`, determinism, penetration, `moved`);
+compare with the stored program and with rows B and C above; then decide on the downstream chain as its own
+task with its own GPU budget. None of this is done or scheduled here.
+
+*Rollback, complete.* It is not `git revert 4814eeb`: checked on 2026-12-07, the commit's hunks in
+`src/world2/proxy/objects.py` and `docs/01-architecture.md` no longer apply in reverse (`ee2d23f` reworded the
+docstring line the commit added; later commits changed the document). By hand, in one commit:
+1. `src/world2/proxy/objects.py`, `settle_mobility`: put the skip of a smaller neighbour back in the overlap
+   pass (`or float(np.prod(k.bbox_size())) < float(np.prod(o.bbox_size()))`), restore the comment above the
+   pass, and remove the docstring sentence on the rule as `ee2d23f` left it.
+2. `tests/test_settle_mobility.py`: remove the tests `4814eeb` added (this hunk still applies in reverse).
+3. `docs/01-architecture.md` §6.3: the sentence on the overlap rule, and the entry in the header's "Last
+   updated".
+4. `docs/runbooks/phone-capture.md` §10: the fix in item 2 of "Proxy: two failed sessions" and the
+   `fixed_overlap` sentence under "Proxy v3".
+5. `memory/GLOSSARY.md`: the `fixed_overlap` row.
+6. `CLAUDE.md`, the S4 bullet of "Current phase", where it names the overlap rule as a fix.
+After a rollback the `living_room` world of record (proxy v3) cannot be made again from the tree. Without the
+rule, proxy v2 (`923195e`) wrote a world whose `sim_sanity.ok` is false (max speed 8.10 m/s, object 46 moved
+15.79 m) while its manifest reads `done`; `M2.mjcf_settles` would read that. ADR-041 and the stored
+`living_room` reports would need a note saying so, and any scene made under the rule would have to be made
+again.
+
+*Recommendation.* Accept B4 for every scene, with no config key. The earlier pass contradicted its own
+docstring and `docs/01` §6, it is the pass that launched object 46, and the local check shows the room passing
+the settle check under the rule with one unstable object fewer. The cost is the one under "Compatibility": the
+room's next proxy run is a new program, and its evidence of record does not move to it.
+
+**Part C — open, not chosen here (carried over from ADR-042, group 3).**
+- The four measured S4 thresholds (`S4.registered_frac`, `S4.real_reloc_position`, `S4.real_reloc_rotation`,
+  `S4.gpu_hours`): confirm, change or keep logged each. Recommendation, as in ADR-039: keep all logged and
+  `[estimate]` until a second own place. `S4.scale_error` waits for v1.1.
+- `S4.real_reloc_position`: a gate that reads the real arm against the rendered control, or a search that
+  meets the limit on the rendered control first, or neither. With ADR-041's reading, the present result does
+  not separate the search from the capture.
+- A proxy that leaves drivable floor in a cluttered real room (ADR-039, question (a)).
+- A displacement criterion for `M2.mjcf_settles` (object 51 of `living_room` moved 1.489 m; object 52 of the
+  room 0.198 m, local check): none is proposed.
+
+**Alternatives.**
+- Keep ADR-042 and correct it with notes. A note cannot carry a rollback list, a new failure mode and four
+  recommendations without the ADR having to be read in two layers; the convention is to supersede.
+- Scope the overlap rule to new scenes by a config key that keeps the old pass for the room (ADR-042's
+  alternative). It keeps the room's program reproducible at the cost of two physics rules in one tree, and
+  rows B and C give no reason for it: the room is steadier under the rule.
+- Catch the thin-floor error in the proxy stage and fall back to the lowest tenth. That returns the plane the
+  thin path was written to replace, and hides the reason.
+- Build the `S4.gpu_hours` rule with this ADR. It changes how a gate is read, which is the owner's to decide
+  first; the request behind this ADR was the text.
+
+**Consequences.**
+- Nothing is accepted by this ADR. Until the owner decides, the code stays on the S4 branch and on the
+  integration branch `int/s4-adr-038-039`, and `main` is unchanged. No code, gate, threshold or stored report
+  changed with this ADR.
+- ADR-042 is superseded. The documents that named it as the open decision name this ADR.
+- Two statements of the review of 2026-12-07 are corrected here. It said the thin path has no least-squares
+  refinement; it has its own (B3). It said the room's floor path could be closed from stored inputs; the
+  inputs are not stored (B3).
+- To undo: reject part by part, with the steps under each "Rollback". Rejecting only this document changes no
+  behaviour and leaves ADR-042 as the text to decide from.
+- For the owner: accept or reject B1, B2, B3 and B4, each on its own; say whether the `S4.gpu_hours` rule of B2
+  is to be built; answer part C.
