@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from world2.common.camera import Camera, load_cameras
-from world2.common.io import save_json
+from world2.common.io import finite_report, save_json_strict
 from world2.eval.pose_metrics import pose_error
 from world2.eval.proxy_metrics import match_objects
 from world2.proxy.program import SceneProgram
@@ -64,7 +64,8 @@ def main() -> int:
         load_cameras(args.truth_cameras) if args.truth_cameras else None,
     )
     report["inputs"] = {k: str(v) if v is not None else None for k, v in vars(args).items() if k != "out"}
-    save_json(args.out, report)
+    report = finite_report(report)  # strict JSON: NaN and infinities become null, listed under `nonfinite_nulls`
+    save_json_strict(args.out, report)
     print(f"{report['status']}: {args.out}")
     return {"pass": 0, "fail": 1, "pending": 2}[report["status"]]
 

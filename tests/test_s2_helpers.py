@@ -21,6 +21,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 import s2_golden as golden
 
 NEW_PER_GOAL = {"start_full", "goal_full", "yaw0_full"}
+# purely additive keys of the planning-validity fix (owner decision 2026-12-07): the goal counts and the
+# evaluation status of every planning block, and the stage's headline status and completeness; the golden runs
+# complete every sampled goal, so `not_measurable_reason` (written only when none completed) is not among them
+NEW_PLANNING = {
+    "n_sampled_goals", "n_completed_goals", "n_sampling_skipped_goals", "n_budget_unexecuted_goals",
+    "measurable", "evaluation_status",
+}  # fmt: skip
+NEW_STAGE = {"planning_status", "complete"}
 
 
 def _new_keys_only_per_goal(old: Any, new: Any) -> None:
@@ -28,7 +36,10 @@ def _new_keys_only_per_goal(old: Any, new: Any) -> None:
     assert extra, "the three per-goal keys are missing"
     for path in extra:
         head, _, key = path.rpartition("/")
-        assert key in NEW_PER_GOAL and head.endswith("/per_goal[*]"), f"unexpected new key {path}"
+        per_goal = key in NEW_PER_GOAL and head.endswith("/per_goal[*]")
+        counts = key in NEW_PLANNING and (head == "" or re.fullmatch(r"/planning(_\w+)?", head) is not None)
+        stage = key in NEW_STAGE and head == ""
+        assert per_goal or counts or stage, f"unexpected new key {path}"
 
 
 @pytest.fixture(scope="module")
@@ -53,7 +64,8 @@ def test_plan_eval_unchanged(plain_run: dict[str, Any]) -> None:
     old = json.loads(golden.GOLDEN_PLAIN.read_text())
     golden.compare_values(old, plain_run)
     _new_keys_only_per_goal(old, plain_run)
-    assert {p for p in golden.extra_keys(old, plain_run)} == {f"/per_goal[*]/{k}" for k in NEW_PER_GOAL}
+    expected = {f"/per_goal[*]/{k}" for k in NEW_PER_GOAL} | {f"/{k}" for k in NEW_PLANNING}
+    assert {p for p in golden.extra_keys(old, plain_run)} == expected
 
 
 @pytest.mark.slow
@@ -62,7 +74,7 @@ def test_plan_eval_unchanged_weighted(weighted_run: dict[str, Any]) -> None:
     old = json.loads(golden.GOLDEN_WEIGHTED.read_text())
     assert old["cem"]["collision_weight"] == 4.0 and old["metric_goal"]  # the production weights were on
     golden.compare_values(old, new)
-    assert golden.extra_keys(old, new) == {f"/per_goal[*]/{k}" for k in NEW_PER_GOAL}
+    assert golden.extra_keys(old, new) == {f"/per_goal[*]/{k}" for k in NEW_PER_GOAL} | {f"/{k}" for k in NEW_PLANNING}
 
 
 @pytest.mark.slow
@@ -73,7 +85,9 @@ def test_jepa_plan_eval_stage_unchanged(stage_run: dict[str, Any]) -> None:
     _new_keys_only_per_goal(old, new)
     blocks = sorted(k for k in old if k == "planning" or k.startswith("planning_"))
     assert len(blocks) >= 2  # the headline and at least one ablation went through plan_protocol
-    assert golden.extra_keys(old, new) == {f"/{b}/per_goal[*]/{k}" for b in blocks for k in NEW_PER_GOAL}
+    expected = {f"/{b}/per_goal[*]/{k}" for b in blocks for k in NEW_PER_GOAL}
+    expected |= {f"/{b}/{k}" for b in blocks for k in NEW_PLANNING} | {f"/{k}" for k in NEW_STAGE}
+    assert golden.extra_keys(old, new) == expected
 
 
 @pytest.mark.slow

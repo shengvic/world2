@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-027, ADR-028 for the own-place capture and the T4; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -459,8 +459,25 @@ is present only when the stage filled it, so other manifests keep their shape.
 - `jepa/predictor.pt {state_dict, cfg, step, norm, train_cfg, pose_trained, blocked_trained}`,
   `jepa/metrics.json` (horizon curve + pose-head held-out error + blocked-head AUROC / precision /
   recall), `jepa/plan_eval.json`.
+  Each planning block of the plan evaluation (`planning`, and one `planning_<name>` per ablation) counts its goals
+  (2026-12-07, ADR-043): `n_requested_goals` = `n_sampled_goals` + `n_sampling_skipped_goals` (no start and goal
+  with an A* path), `n_sampled_goals` = `n_completed_goals` + `n_budget_unexecuted_goals` (the time budget ended
+  the loop first). `n_goals` is the completed count, the denominator of every rate; `n_skipped_goals` (older
+  key) is kept and holds both kinds of skip. `evaluation_status` is `not_measurable` (no goal completed),
+  `incomplete` (sampled goals left unexecuted) or `complete`; `measurable` is false only for the first, which
+  also carries `not_measurable_reason` and writes every rate and mean as `null`, never 0.0 or NaN. The stage
+  copies the headline block's status to `planning_status` (and `planning_not_measurable_reason`), and sets
+  `complete: false` (manifest `partial`) when the budget left a sampled goal unexecuted in any block or skipped
+  an ablation (`skipped_<name>`). A run whose goals were all skipped at sampling ran to its end and is `done`;
+  what it measured is in `planning_status`, which the results page prints beside the stage's status and the gate
+  `M4.planning` reads through its count (`planning.n_goals` ≥ 20, else `pending` with the reason).
 - `eval/report.json`, `eval/report.md` (with `capture`, `gpu_hours` and `private` since S4: "Capture, GPU-hours
   and private scenes" below; `real_reloc` when the `reloc_real` stage's file is found, §6.5.2).
+  The report JSON is strict (2026-12-07): `write_report`, `world2 report` and `world2 acceptance` (both of its
+  files) write with `allow_nan=False` after `common.io.finite_report`, which turns every NaN or infinite number
+  into `null` and lists the JSON paths it replaced (keys and list indices joined by `.`, sorted) under the
+  top-level `nonfinite_nulls`, added only when that list is not empty. `load_json` still reads an older file that
+  holds bare `NaN`, and the page prints the not-available mark `—` for a non-finite number, never `nan`.
 - **Gate register and acceptance report (S1, 2026-11-16).** `configs/gates.yaml` names every gate of
   `docs/03` §2 (ID, threshold, comparator, evidence source and key, binding or logged).
   `configs/evidence/<scene>.yaml` (the *evidence map*) names, per source, the file, its base
@@ -658,10 +675,16 @@ is present only when the stage filled it, so other manifests keep their shape.
   `configs/kaggle/<stage>.yaml` names an accelerator, less `smoke`, `fetch_data`, `fetch_models` and
   `synthetic_dense_alignment`, and the hours are the manifest's `metrics.seconds` / 3600 (stage time inside the
   kernel from its last session, not Kaggle's billed quota); a stage whose manifest or `metrics.seconds` is not found
-  is listed in `not_found`, not counted. `private: true` only when the scene file's top-level `private` is true
+  is listed in `not_found`, not counted. `not_found` is split by the scene's declared chain (2026-12-07): `chain` is
+  the `stages:` list of `configs/evidence/<scene>.yaml` and `chain_source` that path; `outside_chain` holds the
+  stages of `not_found` the chain does not declare and `missing` those it declares (a manifest not found, so the
+  total is a lower bound). Without an evidence map for the scene, `chain`, `chain_source`, `outside_chain` and
+  `missing` are `null` and the page prints the single not-found list as before. `private: true` only when the scene file's top-level `private` is true
   (`stage_eval` reads `scene_meta.private`; `world2 report` reads `configs/scene/<scene>.yaml`). `to_markdown` prints
   `## Capture` (source, device "as stated in the scene file", lens, registered share) and `## GPU-hours` (a row per
-  counted stage, the total, the stages not found and one sentence of limits; absent when no stage is counted) after
+  counted stage, the total, the stages not found (with a chain: "Not part of this scene's chain (not counted)" and
+  "Declared for this scene, manifest not found (not counted, the total is a lower bound)") and one sentence of
+  limits; absent when no stage is counted) after
   Sources. With `private` (the argument or `report["private"]`) the page has no `![`, no image or video file name
   (metric rows naming one are left out) and no link to the page of images, and says so in one sentence; every
   number and table stays. A report with none of the three keys, or with no stage counted, renders as before.
@@ -720,8 +743,13 @@ The stage `reloc_real` (`world2.stages.stage_reloc_real`, config `configs/reloc_
 capture dataset) asks whether a search against the splat finds where a real photo it was not trained on was taken.
 It reads `capture` and `proxy` through `find_input` and writes no image.
 - **Frames.** Recon's held-out frames: the `val` split of `ColmapDataset` (every eighth), read with recon's
-  `downscale` and `max_image_side` from `load_stage_config("recon", scene)`, as `stage_recon` reads them; at most
-  `max_frames` (40), evenly spaced. Each frame's COLMAP camera is moved to the world frame by the proxy program's
+  `downscale` and `max_image_side`; at most `max_frames` (40), evenly spaced. Since 2026-12-07 (ADR-043) the two
+  settings come from the producing run when its manifest is found (`relocalize_real.effective_recon_settings`): the
+  `recon` manifest's `config`, read through `ctx.input("recon", required=False)`. When no recon manifest is found, or
+  it states no settings, the stage falls back to `load_stage_config("recon", scene)` and logs a warning; the record's
+  `recon_settings.source` says which was used (`recon manifest`, `repository config (producing artifact not found)`
+  or `repository config (recon manifest states no settings)`). The kernel config's upstream is still `proxy` only,
+  so a Kaggle run falls back unless recon is mounted (`--upstream proxy,recon`). Each frame's COLMAP camera is moved to the world frame by the proxy program's
   `world_T_recon` (the reference; not ground truth). The map is the proxy's `splats.pt` (the whole splat in the world
   frame) and the stage's renderer (`renderer: auto`).
 - **Search** (`eval.relocalize_real`, which imports only numpy, the stdlib, `Camera` and `eval.relocalize`).
@@ -738,22 +766,46 @@ It reads `capture` and `proxy` through `find_input` and writes no image.
   `seconds`, `arms` (per arm `median_position_m`, `worst_position_m`, `median_rotation_deg`, `worst_rotation_deg`,
   `per_frame` rows; `control_no_offset` adds `within_one_step_share`, the share within 0.1 m and 5°), and the
   `real` arm's `median_position_m` and `median_rotation_deg` at the top; the stage adds `scene`, `renderer`,
-  `n_held_out`, `max_frames` and, when the capture's `frames/meta.json` names clips, `clips` (frame → clip name).
+  `n_held_out`, `max_frames`, `frame_indices` (the held-out frames taken), `renderer_settings` (`eps2d`, `near`,
+  `packed`), `recon_settings` (`downscale`, `max_image_side`, `source`), `input_fingerprint` (below) and, when the
+  capture's `frames/meta.json` names clips, `clips` (frame → clip name); since 2026-12-07 also `one_step`
+  (`position_m`, `rotation_deg`: the step `within_one_step_share` counts within, `ONE_STEP_M` and `ONE_STEP_DEG`)
+  and `arm_order` (the arms in the order the code ran them, as the saved record sorts `arms` by name). Neither is
+  part of the resume key.
   Fewer frames than `min_frames` (10): no arm runs, `arms` is empty, both medians are `null`, and the stage still
   ends `done`. Manifest metrics: `median_position_m`, `median_rotation_deg`, `n_frames`, `n_done`, `seconds` (the
   medians are left out when `null`); `diagnostics.controls` holds the two control arms without their rows.
 - **Budget and resume.** The frames run one after another; before each frame still to run the search asks the
   stage's time budget (`ctx.budget.should_stop()`), and once it answers yes no further frame starts. After each
-  frame the stage writes `real-reloc.progress.json` atomically next to the record: a key (scene, renderer, the frame
-  names and the record's `config`) and the rows of every frame done so far. A later run takes the frames done from
-  that file when it is found in the stage's own folder or under an input root (as `_seed_rollouts` reads one) and
-  its key matches; a file with another key is logged and not used. The start offsets are drawn for all frames at
-  once, so a resumed run gives the record an uninterrupted run gives (`seconds` aside). A record that does not cover
+  frame the stage writes `real-reloc.progress.json` atomically next to the record: a key and the rows of every
+  frame done so far. The key (schema `world2.real-reloc-progress/2`, 2026-12-07, ADR-043) binds the rows to what
+  they were computed from: `scene`; `renderer` (`kind`, `eps2d`, `near`, `packed`); `config` (the record's
+  `config`); `settings` (`recon` with `downscale`, `max_image_side` and `source`, `max_frames`, `n_held_out`,
+  `frame_indices`); `frames` (names); and `inputs`, the content fingerprint: `splats_sha256` and
+  `scene_program_sha256` (the bytes of the proxy's `splats.pt` and `scene_program.json`, which holds
+  `world_T_recon`) and, per frame, `name`, `image_sha256`, `image_dtype`, `image_shape` and `camera_sha256` (the
+  image as loaded and its world-frame camera). A later run takes the frames done from that file when it is found in
+  the stage's own folder or under an input root (as `_seed_rollouts` reads one) and its key is equal
+  (`relocalize_real.load_checkpoint`). Any other file is not used and not deleted: a file without a key, a file of
+  the first schema (`world2.real-reloc-progress/1`, whose key did not cover the inputs), an unknown schema, a key
+  that differs in any field, or a frames block that does not fit the run. The reason names the fields that differ,
+  never their values; it is logged (`reloc_real: <path> not used: <reason>`) and kept in the manifest's
+  `diagnostics.resume` (`from`, `n_cached`, `rejected`: path and reason). The run then starts from frame 0 and the
+  first finished frame overwrites a stale file in the stage's own folder. The start offsets are drawn for all frames
+  at once, so with equal inputs a resumed run gives the record an uninterrupted run gives (`seconds` aside). The
+  source of the recon settings is part of the key, so a run that finds the recon manifest does not resume from a
+  checkpoint made under the fallback. A record that does not cover
   every frame has `status: partial`, `n_done` frames done, `arms` empty and both medians `null` (so the S4 gates read
   pending), and keeps the arm summaries over the frames done under `partial_arms`; the manifest is then `partial`.
   A complete record has `n_done == n_frames`.
 - **Readers.** `report.collect` adds `real_reloc` (status, `n_frames`, the four values per arm,
-  `within_one_step_share`) when the file is found, and the page a "Real-photo re-localisation" section; the
+  `within_one_step_share`, and since 2026-12-07 the record's `config` and `one_step`, `null` when the record lacks
+  them, and `arm_order`: the record's `arm_order`, then any other arm it holds; for a record without one, `real`,
+  `control_rendered`, `control_no_offset`, then the others as the file lists them; every arm is kept, an unknown one
+  under its recorded name) when the file is found, and the page a "Real-photo re-localisation" section built from
+  the record: the start offsets, the search steps and the seed from `config`, one row and one label per arm in that
+  order (with `gain_offset: true` each label says the observed image was fitted to the reference render), and the
+  step of the no-offset share from `one_step`; what a record does not hold reads "not recorded"; the
   logged gates `S4.real_reloc_position` and `S4.real_reloc_rotation` read the top-level medians (evidence source
   `real_reloc`). `gpu_hours` counts the stage from its manifest's `metrics.seconds`.
 

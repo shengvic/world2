@@ -24,6 +24,7 @@ from typing import Any
 
 import yaml
 
+from world2.common.io import finite_report
 from world2.eval import check_record
 from world2.eval.gates import (
     SPLIT_LABELS,
@@ -313,6 +314,20 @@ def _load_source(emap: EvidenceMap, name: str, ctx: Context) -> tuple[EvidenceSo
     return source, Path(root) / source.path
 
 
+def _read_count(data: Any, count_key: str, path: str) -> dict[str, Any]:
+    """The count at `count_key` (or why it is missing) and the `not_measurable_reason` next to it."""
+    try:
+        count = select_values(data, count_key)[0]
+    except LookupError as exc:
+        return {"count": None, "count_reason": f"{path}: count {exc.args[0]}"}
+    parent = count_key.rpartition(".")[0]
+    try:
+        note = select_values(data, f"{parent}.not_measurable_reason" if parent else "not_measurable_reason")[0]
+    except LookupError:
+        note = None
+    return {"count": count, "not_measurable_reason": note if isinstance(note, str) else None}
+
+
 def measure(
     ref: EvidenceRef,
     threshold_key: str | None,
@@ -322,6 +337,7 @@ def measure(
     n_views: int | None = None,
     commit_key: str | None = None,
     stages_key: str | None = None,
+    count_key: str | None = None,
 ) -> Measurement:
     """Read one evidence reference (and the threshold key, if any) from the map's source file.
 
@@ -330,6 +346,8 @@ def measure(
     measurement is missing. With `commit_key` the value counts only when the file's commit at that key is
     `ctx.head` (A7). With `stages_key` every declared stage `report.STAGES` knows must be a key under it;
     a missing one adds `missing` to the value, so a `subset` comparison fails, and is named (A10).
+    With `count_key` the count at that key (and the `not_measurable_reason` beside it) is read from the
+    same file, also when the value is missing, so the gate can say why (`gates._count_problem`).
     """
     source, file = _load_source(emap, ref.source, ctx)
     selected: dict[str, Any] = {"key": ref.key, "keys": ref.keys, "reduce": ref.reduce}
@@ -359,6 +377,8 @@ def measure(
         problem = profile_problem(data, profile_sha256, n_views)
         if problem is not None:
             return Measurement(value=None, reason=f"{source.path}: {problem}", **found)
+    if count_key is not None:
+        found.update(_read_count(data, count_key, source.path))
     try:
         value = read_value(data, ref)
     except LookupError as exc:
@@ -447,7 +467,10 @@ def _evaluate(
     if ref.source == ATTESTATIONS:
         default = attest(gate, scene, emap, ctx)
     else:
-        default = measure(ref, gate.threshold_key, emap, ctx, commit_key=gate.commit_key, stages_key=gate.stages_key)
+        default = measure(
+            ref, gate.threshold_key, emap, ctx, commit_key=gate.commit_key, stages_key=gate.stages_key,
+            count_key=gate.count_key,
+        )  # fmt: skip
     exception_measurement = None
     profile_sha256: str | None = None
     conditions: list[dict[str, Any]] = []
@@ -624,6 +647,9 @@ def to_markdown(report: dict[str, Any]) -> str:
         where = f"{evidence.get('source', '')}:{key} `{sha}`" if sha else f"{evidence.get('source', '')}:{key}"
         threshold = block.get("threshold_key") and f"{_fmt(block['threshold'])} ({block['threshold_key']})"
         condition = f"{block['comparator']} {threshold or _fmt(block['threshold'])}"
+        if block.get("count"):  # a gate judged only on enough items: what it needs and what the file gives
+            count = block["count"]
+            condition += f" on {count['key']} >= {count['required']} ({_fmt(count['value'])})"
         notes = [block.get("reason") or ""]
         if result.get("exception"):
             exc = result["exception"]
@@ -689,8 +715,9 @@ def git_state(repo_root: Path) -> dict[str, Any]:
 
 
 def _json_text(obj: Any) -> str:
-    """The report as `world2.common.io.save_json` writes it (indent 2, sorted keys)."""
-    return json.dumps(obj, indent=2, sort_keys=True)
+    """The report as `world2.common.io.save_json_strict` writes it (indent 2, sorted keys, strict JSON): a NaN or
+    infinite number raises (pass the report through `world2.common.io.finite_report` first)."""
+    return json.dumps(obj, indent=2, sort_keys=True, allow_nan=False)
 
 
 def _verify(report_path: Path, evidence_root: Path, repo_root: Path, echo: Callable[[str], None]) -> int:
@@ -770,7 +797,8 @@ def run_acceptance(
     # reported as a configuration error (3) and leaves no report behind.
     written: list[Path] = []
     try:
-        report = build_report(gates, exceptions, emap, ctx, reference=reference, generated=generated)
+        # strict JSON: a NaN or infinite number becomes null, its path listed under `nonfinite_nulls`
+        report = finite_report(build_report(gates, exceptions, emap, ctx, reference=reference, generated=generated))
         outputs: list[tuple[Path, str]] = [
             (out / f"{scene}.json", _json_text(report)),
             (out / f"{scene}.md", to_markdown(report)),

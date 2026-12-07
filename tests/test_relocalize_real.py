@@ -5,6 +5,7 @@ stage on a SimRoom workspace, the report section and the two logged S4 gates rea
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -138,6 +139,7 @@ def test_planar_error_wraps_yaw() -> None:
 # --- the three arms -----------------------------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_control_rendered_recovers_offset(sim_run: dict[str, Any]) -> None:
     arm = sim_run["arms"]["control_rendered"]
     assert arm["median_position_m"] <= 0.1, arm
@@ -146,12 +148,14 @@ def test_control_rendered_recovers_offset(sim_run: dict[str, Any]) -> None:
     assert min(starts) >= 0.10 - 1e-9  # every frame started off the reference
 
 
+@pytest.mark.slow
 def test_control_no_offset_within_one_step(sim_run: dict[str, Any]) -> None:
     arm = sim_run["arms"]["control_no_offset"]
     assert all(r["start_position_m"] == 0.0 and r["start_rotation_deg"] == 0.0 for r in arm["per_frame"])
     assert arm["within_one_step_share"] == 1.0
 
 
+@pytest.mark.slow
 def test_output_schema_and_too_few_frames(
     sim_run: dict[str, Any], sim_frames: list[tuple[str, np.ndarray, Camera]]
 ) -> None:
@@ -184,6 +188,7 @@ def test_output_schema_and_too_few_frames(
     assert few["schema"] == "world2.real-reloc/1" and few["arms"] == {}
 
 
+@pytest.mark.slow
 def test_gain_offset_applies_to_every_arm(
     sim_run: dict[str, Any],
     sim_frames: list[tuple[str, np.ndarray, Camera]],
@@ -234,6 +239,7 @@ def stage_out(stage_ws: Workspace) -> tuple[dict[str, Any], Path]:
     return metrics, stage_ws.stage_dir("reloc_real", "simroom", create=False)
 
 
+@pytest.mark.slow
 def test_holdout_is_recon_val_split(stage_ws: Workspace, stage_out: tuple[dict[str, Any], Path]) -> None:
     cap = stage_ws.stage_dir("capture", "simroom", create=False)
     rcfg = load_stage_config("recon", "simroom")
@@ -247,12 +253,16 @@ def test_holdout_is_recon_val_split(stage_ws: Workspace, stage_out: tuple[dict[s
     assert not set(out["frames"]) & set(train)
 
 
+@pytest.mark.slow
 def test_stage_reloc_real_on_simroom(stage_out: tuple[dict[str, Any], Path]) -> None:
     metrics, d = stage_out
     out = load_json(d / "real-reloc.json")
     assert out["schema"] == "world2.real-reloc/1" and out["status"] == "ok"
     assert out["scene"] == "simroom" and out["renderer"] == "cpu" and out["n_frames"] == 2
     assert set(out["arms"]) == set(ARMS) and out["config"]["reloc_fine"] is None
+    # how the report reads the record: the step the share counts within and the order the arms ran in
+    assert out["one_step"] == {"position_m": rr.ONE_STEP_M, "rotation_deg": rr.ONE_STEP_DEG}
+    assert out["arm_order"] == list(ARMS)
     manifest = load_json(d / "manifest.json")
     assert manifest["status"] == "done"
     for key in ("median_position_m", "median_rotation_deg", "n_frames", "seconds"):
@@ -264,6 +274,7 @@ def test_stage_reloc_real_on_simroom(stage_out: tuple[dict[str, Any], Path]) -> 
     assert not [p for p in d.rglob("*") if p.suffix.lower() in MEDIA_SUFFIXES]
 
 
+@pytest.mark.slow
 def test_stage_names_the_clip_of_each_frame(tmp_path: Path, stage_ws: Workspace) -> None:
     """A capture whose meta.json has `clips` (an own capture of several clips) gives each row its clip."""
     import shutil
@@ -318,6 +329,7 @@ def _moved_program(program: SceneProgram, T: np.ndarray) -> SceneProgram:
     )
 
 
+@pytest.mark.slow
 def test_stage_moves_the_reference_poses_to_the_world_frame(
     tmp_path: Path, stage_ws: Workspace, proxy_artifact: Callable[[Path, Any, GaussianSet, str], Path]
 ) -> None:
@@ -358,6 +370,7 @@ def test_reloc_real_is_an_accelerator_stage() -> None:
 # --- the report ---------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_report_section_reads_the_file(stage_ws: Workspace, stage_out: tuple[dict[str, Any], Path]) -> None:
     rep = rp.collect(stage_ws.artifacts, "simroom")
     rr_ = rep["real_reloc"]
@@ -386,7 +399,9 @@ def test_report_without_the_stage_has_no_real_reloc_section(tmp_path: Path) -> N
     hours = rep["gpu_hours"]
     assert "reloc_real" in hours["not_found"] and "reloc_real" not in hours["per_stage"]
     assert hours["per_stage"] == {"recon": pytest.approx(1.0)}
-    prefix = "Not found (listed, not counted): "
+    # simroom's evidence map does not declare reloc_real: it is outside the scene's chain, not a missing manifest
+    assert "reloc_real" in hours["outside_chain"] and "reloc_real" not in hours["missing"]
+    prefix = "Not part of this scene's chain (not counted): "
     listed = [ln.removeprefix(prefix).rstrip(".").split(", ") for ln in page.splitlines() if ln.startswith(prefix)]
     assert len(listed) == 1 and "reloc_real" in listed[0]
 
@@ -466,6 +481,7 @@ def _stopped_run(
     return out, saved
 
 
+@pytest.mark.slow
 def test_budget_stop_gives_a_partial_record(
     sim_run: dict[str, Any], sim_frames: list[tuple[str, np.ndarray, Camera]], render: CachedRender
 ) -> None:
@@ -482,6 +498,7 @@ def test_budget_stop_gives_a_partial_record(
     assert sorted(saved) == ["0"] and saved["0"]["name"] == sim_run["frames"][0]
 
 
+@pytest.mark.slow
 def test_resume_gives_the_uninterrupted_record(
     sim_run: dict[str, Any], sim_frames: list[tuple[str, np.ndarray, Camera]], render: CachedRender
 ) -> None:
@@ -503,6 +520,7 @@ def test_resume_gives_the_uninterrupted_record(
     assert _without_seconds(again) == _without_seconds(sim_run)
 
 
+@pytest.mark.slow
 def test_a_complete_record_reads_as_before(sim_run: dict[str, Any]) -> None:
     """The keys of a complete record are those it had before the budget (``n_done`` is the one addition)."""
     before = {"schema", "status", "n_frames", "frames", "config", "arms", "median_position_m",
@@ -511,6 +529,7 @@ def test_a_complete_record_reads_as_before(sim_run: dict[str, Any]) -> None:
     assert sim_run["status"] == "ok" and "partial_arms" not in sim_run
 
 
+@pytest.mark.slow
 def test_a_partial_record_reads_pending_and_the_page_says_so(
     tmp_path: Path, sim_frames: list[tuple[str, np.ndarray, Camera]], render: CachedRender
 ) -> None:
@@ -527,14 +546,16 @@ def test_a_partial_record_reads_pending_and_the_page_says_so(
     assert "Status: partial" in section and "2 of 3 held-out frames" in section and "no arm ran" not in section
 
 
+@pytest.mark.slow
 def test_stage_stops_on_the_budget_and_resumes(
-    tmp_path: Path, stage_ws: Workspace, stage_out: tuple[dict[str, Any], Path]
+    tmp_path: Path, stage_ws: Workspace, stage_out: tuple[dict[str, Any], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The stage asks the budget before each frame: stopped after one of two frames, the manifest reads `partial`
     and the record has no median; a second run in the same workspace resumes from the checkpoint and writes the
     record of the uninterrupted run (`stage_out`, same settings)."""
     import shutil
 
+    calls = _count_renders(monkeypatch)
     ws = Workspace(tmp_path)
     for stage in ("capture", "proxy"):
         shutil.copytree(stage_ws.stage_dir(stage, "simroom", create=False), ws.stage_dir(stage, "simroom"),
@@ -547,11 +568,272 @@ def test_stage_stops_on_the_budget_and_resumes(
     manifest = load_json(d / "manifest.json")
     assert manifest["status"] == "partial" and "median_position_m" not in manifest["metrics"]
     assert (d / "real-reloc.progress.json").is_file()
+    assert load_json(d / "real-reloc.progress.json")["key"]["schema"] == "world2.real-reloc-progress/2"
+    calls.clear()
     run("reloc_real", "simroom", cfg, ws, TimeBudget())
     second = load_json(d / "real-reloc.json")
-    assert _without_seconds(second) == _without_seconds(load_json(stage_out[1] / "real-reloc.json"))
+    uninterrupted = load_json(stage_out[1] / "real-reloc.json")
+    assert _without_seconds(second) == _without_seconds(uninterrupted)
     assert load_json(d / "manifest.json")["status"] == "done"
+    # the content key held (same images, cameras, splat, program, settings): frame 0 is taken from the checkpoint,
+    # only frame 1 is searched (its renders plus one reference render)
+    resume = load_json(d / "manifest.json")["diagnostics"]["resume"]
+    assert resume == {"from": str(d / "real-reloc.progress.json"), "n_cached": 1, "rejected": []}
+    assert len(calls) == sum(uninterrupted["arms"][arm]["per_frame"][1]["n_renders"] for arm in ARMS) + 1
     # a checkpoint made with other settings is not used
     other = load_stage_config("reloc_real", "simroom", ["min_frames=2", "fine=false", "renderer=cpu", "seed=1"])
     run("reloc_real", "simroom", other, ws, StopAfter(0))
     assert load_json(d / "real-reloc.json")["n_done"] == 0
+    rejected = load_json(d / "manifest.json")["diagnostics"]["resume"]["rejected"]
+    assert [r["reason"] for r in rejected] == ["made on other inputs or settings: config.seed"]
+
+
+# --- resume integrity: the checkpoint's key holds the inputs (progress schema /2) ---------------------------------
+
+PROGRESS = "real-reloc.progress.json"
+STAGE_ARGS = ["min_frames=2", "fine=false", "renderer=cpu"]  # stage_out's settings
+
+
+def _count_renders(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Every render of the CPU stand-in from here on (the stage's renderer), as one entry each."""
+    from world2.render.backend import CpuSplatRenderer
+
+    calls: list[int] = []
+    original = CpuSplatRenderer.render
+
+    def counting(self: CpuSplatRenderer, *args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(CpuSplatRenderer, "render", counting)
+    return calls
+
+
+def _resume_ws(tmp_path: Path, stage_ws: Workspace, stage_out: tuple[dict[str, Any], Path]) -> Workspace:
+    """The capture and proxy of `stage_ws`, and the complete checkpoint `stage_out` left (both frames done)."""
+    import shutil
+
+    ws = Workspace(tmp_path / "ws")
+    for stage in ("capture", "proxy"):
+        shutil.copytree(stage_ws.stage_dir(stage, "simroom", create=False), ws.stage_dir(stage, "simroom"),
+                        dirs_exist_ok=True)  # fmt: skip
+    checkpoint = load_json(stage_out[1] / PROGRESS)
+    assert sorted(checkpoint["frames"]) == ["0", "1"]
+    save_json(ws.stage_dir("reloc_real", "simroom") / PROGRESS, checkpoint)
+    return ws
+
+
+def _resume_run(ws: Workspace, args: list[str], budget: TimeBudget) -> tuple[dict[str, Any], dict[str, Any]]:
+    run("reloc_real", "simroom", load_stage_config("reloc_real", "simroom", STAGE_ARGS + args), ws, budget)
+    d = ws.stage_dir("reloc_real", "simroom", create=False)
+    return load_json(d / "real-reloc.json"), load_json(d / "manifest.json")["diagnostics"]["resume"]
+
+
+@pytest.mark.slow  # the stage fixtures (stage_ws, stage_out) take > 1 s to set up
+def test_record_states_what_it_was_made_on(stage_ws: Workspace, stage_out: tuple[dict[str, Any], Path]) -> None:
+    """Provenance, added to `world2.real-reloc/1`: the chosen indices, the renderer's settings, the recon settings
+    and their source (no recon artifact here: the repository config), the input fingerprint. No path, no pixel."""
+    import json
+
+    out = load_json(stage_out[1] / "real-reloc.json")
+    assert out["schema"] == "world2.real-reloc/1" and out["renderer"] == "cpu"
+    assert out["frame_indices"] == [0, 1] and out["renderer_settings"]["eps2d"] == 0.3
+    assert out["recon_settings"] == {"downscale": 1.0, "max_image_side": 1024, "source": rr.SOURCE_REPOSITORY}
+    fp = out["input_fingerprint"]
+    assert [f["name"] for f in fp["frames"]] == out["frames"] == ["ring_00", "ring_08"]
+    assert {tuple(f["image_shape"]) for f in fp["frames"]} == {(H, W, 3)}
+    prox = stage_ws.stage_dir("proxy", "simroom", create=False)
+    from world2.eval.gates import sha256_file
+
+    assert fp["splats_sha256"] == sha256_file(prox / "splats.pt")
+    assert fp["scene_program_sha256"] == sha256_file(prox / "scene_program.json")
+    assert str(stage_ws.root) not in json.dumps(out)
+    key = load_json(stage_out[1] / PROGRESS)["key"]
+    assert key["inputs"] == fp and key["settings"]["frame_indices"] == [0, 1]
+
+
+@pytest.mark.slow  # the stage fixtures (stage_ws, stage_out) take > 1 s to set up
+def test_identical_inputs_resume_without_a_render(
+    tmp_path: Path,
+    stage_ws: Workspace,
+    stage_out: tuple[dict[str, Any], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Same images, cameras, splat, program and settings: both frames come from the checkpoint (no render, no
+    budget asked) and the record is the uninterrupted one. The fallback to the repository's recon config is logged."""
+    ws = _resume_ws(tmp_path, stage_ws, stage_out)
+    calls = _count_renders(monkeypatch)
+    with caplog.at_level("WARNING", logger="world2"):
+        out, resume = _resume_run(ws, [], StopAfter(0))
+    assert calls == []
+    assert _without_seconds(out) == _without_seconds(load_json(stage_out[1] / "real-reloc.json"))
+    d = ws.stage_dir("reloc_real", "simroom", create=False)
+    assert resume == {"from": str(d / PROGRESS), "n_cached": 2, "rejected": []}
+    assert "no producing recon artifact states its settings" in caplog.text
+
+
+def _new_image(ws: Workspace) -> None:
+    from world2.common.io import read_image, write_image
+
+    path = ws.stage_dir("capture", "simroom") / "frames" / "images" / "ring_08.png"
+    img = read_image(path)
+    img[0, 0] = 1.0 - img[0, 0]
+    write_image(path, img)
+
+
+def _new_camera(ws: Workspace) -> None:
+    from dataclasses import replace
+
+    from world2.common.camera import load_cameras, save_cameras
+
+    path = ws.stage_dir("capture", "simroom") / "cameras.json"
+    save_cameras(path, [replace(c, fx=c.fx * 1.01) if c.name == "ring_08" else c for c in load_cameras(path)])
+
+
+def _new_splat(ws: Workspace) -> None:
+    path = ws.stage_dir("proxy", "simroom") / "splats.pt"
+    gs = GaussianSet.load_pt(path)
+    gs.meta["note"] = "saved again"
+    gs.save_pt(path)
+
+
+def _new_world_frame(ws: Workspace) -> None:
+    path = ws.stage_dir("proxy", "simroom") / "scene_program.json"
+    _moved_program(SceneProgram.load(path), _planar_transform(35.0, 0.7, -0.4)).save(path)
+
+
+@pytest.mark.slow  # the stage fixtures (stage_ws, stage_out) take > 1 s to set up
+@pytest.mark.parametrize(
+    ("change", "args", "fields"),
+    [
+        (_new_image, [], ["inputs.frames[1: ring_08].image_sha256"]),
+        (_new_camera, [], ["inputs.frames[1: ring_08].camera_sha256"]),
+        (_new_splat, [], ["inputs.splats_sha256"]),
+        # world_T_recon: the program's hash, and each camera as used (moved to the world frame)
+        (_new_world_frame, [], ["inputs.scene_program_sha256", "inputs.frames[0: ring_00].camera_sha256",
+                                "inputs.frames[1: ring_08].camera_sha256"]),
+        (None, ["renderer_eps2d=0.29"], ["renderer.eps2d"]),
+        (None, ["max_frames=5"], ["settings.max_frames"]),  # the same two frames are picked; still another key
+    ],
+    ids=["image", "camera", "splats", "world_T_recon", "renderer_eps2d", "max_frames"],
+)  # fmt: skip
+def test_a_stale_checkpoint_is_not_used(
+    tmp_path: Path,
+    stage_ws: Workspace,
+    stage_out: tuple[dict[str, Any], Path],
+    caplog: pytest.LogCaptureFixture,
+    change: Callable[[Workspace], None] | None,
+    args: list[str],
+    fields: list[str],
+) -> None:
+    """The same frame names and record config, one input or effective setting changed: the complete checkpoint is
+    not used (no cached row: nothing done when the budget stops before the first frame) and the log names the file
+    and the fields, never a value."""
+    ws = _resume_ws(tmp_path, stage_ws, stage_out)
+    if change is not None:
+        change(ws)
+    with caplog.at_level("WARNING", logger="world2"):
+        out, resume = _resume_run(ws, args, StopAfter(0))
+    assert out["frames"] == ["ring_00", "ring_08"]
+    assert out["status"] == "partial" and out["n_done"] == 0 and out["partial_arms"] == {}
+    path = ws.stage_dir("reloc_real", "simroom", create=False) / PROGRESS
+    reason = "made on other inputs or settings: " + ", ".join(fields)
+    assert resume == {"from": None, "n_cached": 0, "rejected": [{"path": str(path), "reason": reason}]}
+    assert f"{path} not used: {reason}" in caplog.text
+    assert sorted(load_json(path)["frames"]) == ["0", "1"]  # the stopped run wrote nothing over it
+
+
+@pytest.mark.slow  # the stage fixtures (stage_ws, stage_out) take > 1 s to set up
+def test_unusable_checkpoints_are_named_and_left_in_place(
+    tmp_path: Path,
+    stage_ws: Workspace,
+    stage_out: tuple[dict[str, Any], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A corrupt row in this run's own checkpoint, a legacy `/1` checkpoint and a truncated one under input roots:
+    each is rejected with its reason, none crashes the run, the input roots' files stay byte for byte."""
+    ws = _resume_ws(tmp_path, stage_ws, stage_out)
+    own = ws.stage_dir("reloc_real", "simroom") / PROGRESS
+    checkpoint = load_json(own)
+    checkpoint["frames"]["1"]["rows"]["real"]["position_m"] = "far"
+    save_json(own, checkpoint)
+    legacy_root, truncated_root = tmp_path / "legacy", tmp_path / "truncated"
+    legacy = legacy_root / "reloc_real" / "simroom" / PROGRESS
+    legacy_key = {"schema": "world2.real-reloc-progress/1", "scene": "simroom", "renderer": "cpu",
+                  "frames": ["ring_00", "ring_08"], "config": checkpoint["key"]["config"]}  # fmt: skip
+    save_json(legacy, {"key": legacy_key, "frames": load_json(stage_out[1] / PROGRESS)["frames"]})
+    truncated = truncated_root / "reloc_real" / "simroom" / PROGRESS
+    truncated.parent.mkdir(parents=True)
+    truncated.write_text((stage_out[1] / PROGRESS).read_text()[:200])
+    before = {p: p.read_bytes() for p in (legacy, truncated)}
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", os.pathsep.join([str(legacy_root), str(truncated_root)]))
+    with caplog.at_level("WARNING", logger="world2"):
+        out, resume = _resume_run(ws, [], StopAfter(0))
+    assert out["n_done"] == 0 and out["partial_arms"] == {}
+    assert resume["from"] is None and resume["n_cached"] == 0
+    assert resume["rejected"] == [
+        {"path": str(own), "reason": "malformed frames block: entry 1, arm real: position_m is not a non-negative "
+                                     "number"},
+        {"path": str(legacy), "reason": "legacy schema world2.real-reloc-progress/1: its key holds no input "
+                                        "fingerprint"},
+        {"path": str(truncated), "reason": "unreadable (JSONDecodeError)"},
+    ]  # fmt: skip
+    assert {p: p.read_bytes() for p in before} == before
+    assert "far" not in caplog.text
+
+
+@pytest.mark.slow  # the stage fixtures (stage_ws, stage_out) take > 1 s to set up
+def test_a_good_checkpoint_under_an_input_root_is_used_and_left(
+    tmp_path: Path, stage_ws: Workspace, stage_out: tuple[dict[str, Any], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A checkpoint of the same inputs under an input root (a pulled earlier run) is resumed from; it is read only."""
+    ws = _resume_ws(tmp_path, stage_ws, stage_out)
+    own = ws.stage_dir("reloc_real", "simroom") / PROGRESS
+    pulled = tmp_path / "pulled" / "reloc_real" / "simroom" / PROGRESS
+    pulled.parent.mkdir(parents=True)
+    pulled.write_bytes(own.read_bytes())
+    own.unlink()
+    before = pulled.read_bytes()
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(tmp_path / "pulled"))
+    out, resume = _resume_run(ws, [], StopAfter(0))
+    assert out["status"] == "ok" and out["n_done"] == 2
+    assert resume == {"from": str(pulled), "n_cached": 2, "rejected": []}
+    assert pulled.read_bytes() == before
+
+
+@pytest.mark.slow  # the stage fixtures (stage_ws, stage_out) take > 1 s to set up
+def test_recon_settings_come_from_the_producing_recon_manifest(
+    tmp_path: Path,
+    stage_ws: Workspace,
+    stage_out: tuple[dict[str, Any], Path],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A recon artifact whose manifest config says `max_image_side: 32` (the repository's recon config says 1024):
+    the held-out images are read at 32 x 24, the record names the source and the difference, the log says so, and
+    the checkpoint of the full-size run is not used."""
+    ws = _resume_ws(tmp_path, stage_ws, stage_out)
+    write_manifest(ws.stage_dir("recon", "simroom"), "recon", "simroom", "done",
+                   {"downscale": 1.0, "max_image_side": 32, "backend": "cpu"}, [])  # fmt: skip
+    assert load_stage_config("recon", "simroom")["max_image_side"] == 1024
+    with caplog.at_level("WARNING", logger="world2"):
+        out, resume = _resume_run(ws, [], StopAfter(0))
+    rs = out["recon_settings"]
+    assert rs["source"] == rr.SOURCE_MANIFEST and rs["recon_status"] == "done"
+    assert (rs["downscale"], rs["max_image_side"]) == (1.0, 32)
+    assert rs["differs_from_repository"] == ["max_image_side"] and rs["repository"]["max_image_side"] == 1024
+    assert "the recon run used max_image_side 32" in caplog.text
+    cap = ws.stage_dir("capture", "simroom", create=False)
+    val = ColmapDataset(cap / "cameras.json", cap / "frames" / "images", "val", downscale=1.0, max_image_side=32)
+    assert out["frames"] == [c.name for c in val.cameras]
+    fp = out["input_fingerprint"]["frames"]
+    assert [f["image_shape"] for f in fp] == [[24, 32, 3], [24, 32, 3]]
+    assert [f["image_sha256"] for f in fp] == [rr.array_sha256(val[i].image.numpy()) for i in range(len(val))]
+    assert [f["camera_sha256"] for f in fp] == [rr.camera_sha256(c) for c in val.cameras]
+    assert out["n_done"] == 0 and [r["reason"] for r in resume["rejected"]] == [
+        "made on other inputs or settings: settings.recon.max_image_side, settings.recon.source, "
+        "inputs.frames[0: ring_00].image_sha256 (and 7 more)"
+    ]
+    manifest = load_json(ws.stage_dir("reloc_real", "simroom", create=False) / "manifest.json")
+    assert "recon" in [i["stage"] for i in manifest["inputs"]]

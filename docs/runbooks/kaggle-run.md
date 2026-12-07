@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -137,7 +137,12 @@ Real-photo re-localisation (S4 §6.7, stage `reloc_real`, T4, after `proxy`; run
 2026-12-04) mounts that dataset for recon's held-out frames and writes `artifacts/reloc_real/<scene>/real-reloc.json`,
 no image. The time budget is asked before each frame and each finished frame goes to `real-reloc.progress.json`: a
 stopped run ends `partial` with a partial record (no median, so the S4 gates read pending), and a re-run that
-mounts that output with the same frames and settings resumes from it:
+mounts that output resumes from it only when the inputs are the same: the same held-out images and cameras, proxy
+splat and scene program, renderer and recon settings (key schema `world2.real-reloc-progress/2`, ADR-043). Any
+other progress file, and every file written before 2026-12-07, is logged as not used (`reloc_real: <path> not used:
+<reason>`, also in the manifest's `diagnostics.resume`) and the run starts from frame 0. The recon settings are
+read from the recon manifest when recon is mounted (`--upstream proxy,recon`, with `--upstream-suffix recon=-vN` for
+a suffixed kernel); without it the stage uses the repository's recon config and logs a warning:
 
 ```bash
 uv run world2 kaggle push --stage reloc_real --scene living_room --dataset world2-capture-living-room \

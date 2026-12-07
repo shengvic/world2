@@ -1527,7 +1527,15 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     )
     norm = ck.get("norm")
     out["planning"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, protocol, cem, **plan_kw)
+    # null when no episode completed (never 0.0): the gate M4.planning reads it with planning.n_goals as its count
     out["success_rate"] = out["planning"]["success_rate"]
+    out["planning_status"] = out["planning"]["evaluation_status"]
+    if not out["planning"]["measurable"]:
+        out["planning_not_measurable_reason"] = out["planning"]["not_measurable_reason"]
+        log.warning("headline planning not measurable: %s", out["planning_not_measurable_reason"])
+    # cut by the budget (manifest `partial`): the headline left sampled goals unexecuted, or an ablation was
+    # skipped or cut; goals skipped at sampling alone leave the stage `done` with `planning_status` saying so
+    budget_cut = out["planning"]["n_budget_unexecuted_goals"] > 0
     out["protocol"] = dict(protocol)
     ablations: dict[str, dict[str, Any]] = {}
     for abl in ctx.cfg.get("localization_ablations", []) or []:
@@ -1541,12 +1549,15 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         if ctx.budget.should_stop():
             log.warning("budget spent before the %s ablation; skipped", name)
             out[f"skipped_{name}"] = True
+            budget_cut = True
             continue
         log.info("planning ablation %s: %s", name, over)
         p = {**protocol, **over}
         out[f"planning_{name}"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, p, cem, **plan_kw)
         out[f"success_rate_{name}"] = out[f"planning_{name}"]["success_rate"]
+        budget_cut = budget_cut or out[f"planning_{name}"]["n_budget_unexecuted_goals"] > 0
     out["auroc_mean"] = out["critic"]["auroc_mean"]
+    out["complete"] = not budget_cut
     return out
 
 
@@ -2053,8 +2064,8 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     """Re-localisation on real photos (S4 §6.7): recon's held-out frames, their COLMAP poses moved to the world
     frame, the proxy's splat as the map → ``real-reloc.json`` (``world2.real-reloc/1``). Writes no image."""
     import dataclasses
-    import json
 
+    from world2.eval import relocalize_real as rr
     from world2.eval.relocalize_real import RealRelocConfig, record_config, run_real_reloc
     from world2.kaggle.artifacts import input_roots
     from world2.proxy.program import SceneProgram
@@ -2066,12 +2077,24 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     cap = ctx.input("capture")
     prox = ctx.input("proxy")
     assert cap is not None and prox is not None
-    # the held-out frames are recon's val split: recon's settings, read as stage_recon reads them
-    rcfg = load_stage_config("recon", ctx.scene)
-    recon_cfg = ReconConfig(**{k: v for k, v in rcfg.items() if k in ReconConfig.model_fields})
+    # the held-out frames are recon's val split, picked and scaled with the settings the producing recon run used
+    # (its manifest's config); the repository's recon config only when no recon artifact states them
+    rec = ctx.input("recon", required=False)
+    recon_set, warnings = rr.effective_recon_settings(
+        read_manifest(rec) if rec is not None else None,
+        load_stage_config("recon", ctx.scene),
+        ReconConfig().model_dump(include=set(rr.RECON_KEYS)),
+        proxy_manifest=read_manifest(prox),
+    )
+    for w in warnings:
+        log.warning("reloc_real: %s", w)
     images = cap / "frames" / "images"
     ds_val = ColmapDataset(
-        cap / "cameras.json", images, "val", downscale=recon_cfg.downscale, max_image_side=recon_cfg.max_image_side
+        cap / "cameras.json",
+        images,
+        "val",
+        downscale=recon_set["downscale"],
+        max_image_side=recon_set["max_image_side"],
     )
     n_held_out = len(ds_val)
     max_frames = int(ctx.cfg.get("max_frames", 40))
@@ -2096,25 +2119,35 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     rr_cfg = RealRelocConfig(**rr_kw)
     log.info("reloc_real: %d of %d held-out frames, renderer %s", len(frames), n_held_out, ec.renderer_kind(renderer))
     # Resume: the frames done by an earlier run of this stage (this folder, or an input root as
-    # ``_seed_rollouts`` reads one) are taken from its checkpoint when it was made on the same frames
-    # with the same settings and renderer; any other checkpoint is ignored.
+    # ``_seed_rollouts`` reads one) are taken from its checkpoint only under an equal progress key: the same
+    # images, cameras, splat, program, effective settings and renderer (rr.progress_key). Any other checkpoint
+    # is logged with why and left where it is; this run writes only its own progress file.
     progress_name = "real-reloc.progress.json"
-    key = json.loads(json.dumps({
-        "schema": "world2.real-reloc-progress/1", "scene": ctx.scene, "renderer": ec.renderer_kind(renderer),
-        "frames": [name for name, _, _ in frames], "config": record_config(rr_cfg),
-    }))  # fmt: skip
+    rend = {"kind": ec.renderer_kind(renderer), **rr.renderer_settings(renderer)}
+    fingerprint = rr.input_fingerprint(frames, prox / "splats.pt", prox / "scene_program.json")
+    settings = {
+        "recon": {k: recon_set[k] for k in (*rr.RECON_KEYS, "source")},
+        "max_frames": max_frames,
+        "n_held_out": n_held_out,
+        "frame_indices": idx,
+    }
+    key = rr.progress_key(ctx.scene, rend, record_config(rr_cfg), settings, fingerprint)
     done: dict[str, Any] = {}
+    resume: dict[str, Any] = {"from": None, "n_cached": 0, "rejected": []}
     seen: set[Path] = set()
     for path in [ctx.out / progress_name] + [r / ctx.stage / ctx.scene / progress_name for r in input_roots(ctx.ws)]:
         if not path.is_file() or path.resolve() in seen:
             continue
         seen.add(path.resolve())
-        prev = load_json(path)
-        if isinstance(prev, dict) and prev.get("key") == key and isinstance(prev.get("frames"), dict):
-            done = prev["frames"]
+        cached, problem = rr.load_checkpoint(path, key)
+        if problem is None:
+            done = cached
+            resume.update({"from": str(path), "n_cached": len(done)})
             log.info("reloc_real: resuming from %s (%d frames done)", path, len(done))
             break
-        log.warning("reloc_real: %s was made on other frames or settings; not used", path)
+        resume["rejected"].append({"path": str(path), "reason": problem})
+        log.warning("reloc_real: %s not used: %s", path, problem)
+    ctx.diagnostics["resume"] = resume
 
     def on_frame(checkpoint: dict[str, Any]) -> None:
         save_json(ctx.out / progress_name, {"key": key, "frames": checkpoint})
@@ -2134,6 +2167,15 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
         "renderer": ec.renderer_kind(renderer),
         "n_held_out": n_held_out,
         "max_frames": max_frames,
+        # provenance (additive): what the record was made on; hashes and settings, no path and no pixel
+        "frame_indices": idx,
+        "renderer_settings": rr.renderer_settings(renderer),
+        "recon_settings": recon_set,
+        "input_fingerprint": fingerprint,
+        # how the report reads the record (additive, outside the resume key): the step `within_one_step_share`
+        # counts within, and the arms in the order the code ran them (a saved record sorts its keys)
+        "one_step": {"position_m": rr.ONE_STEP_M, "rotation_deg": rr.ONE_STEP_DEG},
+        "arm_order": list(rr.ARMS),
     }
     if clip_of:
         out["clips"] = {n: clip_of.get(n) for n in result["frames"]}

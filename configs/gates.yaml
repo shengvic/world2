@@ -288,6 +288,9 @@
   binding: true
   learned_model: true
   evidence: {source: jepa_plan_eval, key: success_rate}
+  # judged only on 20 completed episodes: fewer is pending (insufficient measurement), none is not measurable
+  count_key: planning.n_goals
+  min_count: 20
 
 - id: M4.critic_auroc
   milestone: M4

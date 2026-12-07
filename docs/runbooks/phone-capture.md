@@ -1,7 +1,7 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-12-05 (§6: COLMAP starts from an empty result, the folders moved by hand on 2026-12-03; §7: the exit codes of an unknown id and a missing clip, what a promotion leaves out and refuses; §10: each number with its source, the re-localisation search's start and end distances, the carried-over camera height, the claims worded as measured); 2026-12-04 (§10: the chain on Kaggle, the results of `living_room`, the camera height as measured, whether the pre-flight warnings were right); 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
+- **Last updated:** 2026-12-07 (§10: the re-localisation reading after ADR-041: the control's miss keeps the error from being put on the photos alone); 2026-12-05 (§6: COLMAP starts from an empty result, the folders moved by hand on 2026-12-03; §7: the exit codes of an unknown id and a missing clip, what a promotion leaves out and refuses; §10: each number with its source, the re-localisation search's start and end distances, the carried-over camera height, the claims worded as measured); 2026-12-04 (§10: the chain on Kaggle, the results of `living_room`, the camera height as measured, whether the pre-flight warnings were right); 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 This is the guide for the person holding the phone (S4 §5, carried over unchanged), then the steps to
@@ -628,8 +628,11 @@ result of this place; nothing is tuned and nothing is run again.
 
 `S4.real_reloc_position` (≤ 0.1 m `[estimate]`) fails and `S4.real_reloc_rotation` (≤ 5° `[estimate]`)
 passes; both are logged. The rendered control, which puts the splat's render at the reference in place of the photo,
-misses the position limit by as much as the real photos, and the no-offset control holds. The miss is in the search
-from an offset start, not in the photos. The search ended closer to the COLMAP pose than it started in 15 of
+misses the position limit by as much as the real photos, and the no-offset control holds. Reading, corrected on
+2026-12-07 (ADR-041): because the search fails on its own render, the miss cannot be put on the photos alone. The
+controls do not show that capture quality has no effect: the splat, the cameras and the proxy come from the same
+capture, so the rendered control is not independent of it, and while the search fails on the control the test
+cannot see a photo effect smaller than the search error. The search ended closer to the COLMAP pose than it started in 15 of
 the 40 frames (37.5 %) on the real photos and in 13 (32.5 %) on the rendered control; the median distance
 went from 0.1917 m at the start to 0.2242 m (real) and 0.2316 m (control) at the end (`arms.<arm>.per_frame`,
 `start_position_m` and `position_m`, in the pulled `real-reloc.json`). Ruling of 2026-12-04: no re-run with `gain_offset`.

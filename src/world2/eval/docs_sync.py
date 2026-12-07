@@ -109,6 +109,9 @@ def _condition(block: Mapping[str, Any]) -> str:
     text = f"subset of {threshold}" if comparator == "subset" else f"{comparator} {threshold}"
     if block.get("threshold_key"):
         text += f" (`{block['threshold_key']}`)"
+    count = block.get("count")
+    if isinstance(count, Mapping):  # judged only on enough items (`count_key` + `min_count`)
+        text += f", on `{count.get('key')}` >= {_fmt(count.get('required'))} ({_fmt(count.get('value'))})"
     return text
 
 
@@ -222,6 +225,9 @@ def _score_cell(gate: Mapping[str, Any]) -> str:
     else:
         value = _fmt(default.get("value"))
     parts = [value, str(gate["status"])]
+    count = default.get("count")
+    if isinstance(count, Mapping):
+        parts.append(f"{_fmt(count.get('value'))} of {_fmt(count.get('required'))} `{count.get('key')}`")
     if gate.get("split") == "legacy":
         parts.append("legacy")
     if not gate.get("binding", True):

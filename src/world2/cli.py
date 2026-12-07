@@ -363,7 +363,7 @@ def report(
     every check runs before anything is written, and a refused merge exits 2. A scene file
     (``configs/scene/<scene>.yaml``) that sets ``private: true`` gives a numbers-only page (ADR-025)."""
     from world2.common.config import load_yaml
-    from world2.common.io import load_json, save_json
+    from world2.common.io import finite_report, load_json, save_json_strict
     from world2.common.paths import configs_dir
     from world2.eval.report import ReportMergeError, collect, to_markdown
     from world2.eval.report import add_artifacts as merge_artifacts
@@ -387,6 +387,7 @@ def report(
             raise typer.Exit(2) from e
     if private:
         rep["private"] = True  # the saved <out>.json renders numbers only on its own too
+    rep = finite_report(rep)  # strict JSON: NaN and infinities become null, their paths under `nonfinite_nulls`
     acc = dict(load_json(acceptance)) if acceptance else None
     files: dict[str, str] | None = None
     page_file: str | None = None
@@ -412,7 +413,7 @@ def report(
         private=private,
     )
     out.write_text(page, encoding="utf-8")
-    save_json(out.with_suffix(".json"), rep)
+    save_json_strict(out.with_suffix(".json"), rep)
     typer.echo(f"{len(rep['stages'])} stages → {out}")
 
 
