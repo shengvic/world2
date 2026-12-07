@@ -126,6 +126,7 @@ def _assert_not_measurable(out: dict[str, Any]) -> None:
     _check_invariants(out)
 
 
+@pytest.mark.slow
 def test_all_none_episodes_are_not_measurable(tiny: dict[str, Any]) -> None:
     out = _plan(tiny, episodes=[None] * 20)
     _assert_not_measurable(out)
@@ -140,6 +141,7 @@ def test_all_none_episodes_are_not_measurable(tiny: dict[str, Any]) -> None:
     assert "stopped_early" not in out
 
 
+@pytest.mark.slow
 def test_a_budget_stop_before_the_first_episode_is_not_measurable(tiny: dict[str, Any]) -> None:
     out = _plan(tiny, episodes=[None, *tiny["eps"]], should_stop=lambda: True)
     _assert_not_measurable(out)

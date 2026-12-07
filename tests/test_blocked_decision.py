@@ -431,6 +431,7 @@ def test_cli_decide_missing_files(
     assert "file:eval_result.json" in d["missing"]
 
 
+@pytest.mark.slow
 def test_cli_decide_recompute_mismatch(
     tmp_path: Path, repo: Path, remote: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:

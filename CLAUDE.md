@@ -30,8 +30,10 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   full CPU e2e passes on `8f177d4` (2026-11-23), and CI on `main` at `8f177d4` is green (run 45112444538: `viewer`,
   `check (3.11)` and `check (3.13)` succeed, 981 passed, 5 skipped, 1 deselected on each Python). INT-1 measured
   `make check` at a median 745 s wall; its pytest time (median 425 s, 376 s at best) is 3 to 4 times the 2-minute
-  limit of NFR-2. `make check-fast` (42 to 46 s, 848 of 989 tests) is the edit loop, and ADR-038 (proposed) moves
-  NFR-2's limit to it.
+  limit of NFR-2. `make check-fast` is the edit loop and carries NFR-2's limit (ADR-038, accepted with
+  corrections by ADR-040 on 2026-12-07): 42 to 46 s for 848 of 989 tests on `d85f87e` (2026-11-23); 72 s, 40 s and
+  40 s for 1111 of 1339 tests on the tree with S4 integrated (2026-12-07, load average 18 falling to 11; branch
+  `int/s4-adr-038-039`, not merged). `make check`, `make test`, `make check-record` and CI stay the full suite.
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are on `main` (below); S4
   is built on its branch (below), not merged. The owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` =
   `173bfb5`); that accepts ADR-036 (ADR-037) and no spec. The first CI run of `173bfb5` failed in two test
@@ -68,8 +70,19 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   against 0.1 m `[estimate]`; the rendered control misses too, 0.2316 m). The passing M4 gates were measured on
   rollouts confined to small pieces of floor; `M2.mjcf_settles` passes while object 51 moves 1.489 m and object 25
   0.114 m during the settle. GPU: `S4.gpu_hours` 2.254 of 6; beside it, two failed proxy sessions took 0.2872 h,
-  fixed by the thin-floor path, a bounded-memory `main_cluster` and the overlap rule. ADR-039 is proposed
-  (`docs/runbooks/phone-capture.md` §10, `docs/03` §4.8).
+  fixed by the thin-floor path, a bounded-memory `main_cluster` and the overlap rule. ADR-039 (proposed) was split
+  on 2026-12-07 and its text kept: ADR-041 (accepted) is the measurement record of this run and accepts neither S4
+  nor a threshold; ADR-042 (proposed) holds the capture, report and proxy contract changes, the floor-fit
+  behaviour, GPU accounting and the overlap rule (`docs/runbooks/phone-capture.md` §10, `docs/03` §4.8).
+- **Evaluation validity (2026-12-07, branch `int/s4-adr-038-039` in `.worktrees/int-s4`: `chore/check-fast-tier`
+  with `s4/phone-capture` merged in; not pushed, not merged into `main`):** ADR-043 (accepted): `M4.planning` is
+  judged only on 20 completed goals (`count_key: planning.n_goals`, `min_count: 20`), otherwise `pending` with a
+  reason; a run with no completed episode writes null rates and `not_measurable`, not 0.0; the threshold is
+  unchanged. The `reloc_real` progress file is bound to its inputs (`world2.real-reloc-progress/2`) and older files
+  are rejected. Emitted report JSON is strict (non-finite values become null, listed in `nonfinite_nulls`). The
+  stored `living_room` reports are history and still read `fail` with 0.0 and 20 bare `NaN`; a report made again
+  from the same evidence would read `M4.planning` `pending` (not measurable), and only the owner's explicit
+  `make acceptance SCENE=living_room` writes that. No new measurement, no GPU run, S4 not accepted.
 - **Integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`; PR #3 against `main`, merged by the owner
   2026-11-23; no spec accepted):** S2, S3 and S5 are merged on top of S1. The merge re-recorded S2's three
   value goldens after S3's stable tie order in the CPU renderer (428 floats moved, no discrete value) and
@@ -116,7 +129,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   sensitive in view is not captured during development. The free T4 stays the default and the
   reference.
 - Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033,
-  ADR-035, ADR-036 and ADR-037, then ADR-038 and ADR-039 (both proposed); ADR-034 is unused).
+  ADR-035, ADR-036 and ADR-037; ADR-038 (accepted with corrections by ADR-040) and ADR-039 (split: its text is
+  history); then ADR-040, ADR-041 and ADR-043 (accepted 2026-12-07) and ADR-042 (proposed); ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |
@@ -167,7 +181,7 @@ viewer/              browser viewer (TypeScript, Vite): src/, tests/ (Vitest), e
 ```
 make install      # uv sync
 make check        # ruff + mypy + pytest + docs-check (CPU, synthetic scenes)
-make check-fast   # the edit loop: make check without the tests marked slow, 42-46 s (NFR-2, ADR-038 proposed)
+make check-fast   # the edit loop: make check without the tests marked slow; under 2 minutes (NFR-2, ADR-040)
 make synth        # out/simroom
 make e2e-cpu      # out/e2e full pipeline with CPU stand-ins
 make acceptance SCENE=…   # acceptance report: out/acceptance/<scene>.{json,md} + docs/results/<scene>.acceptance.json

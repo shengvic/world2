@@ -29,7 +29,7 @@ check: lint typecheck test docs-check   ## what CI runs (CPU only)
 test-fast:          ## the CPU tests not marked slow (the -m here replaces the addopts' -m 'not gpu')
 	$(UV) run pytest -m "not gpu and not slow"
 
-check-fast: lint typecheck test-fast docs-check   ## the edit loop, under 2 minutes (NFR-2, ADR-038); slow-marked tests run in make check
+check-fast: lint typecheck test-fast docs-check   ## the edit loop, under 2 minutes (NFR-2; ADR-038, accepted by ADR-040); slow-marked tests run in make check
 
 docs-sync:          ## rewrite the generated blocks (results pages' acceptance gates, README scoreboard)
 	$(UV) run world2 docs-sync

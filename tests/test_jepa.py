@@ -110,6 +110,7 @@ def test_predictor_learns_simple_dynamics(tmp_path) -> None:  # type: ignore[no-
     assert auroc(np.array([1.0, 2.0]), np.array([3.0, 4.0])) == 1.0
 
 
+@pytest.mark.slow
 def test_predictor_resume(tmp_path) -> None:  # type: ignore[no-untyped-def]
     lat = tmp_path / "latents"
     _fake_latents(lat)
@@ -752,6 +753,7 @@ def test_rollout_level_split_and_critic_window(tmp_path) -> None:  # type: ignor
     )  # clips too short are skipped
 
 
+@pytest.mark.slow
 def test_backoff_reverses_after_consecutive_blocked_steps() -> None:
     """Forced full speed into the table: after ``backoff_after`` consecutive planner steps with a
     blocked move the eval reverses for ``backoff_steps`` steps (``n_backoffs``), then plans again;

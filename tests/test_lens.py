@@ -229,6 +229,7 @@ def _psnr(a: np.ndarray, b: np.ndarray) -> float:
     return 10 * math.log10(1.0 / mse) if mse > 0 else math.inf
 
 
+@pytest.mark.slow
 def test_undistort_restores_straight_render(maths: dict[str, Any]) -> None:
     """S4-A2: inside the valid rectangle (minus a 2 px margin) the undistorted frame matches the straight render."""
     r = maths["plan"]
@@ -244,6 +245,7 @@ def test_undistort_restores_straight_render(maths: dict[str, Any]) -> None:
     assert min(values) >= PSNR_MIN_DB, values
 
 
+@pytest.mark.slow
 def test_written_cameras_are_pinhole_only(maths: dict[str, Any]) -> None:
     """S4-A2: after apply_undistortion every camera has only pinhole fields, sized like the frames on disk."""
     d: Path = maths["dir"]
@@ -271,6 +273,7 @@ def test_written_cameras_are_pinhole_only(maths: dict[str, Any]) -> None:
             assert np.array_equal(cam["R"], before.R) and np.array_equal(cam["t"], before.t)
 
 
+@pytest.mark.slow
 def test_max_distortion_px(maths: dict[str, Any]) -> None:
     assert maths["max_pinhole"] == 0.0 and maths["max_zero"] == 0.0
     assert maths["max_test"] > 0.5
@@ -279,6 +282,7 @@ def test_max_distortion_px(maths: dict[str, Any]) -> None:
     print(f"max_distortion_px {maths['max_test']:.3f}, brute-force full-image maximum {maths['brute']:.3f}")
 
 
+@pytest.mark.slow
 def test_opencv_stand_in_matches_pycolmap(maths: dict[str, Any]) -> None:
     """The stage tests' stand-in for the pycolmap seam agrees with pycolmap on the test lens."""
     to_norm, to_pix, k = _opencv_maps("OPENCV", maths["params"], W, H)
@@ -298,6 +302,7 @@ def test_opencv_stand_in_matches_pycolmap(maths: dict[str, Any]) -> None:
             assert got == pytest.approx(maths[key]), key
 
 
+@pytest.mark.slow
 def test_source_used_frac_matches_brute_force(maths: dict[str, Any]) -> None:
     """I1: the source share agrees with an independent count over sub-sampled source pixels, through pycolmap."""
     for key in ("plan", "pincushion_plan", "strong_plan"):

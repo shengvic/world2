@@ -596,6 +596,7 @@ def _counted_run(arm: str, **over: Any) -> tuple[dict[str, Any], _CountingEncode
 
 
 @pytest.mark.parametrize("arm", ["head", "nohead"])
+@pytest.mark.slow
 def test_encoder_calls_are_one_plus_steps_per_episode(arm: str) -> None:
     out, enc = _counted_run(arm)
     rows = out["per_goal"]
@@ -738,6 +739,7 @@ def _clip(length: int, n_clip: int = 4) -> list[int]:
     return [idx[0]] * (n_clip - len(idx)) + idx
 
 
+@pytest.mark.slow
 def test_calibration_windows_are_causal(tmp_path: Path) -> None:
     """D8: step s is scored from the pre-context of ``frames[: s·tb + 1]`` and the post-context of
     ``frames[: (s+1)·tb + 1]`` with the planner's ``encode_context`` and ``posterior_check``; the post-context
@@ -764,6 +766,7 @@ def test_calibration_windows_are_causal(tmp_path: Path) -> None:
     json.dumps(out)
 
 
+@pytest.mark.slow
 def test_calibration_subsample_keeps_every_blocked_step(tmp_path: Path) -> None:
     _calib_fixture(tmp_path, "r0", 13)
     _calib_fixture(tmp_path, "r1", 13)

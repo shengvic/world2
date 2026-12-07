@@ -133,6 +133,7 @@ def test_resolve_sources_exactly_one_of() -> None:
 
 
 # ------------------------------------------------------------------------------------- ingest
+@pytest.mark.slow
 def test_ingest_clips_shared_stride_and_names(clips: dict[str, Path], tmp_path: Path) -> None:
     short = sc.write_clip(tmp_path / "short.mp4", _render(sc.walk_loop(24, CLIP_W, CLIP_H)), CLIP_FPS)
     meta = ingest_clips([clips["walk_a"], short], tmp_path / "frames", target_frames=30, min_sharpness=0.0)
@@ -151,12 +152,14 @@ def test_ingest_clips_shared_stride_and_names(clips: dict[str, Path], tmp_path: 
     assert json.loads((tmp_path / "frames" / "meta.json").read_text()) == meta
 
 
+@pytest.mark.slow
 def test_ingest_single_source_unchanged(clips: dict[str, Path], tmp_path: Path) -> None:
     meta = ingest(clips["walk_a"], tmp_path / "frames", target_frames=24, min_sharpness=0.0)
     assert list(meta) == ["source", "max_side", "kind", "fps", "stride", "total_frames", "n_frames", "names"]
     assert meta["source"] == str(clips["walk_a"]) and meta["stride"] == 4 and meta["n_frames"] == 24
 
 
+@pytest.mark.slow
 def test_check_clip_sizes(clips: dict[str, Path]) -> None:
     assert check_clip_sizes([clips["walk_a"], clips["walk_b"]]) is None
     with pytest.raises(ValueError) as err:
@@ -168,6 +171,7 @@ def test_check_clip_sizes(clips: dict[str, Path]) -> None:
 
 
 # ------------------------------------------------------------------------------------- pooled pre-flight
+@pytest.mark.slow
 def test_preflight_two_loops_join(reports: dict[str, dict[str, Any]]) -> None:
     report = reports["two"]
     assert [c["name"] for c in report["checks"]] == list(MULTI_CHECKS), _summary(report)
@@ -185,6 +189,7 @@ def test_preflight_two_loops_join(reports: dict[str, dict[str, Any]]) -> None:
     assert _check(report, "format")["value"] == pytest.approx(sum(c["duration_s"] for c in report["clips"]))
 
 
+@pytest.mark.slow
 def test_preflight_join_warns_on_unrelated_clip(reports: dict[str, dict[str, Any]]) -> None:
     report = reports["other"]
     join = _check(report, "join")
@@ -198,6 +203,7 @@ def _noise_clip(path: Path, n: int, w: int, h: int, seed: int = 0) -> Path:
     return sc.write_clip(path, [rng.integers(0, 255, (h, w, 3), dtype=np.uint8) for _ in range(n)], 10.0)
 
 
+@pytest.mark.slow
 def test_pooled_orientation(reports: dict[str, dict[str, Any]], tmp_path: Path) -> None:
     two = _check(reports["two"], "orientation")
     assert two["status"] == "pass" and two["value"] == [[CLIP_W, CLIP_H], [CLIP_W, CLIP_H]], two
@@ -212,6 +218,7 @@ def test_pooled_orientation(reports: dict[str, dict[str, Any]], tmp_path: Path) 
     assert "tall_a.mp4" in mixed["sentence"] and "wide.mp4" not in mixed["sentence"]
 
 
+@pytest.mark.slow
 def test_pair_tests_stay_inside_a_clip(clips: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[np.ndarray]] = []
     original = preflight._pair_tests
@@ -231,12 +238,14 @@ def test_pair_tests_stay_inside_a_clip(clips: dict[str, Path], monkeypatch: pyte
         assert all(np.array_equal(g, w) for g, w in zip(got, want, strict=True)), name
 
 
+@pytest.mark.slow
 def test_single_clip_report_unchanged(reports: dict[str, dict[str, Any]]) -> None:
     report = reports["single"]
     assert [c["name"] for c in report["checks"]] == list(CHECKS)
     assert "clips" not in report and report["source"] == "walk_a.mp4"
 
 
+@pytest.mark.slow
 def test_one_element_paths(reports: dict[str, dict[str, Any]]) -> None:
     report, single = reports["one"], reports["single"]
     assert [c["name"] for c in report["checks"]] == list(MULTI_CHECKS) and len(report["checks"]) == 11
@@ -248,6 +257,7 @@ def test_one_element_paths(reports: dict[str, dict[str, Any]]) -> None:
         assert _check(report, name)["value"] == _check(single, name)["value"], name
 
 
+@pytest.mark.slow
 def test_soft_run_names_its_clip_and_takes_the_longest(
     clips: dict[str, Path], reports: dict[str, dict[str, Any]]
 ) -> None:
@@ -270,6 +280,7 @@ def test_soft_run_names_its_clip_and_takes_the_longest(
 
 
 # ------------------------------------------------------------------------------------- the command
+@pytest.mark.slow
 def test_capture_check_multi_exit_codes(clips: dict[str, Path], tmp_path: Path) -> None:
     from typer.testing import CliRunner
 

@@ -1377,6 +1377,108 @@ check's own criteria; a far move of one object is not one of them.
 > not stand: that the re-localisation limit measures the search "not the capture or the photos"; ADR-041 gives
 > the corrected reading.
 
+## ADR-040 — ADR-038 accepted with corrections: `make check-fast` carries the 2-minute limit of NFR-2; undo clause and alternative (b) corrected; tier re-profiled with S4 integrated (accepted, 2026-12-07)
+
+**Context.** ADR-038 (proposed, 2026-11-23) made `make check-fast` the edit loop and moved NFR-2's limit of
+2 minutes to it. The owner's instruction of 2026-12-07 accepts it with corrections. ADRs are append-only, so
+ADR-038's text stays as written, with a note; this ADR is the acceptance, the corrected text and the measurements
+on the tree with S4 integrated. That tree is the branch `int/s4-adr-038-039`: `chore/check-fast-tier` (`ee3e568`)
+with `s4/phone-capture` (`57decc5`) merged in (`b02aec2`), then the evaluation fixes (`63f7704`, ADR-043). It is not
+pushed and not merged into `main`.
+
+**Decision.**
+1. Accepted as ADR-038 states it: `make check-fast` is `lint`, `typecheck`, `test-fast`
+   (`pytest -m "not gpu and not slow"`) and `docs-check`. It is the edit loop, and NFR-2's limit of 2 minutes
+   applies to it.
+2. `make check`, `make test`, `make check-record` and CI stay the full CPU suite. S2's value goldens compare on
+   Darwin/arm64 only and are slow-marked, so the local `make check` on that platform stays the only place they
+   are compared. The gate `M0.check_green` keeps its text and its meaning.
+3. The mark rule is unchanged: a test carries `@pytest.mark.slow` when its call takes 1 s or more, or when it uses
+   a fixture whose setup takes 1 s or more (every user of such a fixture). No test body, assertion, fixture,
+   timeout or `addopts` changes with a mark.
+4. When a spec is integrated, the fast tier is profiled (call time per test, setup time per fixture), the rule is
+   applied, and `make check-fast` is timed again; the counts and times are recorded with the machine and its load.
+5. Correction to alternative (b) of ADR-038. "This cannot close a gap of 3 times" is withdrawn: nothing measured
+   supports it. ADR-038's own figures say the time sits in few places (57 of 986 tests took 355.8 s of a 404.11 s
+   run; one fixture setup took 116 s), and no fixture was optimised and timed. Whether faster fixtures can bring
+   the full suite under 2 minutes is not known. It stays an open option, and it is not ruled out by this ADR.
+6. Correction to the undo clause of ADR-038. "Nothing else depends on them" is wrong. To undo the tier, all of
+   the following change together:
+   - `Makefile`: the targets `test-fast` and `check-fast` and their two names in `.PHONY`.
+   - The marks added for the tier, and only those: the 59 `@pytest.mark.slow` lines added by `d85f87e`, and the
+     81 added at the S4 integration (below). The marker `slow` and 71 marks are older than ADR-038 and stay.
+     `tests/test_main_cluster.py` gained `import pytest` for its mark; the import goes with the mark.
+   - The tests that depend on the targets: `test_check_fast_runs_the_fast_tier_and_no_record` in
+     `tests/test_check_record.py` and `test_make_check_fast_needs_no_node` in `tests/viewer/test_viewer_make.py`.
+   - The documents that name the tier: the `check-fast` lines of `README.md`, `AGENTS.md` and `CLAUDE.md` (the
+     status paragraph and the command list), and the Makefile comment.
+   - NFR-2 in `docs/05-prd.md` (§7) and the "CPU checks" row of its §9: the limit returns to `make check`, which
+     does not meet it (pytest 376 s at best in ADR-038).
+   - S5-A11 in `docs/specs/S5-browser-viewer.md` (status line and the row of §6.1): its time limit is read
+     against `make check` again, and that half of the criterion reads not met.
+   - A superseding ADR records the undo; this ADR and ADR-038 keep their text.
+
+**How the rule was applied at the S4 integration (a reading under load, the orchestrator's, not the owner's).**
+The machine was loaded during every profile (Darwin/arm64, 8 cores; 1-minute load average 14 to 18 during the
+profiles, because of other work on the machine), and the same test's call time often changed by a factor of 2 or
+more between profiles (one test: 0.23 s, 0.51 s and 3.84 s). Load adds time and never removes it, so the lowest time over the profiles is the nearest figure to the test's own cost. A test was
+therefore marked when it met the rule in every profile taken while it was in the tier.
+- First pass, on the merged tree: 43 marks on six test files that came with S4 (`tests/test_floor_thin.py` 3,
+  `test_lens.py` 5, `test_metric_scale.py` 1, `test_multi_clip.py` 11, `test_portrait_frames.py` 1,
+  `test_preflight.py` 22). The tests written with the evaluation fixes carry 25 marks by the same rule
+  (`tests/test_planning_validity.py` 5, `tests/test_relocalize_real.py` 20; commit `63f7704`).
+- Two profiles of the tier after that (1125 tests each; pytest 125.28 s and 123.75 s with the profiling plugin;
+  load 14.2 → 16.5 and 14.0 → 17.2): 66 tests met the rule in the first, 26 in the second, 14 in both. The 14
+  were marked with 13 marks (one is on a test with two parameter sets): `test_blocked_decision.py` 1,
+  `test_blocked_probe.py` 3, `test_edit_cli.py` 1, `test_jepa.py` 2, `test_main_cluster.py` 1,
+  `test_open_layout.py` 1 (it uses `capture_dir`, setup 3.36 s and 2.02 s), `test_planning_validity.py` 2 (they
+  use `tiny`, setup 1.03 s and 1.16 s), `test_refiner.py` 1, `test_stages_and_kaggle.py` 1.
+- A third profile, of the tier without those 14 (1111 tests; pytest 96.45 s with the plugin; load 14.1 → 18.4):
+  18 tests met the rule; none of them met it in all three profiles.
+- Not marked, and near the limit: 68 tests of the tier met the rule in one profile (54) or in two (14) of the
+  three. 26 did so by their own call time (`test_blocked_probe.py` 5, `test_jepa.py` 5, `test_blocked_decision.py`
+  4, `test_acceptance_report.py` 2, `test_sim_rollout_render.py` 2, and one each in `test_capture_no_torch.py`,
+  `test_capture_registration.py`, `test_dense_alignment.py`, `test_edit_cli.py`, `test_edit_plan.py`,
+  `test_edit_stage.py`, `test_floor_thin.py`, `test_open_layout.py`). 42 did so only through a fixture: the 41
+  viewer tests that use `viewer_ws` (setup 1.21 s, 0.77 s and 0.36 s in the three profiles) and one user of
+  `remote` in `test_blocked_decision.py` (2.01 s, 0.42 s, 0.73 s). A stricter reading (mark what met the rule in
+  any profile) would take these 68 out of the edit loop; it was not taken, because one loaded reading of 1.21 s
+  would then remove every viewer test from the loop. The owner may choose it.
+
+**Measured (2026-12-07, tree of this commit, Darwin/arm64, 8 cores, machine not idle).**
+- Tests: 1340 collected; 1 GPU test deselected; `make check` runs 1339; the fast tier runs 1111; 228 are slow.
+  `@pytest.mark.slow` lines: 71 before ADR-038, 130 at `d85f87e` and at the merge `b02aec2`, 211 now.
+- `make check-fast`, three runs in a row, each exit 0 and `1111 passed, 229 deselected`: 72 s, 40 s and 40 s wall
+  (pytest 67.10 s, 36.83 s, 37.15 s). 1-minute load average before → after each run: 18.6 → 18.7, 18.7 → 13.1,
+  13.1 → 10.6. With `node`, `npm` and `npx` absent from `PATH` (`uv` present): exit 0, 40 s wall, pytest 36.84 s,
+  load 9.3 → 7.6. The limit of 120 s holds in all four runs. No idle-machine figure exists.
+- ADR-038's figures for comparison (tree `d85f87e`, 2026-11-23, load 8 to 16): 848 tests in the tier, 46 s, 42 s
+  and 43 s wall. The tier has 263 tests more and takes about the same time when the load is about the same; at a
+  load of 18 it took 72 s.
+
+**Alternatives.**
+- (a) and (c) of ADR-038 stay rejected for the reasons given there.
+- (b) of ADR-038, faster fixtures, is open (decision 5). It would be additional to the tier, not a replacement,
+  unless a measurement shows the full suite under 2 minutes.
+- Mark by the union of the profiles instead of their intersection: described above; open to the owner.
+- Enforce the limit in CI or in a test: not done. A wall-time assertion fails on a loaded machine for reasons that
+  are not the code's.
+
+**Consequences.**
+- NFR-2 reads `make check-fast` under 2 minutes (`docs/05-prd.md` §7 and §9). No gate, threshold, evidence file,
+  register entry or CI file changes.
+- S5-A11's time limit is read against `make check-fast`. The times above are from the integration branch, which
+  is not on `main`, so the criterion's box stays open until the tier is merged and timed there. S5 is not
+  accepted by this ADR.
+- The fast tier does not run the slow tests. Before a commit is recorded or merged, `make check` (full) is what
+  counts; a red slow test is seen only there or on CI, and the S2 value goldens only in the local full run on
+  Darwin/arm64.
+- Nothing enforces the 1 s rule or the 2-minute limit. Marks are set by hand from profiles, a new test is
+  unmarked by default, and the tier can drift. It is profiled and timed again at each integration (decision 4).
+- The times depend on the load of the machine. A run above 120 s on a loaded machine is a reason to profile, not
+  yet a breach; a run above 120 s at low load is a breach.
+- To undo: decision 6.
+
 ## ADR-041 — `living_room` measurement record: what the one S4 run measured (accepted, 2026-12-07)
 
 **Context.** ADR-039 (proposed, 2026-12-04) holds in one text what the S4 run on `living_room` measured and what

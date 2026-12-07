@@ -34,6 +34,7 @@ def _upright(shape: tuple[int, ...]) -> bool:
     return tuple(shape[:2]) == (H, W)
 
 
+@pytest.mark.slow
 def test_upright_capture_runs_the_cpu_chain(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     ws = Workspace(tmp_path / "ws")
     colours = {

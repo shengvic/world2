@@ -5,6 +5,7 @@ from __future__ import annotations
 import tracemalloc
 
 import numpy as np
+import pytest
 
 from world2.proxy.objects import main_cluster
 
@@ -34,6 +35,7 @@ def _assert_equal(p: np.ndarray, r: float) -> np.ndarray:
     return ref
 
 
+@pytest.mark.slow
 def test_bounded_path_equals_reference_on_clusters() -> None:
     for seed in range(10):
         for r in (0.03, 0.05, 0.11, 0.3):

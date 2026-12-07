@@ -141,6 +141,7 @@ def _manifest(ws_root: Path, scene: str) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------- S4-A1
+@pytest.mark.slow
 def test_walk_loop_passes(runs: dict[str, dict[str, Any]]) -> None:
     run = runs["walk"]
     report = run["report"]
@@ -151,12 +152,14 @@ def test_walk_loop_passes(runs: dict[str, dict[str, Any]]) -> None:
     assert run["elapsed"] < 120
 
 
+@pytest.mark.slow
 def test_blurred_copy_fails_on_sharpness(runs: dict[str, dict[str, Any]]) -> None:
     report = runs["blurred"]["report"]
     assert report["status"] == "fail" and _check(report, "sharpness")["status"] == "fail", _summary(report)
     assert runs["blurred"]["path"].exists()
 
 
+@pytest.mark.slow
 def test_two_to_one_fails_naming_360(runs: dict[str, dict[str, Any]]) -> None:
     report = runs["wide"]["report"]
     proj = _check(report, "projection")
@@ -165,6 +168,7 @@ def test_two_to_one_fails_naming_360(runs: dict[str, dict[str, Any]]) -> None:
     assert runs["wide"]["path"].exists()
 
 
+@pytest.mark.slow
 def test_turn_only_warns_or_fails_on_parallax(runs: dict[str, dict[str, Any]]) -> None:
     report = runs["turn"]["report"]
     parallax = _check(report, "parallax")
@@ -174,6 +178,7 @@ def test_turn_only_warns_or_fails_on_parallax(runs: dict[str, dict[str, Any]]) -
     assert runs["turn"]["path"].exists()
 
 
+@pytest.mark.slow
 def test_each_run_under_two_minutes(runs: dict[str, dict[str, Any]]) -> None:
     for name, run in runs.items():
         assert run["report"]["seconds"] < 120, name
@@ -181,6 +186,7 @@ def test_each_run_under_two_minutes(runs: dict[str, dict[str, Any]]) -> None:
 
 
 # ------------------------------------------------------------------------------------- the report
+@pytest.mark.slow
 def test_insv_and_unreadable_fail_on_format(clips: dict[str, Path], tmp_path: Path) -> None:
     insv = tmp_path / "clip.INSV"
     shutil.copy(clips["wide"], insv)  # a file that opens: refused for its suffix alone
@@ -196,6 +202,7 @@ def test_insv_and_unreadable_fail_on_format(clips: dict[str, Path], tmp_path: Pa
     assert photos["status"] == "fail" and photos["checks"][0]["status"] == "fail"
 
 
+@pytest.mark.slow
 def test_report_lists_not_checked_items(runs: dict[str, dict[str, Any]]) -> None:
     report = runs["walk"]["report"]
     assert report["schema"] == "world2.preflight/1" and report["kind"] == "video"
@@ -233,6 +240,7 @@ def test_projection_tolerance_is_inclusive(tmp_path: Path) -> None:
     assert _check(n80, "frame_count")["value"] == 80 and _check(n80, "frame_count")["status"] == "warn"
 
 
+@pytest.mark.slow
 def test_orientation_passes_landscape_warns_portrait(runs: dict[str, dict[str, Any]], tmp_path: Path) -> None:
     walk = _check(runs["walk"]["report"], "orientation")
     assert walk["status"] == "pass" and walk["value"] == [CLIP_W, CLIP_H], walk
@@ -246,6 +254,7 @@ def test_orientation_passes_landscape_warns_portrait(runs: dict[str, dict[str, A
     assert _check(square, "orientation")["status"] == "pass" and _check(square, "orientation")["value"] == [96, 96]
 
 
+@pytest.mark.slow
 def test_orientation_alone_reads_warn(tmp_path: Path) -> None:
     from world2.capture.synthetic import simroom_program
 
@@ -259,12 +268,14 @@ def test_orientation_alone_reads_warn(tmp_path: Path) -> None:
     assert report["status"] == "warn", _summary(report)
 
 
+@pytest.mark.slow
 def test_orientation_not_checked_for_photos(walk_photos: Path) -> None:
     orient = _check(run_preflight(walk_photos, "photos", CaptureSettings()), "orientation")
     assert orient["status"] == "not_checked" and orient["value"] is None, orient
     assert "photo folder" in orient["sentence"]
 
 
+@pytest.mark.slow
 def test_scene_threshold_override_merges_key_by_key(clips: dict[str, Path]) -> None:
     settings = CaptureSettings(preflight_thresholds={"frame_count": {"fail_below": 5}})
     report = run_preflight(clips["wide"], "video", settings)
@@ -303,6 +314,7 @@ def _soft_check(clips: list[tuple[str, Any]]) -> tuple[dict[str, Any], list[dict
     return entry, listed
 
 
+@pytest.mark.slow
 def test_soft_run_warns_and_names_the_stretch(runs: dict[str, dict[str, Any]]) -> None:
     report = runs["soft"]["report"]
     soft = _check(report, "soft_run")
@@ -320,6 +332,7 @@ def test_soft_run_warns_and_names_the_stretch(runs: dict[str, dict[str, Any]]) -
     assert isinstance(_check(report, "sharpness")["value"], float)  # the sharpness value stays a bare float
 
 
+@pytest.mark.slow
 def test_soft_run_scattered_soft_frames_pass(runs: dict[str, dict[str, Any]]) -> None:
     report = runs["scattered"]["report"]
     soft = _check(report, "soft_run")
@@ -330,6 +343,7 @@ def test_soft_run_scattered_soft_frames_pass(runs: dict[str, dict[str, Any]]) ->
     assert _check(walk, "soft_run")["value"] == 0.0 and walk["soft_runs"] == []
 
 
+@pytest.mark.slow
 def test_soft_run_not_checked_for_photos_and_unknown_fps(walk_photos: Path) -> None:
     report = run_preflight(walk_photos, "photos", CaptureSettings())
     soft = _check(report, "soft_run")
@@ -368,6 +382,7 @@ def test_soft_run_boundaries() -> None:
     assert edge["value"] == 0.0 and listed == []  # exactly min_sharpness is sharp, as in the sharpness check
 
 
+@pytest.mark.slow
 def test_soft_run_with_fewer_decoded_frames(clips: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     from world2.capture import preflight as pf
 
@@ -403,6 +418,7 @@ def test_soft_run_sentence_counts_other_stretches() -> None:
     assert alone["sentence"] == "a.mp4 has no sharp frame for 3.0 s (2.0–5.0 s)" + SOFT_ADVICE
 
 
+@pytest.mark.slow
 def test_sharpness_advice_names_plain_surfaces(runs: dict[str, dict[str, Any]]) -> None:
     report = runs["blurred"]["report"]
     sharp = _check(report, "sharpness")
@@ -412,6 +428,7 @@ def test_sharpness_advice_names_plain_surfaces(runs: dict[str, dict[str, Any]]) 
 
 
 # ------------------------------------------------------------------------------------- the command
+@pytest.mark.slow
 def test_capture_check_exit_codes(clips: dict[str, Path], tmp_path: Path) -> None:
     from typer.testing import CliRunner
 
@@ -445,6 +462,7 @@ def test_capture_check_exit_codes(clips: dict[str, Path], tmp_path: Path) -> Non
     assert "video and photo" in room.output and not (out / "room").exists()
 
 
+@pytest.mark.slow
 def test_capture_check_prints_soft_stretches(clips: dict[str, Path], tmp_path: Path) -> None:
     from typer.testing import CliRunner
 
@@ -485,6 +503,7 @@ def test_capture_check_prints_orientation(tmp_path: Path) -> None:
 
 
 # ------------------------------------------------------------------------------------- the stage hook
+@pytest.mark.slow
 def test_stage_enforce_stops_before_ingest(clips: dict[str, Path], tmp_path: Path) -> None:
     with pytest.raises(CaptureRejected, match="projection"):
         _run_stage(tmp_path, "s", {"source": {"kind": "video", "path": str(clips["wide"])}})
@@ -495,6 +514,7 @@ def test_stage_enforce_stops_before_ingest(clips: dict[str, Path], tmp_path: Pat
     assert m["status"] == "failed" and m["diagnostics"]["preflight"]["status"] == "fail"
 
 
+@pytest.mark.slow
 def test_stage_report_continues(clips: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_colmap(monkeypatch)
     cfg = {"source": {"kind": "video", "path": str(clips["wide"]), "min_sharpness": 0.0}, "preflight": "report"}
@@ -521,6 +541,7 @@ def test_supplied_poses_skip_preflight(tmp_path: Path) -> None:
     assert not (tmp_path / "ws" / "artifacts" / "capture" / "s" / "preflight.json").exists()
 
 
+@pytest.mark.slow
 def test_preflight_rejection_registry_record(
     clips: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -572,6 +593,7 @@ def test_pair_without_fundamental_model_is_skipped(monkeypatch: pytest.MonkeyPat
     assert pf._check_overlap(pairs, DEFAULT_THRESHOLDS["overlap"])["status"] == "pass"  # the pair still links
 
 
+@pytest.mark.slow
 def test_analysis_error_makes_checks_not_checked(walk_photos: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from world2.capture import preflight as pf
 

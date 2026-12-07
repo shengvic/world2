@@ -108,6 +108,7 @@ def _proxy(ws: Workspace, **cfg: Any) -> tuple[np.ndarray, dict[str, Any], dict[
     return np.array(program["world_T_recon"]), metrics, load_json(out / "manifest.json")
 
 
+@pytest.mark.slow
 def test_proxy_scale_follows_named_clip(tmp_path: Path) -> None:
     ws = Workspace(tmp_path / "ws")
     # eight ring views at 1.5 m and four corner views at 2.2 m: the all-camera median is about the ring's height

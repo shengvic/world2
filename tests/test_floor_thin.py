@@ -130,6 +130,7 @@ def test_thin_floor_with_sparse_support() -> None:
     _assert_same(fit_floor(means, z_true, above=cams, support=sparse), p)
 
 
+@pytest.mark.slow
 def test_thin_floor_holds_under_hint_error() -> None:
     means, sparse, cams, z_true, shift = _thin_cloud()
     for deg in (5.0, 10.0):
@@ -139,6 +140,7 @@ def test_thin_floor_holds_under_hint_error() -> None:
             assert abs(_level_error(p, z_true, shift)) < 0.03, (deg, k)
 
 
+@pytest.mark.slow
 def test_thin_floor_without_support_runs_on_gaussians() -> None:
     means, sparse, cams, z_true, shift = _thin_cloud()
     p = fit_floor(means, z_true, above=cams)
@@ -258,6 +260,7 @@ def test_load_floor_support(tmp_path: Path) -> None:
     assert load_floor_support(rgb_only) is None
 
 
+@pytest.mark.slow
 def test_proxy_stage_records_floor_fit(tmp_path: Path) -> None:
     ws = Workspace(tmp_path / "ws")
     stages.run(

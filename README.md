@@ -45,7 +45,7 @@ run of 2026-11-09 is kept below as history. See `memory/SESSION_LOG.md` for the 
 ```bash
 make install          # uv sync
 make check            # ruff + mypy + pytest on the synthetic SimRoom + docs-check (generated blocks current)
-make check-fast       # the edit loop: the same without the tests marked slow (about 45 s; ADR-038, proposed)
+make check-fast       # the edit loop: the same without the tests marked slow (40 to 72 s on 2026-12-07, machine loaded; ADR-040)
 make synth            # out/simroom: GT scene program, cameras.json, renders
 make e2e-cpu          # out/e2e: capture → recon → proxy → sim → render → jepa with CPU stand-ins
 ```

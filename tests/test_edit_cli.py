@@ -420,6 +420,7 @@ class _TimeLeftFalls(TimeBudget):
         return math.inf if self.calls == 1 else 1e-3
 
 
+@pytest.mark.slow
 def test_scan_budget_checked_per_object(tmp_path: Path, src: Src) -> None:
     program, splats, write = src
     write(tmp_path, program, splats, SCENE)

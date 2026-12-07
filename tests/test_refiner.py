@@ -101,6 +101,7 @@ def _write_rollouts(root: Path, n: int, frames: int, h: int = 48, w: int = 64) -
     return root
 
 
+@pytest.mark.slow
 def test_probe_on_synthetic_and_mp4_pairs(tmp_path: Path) -> None:
     pairs = synthetic_pairs(2, 9, 32)
     assert pairs[0]["proxy"].shape == (9, 32, 32, 3) and pairs[0]["context"].shape == (1, 32, 32, 3)

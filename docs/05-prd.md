@@ -375,7 +375,7 @@ They hold in every release unless a release is named.
 | ID | Requirement | Acceptance criterion |
 |---|---|---|
 | NFR-1 | Free-tier compute | Every GPU stage fits one Kaggle T4 session and resumes after a stop. A new scene from capture to report, refiner excluded, costs ≤ 6 GPU-hours for a dense or 360 capture, ≤ 8 for a few-view world and ≤ 12 for a single-image world `[estimate]`. This free path is the default and the reference for every gate, budget and published number; a paid GPU is a fallback outside the development plan, never a requirement (NFR-10, ADR-027). |
-| NFR-2 | CPU-only development | `make check-fast` runs in under 2 minutes with no GPU and no downloads (ADR-038, proposed; the full `make check` took a median 745 s wall, 425 s of pytest, on 2026-11-23, machine not idle); every GPU module has a CPU stand-in. |
+| NFR-2 | CPU-only development | `make check-fast` runs in under 2 minutes with no GPU and no downloads (ADR-038, accepted with corrections by ADR-040 on 2026-12-07; the full `make check` took a median 745 s wall, 425 s of pytest, on 2026-11-23, machine not idle, and stays what CI and `make check-record` run); every GPU module has a CPU stand-in. |
 | NFR-3 | Reproducibility | Every stage writes a manifest (commit, config hash, inputs); every published number traces to an artifact hash. |
 | NFR-4 | Data and secrets | Captures, splats, rollouts and weights never enter git; kernels hold no secrets; Kaggle datasets are private; files on the shared capture drive are never moved or changed (ADR-020). For an own-place scene, no image of the place enters git: no frame, render or thumbnail, and its results page carries numbers only. While the free hosted GPU is used, the place is chosen so that nothing sensitive is in view (ADR-025). A place that fails this test is not captured during development (ADR-027). |
 | NFR-5 | Contracts | `cameras.json` in OpenCV axes, `wxyz` quaternions, z-up with the floor at z=0, `scene_program.json` v1. A schema change bumps the version and updates tests and docs in the same commit. |
@@ -486,7 +486,7 @@ Leading metrics move with each run. Lagging metrics show whether the product exi
 | Edit locality (PSNR outside footprint) | not measured | — | ≥ 40 dB `[estimate]` (v1.0) | S3 `metrics.json` |
 | Real-photo re-localisation error | 0.2242 m / 3.299° median on `living_room` (2026-12-04; the rendered control misses the position limit too, ADR-041) | — | ≤ 10 cm / 5° median `[estimate]` (v1.0) | S4 report |
 | Viewer frame rate / first frame | not measured | — | ≥ 30 fps / ≤ 10 s `[estimate]` (v1.0) | S5 smoke test |
-| CPU checks | 489 tests pass, lint and `docs-check` clean (2026-11-16, locally; ≈ 2 minutes for the tests alone); CI not yet run | green | green; `make check-fast` under 2 minutes (ADR-038, proposed) | `make check`, `make check-fast`, CI |
+| CPU checks | 489 tests pass, lint and `docs-check` clean (2026-11-16, locally; ≈ 2 minutes for the tests alone); CI not yet run | green | green; `make check-fast` under 2 minutes (ADR-040; 72 s, 40 s and 40 s for 1111 tests on 2026-12-07, machine loaded, on the branch with S4 integrated, not merged) | `make check`, `make check-fast`, CI |
 | Scale error, own-place scenes | not measured | — | ≤ 10 % `[estimate]` (v1.1) | S4 scale check |
 | Planning success in an edited world | not measured | — | reported (v1.1) | S3 `metrics.json` |
 | Panorama frames registered | not measured | — | ≥ 90 % `[estimate]` (v1.1) | S6 capture manifest |

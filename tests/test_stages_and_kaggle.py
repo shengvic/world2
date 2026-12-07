@@ -320,6 +320,7 @@ def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: i
     )
 
 
+@pytest.mark.slow
 def test_gsplat_csrc_status_reports_import_failure(tmp_path: Path) -> None:
     from world2.kaggle.bootstrap import cuda_tag, find_gsplat_wheel, gsplat_csrc_status
 
