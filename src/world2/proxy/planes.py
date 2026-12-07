@@ -1,12 +1,31 @@
-"""Floor and room-rectangle estimation from background points (gravity alignment, Mundo-style layout)."""
+"""Floor and room-rectangle estimation from background points (gravity alignment, Mundo-style layout).
+
+The floor is the lowest well-supported RANSAC plane (``fit_floor``); when no RANSAC plane holds enough of the
+points (a floor seen thinly, with floaters beneath it) the thin-floor path (``fit_thin_floor``) takes over, on
+the capture's sparse points when it has them (``load_floor_support``). ``floor_fit_diagnostics`` records what
+the fit did for the proxy manifest."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 
+from world2.common.io import load_npz
 from world2.proxy.program import Room
+
+THIN_FLOOR_MIN_SUPPORT = 100  # fewest finite sparse points the thin-floor path is fitted on
+THIN_FLOOR_BAND_DIV = 8.0  # the height window is the IQR of the heights along the hint divided by this
+THIN_FLOOR_CONE_DEG = 15.0  # normals searched up to this angle from the camera-up hint
+THIN_FLOOR_CONE_STEP_DEG = 1.0  # angular step between the rings of the normal cone
+THIN_FLOOR_CONE_AZIMUTHS = 24  # normals per ring of the cone
+THIN_FLOOR_LSQ_ROUNDS = 4  # most least-squares refinement rounds inside the window
+THIN_FLOOR_SPAN_IQR = 6.0  # the window search starts this many IQRs under the median height
+THIN_FLOOR_LSQ_MIN_POINTS = 10  # fewest window points a least-squares round needs
+FLOOR_BELOW_REL = 0.03  # a check point counts as under the floor beyond this share of the median camera height
+FLOOR_BELOW_WARN = 0.10  # [estimate] share of check points under the floor that raises points_below_floor
 
 
 @dataclass
@@ -14,9 +33,106 @@ class Plane:
     normal: np.ndarray  # unit
     offset: float  # n·x + offset = 0
     inliers: int
+    path: str = "candidate"  # "candidate" (RANSAC) or "thin_floor"
+    band: float = 0.0  # thin-floor window width (capture units); 0 on the RANSAC path
+    support_used: bool = False  # the thin-floor path was fitted on the support points
 
     def distance(self, pts: np.ndarray) -> np.ndarray:
         return pts @ self.normal + self.offset
+
+
+def _finite_xyz(arr: np.ndarray) -> np.ndarray | None:
+    """Finite rows of a float64 ``(n, 3)`` array, or None when it is not ``(n, 3)`` or too few rows remain."""
+    xyz = np.asarray(arr, dtype=np.float64)
+    if xyz.ndim != 2 or xyz.shape[1] != 3:
+        return None
+    xyz = xyz[np.isfinite(xyz).all(axis=1)]
+    return xyz if xyz.shape[0] >= THIN_FLOOR_MIN_SUPPORT else None
+
+
+def load_floor_support(capture_dir: Path) -> np.ndarray | None:
+    """The capture's sparse points (``points.npz``, key ``xyz``) as finite float64 rows, or None when the file
+    is absent, has no ``(n, 3)`` ``xyz`` or holds fewer than ``THIN_FLOOR_MIN_SUPPORT`` finite rows."""
+    path = Path(capture_dir) / "points.npz"
+    if not path.exists():
+        return None
+    xyz = load_npz(path).get("xyz")
+    return None if xyz is None else _finite_xyz(xyz)
+
+
+def _lsq_plane(pts: np.ndarray, up: np.ndarray) -> tuple[np.ndarray, float]:
+    """SVD plane through ``pts``: (normal oriented to ``up``, level = normal · centroid)."""
+    c = pts.mean(0)
+    _u, _s, vt = np.linalg.svd(pts - c, full_matrices=False)
+    n = vt[-1]
+    if n @ up < 0:
+        n = -n
+    return n, float(n @ c)
+
+
+def _normal_cone(up: np.ndarray, max_deg: float, step: float, n_az: int) -> list[np.ndarray]:
+    """``up`` itself, then rings every ``step`` degrees up to ``max_deg``, ``n_az`` azimuths each."""
+    a = np.cross(up, [1.0, 0, 0])
+    if np.linalg.norm(a) < 0.1:
+        a = np.cross(up, [0, 1.0, 0])
+    a /= np.linalg.norm(a)
+    bb = np.cross(up, a)
+    out = [up.copy()]
+    for t in np.arange(step, max_deg + 1e-9, step):
+        for k in range(n_az):
+            az = 2 * np.pi * k / n_az
+            v = np.cos(np.radians(t)) * up + np.sin(np.radians(t)) * (np.cos(az) * a + np.sin(az) * bb)
+            out.append(v / np.linalg.norm(v))
+    return out
+
+
+def fit_thin_floor(
+    points: np.ndarray, up: np.ndarray, above: np.ndarray | None = None, max_tilt_deg: float = 30.0
+) -> Plane:
+    """Floor of a thinly supported cloud: over a cone of normals around ``up``, the height window of width
+    IQR / ``THIN_FLOOR_BAND_DIV`` whose points minus every point beneath it score best, below every ``above``
+    position; then at most ``THIN_FLOOR_LSQ_ROUNDS`` least-squares rounds inside the window (each kept only
+    within ``max_tilt_deg`` of ``up``). Raises ValueError when no window lies below every ``above`` position."""
+    pts = np.asarray(points, dtype=np.float64)
+    above_pts = None if above is None else np.asarray(above, dtype=np.float64).reshape(-1, 3)
+    up = up / np.linalg.norm(up)
+    h0 = pts @ up
+    q25, q75 = np.quantile(h0, [0.25, 0.75])
+    iqr = q75 - q25
+    if iqr <= 1e-12:  # degenerate heights: the plane through the median, hint normal
+        return Plane(up.copy(), float(-np.median(h0)), int(pts.shape[0]), path="thin_floor", band=0.0)
+    b = iqr / THIN_FLOOR_BAND_DIV
+    f = b / 2
+    best: tuple[float, np.ndarray, float] | None = None
+    for n in _normal_cone(up, THIN_FLOOR_CONE_DEG, THIN_FLOOR_CONE_STEP_DEG, THIN_FLOOR_CONE_AZIMUTHS):
+        h = pts @ n
+        lo = np.median(h) - THIN_FLOOR_SPAN_IQR * iqr
+        edges = lo + f * np.arange(int(np.ceil(2 * THIN_FLOOR_SPAN_IQR * iqr / f)) + 1)
+        cnt, _ = np.histogram(h, edges)
+        n_low = int((h < lo).sum())
+        win = cnt[:-1] + cnt[1:]  # window i spans edges[i] .. edges[i + 2]
+        below = n_low + np.concatenate([[0], np.cumsum(cnt)[:-1]])[: win.shape[0]]
+        score = (win - below).astype(float)  # points in the window minus every point beneath it
+        if above_pts is not None:
+            ok = edges[2 : 2 + win.shape[0]] < (above_pts @ n).min()  # the window lies below every camera
+            if not ok.any():
+                continue
+            score = np.where(ok, score, -np.inf)
+        i = int(np.argmax(score))
+        if best is None or score[i] > best[0]:
+            best = (float(score[i]), n, float(edges[i] + f))
+    if best is None:
+        raise ValueError("fit_floor: no floor window lies below every camera")
+    _, n, lv = best
+    for _ in range(THIN_FLOOR_LSQ_ROUNDS):
+        sel = pts[np.abs(pts @ n - lv) < b / 2]
+        if sel.shape[0] < THIN_FLOOR_LSQ_MIN_POINTS:
+            break
+        n2, lv2 = _lsq_plane(sel, up)
+        if np.degrees(np.arccos(np.clip(n2 @ up, -1, 1))) > max_tilt_deg:
+            break
+        n, lv = n2, lv2
+    return Plane(n, float(-lv), int((np.abs(pts @ n - lv) < b / 2).sum()), path="thin_floor", band=float(b))
 
 
 def fit_floor(
@@ -32,6 +148,7 @@ def fit_floor(
     above: np.ndarray | None = None,
     above_margin: float = 0.3,
     cluster_height: float = 0.2,
+    support: np.ndarray | None = None,
 ) -> Plane:
     """RANSAC plane whose normal is near ``up_hint``; among good planes prefer the lowest (floor).
 
@@ -41,7 +158,12 @@ def fit_floor(
     those the lowest plane along the up hint wins (table tops lie above the floor, however large),
     or the best-supported plane within ``cluster_height`` of it (the floor's own thickness / noise).
     ``above`` (e.g. camera positions) must lie ``above_margin`` above the plane. Clouds larger than
-    ``max_points`` are subsampled for the search; the final least-squares fit uses all points."""
+    ``max_points`` are subsampled for the search; the final least-squares fit uses all points.
+
+    When no candidate exists (a floor seen thinly, with floaters beneath it) the thin-floor plane
+    (``fit_thin_floor``) is returned instead, fitted on ``support`` (e.g. the capture's sparse points)
+    when it holds at least ``THIN_FLOOR_MIN_SUPPORT`` finite ``(n, 3)`` rows, else on the searched
+    points. ``support`` never changes a candidate result."""
     from scipy.spatial import cKDTree
 
     pts_all = np.asarray(points, dtype=np.float64)
@@ -53,7 +175,6 @@ def fit_floor(
         pts_all if pts_all.shape[0] <= max_points else pts_all[rng.choice(pts_all.shape[0], max_points, replace=False)]
     )
     n = pts.shape[0]
-    h_all = pts @ up
     k_nn = int(min(30, n - 1))
     tree = cKDTree(pts)
     above_pts = None if above is None else np.asarray(above, dtype=np.float64).reshape(-1, 3)
@@ -91,10 +212,12 @@ def fit_floor(
         eligible.sort(key=lambda c: (c[0], -c[1]))
         lowest = eligible[0][0]
         best = max((c for c in eligible if c[0] <= lowest + cluster_height), key=lambda c: c[1])[2]
-    if best is None:  # fallback: lowest 10% of points along up
-        low = pts[h_all <= np.quantile(h_all, 0.1)]
-        c = low.mean(0)
-        best = Plane(up.copy(), float(-up @ c), low.shape[0])
+    if best is None:  # no candidate: the thin-floor path, on the support points when usable
+        support_pts = None if support is None else _finite_xyz(support)
+        fit_pts = pts if support_pts is None else support_pts
+        thin = fit_thin_floor(fit_pts, up, above_pts, max_tilt_deg)
+        thin.support_used = support_pts is not None
+        return thin
     # refine with least squares on inliers
     pts = pts_all
     d = np.abs(best.distance(pts))
@@ -127,6 +250,45 @@ def floor_alignment(plane: Plane) -> np.ndarray:
     p0 = -plane.offset * n
     T[:3, 3] = -(R @ p0)
     return T
+
+
+def floor_fit_diagnostics(
+    plane: Plane, up_hint: np.ndarray, cam_pos: np.ndarray, check_points: np.ndarray, check_name: str
+) -> dict[str, Any]:
+    """What the floor fit did, in plain JSON types (``diagnostics.floor_fit`` of the proxy manifest): the path,
+    the fitted and checked point sets, the tilt to the camera-up hint, the camera heights above the plane and
+    the share of ``check_points`` under it (capture frame and units), with warnings in a fixed order."""
+    up = np.asarray(up_hint, dtype=np.float64)
+    up = up / np.linalg.norm(up)
+    check = np.asarray(check_points, dtype=np.float64).reshape(-1, 3)
+    heights = plane.distance(np.asarray(cam_pos, dtype=np.float64).reshape(-1, 3))
+    median = float(np.median(heights))
+    spread: float | None = None
+    below_frac: float | None = None
+    if median > 0:
+        p5, p95 = np.percentile(heights, [5, 95])
+        spread = round(float((p95 - p5) / median), 6)
+        below_frac = round(float(np.mean(plane.distance(check) < -FLOOR_BELOW_REL * median)), 6)
+    warnings: list[str] = []
+    if below_frac is not None and below_frac > FLOOR_BELOW_WARN:
+        warnings.append("points_below_floor")
+    if median <= 0:
+        warnings.append("cameras_below_floor")
+    if plane.path == "thin_floor" and not plane.support_used:
+        warnings.append("thin_floor_on_gaussians")
+    return {
+        "path": plane.path,
+        "fit_points": "sparse_points" if plane.support_used else "gaussians",
+        "check_points": check_name,
+        "n_check_points": int(check.shape[0]),
+        "inliers": int(plane.inliers),
+        "tilt_deg": round(float(np.degrees(np.arccos(np.clip(plane.normal @ up, -1, 1)))), 4),
+        "band": None if plane.path == "candidate" else round(float(plane.band), 6),
+        "camera_height_median": round(median, 6),
+        "camera_height_spread": spread,
+        "below_frac": below_frac,
+        "warnings": warnings,
+    }
 
 
 def min_area_rectangle(

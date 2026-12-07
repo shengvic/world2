@@ -85,6 +85,20 @@ def test_manifest_and_find_input(tmp_path: Path) -> None:
     assert find_input("recon", "x", ws, require_done=True) == d and find_input("proxy", "x", ws) is None
 
 
+def test_write_manifest_extra_and_diagnostics(tmp_path: Path) -> None:
+    m = write_manifest(tmp_path / "a", "capture", "x", "done", {}, [], extra={"note": 1}, diagnostics={"k": 2})
+    assert m["note"] == 1 and m["diagnostics"] == {"k": 2}
+    assert load_json(tmp_path / "a" / "manifest.json")["note"] == 1
+    for diagnostics in (None, {"k": 2}):
+        with pytest.raises(ValueError, match="diagnostics"):
+            write_manifest(
+                tmp_path / "b", "capture", "x", "done", {}, [], extra={"diagnostics": {}}, diagnostics=diagnostics
+            )
+    with pytest.raises(ValueError, match="stage"):
+        write_manifest(tmp_path / "c", "capture", "x", "done", {}, [], extra={"stage": "x"})
+    assert not (tmp_path / "b").exists() and not (tmp_path / "c").exists()
+
+
 def test_find_input_under_nested_kaggle_mounts(tmp_path: Path) -> None:
     """Kaggle mounts datasets at /kaggle/input/datasets/<user>/<slug>/ (seen 2026-11-03), kernel
     outputs possibly at /kaggle/input/<slug>/; both layouts must be found, by slug and by stage."""

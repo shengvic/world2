@@ -10,19 +10,73 @@ from world2.proxy.priors import prior_for
 from world2.proxy.program import BoxShape, Pose, Room, SceneObject
 from world2.recon.gaussians import GaussianSet
 
+# Above this many point pairs within the radius the pair list is not built (grid cells instead, bounded memory).
+MAIN_CLUSTER_MAX_PAIRS = 5_000_000
 
-def main_cluster(pts: np.ndarray, radius: float) -> np.ndarray:
-    """Largest connected component of the radius graph (drops stray Gaussians of other objects)."""
+
+def _main_cluster_bounded(pts: np.ndarray, radius: float) -> np.ndarray:
+    """Largest component of the radius graph by grid cells; same labels, order and tie rule as the pair list."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+
+    # Cell diagonal strictly under the radius: all points of one cell are linked, so one cell is one component.
+    s = radius / np.sqrt(3.0) * (1.0 - 1e-9)
+    cell = np.floor((pts - pts.min(0)) / s).astype(np.int64)
+    # Period-5 classes: any 5x5x5 block of cells holds one cell of each class.
+    cls = (cell % 5) @ np.array([1, 5, 25])
+    _, cid = np.unique(cell, axis=0, return_inverse=True)
+    cid = cid.reshape(-1)
+    n_cells = int(np.max(cid)) + 1
+    comp = np.arange(n_cells)
+    # query()'s distance_upper_bound is strict while query_pairs is inclusive: step the bound up by one ulp.
+    bound = np.nextafter(radius, np.inf)
+    for x in np.unique(cls):
+        in_x = np.flatnonzero(cls == x)
+        q = np.flatnonzero(cls < x)  # each cell pair is checked once, from the lower class
+        if q.size == 0:
+            continue
+        d, j = cKDTree(pts[in_x]).query(pts[q], k=1, distance_upper_bound=bound)
+        hit = np.isfinite(d)
+        a = comp[cid[q[hit]]]
+        b = comp[cid[in_x[j[hit]]]]
+        keep = a != b
+        if not keep.any():
+            continue
+        e = np.unique(a[keep] * n_cells + b[keep])  # distinct component pairs only
+        g = coo_matrix((np.ones(e.shape[0], dtype=np.int8), (e // n_cells, e % n_cells)), shape=(n_cells, n_cells))
+        _, lab = connected_components(g, directed=False)
+        comp = lab[comp]
+    labels = comp[cid]
+    _, first, inv = np.unique(labels, return_index=True, return_inverse=True)
+    rank = np.empty(first.shape[0], dtype=np.int64)
+    # Labels ordered by their lowest point index, as scipy's connected_components numbers them: same tie rule.
+    rank[np.argsort(first)] = np.arange(first.shape[0])
+    labels = rank[inv.reshape(-1)]
+    best = int(np.argmax(np.bincount(labels)))
+    return pts[labels == best]
+
+
+def main_cluster(pts: np.ndarray, radius: float, max_pairs: int = MAIN_CLUSTER_MAX_PAIRS) -> np.ndarray:
+    """Largest connected component of the radius graph (drops stray Gaussians of other objects).
+
+    Up to ``max_pairs`` point pairs within ``radius`` the pair list is built; above it a grid-cell method with
+    bounded memory runs instead. Both return the same points in the same order, with the same tie rule.
+    """
     if pts.shape[0] < 8:
         return pts
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
 
-    pairs = cKDTree(pts).query_pairs(radius, output_type="ndarray")
-    if pairs.shape[0] == 0:
-        return pts
     n = pts.shape[0]
+    tree = cKDTree(pts)
+    n_pairs = (int(tree.count_neighbors(tree, radius)) - n) // 2
+    if n_pairs == 0:
+        return pts
+    if n_pairs > max_pairs:
+        return _main_cluster_bounded(pts, radius)
+    pairs = tree.query_pairs(radius, output_type="ndarray")
     g = coo_matrix((np.ones(pairs.shape[0]), (pairs[:, 0], pairs[:, 1])), shape=(n, n))
     _, labels = connected_components(g, directed=False)
     best = int(np.argmax(np.bincount(labels)))
@@ -185,7 +239,8 @@ def settle_mobility(
     ceiling things SAM 2 found floating); a dynamic box that still overlaps a neighbour deeper than
     ``overlap_depth`` on every axis is fixed too instead of being shot out by the solver, and so is
     a slab thinner than ``min_dynamic_thickness`` (cables, papers, rug edges: SAM 2 fragments that
-    topple)."""
+    topple). The overlap rule holds whatever the two sizes and whether the neighbour is fixed or
+    dynamic: of two dynamic boxes that overlap deeper than ``overlap_depth`` on every axis, both are fixed."""
     boxes = {o.id: _aabb(o) for o in objects}
     counts = {"on_floor": 0, "supported": 0, "fixed_unsupported": 0, "fixed_overlap": 0, "fixed_thin": 0}
     objects = [
@@ -232,13 +287,14 @@ def settle_mobility(
                 fixed.add(o.id)
                 counts["fixed_unsupported"] += 1
         out.append(new)
-    # deep overlaps between a dynamic box and anything else: fix the smaller (later) one
+    # a dynamic box deep in any other box is fixed, whatever the sizes or the other's mobility (tested before this
+    # pass): fixing only the smaller of a pair leaves the larger dynamic inside a fixed box, and the solver launches it
     final: list[SceneObject] = []
     for o in out:
         if o.mobility == "dynamic":
             lo, hi = boxes[o.id]
             for k in out:
-                if k.id == o.id or float(np.prod(k.bbox_size())) < float(np.prod(o.bbox_size())):
+                if k.id == o.id:
                     continue
                 if bool(np.all(_overlap(lo, hi, *boxes[k.id]) > overlap_depth)):
                     o = o.model_copy(update={"mobility": "static"})

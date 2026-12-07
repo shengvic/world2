@@ -260,7 +260,8 @@ def sample_episodes(
     """The episodes of ``planning_success`` in its rng order: per goal up to 50 tries of two
     ``random_free_point`` draws (``min_dist``–``max_dist`` apart, A* reachable), then one yaw draw
     ``uniform(-yaw_noise, yaw_noise)``. With ``goals`` only the yaw is drawn; a pair without an A*
-    path is skipped without a draw. ``None`` marks a goal index that produced no episode.
+    path is skipped without a draw. ``None`` marks a goal index that produced no episode. Skipped goals are
+    logged as a warning with the requested and skipped counts, and a second warning when no episode is left.
 
     ``exclude`` (``episode_key`` tuples; default ``None`` = the draw above, draw for draw) names ``(start, goal)``
     pairs that must not be drawn: a candidate that passed the distance test and whose key is in ``exclude`` is
@@ -300,6 +301,11 @@ def sample_episodes(
         heading = float(np.arctan2(goal[1] - start[1], goal[0] - start[0]))
         yaw0 = heading + float(rng.uniform(-yaw_noise, yaw_noise))
         out.append(Episode(g, start, goal, list(path), heading, yaw0))
+    n_skipped = sum(e is None for e in out)
+    if n_skipped:  # log only: the draw, the records and the gates are unchanged
+        log.warning("%d goals requested, %d skipped (no start and goal with an A* path)", len(out), n_skipped)
+        if n_skipped == len(out):
+            log.warning("zero episodes remain: every success rate of this evaluation is a reading from zero episodes")
     return out
 
 

@@ -1286,3 +1286,82 @@ names `gpu` itself; the GPU test stays deselected.
 
 **For the owner.** Accept (NFR-2 reads `make check-fast`), choose alternative (a), or keep NFR-2 as written and treat
 the suite's time as a defect to fix.
+
+## ADR-039 — S4 thresholds as measured on `living_room`, and the contracts S4 changed (proposed, 2026-12-04)
+
+ADR-038 is reserved by the check-tier branch; it is not written here.
+
+**Context.** Spec S4 ran once on the owner's own place, the scene `living_room`: the fourth recording, two
+landscape phone clips of 2026-12-03, covered by the owner's statement of that day that nothing sensitive is in
+view. The chain ran capture (on the development machine) and recon, proxy, name_objects, rollouts, reloc_real,
+jepa_features, jepa_train, jepa_plan_eval and eval on the free T4 (2026-12-03 and 2026-12-04). The acceptance
+report `docs/results/living_room.acceptance.json` (2026-12-04) reads `fail`: 16 pass, 1 fail, 6 pending,
+1 exception, 9 not in scope. The S4 gates are logged, not binding (`configs/gates.yaml`, "logged until an ADR").
+Every number below is read from the acceptance report, the results page `docs/results/living_room.md` or the
+pulled stage files under `out/kaggle/living_room/` and `out/capture/living_room/`; the findings in full are in
+`docs/runbooks/phone-capture.md` ("The chain on Kaggle") and `docs/03` §4.8.
+
+**Decision (proposed).** One capture does not set a threshold. This ADR records the four S4 thresholds as measured
+and recommends; the owner decides. No threshold, gate or default changes with it.
+
+| Gate | Limit `[estimate]` | Measured | Result | Recommendation |
+|---|---|---|---|---|
+| `S4.registered_frac` | ≥ 0.9 | 0.9262 (565 of 610; 0.9362 and 0.9132 by clip) | pass | Keep logged at 0.9 until a second own place. The three earlier recordings failed it, each for a cause in the recording (runbook findings), so the limit did its job once. |
+| `S4.real_reloc_position` | ≤ 0.1 m | 0.2242 m median, 40 held-out frames | **fail** | Keep logged; do not confirm as written. The rendered control, which puts the splat's own render at the reference in place of the photo, reads 0.2316 m and misses the same limit; the no-offset control stays at the reference (median 0 m, 95 % within one search step). So the limit as written measures the search from an offset start of 0.10–0.25 m, not the capture or the photos. The search ends closer to the COLMAP pose than it started in 15 of 40 frames (37.5 %) on the photos and in 13 of 40 (32.5 %) on the rendered control: the median distance is 0.1917 m at the start and 0.2242 m (photos) and 0.2316 m (control) at the end. A gate that reads the real arm against the rendered control, or a search that meets the limit on the control first, are the options; neither is chosen here. |
+| `S4.real_reloc_rotation` | ≤ 5° | 3.299° median | pass | Keep logged (the rendered control reads 3.246°). |
+| `S4.gpu_hours` | ≤ 6 | 2.254 (`gpu_hours.total`, the report's rule) | pass | Keep logged at 6. Beside it, not inside it: the two failed proxy sessions took 0.2872 h (435.1 s and 598.7 s of session time), and the Kaggle quota read 0.00 h used before the chain and 2.67 h after. |
+
+`S4.scale_error` stays for v1.1 (it needs the stage `scale_check`, §6.6, which no scene has); it reads
+`not in scope`.
+
+**`M4.planning` on this place (binding; no threshold change proposed).** The gate fails: `success_rate` 0.0 is a
+reading from zero episodes. The evaluation requested 20 goals and skipped all 20 in every arm, so no episode ran.
+Measured in a local diagnosis (2026-12-04) on the proxy v3 program with the stage's settings: the coverage mask
+blocks 63.6 % of the robot's 0.1 m grid, and at the stage's clearance (inflation 0.35 m) 0.72 m² of free floor is
+left, in six pieces, the largest 0.9 by 1.0 m. Ruling of 2026-12-04: a measured result of this place; nothing is
+tuned and nothing is re-run. Two open questions for the owner: (a) a proxy that leaves drivable floor in a
+cluttered real room; (b) an evaluation that reports "not measurable" when no episode can be sampled, in place of
+0.0. The M4 gates that pass on this place (`M4.latent_gain` 0.3798, `M4.pose_error` 0.06706 m,
+`M4.critic_auroc` 0.8404, logged `M4.blocked_auroc` 0.9599) were measured on rollouts whose motion is confined to
+those small pieces of floor (stopped fraction 0.4555, mean speed 0.137 m/s); they say less than the same gates
+on the room.
+
+**`M2.mjcf_settles` caveat.** The gate passes (`sim_sanity` deterministic, penetration 3.733e-05), but object 51
+moves 1.489 m and object 25 moves 0.114 m during the settle check (`sim_sanity.moved`). The pass reads the
+check's own criteria; a far move of one object is not one of them.
+
+**Rulings of the S4 plan that changed a contract**, recorded here (plan
+`docs/superpowers/plans/2026-11-16-s4-phone-capture.md`):
+- 24: several clips of one place are one source (`capture.source.paths`), one shared stride, one camera, a
+  per-clip registration report, and the warn-only pre-flight check `join`.
+- 26: S4 adds its own five gates to the register, logged.
+- 28: `private: true` is a top-level scene key; a private scene's page carries numbers only.
+- 30: `S4.gpu_hours` is the sum of `metrics.seconds` ÷ 3600 over the manifests of the stages with an accelerator,
+  `reloc_real` included; the last session of each stage only, not start-up, not a rerun, not Kaggle's quota.
+- 31: the capture travels to Kaggle as its own private dataset (`world2-capture-<scene>`), without the clips.
+- 32: `proxy.camera_height_clip` takes the metric scale from one clip's cameras; `living_room` leaves it unset,
+  since every loop of the capture of record is at chest height.
+- 34: real-photo re-localisation is the T4 stage `reloc_real`, with a finer second pass (0.1 m, 5°) on every arm.
+- 39: pre-flight check `soft_run` (the longest soft stretch inside a clip); warns above 2.0 s `[estimate]`; no
+  fail level.
+- 40: the lens step stops the capture stage when `focal_aspect` (fy ÷ fx) lies more than 0.10 `[estimate]` from 1;
+  a stage constant, not a gate. It came from the rehearsal on a registered flat clip, whose fit read fy 4.41
+  times fx; the capture of record reads 0.9961.
+- 41: pre-flight check `orientation` warns on a portrait clip; no number, no fail level.
+- 42: the COLMAP mapper runs with `max_model_overlap` 100000 and `max_num_models` 6 `[estimate]`.
+
+**Proxy contract changes of `docs/01` §6** (made on this branch after two failed proxy sessions):
+- The floor fit has a thin-floor path for a floor seen thinly with floaters under it, fitted on the capture's
+  sparse points when they exist, and records `diagnostics.floor_fit` (`7f95613`).
+- `main_cluster` runs in bounded memory with the same result (`923195e`).
+- The overlap rule of `settle_mobility`: a dynamic box that overlaps a neighbour by more than 3 cm on every axis
+  is fixed whatever the two sizes; of two dynamic boxes that overlap, both are fixed (`4814eeb`). On a future
+  proxy run of `mipnerf360_room`, object 11 becomes static; no stored evidence was re-run.
+
+**Consequences.**
+- Nothing is accepted by this ADR. The S4 gates stay logged and their limits stay `[estimate]`; `M4.planning`
+  stays binding at ≥ 50 %, and `living_room` reads `fail` until the owner decides otherwise.
+- For the owner: confirm, change or keep logged each of the four S4 thresholds; choose for
+  `S4.real_reloc_position` between the forms named above or none; answer questions (a) and (b) on planning.
+- A second own place (v1.1) is the next measurement of every limit above.
+- To undo: reject this ADR; no file other than the documents changes with it.

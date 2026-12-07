@@ -33,7 +33,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   limit of NFR-2. `make check-fast` (42 to 46 s, 848 of 989 tests) is the edit loop, and ADR-038 (proposed) moves
   NFR-2's limit to it.
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are on `main` (below); S4
-  waits on the owner in `.worktrees/s4-phone-capture`. The owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` =
+  is built on its branch (below), not merged. The owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` =
   `173bfb5`); that accepts ADR-036 (ADR-037) and no spec. The first CI run of `173bfb5` failed in two test
   defects; the fix (`c5a27c5`, tests only) was merged by the owner as PR #4 on 2026-11-23 (`main` = `8f177d4`, tree
   identical to the branch's). The spec branches and `codex/new-approach` are not pushed.
@@ -58,12 +58,24 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   splat, object boxes and names, replays rollout tracks, previews and exports an edit file `world2.edits/1`, and
   `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 and ADR-033 are proposed.
   S5-A10 awaits the owner's bench on the reference device; the CI viewer job in `.github/` awaits owner review.
+- **S4 own-place capture (built and reviewed 2026-12-04, final review and one fix wave 2026-12-05, branch `s4/phone-capture` in
+  `.worktrees/s4-phone-capture`; not merged, not accepted):** plan `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`,
+  Tasks 1–12. Scene `living_room`: the fourth recording of the owner's living room (two landscape clips at chest
+  height, 2026-12-03; owner's privacy statement of that day), run on the free T4; acceptance `fail` (16 pass,
+  1 fail, 6 pending, 1 exception, 9 not in scope; page `docs/results/living_room.md`, numbers only). The binding
+  `M4.planning` reads 0.0 from zero episodes: no episode ran (20 of 20 requested goals skipped), because under
+  1 m² of free floor is left at the stage's clearance. The logged `S4.real_reloc_position` fails (0.2242 m
+  against 0.1 m `[estimate]`; the rendered control misses too, 0.2316 m). The passing M4 gates were measured on
+  rollouts confined to small pieces of floor; `M2.mjcf_settles` passes while object 51 moves 1.489 m and object 25
+  0.114 m during the settle. GPU: `S4.gpu_hours` 2.254 of 6; beside it, two failed proxy sessions took 0.2872 h,
+  fixed by the thin-floor path, a bounded-memory `main_cluster` and the overlap rule. ADR-039 is proposed
+  (`docs/runbooks/phone-capture.md` §10, `docs/03` §4.8).
 - **Integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`; PR #3 against `main`, merged by the owner
   2026-11-23; no spec accepted):** S2, S3 and S5 are merged on top of S1. The merge re-recorded S2's three
   value goldens after S3's stable tie order in the CPU renderer (428 floats moved, no discrete value) and
   regenerated the viewer's edit schema from S3's final `EditFile` model. S4 (phone capture) is not in the merge:
-  its Tasks 5–6 wait on the owner's drive and clip. A whole-branch review (0 Critical, 3 Important, 7 Minor) and
-  one fix wave followed; the re-review reads every finding addressed. On 2026-11-23 `main` was merged in with the
+  at the time its Tasks 5–6 waited on the owner's drive and clip (S4 bullet above). A whole-branch review
+  (0 Critical, 3 Important, 7 Minor) and one fix wave followed; the re-review reads every finding addressed. On 2026-11-23 `main` was merged in with the
   v1.0 tree kept: Part H of `main` is not carried (ADR-036, accepted by the merge, ADR-037). Record: the last
   four entries of `memory/SESSION_LOG.md`.
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
@@ -104,7 +116,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   sensitive in view is not captured during development. The free T4 stays the default and the
   reference.
 - Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033,
-  ADR-035, ADR-036 and ADR-037, then ADR-038 (proposed); ADR-034 is unused).
+  ADR-035, ADR-036 and ADR-037, then ADR-038 and ADR-039 (both proposed); ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |
@@ -117,6 +129,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 | `docs/05-prd.md` | Product requirements: goals, personas, scope by release (v1.0 / v1.1 / v2.0), roadmap steps 1–8, requirements, definition of done per release, success metrics, open questions (proposed) |
 | `docs/specs/S1…S8-*.md` | One buildable spec per roadmap step (S1–S5 = v1.0, S6 = v1.1, S7–S8 = v2.0): requirements, contracts, acceptance criteria, build order (proposed) |
 | `docs/runbooks/kaggle-run.md` | Step-by-step: token, smoke, stages, pulling outputs |
+| `docs/runbooks/phone-capture.md` | Owner's phone-capture guide, scene file, pre-flight (`capture-check`), hand-over checklist |
 | `docs/runbooks/viewer.md` | Browser viewer: build, export, serve, bench, what a bundle may not be used for |
 
 ## Conventions
@@ -165,6 +178,7 @@ uv run world2 kaggle push --stage … --scene … --suffix -vN --upstream-suffix
 uv run world2 edit --scene … --edits configs/edits/<scene>/<name>.json   # object edit (or --scan; S3)
 uv run world2 report --json <pulled report.json> --scene … --out docs/results/<scene>.md   # results page
 SLI_DATA_ROOT=<data root> python -m world2.capture.sli_sources scan|verify|record|report   # shared capture registry (ADR-020)
+uv run world2 capture-check --scene <name> [--out out/preflight]   # pre-flight a video/photo capture (S4 §6.2): exit 0 pass/warn, 1 fail, 2 config/source error
 make viewer-install viewer-check viewer-build viewer-e2e   # browser viewer (Node >= 22.12; not in make check)
 uv run world2 viewer export|serve|corners|bench-record|results|schema   # bundle, server, checks, bench page, edit schema
 ```

@@ -1,7 +1,7 @@
 # S4 — Own-place capture (roadmap step 4)
 
-- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022); not started. Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-16
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022). Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Built and reviewed 2026-12-04 on the branch `s4/phone-capture`, not accepted: the owner's fourth recording (two landscape clips, 2026-12-03) ran capture to eval as `living_room`, and its acceptance report reads `fail` (16 pass, 1 fail, 6 pending, 1 exception, 9 not in scope). The binding `M4.planning` reads 0.0 from zero episodes (the evaluation skipped 20 of 20 requested goals; no episode ran), and the logged `S4.real_reloc_position` fails at 0.2242 m, with the rendered control missing it too (§7). ADR-039 (proposed) records the S4 thresholds as measured; acceptance is the owner's. Thresholds tagged `[estimate]` await the owner
+- **Last updated:** 2026-12-05 (§9: the promotion's exclusions and refusals as the fix wave left them; one row for each item the fix wave left for later, with its trigger); 2026-12-04 (Status; §7: each criterion's state; §6.7 and §10: the `[verify]` marks this run settled); 2026-12-02 (§6.4: the mapper runs with the stop at 20 shared frames lifted and at most 6 models); 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
 - **Related:** `docs/05-prd.md` (FR-A1, FR-F1 … FR-F5, NFR-1, NFR-4, NFR-10), `docs/01-architecture.md` (capture), `docs/runbooks/kaggle-run.md`, `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/specs/S1-audited-baseline.md` (acceptance report), `docs/specs/S6-360-footage.md` (360 footage, v1.1), `src/world2/stages.py`, `src/world2/capture/`, `src/world2/eval/relocalize.py`
 
 ## 1. Intent
@@ -89,7 +89,8 @@ through the pipeline yet.
 - Use the main (1×) lens. Not ultra-wide, not a 360 camera, no portrait or cinematic mode.
   (A 360 camera has its own guide in S6 §5.)
 - Hold the phone in landscape. Record 4K or 1080p at 30 frames a second. 1080p is enough: frames
-  are shrunk to 1,280 px on the long side before use.
+  are shrunk to 1,280 px on the long side before use (the scene file's `max_side`; the code
+  default stays 1,024).
 - One lens for the whole clip. Do not zoom, and do not let the phone switch lenses: the pipeline
   fits a single camera to every frame.
 - Save in the phone's most compatible format: H.264, standard dynamic range, `.mp4` or `.mov`
@@ -144,7 +145,7 @@ through the pipeline yet.
 - Copy the original file, not a version sent through a messaging app. Keep the spare take too.
 - Put it under `data/captures/` in the repository. That folder is ignored by git. The scene file
   names it with `capture.source.path`. Keep clips nowhere else in the repository. As a second
-  guard, `.gitignore` lists `*.mp4`, `*.mov`, `*.MOV` and `*.insv`.
+  guard, `.gitignore` lists `*.mp4`, `*.MP4`, `*.mov`, `*.MOV`, `*.avi`, `*.mkv` and `*.insv`.
 - The shared capture registry does not take a phone clip yet (§2). When it does, the clip is
   registered there and named by ID. Nothing already on the drive is moved, renamed or deleted
   (ADR-020).
@@ -169,20 +170,24 @@ A new place is one file. Keys marked *new* do not exist today.
 
 ```yaml
 # configs/scene/<name>.yaml
+private: true                            # new: numbers-only results page, no image of the place (§6.5)
 capture:
   source:
     kind: video
     capture: <registered capture ID>     # or  path: data/captures/<file>.mp4
+                                         # or  paths: [data/captures/<a>.mp4, data/captures/<b>.mp4]
+    device: iPhone 15, main camera       # new, optional: free text; the report prints it as stated
     target_frames: 240
-    max_side: 1280
+    max_side: 1280                       # the guide's size; the code default stays 1024
     min_sharpness: 20.0                  # new: passed to ingest
     matcher: sequential
     camera_model: OPENCV                 # new: default stays SIMPLE_RADIAL
-    undistort: auto                      # new: auto | true | false
+    undistort: auto                      # new: auto | true | false; default auto
   min_registered_frac: 0.9               # new
   preflight: enforce                     # new: enforce | report
 recon: {max_steps: 7000, cap_max: 600000}
 proxy: {segmenter: sam2, align: floor, metric_scale: camera_height, camera_height_m: 1.40}
+                                         # with paths: add camera_height_clip: <clip file name> (new)
 rollouts: {n_rollouts: 300}
 eval:
   scale_check:                           # new; P0 in v1.1 (§6.6)
@@ -194,35 +199,94 @@ eval:
 
 `camera_height_m` is the height written down during the capture, not the default.
 
+`private` (top level, default `false`) makes the results page numbers only (§6.5). `device` names the
+phone and lens in the owner's words; the report prints it "as stated in the scene file" and checks
+nothing against it.
+
+Several clips of one place, for example loops at different heights, are named by `paths` (kind
+`video` only), in the order they were walked. Exactly one of `capture`, `path` and `paths` is
+given. With `paths`:
+
+- `target_frames` is the total over all clips. One stride, `max(1, total frames ÷ target_frames)`,
+  is shared by every clip, so each clip gives frames in proportion to its length.
+- The kept frames go to one `frames/images/` folder, numbered without a gap in clip order.
+  `frames/meta.json` lists each clip: path, name, sha256, frame count, frame rate, rotation,
+  decoded size and the names of its kept frames.
+- Clips that decode to different frame sizes are a source error (`capture-check` exits 2).
+- COLMAP still fits one shared camera. A clip filmed with the phone turned the other way round
+  shows in its own reprojection error (§6.4).
+- A `paths` of one clip is allowed and gets the several-clip pre-flight report (§6.2); one clip is
+  normally named by `path`.
+- Clips held at different heights need one more key (amended 2026-11-26).
+  `proxy.camera_height_clip` (new, optional) names the clip, by file name as `frames/meta.json`
+  lists it (`IMG_1622.MOV`), whose height `camera_height_m` is. The metric scale then divides
+  `camera_height_m` by the median height above the floor of that clip's cameras only. Unset, it
+  divides by the median over every camera, as before. A name that is not a clip of the capture, a
+  capture without clips, or a clip with no registered camera stops the proxy stage with an error
+  (an unknown name lists the capture's clips).
+- Whenever `frames/meta.json` lists clips, the proxy manifest records each clip's camera heights
+  after scaling under `diagnostics.clip_heights`: name, number of cameras, and median, lowest and
+  highest height in metres (4 places). These check the heights the owner noted for each loop
+  (S4-A7 evidence).
+
 ### 6.2 Pre-flight
 
 ```
 uv run world2 capture-check --scene <name> [--out out/preflight]
 ```
 
-- CPU only. Decodes at most 240 frames, shrunk to 640 px on the long side, so the two-minute
-  limit holds for a four-minute 4K clip `[estimate]`.
+- CPU only. Decodes at most 240 frames per clip, shrunk to 640 px on the long side, so the
+  two-minute limit holds for a four-minute 4K clip `[estimate]`. A check of several clips may take
+  that long for each clip.
 - Writes `out/preflight/<scene>/preflight.json` (schema `world2.preflight/1`): overall status and,
-  per check, the value, the threshold and one plain sentence.
-- Exit code 0 for pass or warn, 1 for fail.
-- The capture stage runs the same checks first. With `preflight: enforce` it stops on a fail,
+  per check, the value, the threshold and one plain sentence; `soft_runs` lists every soft stretch
+  over the warn level (clip, start, end and length in seconds).
+- Exit code 0 for pass or warn, 1 for fail, 2 for a configuration or source error.
+- The capture stage runs the same checks first when COLMAP fits the poses (kind `video` or
+  `photos` with `pose_source: colmap`); a run with supplied poses never reaches COLMAP and records
+  pre-flight as not checked. With `preflight: enforce` it stops on a fail,
   before COLMAP. With `report` it records the result and continues.
 
 | Check | Measure | Warn | Fail `[estimate]` |
 |---|---|---|---|
 | Format | opens; duration, frame rate, size | under 60 s | does not open; `.insv` |
 | Projection | width ÷ height | — | 2:1 within 2 %: "equirectangular 360 footage is not supported" |
+| Orientation | frame width and height as decoded (after the phone's rotation) | taller than wide (portrait): a portrait frame sees less to each side | no fail level |
 | Frame count | frames kept after sampling and the blur filter | under 150 | under 80 |
 | Sharpness | share of sampled frames below `min_sharpness` | over 20 % | over 40 % |
+| Soft stretch | the longest run of consecutive sampled frames below `min_sharpness`, in seconds, per clip | over 2 s `[estimate]` | no fail level |
 | Exposure | share of frames with over 10 % of pixels clipped | over 20 % | — |
 | Overlap | median feature shift between neighbouring kept frames, as a share of image width | over 25 % | over 10 % of neighbour pairs have too few matches to link |
 | Parallax | share of neighbour pairs explained by a pure rotation | over 50 % | over 80 %: "the camera turns but does not travel" |
 | Loop | whether the last frames match the first | no match | — |
+| Join (several clips only) | whether each clip shares matched views with the first clip, directly or through another clip | a clip with none: COLMAP may build a separate model for it | — |
 
-The Projection row describes v1.0. Once S6 lands (v1.1), a 2:1 file is routed to the 360 path
-and checked by S6 §6.7; it is no longer refused.
+For several clips (`paths`, §6.1) the report keeps one entry per check, adds the Join check and
+lists each clip (name, duration, frame count, frames sampled, frames kept, blurred share, loop
+status). Frames are sampled with the stride ingest shares across the clips. The rows are pooled
+as follows, with the thresholds of the table:
 
-- Thresholds live in `configs/capture.yaml` under `preflight:`; a scene file may override them.
+- Format: every clip is checked. One clip that fails fails the row, the sentence naming it, and
+  every other check is not checked. Otherwise the warning applies to the summed duration.
+- Projection: every clip; the worst status, the sentence naming the clip.
+- Orientation: every clip; warn when any clip is portrait, the sentence naming each portrait clip.
+- Frame count: the sum of the frames kept in each clip.
+- Sharpness, Exposure: each clip's share, weighted by the frames sampled from it.
+- Soft stretch: measured inside each clip; the longest of any clip.
+- Overlap, Parallax: neighbour pairs are taken inside each clip only, never across two clips; the
+  pairs of all clips are judged together.
+- Loop: tested in each clip. Warn when any clip warns, the sentence naming it; else pass when
+  any clip passes.
+- Join: up to 12 kept frames of each clip, evenly spaced, are matched against those of every
+  other clip with the loop test's link rule. It never fails. It is not checked for a `paths` of
+  one clip, and does not appear for `path` or `capture`.
+
+The Orientation check is not run on a photo folder, which may mix orientations; the report marks
+it not checked. The Projection row describes v1.0. Once S6 lands (v1.1), a 2:1 file is routed to
+the 360 path and checked by S6 §6.7; it is no longer refused.
+
+- Thresholds live in `configs/capture.yaml` under `preflight_thresholds:` (`preflight:` holds the
+  mode); a scene file may override them key by key.
 - Not detected: moving people, mirrors, something moved mid-capture. The guide covers these; the
   report says they were not checked.
 
@@ -241,21 +305,46 @@ The distortion is removed from the pictures, not carried in the camera.
    new pinhole intrinsics and size; the crop keeps valid pixels only.
 4. With `undistort: false` and `max_distortion_px` above 1.0 `[estimate]`, the stage fails:
    "lens distortion of N px would be ignored". This closes the silent path found in §2.
-5. The manifest records `camera_model`, the fitted parameters, `max_distortion_px`, `undistorted`
-   and the size before and after.
+5. A fit whose two focal lengths differ by more than 10 % `[estimate]` (`focal_aspect` = fy ÷ fx
+   outside 0.90 to 1.10) fails the stage in every `undistort` mode, before any resampling: "the
+   fitted lens has unequal focal lengths". On square pixels such a fit is not physical; the usual
+   cause is a level walk that only turns, which leaves one `OPENCV` focal length free (the
+   rehearsal fitted fy/fx = 4.41, `docs/runbooks/phone-capture.md` section 9). The way out is
+   `camera_model: RADIAL` (one focal length) or loops at more than one camera height. When both
+   this and step 4 hold, this sentence is the one given.
+6. The manifest records `camera_model`, the fitted parameters, `focal_aspect` (null for a model
+   with one focal length), `max_distortion_px`, `undistorted`, the size before and after,
+   `valid_area_frac` (output area ÷ source area) and `source_used_frac` (the share of the source
+   frame the undistorted output samples).
 
 Scenes whose poses are fetched or supplied (`pose_source: cameras_json | colmap_dir`, kind
-`fetched`) skip steps 2–4 unless their camera file carries distortion terms.
+`fetched`) skip steps 2–5 unless their camera file carries distortion terms. Of these only a
+supplied COLMAP model (`colmap_dir`) can carry them; its camera names must then be the ingested
+frame names. The `dataset` kind runs no lens step. Steps, limits and fields as built:
+`docs/01-architecture.md` §6.1 (Lens).
 
 ### 6.4 Registration gate
 
 - `registered_frac` = frames registered in the largest COLMAP model ÷ frames ingested.
-- For kinds `video` and `photos`, below `min_registered_frac` the stage ends `failed`. Today's
-  rule (`registered > 0`) stays for other kinds.
+- The gate applies when COLMAP fits the poses (kinds `video` and `photos` with `pose_source:
+  colmap`); below `min_registered_frac` the stage ends `failed`. Supplied poses keep the earlier rule
+  (`registered > 0`), as do the other kinds.
 - On failure and on success the manifest carries: `registered_frac`, the number of models COLMAP
   produced, the size of each, the names of unregistered frames, and the mean reprojection error.
 - The registry record gets the same counts. A failed run tells the operator which stretch of the
   walk was lost, by frame name.
+- For several clips (`paths`, §6.1) the report also lists, per clip: frames ingested, frames
+  registered, the registered fraction and the mean reprojection error of its registered frames.
+  The failure message adds one line per clip, `<name>: <n> of <m> frames registered`. The gate
+  stays the overall fraction above. All clips share one fitted camera, so a clip whose lens
+  centre lies elsewhere (the phone turned the other way round) shows as a higher error for that
+  clip.
+- The mapper runs with COLMAP's stop at shared frames lifted (`max_model_overlap` 100000;
+  COLMAP's default stops a model once it shares 20 registered frames with the models
+  before it) and with at most 6 models (`max_num_models` `[estimate]`; the default is 50), so a
+  later model can grow through every frame it links to. These are mapper settings, not
+  thresholds: the fraction is still counted on the largest model, and a capture that maps into
+  one model reads as before.
 - No automatic retry. The message suggests, in order: `matcher: exhaustive`, a higher
   `target_frames`, the spare take.
 
@@ -268,8 +357,22 @@ Scenes whose poses are fetched or supplied (`pose_source: cameras_json | colmap_
 - New entries in the gate register for this step, `binding: false` until an ADR confirms them:
   `S4.registered_frac`, `S4.real_reloc_position`, `S4.real_reloc_rotation`, `S4.scale_error`,
   `S4.gpu_hours`.
-- GPU-hours come from the stage manifests `[verify]` and are summed by the report. One clean room
-  chain took about 2.5 hours on a T4; the target for a new place is 6.
+- GPU-hours are summed by the report (`gpu_hours` in `eval/report.json`, a "GPU-hours" section on
+  the page): `total` is the sum of `metrics.seconds` ÷ 3600 from the manifest of each of this
+  scene's stages whose `configs/kaggle/<stage>.yaml` names an accelerator (`smoke`, `fetch_data`,
+  `fetch_models` and `synthetic_dense_alignment` are not part of a scene's chain; `reloc_real`
+  counts once its kernel configuration exists). Each stage's value is rounded to four places; the
+  total sums the unrounded values. A stage with an accelerator whose manifest (with
+  `metrics.seconds`) is not found is listed under `gpu_hours.not_found`, not counted. Limits,
+  stated on the page: it is stage time inside the kernel from the stage's last session (a resumed
+  stage is under-counted), without kernel start-up or a kernel that was run again, counted as
+  session time on one T4, not Kaggle's quota unit; the quota read before and after the chain is
+  written in the session log beside it. One clean room chain took about 2.5 hours on a T4; the
+  target for a new place is 6.
+- The page has a "Capture" section when a capture manifest is found: the source ("own clip",
+  "own clips (N)", "own photos" or "registered clip <ID>"; never a file path), the device as
+  stated in the scene file, the lens (`camera_model`, the largest distortion in pixels, whether
+  the frames were undistorted) and the share of ingested frames registered.
 - **Source (ADR-025).** The scene is a fresh phone clip recorded to the guide in §5. The second
   option is a registered Insta360 clip in flat (single-lens) form. It is used in two cases: no
   fresh clip is available once slices 1–4 are built; or the fresh clip and its spare take both
@@ -280,8 +383,10 @@ Scenes whose poses are fetched or supplied (`pose_source: cameras_json | colmap_
   owner's go-ahead was given on 2026-11-14 (PRD §11 Q5). The room has nothing sensitive in view.
   A registered clip, if used, is looked through by the owner before upload. No image of the place
   enters git: no frame, splat, render or thumbnail. `docs/results/<scene>.md` carries numbers
-  only, and the report writer omits image tiles for a scene whose scene file says
-  `private: true` (the field name is the builder's call).
+  only. The field is the top-level `private: true` of the scene file (§6.1): the eval stage and
+  `world2 report` read it, and the page then carries no image reference (no `![`, no image or
+  video file name, no link to the page of images) and says so in one sentence; every number and
+  table stays. A test fails when git tracks an image, clip or splat under a private scene's name.
 
 ### 6.6 Scale check (P0 in v1.1)
 
@@ -313,11 +418,26 @@ find where it was taken?
   1. The same protocol with a rendered frame in place of the real one. This is the method's own
      limit: with the default grid the search resolves 0.1 m and 5°, so the target sits close to it.
      The builder may add a finer pass for this evaluation; the configuration used is recorded.
+     Built: after the default search (±0.3 m and ±15°, then its refine pass, which resolves 0.1 m
+     and 5°), a second `relocalize` call starts from its result with `xy_m` 0.1 and `yaw_deg` 5.0,
+     which resolves about 0.033 m and 1.7° (`fine: true`, the default of `configs/reloc_real.yaml`).
+     Every arm runs both passes; `config.reloc` and `config.reloc_fine` record them. On the CPU
+     stand-in (three SimRoom views, 64 × 48) this control reads a median of 0.015 m and 0.47°,
+     worst 0.077 m and 0.75°.
   2. No offset at the start: the result must stay within one grid step of the reference.
 - **Known weakness.** The score compares pixels. A real photo and a render differ in exposure and
-  white balance; a per-frame gain and offset fit may be needed `[verify]`. If it is added, it is
-  added for both the real frames and the control.
-- Output: `out/reliability/<scene>/real-reloc.json`, read by the acceptance report.
+  white balance; a per-frame gain and offset fit may be needed. If it is added, it is
+  added for both the real frames and the control. Settled on `living_room` (2026-12-04): the fit is
+  built (`gain_offset`, off by default) and was not run. The rendered control, which has no exposure
+  or white-balance difference, misses the position limit by about as much as the real photos (0.2316
+  against 0.2242 m median), so the miss lies in the search from an offset start, not in the photo's
+  colour; no re-run with the fit was made (ADR-039).
+- Output: `artifacts/reloc_real/<scene>/real-reloc.json` (schema `world2.real-reloc/1`), written by
+  the stage `reloc_real` (T4, after `proxy`) and read by the report and the acceptance report.
+  The three arms (`real`, `control_rendered`, `control_no_offset`) each give median and worst
+  position and yaw; the top-level medians are the `real` arm's. Fewer held-out frames than
+  `min_frames` (10) give `status: too_few_frames`, no arm and null medians; the stage still ends
+  `done`. The gain and offset fit is off (`gain_offset: false`); when on, it applies to every arm.
 
 ### 6.8 Paid compute option (P2; no release; ADR-027)
 
@@ -380,34 +500,68 @@ part).
 - [ ] **S4-A1** CPU: on a SimRoom clip the pre-flight passes; on a blurred copy it fails naming
       sharpness; on a 2:1 file it fails naming 360 footage; on a clip that only turns it warns or
       fails naming parallax. Each run takes under 2 minutes and writes `preflight.json`.
+      State (2026-12-04): met on the CPU (`tests/test_preflight.py`). On the owner's four recordings
+      pre-flight took 39.6 s to 209.3 s (at most 52 s a clip; `seconds` in the pulled pre-flight files
+      under `out/capture/living_room/`).
 - [ ] **S4-A2** CPU: SimRoom frames bent with a known radial term, then undistorted with that
       term, match the straight renders at ≥ 35 dB `[estimate]` inside the valid area; the written
       `cameras.json` holds pinhole fields only.
+      State: met on the CPU (`tests/test_lens.py`).
 - [ ] **S4-A3** CPU: given distortion above the limit and `undistort: false`, the stage fails and
       the message carries the pixel figure.
+      State: met on the CPU (`tests/test_lens.py`).
 - [ ] **S4-A4** CPU: given a sparse model with 80 % of frames registered, the stage ends `failed`
       and the manifest and registry record carry the fraction, the model sizes and the lost frame
       names; at 95 % it passes.
+      State: met on the CPU (`tests/test_capture_registration.py`).
 - [ ] **S4-A5** CPU: `min_sharpness`, `camera_model`, `undistort`, `min_registered_frac` and
       `preflight` set in a scene file reach the code that uses them.
+      State: met on the CPU (`tests/test_lens.py`).
 - [ ] **S4-A6** Existing scenes: `make check` and `make e2e-cpu` pass with no scene file changed.
+      State: met; `make check` and `make e2e-cpu` pass on the branch head (2026-12-04).
 - [ ] **S4-A7** Team capture: pre-flight ends pass, or warn with each warning accepted in the
       session log; `registered_frac` ≥ 0.9 `[estimate]`.
+      State: met on the capture of record (fourth recording, two clips): pre-flight warn on `soft_run`
+      (longest soft stretch 5.7 s), accepted in the session log of 2026-12-04 with the reason;
+      `registered_frac` 0.9262 (565 of 610). The capture has one camera height (chest), not the guide's
+      three; the runbook says why.
 - [ ] **S4-A8** Team capture: the chain capture → eval completes with one new scene file and no
       scene-specific code; the acceptance report exists; each scene gate passes or is listed as
       failed with its evidence.
+      State: the chain ran capture to eval on `living_room` with one new scene file and no
+      scene-specific code; the acceptance report `docs/results/living_room.acceptance.json` exists and
+      reads `fail`. The binding gate that fails is `M4.planning`: 0.0 from zero episodes (20 of 20
+      requested goals skipped, every arm; `jepa_plan_eval` `success_rate`). `M2.mjcf_settles` passes
+      while object 51 moves 1.489 m and object 25 moves 0.114 m during the settle (`sim_sanity.moved`);
+      the M4 gates that pass were measured on rollouts confined to small pieces of floor (`docs/03`
+      §4.8).
 - [ ] **S4-A9** Team capture: re-localisation on ≥ 10 held-out real frames is reported with both
       controls; median ≤ 10 cm and ≤ 5° `[estimate]`, or the miss is recorded as a finding.
+      State: measured on 40 held-out real frames with both controls (`real-reloc.json`): real 0.2242 m
+      and 3.299° median; the logged position gate fails, rotation passes. The rendered control reads
+      0.2316 m and 3.246° (it misses the position limit too); the no-offset control stays at the
+      reference (median 0 m). Recorded as a finding (ADR-039).
 - [ ] **S4-A10** Summed GPU-hours ≤ 6 `[estimate]`, from manifests.
+      State: 2.254 GPU-hours (`report.json` `gpu_hours.total`), under 6. The two failed proxy sessions
+      (0.2872 h together) are stated beside it, not inside it (`docs/03` §4.8).
 - [ ] **S4-A11** No file from the capture is tracked by git, and no image of the place either
       (frame, splat, render or thumbnail); the results page carries numbers only; the Kaggle
       dataset is private; the session log records who looked through the clip before upload and
       that nothing sensitive was in view (ADR-025).
+      State: met. `git ls-files` holds no capture file and no image of the place; the page carries
+      numbers only; the capture dataset and every kernel are private (checked 2026-12-04); the owner's
+      statement of 2026-12-03 covers the capture of record (session log, 2026-12-04).
 - [ ] **S4-A12** `docs/results/<scene>.md` is generated; `docs/01` describes lens handling and the
       registration gate; the guide is a runbook; an ADR records the thresholds as measured.
+      State: met by this branch: `docs/results/living_room.md` is generated; `docs/01` §6 describes lens
+      handling and the registration gate; the guide is `docs/runbooks/phone-capture.md`; ADR-039
+      (proposed) records the thresholds as measured.
 - [ ] **S4-A13** The report names the capture source (fresh phone clip, or registered flat clip)
       and its lens. If the second option was used, the session log says which of the two cases
       in §6.5 applied.
+      State: met; the page's Capture section names the source (own clips, two), the device as the scene
+      file states it, and the lens (`OPENCV`, largest distortion 9.9 px, undistorted). The second option
+      was not used.
 
 ## 8. Build order
 
@@ -435,8 +589,9 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 | Risk or question | Response |
 |---|---|
 | No ordinary phone capture exists; the registered clips are wide-angle Insta360 exports | Rehearse on one (slice 4) to exercise the lens path. The acceptance run uses a fresh capture by the guide; the rehearsed clip is the second option (ADR-025, §6.5). |
-| Undistorting a wide lens crops away much of the view | Report the size before and after. If more than a third is lost, treat the clip as unsuitable and say so. |
-| COLMAP loses a stretch of bare wall or a dark corner | The pre-flight overlap check, the guide, the spare take, `matcher: exhaustive`. |
+| Undistorting a wide lens crops away much of the view | Report the size before and after. If more than a third is lost (measured as the smaller of the output-area share and the share of the source frame used), treat the clip as unsuitable and say so. |
+| COLMAP loses a stretch of bare wall or a dark corner | The pre-flight overlap, soft-stretch and orientation checks, the guide, the spare take, `matcher: exhaustive`. |
+| A level walk that only turns leaves one `OPENCV` focal length free; the fit registers every frame and is not physical | The lens step refuses a fit whose fy ÷ fx lies outside 0.90 to 1.10 (§6.3 step 5). The way out is `camera_model: RADIAL` (one focal length), or loops at more than one camera height. |
 | Proxy defaults were tuned on two scenes; a cluttered real room may fail the object gates | Report the failures. Per-scene settings go in the scene file. No shared default changes on one scene's evidence. |
 | Real photos differ from renders in exposure, so the photometric search misleads | The rendered-frame control separates method limit from real-photo gap; gain and offset fit if needed. |
 | Rolling shutter and motion blur on a phone | Slow walking (guide); blur filter; not modelled. |
@@ -444,8 +599,8 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 | Total GPU time over 6 hours | Per-stage hours are in the report; the first cut is `n_rollouts`. |
 | **Owner:** who records, and which room? | **Answered 2026-11-16 (ADR-027):** the owner records and chooses the room. The room must have nothing sensitive in view (ADR-025). |
 | A phone clip cannot enter the capture registry | `scan` reads four fixed Insta360 folders and `.mp4` / `.insv` only (§2). Until the registry takes a folder for phone clips, the clip sits under `data/captures/` and the scene file names it by `path`. Registry support is the builder's call in slice 1. |
-| No route yet takes an own clip into a Kaggle capture kernel | `configs/kaggle/capture.yaml` lists `world2-src` only, and the benchmark scenes arrive through `fetch_data`. Two routes for the builder in slice 6: run the capture stage on the development machine (it is CPU work) and promote its output to the private `world2-data` dataset; or attach a private dataset that holds the clip. The first sends frames and poses to Kaggle, not the original clip. |
-| A clip saved outside `data/` is committed by mistake | Clips stay under `data/`, which is ignored whole. Since 2026-11-16 `.gitignore` also lists `*.mov`, `*.MOV` and `*.insv` beside `*.mp4`, on the owner's word. Other spellings that `ingest` reads (`.MP4`, `.avi`, `.mkv`) are not listed. |
+| No route yet takes an own clip into a Kaggle capture kernel | `configs/kaggle/capture.yaml` lists `world2-src` only, and the benchmark scenes arrive through `fetch_data`. Two routes for the builder in slice 6: run the capture stage on the development machine (it is CPU work) and promote its output to a private dataset; or attach a private dataset that holds the clip. The first sends frames and poses to Kaggle, not the original clip. **Taken (2026-11-26): the first route.** `world2 kaggle promote --from-dir <capture folder>` versions the folder as the private dataset `world2-capture-living-room`, without `colmap/database.db*` and `frames/distorted/`, and refuses when a staged text file holds an absolute local path (`docs/02-kaggle-orchestration.md`); `--subdir` and `--suffix` are refused with `--from-dir` (fix wave of 2026-12-05). |
+| A clip saved outside `data/` is committed by mistake | Clips stay under `data/`, which is ignored whole. Since 2026-11-16 `.gitignore` also lists `*.mov`, `*.MOV` and `*.insv` beside `*.mp4`, on the owner's word, and the other spellings that `ingest` reads (`*.MP4`, `*.avi`, `*.mkv`). |
 | A place with something sensitive in view cannot be captured during development | Accepted (ADR-027). It waits for production under a paid contract. |
 | **Owner:** may the capture be uploaded to a private Kaggle dataset? | **Answered 2026-11-14 (ADR-025):** yes. |
 | **Owner:** may rendered images of the place appear in `docs/results/` and the README? | **Answered 2026-11-14 (ADR-025):** no. No image of the place in git; numbers only. |
@@ -454,6 +609,12 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 | A paid GPU becomes the path every scene takes, or a cost of development | ADR-027, §6.8: it is not in the development plan. Each use needs a shortfall of the T4 against a GPU need of the product, recorded by ADR with a cost cap, or a commercial project's paid contract (ADR-028). The free T4 is the default and the reference; reports from the paid path are labelled; no gate depends on it. |
 | **Owner:** cost cap, GPU and hosting tier for the paid compute option. | **Answered 2026-11-16 (ADR-027):** not set now. The ADR that starts a fallback, or the production contract, sets them. Notes in §6.8. |
 | **Owner:** is 360 input wanted next, given 10 of 22 registered captures are `.insv`? | Out of this step. Planned as release v1.1 and specified in S6; which capture to use is PRD §11 Q11. |
+| Left out of the S4 fix wave (2026-12-05), before another scene runs the chain: what a plan evaluation with zero episodes reports, the free floor of the robot grid, and `random_navigation_timeline` recording `astar` when no path was found | The plan evaluation now logs how many goals it skipped and when no episode remains (log only). The status of a zero-episode evaluation and the gate's reading are the owner's question (ADR-039); the free floor in a stage's output and the `astar` record are fixed before the next scene's chain. |
+| Left out of the S4 fix wave, before a private scene runs `edit` or the refiner: the media filter of a private results page covers only the "All metrics" table | Widen the filter to every section that can name a media file before such a run. |
+| Left out of the S4 fix wave, before `reloc_real` runs on a scene whose recon was pushed with overrides: the stage reads recon's file config, not the run's | Read the run's settings (its manifest) before such a run. |
+| Left out of the S4 fix wave, before the next eval run of any scene: 20 bare `NaN` in the committed report JSON; the "not found" list names stages outside the scene's chain; the page's start-offset sentence is a constant and its arm names are copied | Fix the report writer and the page before that run, which regenerates them. |
+| Left out of the S4 fix wave, once: `run_colmap` with real pycolmap is tested only through stand-ins | Run it once on a small synthetic clip, in a Kaggle session or a marked slow test. |
+| Parked at the re-review of the S4 fix wave (2026-12-05), before `reloc_real` is re-run in a workspace, or with an earlier `reloc_real` output mounted, after the proxy, recon or capture changed: the resume key of `real-reloc.progress.json` names the scene, renderer, frame names and settings but not the map, and the file stays after a complete run, so the old rows would be written as a new record | Delete the progress file before such a re-run, or add the upstream identity to the key (or remove the file when a run completes). |
 
 ## 10. Calls made by the designer, and what is left to the builder
 
@@ -475,7 +636,8 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 
 **Left to the builder**
 
-- The undistortion call (pycolmap's own, or OpenCV with the fitted terms) `[verify]`.
+- The undistortion call (pycolmap's own, or OpenCV with the fitted terms). Built: the maps come from
+  `pycolmap.Camera` with the fitted model, and `cv2.remap` samples the frames (`capture/lens.py`).
 - The feature matcher used by the overlap and parallax checks.
 - Whether the gain and offset fit is needed, and the finer search pass.
 - The exact wording of each pre-flight sentence.

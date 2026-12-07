@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -324,27 +327,101 @@ def src_dataset(user: str | None = None, build: Path | None = None) -> Path:
     return tgz
 
 
-def promote(
+#: Left out of a promote from a local stage folder (S4 §9, ruling 31), relative to that folder; an entry
+#: ending in ``/`` is a folder, any other entry is a file name pattern (``fnmatch``). No later stage reads
+#: them: COLMAP's feature database with its journal, WAL and shared-memory files, and the original frames of
+#: an undistorted capture.
+PROMOTE_EXCLUDE: tuple[str, ...] = ("colmap/database.db*", "frames/distorted/")
+#: Text files searched for an absolute local path before a local promote uploads anything (ruling 31).
+PROMOTE_TEXT_SUFFIXES: tuple[str, ...] = (".json", ".txt", ".md", ".log", ".yaml", ".yml")
+
+_PATH_CHAR = r"""[^\s/\\"'`<>|:*?]"""  # a character of a path segment
+#: An absolute local path (see ``_local_path_hits``).
+_LOCAL_PATH = re.compile(
+    # POSIX: "/" at the start of a token, then two segments; the first segment is not "kaggle"
+    rf"""(?:(?<![^\s"'`=(\[{{,;:<>|])|(?<=file://))/(?!kaggle/){_PATH_CHAR}+/{_PATH_CHAR}"""
+    # Windows: a drive letter at the start of a token, ":", then "\", "\\" (JSON-escaped) or "/"
+    rf"""|(?<![A-Za-z0-9_])[A-Za-z]:(?:\\{{1,2}}|/){_PATH_CHAR}"""
+)
+
+
+def _promote_ignore(root: Path, exclude: tuple[str, ...]) -> Callable[[str, list[str]], set[str]]:
+    """A ``shutil.copytree`` ignore callable dropping ``exclude`` (paths relative to ``root``)."""
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        rel = Path(os.path.relpath(directory, root))
+        dropped: set[str] = set()
+        for n in names:
+            path = (rel / n).as_posix()
+            is_dir = (Path(directory) / n).is_dir()
+            for e in exclude:
+                if e.endswith("/"):
+                    if is_dir and path == e.rstrip("/"):
+                        dropped.add(n)
+                elif fnmatch.fnmatchcase(path, e):
+                    dropped.add(n)
+        return dropped
+
+    return ignore
+
+
+def _local_path_hits(folder: Path) -> list[Path]:
+    """Staged text files (``PROMOTE_TEXT_SUFFIXES``) that hold an absolute local path, which may not be uploaded.
+
+    The rule: a ``/`` that starts a token (at the start of the text, or after white space, a quote, a backtick,
+    ``=``, ``:``, ``,``, ``;``, ``|``, ``<``, ``>`` or an opening bracket, or right after ``file://``) followed
+    by two path segments, ``/a/b``, unless the first segment is ``kaggle`` (``/kaggle/input/…`` and
+    ``/kaggle/working/…`` are paths inside a Kaggle session, not on this machine); or a drive letter that starts
+    a token, then ``:`` and ``\\``, a JSON-escaped ``\\\\`` or ``/``. So ``/Users/…``, ``/home/…``,
+    ``/Volumes/…``, ``/private/…``, ``/mnt/…``, ``/media/…``, ``/tmp/…``, ``C:\\…`` and ``file:///…`` are found;
+    a URL (``https://host/a/b``: its path follows the host name), a relative path (``data/…``, ``./…``), a
+    fraction (``565/610``) and a single-segment ``/x`` are not. The home directory path is also matched as
+    written and JSON-escaped, wherever it stands.
+    """
+    home = str(Path.home())
+    needles = (home, json.dumps(home)[1:-1])
+    hits = []
+    for p in sorted(folder.rglob("*")):
+        if not (p.is_file() and p.suffix.lower() in PROMOTE_TEXT_SUFFIXES):
+            continue
+        text = p.read_bytes().decode("utf-8", errors="replace")
+        if _LOCAL_PATH.search(text) or any(n in text for n in needles):
+            hits.append(p)
+    return hits
+
+
+def _check_local_manifest(from_dir: Path, stage: str, scene: str) -> None:
+    path = from_dir / "manifest.json"
+    if not path.is_file():
+        raise ValueError(f"{path}: no manifest.json, so {from_dir} is not a finished {stage}/{scene} stage folder")
+    try:
+        manifest = json.loads(path.read_text())
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise ValueError(f"{path}: not a stage manifest (not valid JSON: {e})") from e
+    if not isinstance(manifest, dict):
+        raise ValueError(f"{path}: not a stage manifest (a JSON {type(manifest).__name__}, not an object)")
+    want = {"stage": stage, "scene": scene, "status": "done"}
+    differs = [f"{k} {manifest.get(k)!r} (expected {v!r})" for k, v in want.items() if manifest.get(k) != v]
+    if differs:
+        raise ValueError(f"{path}: " + ", ".join(differs))
+
+
+def _promote_folder(
+    src: Path,
     stage: str,
     scene: str,
-    user: str | None = None,
-    suffix: str = "",
-    dataset: str | None = None,
-    subdir: str | None = None,
-    flat: bool = False,
-    merge: bool = False,
-) -> None:
-    """Pull a kernel's output and version it as a dataset.
+    name: str,
+    user: str | None,
+    flat: bool,
+    subdir: str | None,
+    merge: bool,
+    *,
+    exclude: tuple[str, ...] = (),
+) -> Path:
+    """Stage ``src`` (a pulled kernel output or a local stage folder) as dataset ``name``; return the folder.
 
-    Default: ``artifacts/<stage>/<scene>`` → ``<user>/world2-artifacts-<stage>`` keeping the artifacts
-    layout (so later kernels find it through ``find_input``). With ``--dataset`` and ``--subdir`` an
-    arbitrary output folder (e.g. ``wheels``) becomes its own dataset; ``--flat`` drops the layout.
-    A dataset version replaces the whole file set, so ``merge`` first downloads the dataset's current
-    version into the folder and overlays the new output (``world2-data`` keeps ``room`` when ``garden``
-    is promoted).
+    ``exclude`` lists paths left out, relative to the folder that is copied (see ``PROMOTE_EXCLUDE``).
     """
-    dest = output(stage, scene, user, suffix)
-    name = dataset or f"world2-artifacts-{stage.replace('_', '-')}"
     folder = Path("out") / "kaggle" / "promote" / name
     if folder.exists():
         shutil.rmtree(folder)
@@ -364,19 +441,72 @@ def promote(
                     shutil.rmtree(d)
             print(f"[kaggle] merged the current {ref} ({sum(1 for _ in folder.rglob('*'))} entries)", flush=True)
     if subdir:
-        src = dest / subdir
-    elif (dest / "artifacts" / stage / scene).exists():
-        src = dest / "artifacts" / stage / scene
+        copy = src / subdir
+    elif (src / "artifacts" / stage / scene).exists():
+        copy = src / "artifacts" / stage / scene
     else:
-        src = dest
+        copy = src
+    ignore = _promote_ignore(copy, exclude) if exclude else None
     target = folder if (flat or subdir) else folder / "artifacts" / stage / scene
     if target == folder:
         # flat: overlay the new output on the merged current version (never delete the folder)
-        shutil.copytree(src, target, dirs_exist_ok=True)
+        shutil.copytree(copy, target, dirs_exist_ok=True, ignore=ignore)
     else:
         if target.exists():
             shutil.rmtree(target)
-        shutil.copytree(src, target)
+        shutil.copytree(copy, target, ignore=ignore)
+    return folder
+
+
+def promote(
+    stage: str,
+    scene: str,
+    user: str | None = None,
+    suffix: str = "",
+    dataset: str | None = None,
+    subdir: str | None = None,
+    flat: bool = False,
+    merge: bool = False,
+    from_dir: Path | None = None,
+) -> None:
+    """Pull a kernel's output and version it as a dataset.
+
+    Default: ``artifacts/<stage>/<scene>`` → ``<user>/world2-artifacts-<stage>`` keeping the artifacts
+    layout (so later kernels find it through ``find_input``). With ``--dataset`` and ``--subdir`` an
+    arbitrary output folder (e.g. ``wheels``) becomes its own dataset; ``--flat`` drops the layout.
+    A dataset version replaces the whole file set, so ``merge`` first downloads the dataset's current
+    version into the folder and overlays the new output (``world2-data`` keeps ``room`` when ``garden``
+    is promoted).
+
+    ``from_dir`` publishes a stage folder made on this machine instead of a kernel output (S4 §9: a capture
+    run locally, ``world2-capture-<scene>``). Its ``manifest.json`` must name this stage and scene with
+    status ``done``; ``PROMOTE_EXCLUDE`` is left out; nothing is uploaded when a staged text file holds an
+    absolute local path (``_local_path_hits``). ``subdir`` and ``suffix`` are refused with ``from_dir``, before
+    anything is staged: ``subdir`` would apply ``PROMOTE_EXCLUDE`` to a subfolder, where it matches nothing,
+    and ``suffix`` names a kernel version, which a local folder does not have.
+    """
+    name = dataset or f"world2-artifacts-{stage.replace('_', '-')}"
+    if from_dir is None:
+        folder = _promote_folder(output(stage, scene, user, suffix), stage, scene, name, user, flat, subdir, merge)
+    else:
+        if subdir is not None:
+            raise ValueError(
+                "--subdir cannot be used with --from-dir: the exclusion list (colmap/database.db*, "
+                "frames/distorted/) is relative to the stage folder and would not apply to a subfolder"
+            )
+        if suffix:
+            raise ValueError(
+                f"--suffix cannot be used with --from-dir: it names a kernel version ({suffix!r}), and a local "
+                "folder is published as it is"
+            )
+        _check_local_manifest(from_dir, stage, scene)
+        folder = _promote_folder(from_dir, stage, scene, name, user, flat, subdir, merge, exclude=PROMOTE_EXCLUDE)
+        hits = _local_path_hits(folder)
+        if hits:
+            raise ValueError(
+                f"not uploaded: {', '.join(p.relative_to(folder).as_posix() for p in hits)} in {folder} "
+                "hold an absolute local path"
+            )
     dataset_version(folder, name, f"world2 {name}", f"{stage}/{scene} {git_commit()[:12]}", user)
 
 

@@ -687,7 +687,14 @@ def test_committed_register_and_exceptions_load() -> None:
         "S3.determinism", "S3.locality_psnr", "S3.settle_penetration", "S3.source_unchanged",
     ]  # fmt: skip
     assert not any(g.binding for g in s3_gates)
-    assert {g.id for g in register} == {g.id for g in milestone_gates} | {g.id for g in s3_gates}
+    s4_gates = [g for g in register if g.id.startswith("S4.")]
+    assert sorted(g.id for g in s4_gates) == [
+        "S4.gpu_hours", "S4.real_reloc_position", "S4.real_reloc_rotation", "S4.registered_frac", "S4.scale_error",
+    ]  # fmt: skip
+    assert not any(g.binding for g in s4_gates)
+    assert {g.id for g in register} == (
+        {g.id for g in milestone_gates} | {g.id for g in s3_gates} | {g.id for g in s4_gates}
+    )
     assert by_id["M1.psnr"].threshold == 24.0
     exceptions = load_exceptions(ROOT / "configs" / "gate_exceptions.yaml", register)
     check_exceptions(exceptions, accepted_adrs(ROOT / "memory" / "DECISIONS.md"))

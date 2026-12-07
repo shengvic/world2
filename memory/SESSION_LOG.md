@@ -1707,3 +1707,117 @@ in this tree (ADR-036).]
 - Open: ADR-038 is proposed, so S5-A11 stays pending; no idle-machine time of `make check` exists;
   `tests/test_blocked_motion_stage.py` (181 s) could be sped up later (alternative (b)); the other open items of the
   entry before this one are unchanged.
+
+## 2026-12-04 — S4 own-place capture: `living_room` built and run on the T4; acceptance `fail`; ADR-039 proposed
+
+- Done: spec S4 is built and reviewed on the branch `s4/phone-capture` (Tasks 1–12 of
+  `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`, each with its own review; not pushed, not merged, not
+  accepted). Code: pre-flight `world2 capture-check` with the checks `soft_run`, `orientation` and, for several
+  clips, `join`; the lens step with the `focal_aspect` stop; the registration gate with a per-clip report; several
+  clips as one source (`capture.source.paths`); the S4 report and its five logged gates; the local promote of a
+  capture as its own private dataset; the T4 stage `reloc_real`; during the run, three proxy fixes (below).
+  Documents: the runbook `docs/runbooks/phone-capture.md` §10 (four recordings, the capture of record, the chain on
+  Kaggle), `docs/03` §4.8, the spec's status and §7, `docs/05` step 4, the glossary, ADR-039.
+- Capture: four recordings of the owner's living room. The first (2026-11-24, three clips at three heights),
+  the re-take (2026-12-01) and the third (2026-12-02) did not give a capture of record: the first and the re-take
+  were portrait, against the guide; the re-take and the third failed pre-flight on overlap; their mappings
+  registered 0.648, 0.501 and 0.48 of the frames, so the pre-flight warnings were right each time. The fourth
+  (2026-12-03, landscape, chest height, two of its four clips: `IMG_1820`, `IMG_1821`) is the capture of record:
+  pre-flight `warn` on `soft_run` (longest 5.7 s against 2.0 s `[estimate]`), accepted (S4-A7) because the mapping
+  registered 0.9262 of 610 frames in one model. Owner statements that nothing sensitive is in view: 2026-11-24,
+  2026-12-01 and 2026-12-03; the last covers what was uploaded. The third recording has none and nothing made from
+  it was uploaded. One height, not three: every loop of the capture of record is at chest height (owner,
+  2026-12-01 and 2026-12-03).
+- Chain on the free T4 (2026-12-03 and 2026-12-04): recon, proxy (third session), name_objects, rollouts,
+  reloc_real, jepa_features, jepa_train, jepa_plan_eval, eval; acceptance `fail` (16 pass, 1 fail, 6 pending,
+  1 exception, 9 not in scope), page `docs/results/living_room.md` (numbers only, `private: true`).
+- The two failures. Binding `M4.planning` reads 0.0, a reading from zero episodes: the evaluation requested 20 goals
+  and skipped all 20 in every arm, so no episode ran. Measured in a local diagnosis (2026-12-04): the coverage mask
+  blocks 63.6 % of the robot's 0.1 m grid and at the stage's 0.35 m inflation 0.72 m² of free floor is left, in six
+  pieces. Ruling (2026-12-04): a measured result of this place; nothing tuned, no re-run. Logged
+  `S4.real_reloc_position` reads 0.2242 m against 0.1 m `[estimate]`; the rendered control reads 0.2316 m, so the
+  limit as written measures the search from an offset start; ruling (2026-12-04): no re-run with `gain_offset`.
+  Rotation 3.299° passes.
+- Caveats on passes. The M4 gates that pass (`M4.latent_gain` 0.3798, `M4.pose_error` 0.06706 m,
+  `M4.critic_auroc` 0.8404, logged `M4.blocked_auroc` 0.9599) were measured on rollouts confined to those small
+  pieces of floor. `M2.mjcf_settles` passes, but object 51 moves 1.489 m and object 25 moves 0.114 m during the
+  settle check.
+- GPU: `S4.gpu_hours` 2.254 of 6 (logged pass, the report's rule). Beside it, not in it: the two failed proxy
+  sessions, 435.1 s (kernel v1, out of memory) and 598.7 s (kernel v2, settle check failed), 0.2872 h together.
+  Kaggle's quota read 0.00 h used on 2026-12-03 and 2.67 h used, 27.33 h left on 2026-12-04.
+- Failed proxy sessions and fixes. v1: the floor fit found no plane on the thinly seen floor (11 inliers), the metric scale came
+  out at 0.077 and `main_cluster`'s pair list ran out of memory; fixed by the thin-floor path
+  (`7f95613`) and a bounded-memory `main_cluster` with the same result (`923195e`). v2: object 46, dynamic,
+  overlapped the smaller static object 27 and was launched out of the room, because the overlap pass skipped every
+  neighbour of smaller volume, against its docstring and `docs/01` §6 (local diagnosis, 2026-12-04); fixed by the
+  overlap rule (`4814eeb`: a dynamic box that overlaps a
+  neighbour by more than 3 cm on every axis is fixed, whatever the sizes; of two dynamic boxes both are fixed). On a
+  future proxy run of `mipnerf360_room`, object 11 becomes static; no stored evidence was re-run.
+- Task 5, the rehearsal on a registered flat Insta360 clip (`5079b5a`): 252 of 252 frames registered at 0.527 px,
+  but the fit read fy 4.41 times fx, which gave the `focal_aspect` stop (ruling 40); its pre-flight took 239–252 s
+  against the two-minute `[estimate]`. The owner has not looked through that clip; it was not uploaded and its
+  capture is never promoted.
+- Checks: `make check` on the Task 11 head `6cdf205`: 1151 passed, 1 deselected; `make docs-check` and
+  `make e2e-cpu` on the documents commit of this entry. The older acceptance reports were not regenerated.
+- Next: the owner reads ADR-039 and decides the four S4 thresholds and the two planning questions; the branch's
+  final review and fix wave (the open code items below); then the merge of `s4/phone-capture` on the owner's word.
+- Open: for the owner, ADR-039 (thresholds; the form of `S4.real_reloc_position`; a proxy that leaves drivable
+  floor in a cluttered real room; an evaluation that reports "not measurable" in place of 0.0 from zero episodes);
+  the scale check against a taped length (`S4.scale_error`, v1.1); a second own place (v1.1). Code items for the
+  fix wave (no verdict changes): a skipped goal leaves no log line and the stage ends done on zero episodes; no
+  stage reports the free floor; `random_navigation_timeline` records `astar` when no path was found; `run_real_reloc`
+  has no budget check; `run_colmap` must empty `sparse/` first; the proxy manifest reads done when `sim_sanity`
+  fails; manifests carry `started` equal to `finished`.
+
+## 2026-12-05 — S4 final review and its one fix wave: `sparse/` cleared, promote guard, `reloc_real` budget
+
+- Review: the whole-branch review of `s4/phone-capture` against `2471a41` found 0 Critical, 3 Important and
+  15 Minor; verdict "with fixes". One fix wave (W1–W9) followed, on the branch, not pushed or merged. No
+  acceptance report or results page was regenerated, no threshold changed, and nothing ran on a real scene.
+- W1, `run_colmap`: it now removes `database.db*`, `sparse/` and the stage-level `cameras.json`, `points.npz` and
+  `colmap_info.json` of an earlier run first, then writes each model once: the best in `sparse/0`, COLMAP's model 0
+  in the best model's folder. `colmap_info.json` gains `best_model_index` and `sparse_folders` (folder → COLMAP's
+  index). The four stale folders of 2026-12-03 were moved by hand at the time (runbook §6); the code now does it.
+- W2, `promote --from-dir`: `--subdir` and `--suffix` are refused before anything is copied; the search finds any
+  absolute local path (home, `/Users`, `/home`, `/Volumes`, `/private`, `/mnt`, `/media`, a Windows drive), not a
+  URL, a `/kaggle/` path, a relative path or a fraction; `.yml` is searched; `colmap/database.db*` is left out; a
+  malformed manifest names the file.
+- W3, `reloc_real`: it asks the time budget before each frame, writes `real-reloc.progress.json` atomically after
+  each, resumes from it (its own folder or an input root, matching key only) and gives the uninterrupted record. A
+  record short of frames has `status: partial`, `n_done`, `partial_arms`, empty `arms` and null medians, so the two
+  S4 gates read pending; the manifest is `partial`; the page says so. A complete record only gains `n_done`; the
+  pulled `living_room` record and every committed report stay as they were.
+- W4–W7: the `living_room` evidence-map comment says where the failed sessions' GPU time is stated and names
+  `attempts/name_objects-v1/`; `capture-check` exits 2 on an unknown capture id or a missing clip (1 stays a check
+  fail); `rehearsal_flat.yaml` says at its top that it records the refused Task 5 run and a new run needs
+  `camera_model: RADIAL`; the plan evaluation logs how many goals it skipped and when no episode remains (log only).
+- W8–W9, documents: `docs/01`, `docs/02`, `docs/03`, both runbooks, the S4 spec §9 (one row per item left for
+  later with a trigger), ADR-039 (one sentence: the search ended closer than it started in 15 of 40 frames real,
+  13 of 40 control; median 0.1917 m at the start, 0.2242 m real and 0.2316 m control at the end), the
+  `settle_mobility` docstring, the `living_room` scene comment (0.648, 0.501). The planning diagnosis of
+  2026-12-04 is kept at `out/diagnosis/living_room/plan-eval-free-floor/`; the overlap-rule diagnosis text was
+  not kept.
+- Checks: `make check` on the fix-wave tree: 1211 passed, 1 deselected; `make e2e-cpu` passes; `make
+  docs-check` reads no stale block.
+- Left for later, bound to a trigger (S4 spec §9): before another scene runs the chain, what a zero-episode plan
+  evaluation reports (ADR-039), the free floor of the robot grid, `random_navigation_timeline` recording `astar`
+  with no path; before a private scene runs `edit` or the refiner, the media filter covers only "All metrics";
+  before `reloc_real` runs on a scene whose recon was pushed with overrides, it reads recon's file config; before
+  the next eval run, 20 bare `NaN` in the report JSON, the "not found" list naming stages outside the chain, the
+  constant start-offset sentence with copied arm names; once, `run_colmap` with real pycolmap (Kaggle session or
+  marked slow test).
+- Left for later, no trigger: lens leftovers (review Minor 11); floor-fit leftovers (Minor 12); setting and
+  pre-flight items of the ledger; manifests with `started` equal to `finished`; the `--from-dir` paragraph sits
+  under "Resuming a partial stage" in `docs/runbooks/kaggle-run.md`; stale dated room rows in `docs/05` §5 and §9;
+  the proxy manifest reads done while an object moves in the settle check (the owner decides with ADR-039).
+- Re-review of the fix wave (`2471a41..ee2d23f`, the one scoped re-review): every item W1–W9 addressed, no
+  Critical or Important breakage. Three Minor items are parked, not fixed (there is one fix wave): (1) the
+  `reloc_real` resume key names the scene, the renderer, the frame names and the settings but not the map, and
+  `real-reloc.progress.json` stays after a complete run, so a re-run in the same workspace after a new proxy,
+  recon or capture (or with an earlier `reloc_real` output mounted as an input) takes the old rows and writes
+  them as a new record; before any such re-run, delete the progress file or fix the key (S4 spec §9). The pulled
+  `living_room` record was made before this code and is not affected. (2) `docs/01` §6.5.2 does not list the
+  manifest metric `complete`. (3) The "Latest checks" sentence of `CLAUDE.md` names the tree, not a commit.
+  `make check` was run again on `ee2d23f`: 1211 passed, 1 deselected, no stale block.
+- This entry supersedes the sentence "Code items for the fix wave" of the 2026-12-04 entry, which stays as written.
+- Next: the owner reads ADR-039 and the review; the merge of `s4/phone-capture` on the owner's word.

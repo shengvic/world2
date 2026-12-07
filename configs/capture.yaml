@@ -1,4 +1,37 @@
 # capture stage defaults: frames + cameras.json
 source:
   kind: simroom          # simroom | photos | video | dataset | fetched
+  # A scene file replaces this `source` mapping whole, so its S4 keys default in code
+  # (world2.capture.settings.CaptureSettings): min_sharpness 20.0, camera_model SIMPLE_RADIAL,
+  # undistort auto, matcher exhaustive, target_frames 120, max_side 1024.
+  # Lens (S4 §6.3; photos/video with pose_source colmap, or a colmap_dir model with distortion terms):
+  # first, a fit with two focal lengths whose fy ÷ fx (focal_aspect) lies outside 0.90 to 1.10 fails in
+  # every undistort mode ("the fitted lens has unequal focal lengths"); use RADIAL or loops at several heights.
+  # max_distortion_px is how far the fitted lens moves a pixel from the same-focal pinhole camera.
+  #   undistort: auto   resample to a pinhole camera when it is above 0.5 px (default)
+  #   undistort: true   resample whenever the model has a distortion term (a no-op without one)
+  #   undistort: false  never resample; fail above 1.0 px ("lens distortion of N px would be ignored")
+  # Resampling crops to the valid rectangle (flagged crop_unsuitable, not failed, when it keeps under 2/3
+  # of the frame or samples under 2/3 of the source frame),
+  # keeps the originals in frames/distorted/ and writes pinhole intrinsics to cameras.json.
 renderer: auto
+# Registration gate (S4 §6.4): for kinds photos/video with pose_source colmap, the stage fails when
+# COLMAP's largest model holds fewer than this share of the ingested frames.
+min_registered_frac: 0.9
+# Pre-flight (S4 §6.2): enforce stops a clip that fails; report records the result and carries on.
+preflight: enforce
+# Pre-flight thresholds (S4 §6.2 table; plan ruling 1). A scene's partial mapping is merged over this
+# one key by key (world2.capture.preflight.DEFAULT_THRESHOLDS mirrors it; a test keeps them equal).
+# The projection comparison is inclusive ("within 2 %"); every other comparison is strict.
+preflight_thresholds:
+  format: {warn_min_duration_s: 60}
+  projection: {fail_aspect: 2.0, fail_tolerance: 0.02}
+  orientation: {}  # warn only: a portrait frame; there is no number to set (plan ruling 41)
+  frame_count: {warn_below: 150, fail_below: 80}
+  sharpness: {warn_share_above: 0.20, fail_share_above: 0.40}
+  soft_run: {warn_seconds_above: 2.0}  # [estimate]; warn only, no fail level (plan ruling 39)
+  exposure: {clipped_pixel_share: 0.10, warn_share_above: 0.20}
+  overlap: {warn_median_shift_above: 0.25, fail_unlinked_share_above: 0.10}
+  parallax: {warn_rotation_share_above: 0.50, fail_rotation_share_above: 0.80}
+  loop: {}               # warns when the end of the walk does not see the start
+  join: {}               # several clips (`paths`): warns when a clip shares no view with the others

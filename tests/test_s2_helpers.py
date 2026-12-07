@@ -256,6 +256,41 @@ def test_sample_episodes_with_goals_draws_only_the_yaw() -> None:
     assert [e.goal for e in eps if e is not None] == [0, 2]
 
 
+def test_sample_episodes_logs_the_skipped_goals(caplog: pytest.LogCaptureFixture) -> None:
+    """Skipped goals are logged with the requested and skipped counts; when no episode is left a second warning
+    says every success rate is then a reading from zero episodes (log only: the draw is unchanged)."""
+    import logging
+
+    from world2.eval.planning_eval import sample_episodes
+    from world2.sim.occupancy import OccupancyGrid
+
+    def warnings() -> list[str]:
+        return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+    grid = _simroom_grid()
+    with caplog.at_level(logging.INFO, logger="world2"):
+        sample_episodes(grid, 2, 0, 0.8, 1.0, 3.0)
+    assert not [m for m in warnings() if "requested" in m]  # nothing skipped: no count line
+
+    free = sample_episodes(grid, 2, 3, 0.0, 1.0, 3.0)
+    pairs = [(e.start, e.goal_xy) for e in free if e is not None]
+    walled = (np.array([-50.0, -50.0]), np.array([50.0, 50.0]))
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="world2"):
+        eps = sample_episodes(grid, 99, 7, 0.8, 1.0, 3.0, goals=[pairs[0], walled, pairs[1]])
+    assert sum(e is None for e in eps) == 1
+    assert any("3 goals requested" in m and "1 skipped" in m for m in warnings()), warnings()
+    assert not [m for m in warnings() if "zero episodes" in m]
+
+    tiny = OccupancyGrid(origin=np.zeros(2), resolution=0.1, occupied=np.zeros((4, 4), dtype=bool))  # 0.4 m across
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="world2"):
+        eps = sample_episodes(tiny, 5, 0, 0.8, 1.0, 3.0)  # no pair can be 1 m apart
+    assert eps == [None] * 5
+    assert any("5 goals requested" in m and "5 skipped" in m for m in warnings()), warnings()
+    assert any("zero episodes" in m and "success rate" in m for m in warnings()), warnings()
+
+
 def _draw(grid: Any, seed: int = 3, n: int = 6, **kw: Any) -> list[Any]:
     from world2.eval.planning_eval import sample_episodes
 

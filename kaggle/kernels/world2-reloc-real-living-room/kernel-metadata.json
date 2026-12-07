@@ -1,0 +1,21 @@
+{
+  "code_file": "run.py",
+  "competition_sources": [],
+  "dataset_sources": [
+    "shengruan/world2-src/67",
+    "shengruan/world2-wheels",
+    "shengruan/world2-capture-living-room"
+  ],
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "id": "shengruan/world2-reloc-real-living-room",
+  "is_private": "true",
+  "kernel_sources": [
+    "shengruan/world2-proxy-living-room"
+  ],
+  "kernel_type": "script",
+  "language": "python",
+  "machine_shape": "NvidiaTeslaT4",
+  "model_sources": [],
+  "title": "world2-reloc-real-living-room"
+}

@@ -360,8 +360,11 @@ def report(
     """Collect stage metrics into one markdown/json report (or re-render a pulled ``report.json``).
 
     ``--add-artifacts`` merges stages the eval kernel does not mount (the ``edit`` stage) into ``--json``;
-    every check runs before anything is written, and a refused merge exits 2."""
+    every check runs before anything is written, and a refused merge exits 2. A scene file
+    (``configs/scene/<scene>.yaml``) that sets ``private: true`` gives a numbers-only page (ADR-025)."""
+    from world2.common.config import load_yaml
     from world2.common.io import load_json, save_json
+    from world2.common.paths import configs_dir
     from world2.eval.report import ReportMergeError, collect, to_markdown
     from world2.eval.report import add_artifacts as merge_artifacts
 
@@ -371,7 +374,9 @@ def report(
     if add_artifacts is not None and from_json is None:
         typer.echo("--add-artifacts needs --json (the report to add the stages to)", err=True)
         raise typer.Exit(2)
-    rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene)
+    scene_file = configs_dir() / "scene" / f"{scene}.yaml"
+    private = bool(load_yaml(scene_file).get("private", False)) if scene_file.exists() else False
+    rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene, private=private)
     if add_artifacts is not None:
         try:
             kernels = _key_values(add_kernel or [], "--add-kernel", str)
@@ -380,6 +385,8 @@ def report(
         except (ReportMergeError, ValueError) as e:
             typer.echo(f"report: {e}; nothing written", err=True)
             raise typer.Exit(2) from e
+    if private:
+        rep["private"] = True  # the saved <out>.json renders numbers only on its own too
     acc = dict(load_json(acceptance)) if acceptance else None
     files: dict[str, str] | None = None
     page_file: str | None = None
@@ -402,6 +409,7 @@ def report(
         eval_version=eval_version,
         evidence_files=files,
         page_file=page_file,
+        private=private,
     )
     out.write_text(page, encoding="utf-8")
     save_json(out.with_suffix(".json"), rep)
@@ -443,6 +451,54 @@ def colmap(
 
     sm = run_colmap(images, out, matcher=matcher)  # type: ignore[arg-type]
     typer.echo(f"registered {sm.n_registered}/{sm.n_images} images, {sm.points_xyz.shape[0]} points → {out}")
+
+
+@app.command("capture-check")
+def capture_check(
+    scene: Annotated[str, typer.Option("--scene", help="scene whose capture.source is checked")],
+    out: Annotated[Path, typer.Option("--out", help="writes <out>/<scene>/preflight.json")] = Path("out/preflight"),
+    configs: Annotated[Path | None, typer.Option("--configs", help="configs root (default: repo configs/)")] = None,
+) -> None:
+    """Pre-flight a video or photo capture (S4 §6.2): exit 0 on pass or warn, 1 on fail, 2 for other kinds
+    or for a configuration or source error (several clips of different frame sizes among them)."""
+    from world2.capture.ingest import check_clip_sizes
+    from world2.capture.preflight import merge_thresholds, run_preflight, write_preflight
+    from world2.capture.settings import capture_settings
+    from world2.capture.source import resolve_capture_sources
+    from world2.common.paths import configs_dir
+    from world2.stages import load_stage_config
+
+    try:  # a configuration or source problem is exit 2, not a failed clip (exit 1)
+        cfg = load_stage_config("capture", scene, configs_root=configs or configs_dir())
+        src = cfg.get("source") or {"kind": "simroom"}
+        kind = src.get("kind", "simroom")
+        if kind not in ("video", "photos"):
+            raise ValueError(f"pre-flight applies to video and photo captures only; scene {scene!r} has kind {kind!r}")
+        multi = src.get("paths") is not None  # several clips of one place (S4 §6.1)
+        sources, _ = resolve_capture_sources(src)
+        missing = [str(p) for p in sources if not p.exists()]
+        if missing:  # not there at all; a file that is there and does not open is a format fail (exit 1)
+            raise FileNotFoundError(f"capture source not found: {', '.join(missing)}")
+        if multi:
+            check_clip_sizes(sources)
+        settings = capture_settings(cfg)
+        merge_thresholds(settings.preflight_thresholds)
+    except (KeyError, OSError, ValueError, RuntimeError) as e:
+        message = e.args[0] if isinstance(e, KeyError) and e.args else e  # a KeyError's str() is its repr
+        typer.echo(f"capture-check {scene}: {message}", err=True)
+        raise typer.Exit(2) from None
+    report = run_preflight(sources if multi else sources[0], kind, settings)
+    path = write_preflight(report, out / scene / "preflight.json")
+    typer.echo(f"pre-flight {report['status']} ({report['seconds']:.1f} s) → {path}")
+    for clip in report.get("clips", []):
+        duration = "?" if clip["duration_s"] is None else f"{clip['duration_s']:.1f}"
+        kept = "?" if clip["kept"] is None else clip["kept"]
+        typer.echo(f"  clip {clip['name']}: {duration} s, {kept} frames kept")
+    for c in report["checks"]:
+        typer.echo(f"  {c['name']:<12} {c['status']:<11} {c['sentence']}")
+    for run in report["soft_runs"]:
+        typer.echo(f"  soft stretch {run['clip']}: {run['start_s']:.1f}–{run['end_s']:.1f} s ({run['seconds']:.1f} s)")
+    raise typer.Exit(1 if report["status"] == "fail" else 0)
 
 
 # ---- kaggle -----------------------------------------------------------------------------------
@@ -587,11 +643,19 @@ def kaggle_promote(
     merge: Annotated[
         bool, typer.Option("--merge", help="keep the dataset's current files (download + overlay)")
     ] = False,
+    from_dir: Annotated[
+        Path | None,
+        typer.Option("--from-dir", help="publish this local stage folder instead of a kernel output (no pull)"),
+    ] = None,
 ) -> None:
-    """Copy a kernel output into a versioned private dataset (artifacts layout unless --flat/--subdir)."""
+    """Copy a kernel output into a versioned private dataset (artifacts layout unless --flat/--subdir).
+
+    With --from-dir a stage folder made on this machine is published instead (its manifest must be done;
+    colmap/database.db and frames/distorted/ are left out; text files holding the home path stop the upload).
+    """
     from world2.kaggle.cli import promote
 
-    promote(stage, scene, user, suffix, dataset, subdir, flat, merge)
+    promote(stage, scene, user, suffix, dataset, subdir, flat, merge, from_dir=from_dir)
 
 
 @kaggle_app.command("src")

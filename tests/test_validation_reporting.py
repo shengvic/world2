@@ -406,7 +406,7 @@ def _base_report(path) -> dict[str, object]:  # type: ignore[no-untyped-def]
 
     from world2.eval.report import STAGES
 
-    stages = [s for s in STAGES if s != "edit"][:9]
+    stages = [s for s in STAGES if s not in ("edit", "reloc_real")][:9]
     rep = {
         "scene": "room",
         "generated": {"commit": "d52fcfd3c79a" + "0" * 28, "when": "2026-11-16T10:00:00+00:00"},
