@@ -433,6 +433,11 @@
 # `capture` stage (it measures the chain of an own place, so room and garden leave it out; ruling 38) and
 # reads the eval report's `gpu_hours.total`: stage time inside the kernel summed from the stage manifests
 # (ruling 30), not Kaggle's billed quota; a report without it reads as missing, so the gate is pending.
+# It is judged only on a complete sum (ADR-045, the rule of ADR-044 B2): `missing_key` names the report's list
+# of declared stages without a manifest that holds `metrics.seconds`. A stage named there is pending
+# ("incomplete sum": the total is a lower bound), a null list is pending ("no declared chain"). A report from
+# before the key is split by the acceptance step from `gpu_hours.not_found` and the map's `stages`. The
+# threshold and the sum are unchanged.
 - id: S4.registered_frac
   milestone: S4
   text: "share of ingested frames registered in the largest model >= 0.9 [estimate] (logged until an ADR)"
@@ -487,3 +492,4 @@
   binding: false
   learned_model: false
   evidence: {source: eval_report, key: gpu_hours.total}
+  missing_key: gpu_hours.missing

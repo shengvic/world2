@@ -2067,3 +2067,119 @@ room's next proxy run is a new program, and its evidence of record does not move
   behaviour and leaves ADR-042 as the text to decide from.
 - For the owner: accept or reject B1, B2, B3 and B4, each on its own; say whether the `S4.gpu_hours` rule of B2
   is to be built; answer part C.
+
+> Note 2026-12-09: the owner accepted B1, B2, B3 and B4 (ADR-045). The text above is unchanged and its heading
+> stays `proposed` as written. Part C is not answered and stays open. The rule proposed under B2 is built
+> (ADR-045), so "Proposed rule, not built" and "Neither `src/world2/eval/gates.py` nor `acceptance_report.py`
+> reads `gpu_hours.missing`" describe the tree up to `14478e2`. "Nothing is accepted by this ADR" held until
+> this date.
+
+## ADR-045 — ADR-044 B1 to B4 accepted; `S4.gpu_hours` is judged only on a complete sum (accepted, 2026-12-09)
+
+**Context.** ADR-044 (proposed, 2026-12-07) holds four decisions on what S4 changed (B1 to B4), a rule for
+`S4.gpu_hours` that it proposed and did not build (under B2), and the open questions (part C). On 2026-12-09
+the owner answered: "accept B1–B4 and build the S4.gpu_hours rule". ADRs are append-only, so ADR-044's text
+stays as written, with a note; this ADR is the acceptance and the record of the rule as built. Part C was not
+answered.
+
+**Decision.**
+1. **B1 accepted as built.** Capture and report rulings 24, 26, 28, 31, 32, 34, 39, 40, 41 and 42 stand. The
+   two figures of rulings 40 and 42 (`FOCAL_ASPECT_LIMIT` 0.10; `max_model_overlap` 100000 and
+   `max_num_models` 6) stay `[estimate]`.
+2. **B2 accepted.** The GPU accounting definition stands as ADR-044 B2 and ADR-043 item 5 state it:
+   `gpu_hours.total` is the sum of `metrics.seconds` ÷ 3600 over the manifests of this scene's stages whose
+   `configs/kaggle/<stage>.yaml` names an accelerator. It is stage time inside the kernel from each stage's
+   last session. It leaves out kernel start-up, an earlier session of a resumed stage and a failed session,
+   and it is not Kaggle's quota. A limit on spend is another quantity and is still not proposed.
+3. **B3 accepted as built, the stop included.** When no RANSAC candidate exists, `fit_floor` returns the
+   thin-floor plane, and the proxy stage ends with `ValueError("fit_floor: no floor window lies below every
+   camera")` when no height window lies under the lowest camera. The room's own floor path stays `[verify]`;
+   it was not a condition of accepting.
+4. **B4 accepted for every scene, with no config key.** A dynamic box that overlaps any other box by more
+   than 3 cm on every axis is made static, whatever the sizes. The cost stands as ADR-044 states it: the
+   room's next proxy run gives another program, and its evidence of record does not move to it.
+5. **The `S4.gpu_hours` rule is built.** The gate is judged only when the sum is complete.
+   - Register: a gate may carry `missing_key`, the key (in the same evidence source as the value) of the list
+     of what the value leaves out. `S4.gpu_hours` carries `missing_key: gpu_hours.missing`. No other gate
+     carries one. The field needs a numeric comparator and a key without a wildcard; the register is
+     rejected otherwise.
+   - Verdict: an empty list, and the value is compared with the threshold as before. A list that names a
+     stage is `pending` with "incomplete sum: no manifest with metrics.seconds for <stages> (<where the list
+     was read>)". A null list is `pending` with "no declared chain (gpu_hours.missing is null)". A list that
+     cannot be read as stage names is `pending` with the reason. `pending` is never pass and never fail.
+     The reason adds "with metrics.seconds" to the wording ADR-044 proposed ("no manifest for <stages>"),
+     because the report also lists a stage whose manifest exists without a numeric `metrics.seconds`; the
+     rule itself is ADR-044's.
+   - Exceptions: a gate exception changes the protocol, not this condition. A value read under an exception
+     is judged only on an empty list too, read from the exception's own evidence file. No exception is
+     registered for `S4.gpu_hours`.
+   - Order: a value that is not judged for another reason (no report, no value, a count that is short) keeps
+     that reason. The partial sum stays in the report beside the reason; it is not hidden.
+   - A report older than the key (before ADR-043, no `gpu_hours.missing`): the acceptance step makes the
+     split itself, from the report's `gpu_hours.not_found` and the `stages` of
+     `configs/evidence/<scene>.yaml`, and records it (`read_from`: "gpu_hours.not_found, split by the
+     declared stages"). A stored report is not turned `pending` by its age alone.
+   - What a report shows: the gate's block gains `missing` (`key`, `value`, and `read_from` when a list was
+     read). The acceptance page and the generated gate blocks print "on `gpu_hours.missing` empty (…)"
+     beside the condition, and the reason in the score cell whenever a value was read and not judged
+     (an incomplete sum, no declared chain, a list that cannot be read). A block without `missing` renders
+     exactly as before.
+   - Unchanged: the comparator `<=`, the threshold 6.0 `[estimate]`, `binding: false`, the gate's text and
+     scope, and `gpu_hours` in `src/world2/eval/report.py` (the sum, the chain and the split).
+6. **Not decided, not changed.** Part C of ADR-044 stays open: the four measured S4 thresholds, the form of
+   `S4.real_reloc_position`, drivable floor in a cluttered room, and a displacement criterion for
+   `M2.mjcf_settles` (object 51 of `living_room` moved 1.489 m; the gate checks final rest, penetration and
+   determinism, and no threshold is proposed). S4 is not accepted. No threshold is confirmed and every S4
+   gate stays logged. ADR-021 and ADR-022 stay proposed.
+
+**Stored evidence.** No stored report or page is rewritten. `docs/results/living_room.acceptance.json` still
+reads `S4.gpu_hours` `pass` at 2.2538 and carries no `missing` block; `git status` shows nothing changed
+under `docs/results/`. A test reads the stored `docs/results/living_room.json` against the committed
+`configs/evidence/living_room.yaml` under the rule: the five stages under `not_found` (`refiner_probe`,
+`refiner_train`, `refiner_eval`, `edit`, `blocked_motion`) all lie outside the declared chain, the split is
+empty, and the gate reads `pass` at 2.2538. That is a reading of stored evidence on the CPU, not a new
+measurement; only the owner's explicit `make acceptance SCENE=living_room` writes a new report.
+
+**Alternatives.**
+- Reuse `count_key` and `min_count` (ADR-043). They test a least count of one number; this rule tests that a
+  list is empty and has to name what is in it.
+- Read `gpu_hours.not_found` directly. It also lists GPU stages the scene never declared (five on
+  `living_room`), so every own-place scene without a refiner would read `pending` for ever.
+- Have the acceptance step always make the split from its own evidence map and ignore the report's list. It
+  would catch a map changed after the report was written, at the cost of two sources for one fact; the
+  report's own list is the one made beside the sum. Kept as a limit below.
+- Fail an incomplete sum. An incomplete sum is not a measurement of the chain, so it is neither verdict
+  (the precedent is ADR-043: fewer than 20 completed goals is `pending`).
+
+**Consequences.**
+- From this tree on, a report in which a declared GPU stage has no manifest reads `S4.gpu_hours` `pending`
+  where it read `pass` before. The gate is logged, so no scene's status changes by it today.
+- Limits, as built: (a) the rule trusts the report's own `gpu_hours.missing`; a map whose `stages` changed
+  after the report was written is not detected for such a report, while a report older than the key is split
+  by the map as it is at acceptance time. (b) A report collected with no evidence map for the scene has a
+  null list and reads `pending` ("no declared chain") even when the acceptance step holds a map; making the
+  report again with the map in place closes it. (c) "Complete" means every declared stage with an accelerator
+  has a manifest with a numeric `metrics.seconds`. Such a manifest counts whatever its `status`: the sum does
+  not read the status, so a stage whose last manifest records an error and its seconds is in the sum. It
+  does not make the sum the spend: an earlier session of a resumed stage, a failed session whose manifest a
+  later session replaced or that wrote none, and kernel start-up are still outside it (decision 2). (d) The reason wording "incomplete sum: no manifest with metrics.seconds for …"
+  fits a value summed from stage manifests; another gate that takes `missing_key` would need its wording
+  looked at.
+- ADR-044's open marks stand: the room's floor path, the garden's census row and whether the fourth recording
+  registers under COLMAP's default mapper options are `[verify]`.
+- Tests: `tests/test_gpu_hours_complete.py` (register parsing, verdicts, the exception path, the acceptance
+  step on new and older reports, the stored `living_room` evidence, page rendering) and
+  `tests/test_s4_report.py::test_gpu_hours_gate_reads_the_eval_report` (no declared chain, complete chain, a
+  declared stage whose manifest is removed).
+- To undo: 1 to 4, reject part by part with the steps under each "Rollback" of ADR-044. 5, by a superseding
+  ADR: remove `missing_key` from `S4.gpu_hours` in `configs/gates.yaml` with its comment lines; the gate then
+  reads the total alone again. In the same commit, the tests that assert the rule on the committed register
+  must go or be changed, or `make check` fails: `tests/test_gpu_hours_complete.py` (the committed-register
+  test, the acceptance-step tests, the stored-evidence test and the page test load `configs/gates.yaml`) and
+  `tests/test_s4_report.py::test_gpu_hours_gate_reads_the_eval_report`. The rule's sentences go from every
+  document that states it: `docs/03` §2 (the `S4.gpu_hours` row) and §4.8, `docs/01` §6.5,
+  `docs/specs/S4-phone-capture.md` (Status, §6.5, S4-A10), `docs/05-prd.md` (roadmap row 4), `README.md`,
+  `CLAUDE.md` (the S4 bullet and the reading list) and `memory/GLOSSARY.md`. The field in
+  `src/world2/eval/gates.py`, `_read_gaps` in `acceptance_report.py` and the two rendering branches in
+  `docs_sync.py` do nothing for a gate without the key; they may stay, with the unit tests that build their
+  own gate, or be reverted with them. No stored report needs a migration: none carries a `missing` block.

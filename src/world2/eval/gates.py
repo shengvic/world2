@@ -86,6 +86,9 @@ class Gate:
     # fewer is `pending` (insufficient measurement), never pass or fail; both or neither, numeric comparators only
     count_key: str | None = None
     min_count: int | None = None
+    # the list (at this key of the same source) of what the value leaves out: the gate is judged only when the list
+    # is empty; a name in it, or no list, is `pending`, never pass or fail (ADR-045); numeric comparators only
+    missing_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +136,11 @@ class Measurement:
     count: Any = None  # the value at the gate's `count_key` (None: not read, or missing: `count_reason` says why)
     count_reason: str | None = None
     not_measurable_reason: str | None = None  # the file's own `not_measurable_reason` next to the count key
+    # what the value leaves out, for a gate with a `missing_key` (None: no list, `gaps_reason` says why), and where
+    # the list was read (`gaps_from`: the key itself, or the list an older file was split from)
+    gaps: tuple[str, ...] | None = None
+    gaps_reason: str | None = None
+    gaps_from: str | None = None
 
     @classmethod
     def missing(cls, reason: str, path: str | None = None, key: str | None = None) -> Measurement:
@@ -307,6 +315,11 @@ def _parse_gate(entry: Any, index: int) -> Gate:
             raise GateRegisterError(f"{name}: min_count must be a positive integer, got {min_count!r}")
         if comparator in ("==", "subset"):
             raise GateRegisterError(f"{name}: count_key needs a numeric comparator, not {comparator!r}")
+    missing_key = entry.get("missing_key")
+    if missing_key is not None:
+        missing_key = parse_key(missing_key, name, "missing_key", wildcard=False)
+        if comparator in ("==", "subset"):
+            raise GateRegisterError(f"{name}: missing_key needs a numeric comparator, not {comparator!r}")
     return Gate(
         id=gate_id,
         milestone=milestone,
@@ -324,6 +337,7 @@ def _parse_gate(entry: Any, index: int) -> Gate:
         stages_key=stages_key,
         count_key=count_key,
         min_count=min_count,
+        missing_key=missing_key,
     )
 
 
@@ -499,6 +513,22 @@ def _count_problem(count_key: str, min_count: int, measurement: Measurement) -> 
     return None, False
 
 
+def _gaps_problem(missing_key: str, measurement: Measurement) -> str | None:
+    """Why the list at `missing_key` holds the verdict back, or None when it is an empty list.
+
+    A name in the list means the value leaves that item out: for a sum it is a lower bound, so neither a pass under
+    the threshold nor a fail over it is known ("incomplete sum"). No list at all holds the verdict back too. A stage
+    is in the list when it has no manifest or a manifest without numeric `metrics.seconds`, hence the wording.
+    """
+    gaps = measurement.gaps
+    if gaps is None:
+        return measurement.gaps_reason or f"{missing_key} not read"
+    if gaps:
+        where = measurement.gaps_from or missing_key
+        return f"incomplete sum: no manifest with metrics.seconds for {', '.join(gaps)} ({where})"
+    return None
+
+
 def _block(
     comparator: str,
     threshold: Threshold | None,
@@ -506,6 +536,7 @@ def _block(
     measurement: Measurement | None,
     count_key: str | None = None,
     min_count: int | None = None,
+    missing_key: str | None = None,
 ) -> dict[str, Any]:
     passes, reason = _judge(comparator, threshold, measurement)
     value = measurement.value if measurement is not None else None
@@ -521,6 +552,17 @@ def _block(
                 passes, reason = None, problem
                 if not_measurable:
                     value = None
+    missing: dict[str, Any] | None = None
+    if missing_key is not None:
+        gaps = measurement.gaps if measurement is not None else None
+        missing = {"key": missing_key, "value": None if gaps is None else list(gaps)}
+        if measurement is not None and gaps is not None and measurement.gaps_from is not None:
+            missing["read_from"] = measurement.gaps_from
+        # judged only on a complete value; a value that was not judged keeps its own reason, and it stays shown
+        if measurement is not None and passes is not None:
+            problem = _gaps_problem(missing_key, measurement)
+            if problem is not None:
+                passes, reason = None, problem
     if threshold_key is not None:
         threshold = measurement.threshold if measurement is not None else None
     block: dict[str, Any] = {
@@ -534,6 +576,8 @@ def _block(
         block["threshold_key"] = threshold_key
     if count is not None:
         block["count"] = count
+    if missing is not None:
+        block["missing"] = missing
     if reason is not None:
         block["reason"] = reason
     elif measurement is not None and measurement.reason is not None:
@@ -594,13 +638,22 @@ def evaluate_gate(
     """One entry of the report's `gates` list (spec §5.3). Missing evidence is `pending`, never `pass`."""
     if exception is not None and exception.gate != gate.id:
         raise ValueError(f"exception for {exception.gate} given to gate {gate.id}")
-    default_block = _block(gate.comparator, gate.threshold, gate.threshold_key, default, gate.count_key, gate.min_count)
+    default_block = _block(
+        gate.comparator, gate.threshold, gate.threshold_key, default, gate.count_key, gate.min_count, gate.missing_key
+    )
     exception_block: dict[str, Any] | None = None
     if exception is not None:
         exception_block = {
             "adr": exception.adr,
             "protocol": exception.protocol,
-            **_block(exception.comparator, exception.threshold, exception.threshold_key, exception_measurement),
+            # an exception changes the protocol, never the completeness condition: same `missing_key` (ADR-045)
+            **_block(
+                exception.comparator,
+                exception.threshold,
+                exception.threshold_key,
+                exception_measurement,
+                missing_key=gate.missing_key,
+            ),
         }
         if exception.profile is not None:
             exception_block["profile"] = exception.profile

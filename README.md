@@ -30,7 +30,7 @@ the S1 closure the room page is built from the clean eval kernel v3, which mount
 place, `living_room` (S4, branch `s4/phone-capture`), reads `fail`: the binding `M4.planning` reads 0.0 from zero
 episodes (no episode ran; 20 of 20 requested goals skipped) and the logged `S4.real_reloc_position` fails
 (`docs/runbooks/phone-capture.md` §10; ADR-041, accepted, is the measurement record and accepts neither S4 nor a
-threshold; ADR-044, proposed, holds the S4 contract changes). That report is kept as recorded. Since 2026-12-07
+threshold; ADR-044 holds the S4 contract changes: its B1 to B4 were accepted on 2026-12-09 by ADR-045, its part C is open). That report is kept as recorded. Since 2026-12-07
 (ADR-043) `M4.planning` is judged only on 20 completed goals, so a report made again from the same evidence would
 read that gate `pending` (not measurable: 0 of 20 goals completed), not `fail`. Two gates read `exception`
 under protocols the owner accepted, with the default result kept beside them: `M1.resume_psnr` (shared-prefix,

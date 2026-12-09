@@ -1925,3 +1925,51 @@ in this tree (ADR-036).]
 - **Open threads:** the room's floor path (`[verify]`: a room proxy re-run from this tree, or its recon and
   capture outputs pulled from Kaggle); the garden's census row rests on a `name_objects` program `[verify]`;
   whether the fourth recording registers under COLMAP's default mapper options was not measured `[verify]`.
+
+## 2026-12-09 — ADR-044 B1 to B4 accepted (ADR-045); the `S4.gpu_hours` completeness rule built
+- **Done:** the owner accepted B1, B2, B3 and B4 of ADR-044 and asked for the rule proposed in B2 to be
+  built. ADR-045 (accepted) records it; ADR-044 keeps its text and its heading (`proposed`, because its part C
+  is open), with a note under it. Accepted: the capture and report rulings 24, 26, 28, 31, 32, 34, 39, 40, 41
+  and 42; the GPU accounting definition; the thin-floor path with its stop; the overlap rule for every scene,
+  with no config key. Not accepted: S4, any threshold, any change of a logged gate to binding.
+- **Built:** `S4.gpu_hours` is judged only on a complete sum. The register entry carries
+  `missing_key: gpu_hours.missing` (a new optional field; numeric comparator, no wildcard). An empty list is
+  judged against 6.0 as before; a list that names a stage is `pending` ("incomplete sum: no manifest with
+  metrics.seconds for …"); a null list is `pending` ("no declared chain"); a list that cannot be read is
+  `pending` with the reason. The partial sum stays visible. For a report older than the key the acceptance step
+  splits `gpu_hours.not_found` by the evidence map's `stages` and records where the list came from. The gate's
+  block gains `missing`; the acceptance page and the generated blocks print the condition. Unchanged: the
+  comparator, the threshold, `binding: false`, the gate's text and scope, and `gpu_hours()` in
+  `src/world2/eval/report.py`. Files: `src/world2/eval/gates.py`, `acceptance_report.py`, `docs_sync.py`,
+  `configs/gates.yaml`, `tests/test_gpu_hours_complete.py` (40 tests), one reworked test in
+  `tests/test_s4_report.py`; documents `docs/01` §6.5, `docs/03` §2 and §4.8, S4 spec (Status, §6.5, S4-A10),
+  `docs/05` row 4, `README.md`, `CLAUDE.md`, `memory/GLOSSARY.md`.
+- Stored evidence: nothing under `docs/results/` changed (`git status --short docs/results` is empty). A test
+  reads the stored `docs/results/living_room.json` against `configs/evidence/living_room.yaml` under the
+  rule: the five stages under `not_found` lie outside the declared chain, so the gate reads pass at 2.2538.
+  That is a reading of stored evidence on the CPU, not a new measurement.
+- Review (independent subagent, before the commit): no blocking defect, the six hard constraints hold, eight
+  findings. Fixed: (1) ADR-045's "To undo" named too few tests and documents; (2) a value read under a gate
+  exception was not held to the completeness condition (latent: no exception exists for the gate), now it is,
+  on the exception's own evidence file; (3) ADR-045 said the score cell shows the reason only for an incomplete
+  sum, it shows it whenever a value was read and not judged; (4) the reason said "no manifest" also for a
+  manifest without `metrics.seconds`, so it now reads "no manifest with metrics.seconds" (it adds two words to
+  the wording ADR-044 proposed; stated in ADR-045), and limit (c) says a manifest with seconds counts whatever
+  its `status`; (6) tests for the exception path, a key without a parent and an evidence map without stages;
+  (7) `docs/03` §4.8 no longer calls 2.254 "the whole sum". Not built: (5) comparing the report's
+  `gpu_hours.chain` with the map's `stages` (kept as limit (a) of ADR-045); (8) a pointer in the runbook §10.
+- Checks, on this machine (Darwin/arm64, not idle: 1-minute load 82 near the start, 8 at the end): `make check`
+  on the final tree exits 0, ruff and mypy clean (126 source files), `1379 passed, 1 deselected in 416.32s`,
+  no stale generated block. 1379 is the 1339 of `7e88ef4` plus the 40 new tests. An earlier full run was
+  stopped before the review fixes and is not a result.
+- Not claimed: no new `living_room` measurement, no GPU validation, no acceptance of S4. Nothing pushed or
+  merged, no GPU job, no upload, no stored report made again.
+- **Next:** the owner answers part C of ADR-044 (the four measured thresholds, the form of
+  `S4.real_reloc_position`, drivable floor, a displacement criterion for `M2.mjcf_settles`); the earlier open
+  items stand (an all-skipped planning run `done` or `partial`, the 68 near-limit tests, the merge of
+  `int/s4-adr-038-039`, S5-A11, `make acceptance SCENE=living_room` if the stored reading is to be replaced).
+- **Open threads:** limit (a) of ADR-045 (a map whose `stages` changed after a report was written is not
+  detected for a report that carries its own list); the same exception-path gap exists for `count_key`
+  (ADR-043; no exception is registered for `M4.planning`), seen and not changed here; ADR-044's `[verify]`
+  marks stand (the room's floor path, the garden's census row, the fourth recording under COLMAP's default
+  mapper options).

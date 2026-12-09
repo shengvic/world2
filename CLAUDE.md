@@ -74,9 +74,16 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   0.114 m during the settle. GPU: `S4.gpu_hours` 2.254 of 6; beside it, two failed proxy sessions took 0.2872 h,
   fixed by the thin-floor path, a bounded-memory `main_cluster` and the overlap rule. ADR-039 (proposed) was split
   on 2026-12-07 and its text kept: ADR-041 (accepted) is the measurement record of this run and accepts neither S4
-  nor a threshold; ADR-044 (proposed, in place of ADR-042, whose text is kept) holds the capture, report and
+  nor a threshold; ADR-044 (in place of ADR-042, whose text is kept) holds the capture, report and
   proxy contract changes, the floor-fit behaviour, GPU accounting and the overlap rule, each with its reach,
-  failure mode, rollback and a recommendation (`docs/runbooks/phone-capture.md` §10, `docs/03` §4.8).
+  failure mode, rollback and a recommendation (`docs/runbooks/phone-capture.md` §10, `docs/03` §4.8). The owner
+  accepted its B1 to B4 on 2026-12-09 (ADR-045): the capture and report rulings, the GPU accounting definition,
+  the thin-floor path with its stop, and the overlap rule for every scene. Its part C is open (the four measured
+  thresholds, the form of `S4.real_reloc_position`, drivable floor, a displacement criterion for
+  `M2.mjcf_settles`). That accepts neither S4 nor a threshold, and every S4 gate stays logged. Since ADR-045
+  `S4.gpu_hours` is judged only on a complete sum (`missing_key: gpu_hours.missing`): `pending` when a declared
+  GPU stage has no manifest or the report names no declared chain; the stored `living_room` evidence still reads
+  pass at 2.254 under it, and the stored reports are unchanged.
 - **Evaluation validity (2026-12-07, branch `int/s4-adr-038-039` in `.worktrees/int-s4`: `chore/check-fast-tier`
   with `s4/phone-capture` merged in; not pushed, not merged into `main`):** ADR-043 (accepted): `M4.planning` is
   judged only on 20 completed goals (`count_key: planning.n_goals`, `min_count: 20`), otherwise `pending` with a
@@ -133,8 +140,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   reference.
 - Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033,
   ADR-035, ADR-036 and ADR-037; ADR-038 (accepted with corrections by ADR-040) and ADR-039 (split: its text is
-  history); then ADR-040, ADR-041 and ADR-043 (accepted 2026-12-07), ADR-042 (superseded by ADR-044; its text is history)
-  and ADR-044 (proposed); ADR-034 is unused).
+  history); then ADR-040, ADR-041 and ADR-043 (accepted 2026-12-07), ADR-042 (superseded by ADR-044; its text is history),
+  ADR-044 (B1 to B4 accepted by ADR-045, part C open) and ADR-045 (accepted 2026-12-09); ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |

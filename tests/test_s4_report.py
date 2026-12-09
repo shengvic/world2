@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -379,12 +380,51 @@ def test_scale_error_not_in_scope_without_stage(tmp_path: Path) -> None:
 
 
 def test_gpu_hours_gate_reads_the_eval_report(tmp_path: Path) -> None:
-    """The gate needs the `capture` stage (an own place's chain, ruling 38) and reads the eval report."""
+    """The gate needs the `capture` stage (an own place's chain, ruling 38) and reads the eval report. It is judged
+    only on a complete sum (ADR-045): the report is written against the scene's declared chain and every declared
+    accelerator stage has its manifest; the same sum without a declared chain, or short of a declared stage, is
+    pending and never a pass."""
+    chain = ["capture", "recon", "reloc_real", "eval"]
     art = tmp_path / "artifacts"
     _stage(art, "recon", {"seconds": 3600.0})
     _stage(art, "reloc_real", {"seconds": 1800.0})
-    save_json(tmp_path / "ev" / "eval" / SCENE / "report.json", rp.collect(art, SCENE, configs_root=_configs(tmp_path)))
-    assert _status(_build(tmp_path, "S4.gpu_hours", ["capture", "eval"]), "S4.gpu_hours") == "pass"
+    target = tmp_path / "ev" / "eval" / SCENE / "report.json"
+    configs = _configs(tmp_path)
+
+    def gate() -> dict[str, Any]:
+        (found,) = [g for g in _build(tmp_path, "S4.gpu_hours", chain)["gates"] if g["id"] == "S4.gpu_hours"]
+        return dict(found)
+
+    # no evidence map under the configs root: the report states no chain, so the sum cannot be called complete
+    save_json(target, rp.collect(art, SCENE, configs_root=configs))
+    assert json.loads(target.read_text())["gpu_hours"]["missing"] is None
+    unchained = gate()
+    assert unchained["status"] == "pending" and unchained["default"]["value"] == 1.5
+    assert unchained["default"]["reason"] == "no declared chain (gpu_hours.missing is null)"
+
+    # the scene's map declares the chain: rollouts, an accelerator stage without a manifest, is outside it
+    (configs / "evidence").mkdir()
+    (configs / "evidence" / f"{SCENE}.yaml").write_text(yaml.safe_dump({
+        "scene": SCENE, "kind": "real", "stages": chain, "synthetic": "simroom",
+        "sources": {"eval_report": {"path": f"eval/{SCENE}/report.json", "base": "evidence"}},
+    }, sort_keys=False))  # fmt: skip
+    save_json(target, rp.collect(art, SCENE, configs_root=configs))
+    written = json.loads(target.read_text())["gpu_hours"]
+    assert written["missing"] == [] and written["outside_chain"] == ["rollouts"]
+    complete = gate()
+    assert complete["status"] == "pass" and complete["default"]["value"] == 1.5
+    assert complete["default"]["missing"] == {"key": "gpu_hours.missing", "value": [], "read_from": "gpu_hours.missing"}
+
+    # a declared accelerator stage without a manifest: the total is a lower bound, the gate is pending
+    shutil.rmtree(art / "reloc_real")
+    save_json(target, rp.collect(art, SCENE, configs_root=configs))
+    short = gate()
+    assert short["status"] == "pending" and short["default"]["value"] == 1.0
+    assert (
+        short["default"]["reason"]
+        == "incomplete sum: no manifest with metrics.seconds for reloc_real (gpu_hours.missing)"
+    )
+
     report = _build(tmp_path, "S4.gpu_hours", ["recon", "eval"])
     assert report["gates"] == []
     assert report["not_in_scope"] == [{"id": "S4.gpu_hours", "reason": "scene declares no capture stage"}]
