@@ -86,7 +86,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   `M2.mjcf_settles`). That accepts neither S4 nor a threshold, and every S4 gate stays logged. Since ADR-045
   `S4.gpu_hours` is judged only on a complete sum (`missing_key: gpu_hours.missing`): `pending` when a declared
   GPU stage has no manifest or the report names no declared chain; the stored `living_room` evidence still reads
-  pass at 2.254 under it, and the stored reports are unchanged.
+  pass at 2.254 under it, and the stored `living_room` report is unchanged.
 - **Evaluation validity (2026-12-07, built on the branch `int/s4-adr-038-039`: `chore/check-fast-tier` with
   `s4/phone-capture` merged in; on `main` since PR #5, 2026-12-10):** ADR-043 (accepted): `M4.planning` is
   judged only on 20 completed goals (`count_key: planning.n_goals`, `min_count: 20`), otherwise `pending` with a

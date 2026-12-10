@@ -478,10 +478,13 @@ def _stored_report_without_counts(name: str) -> dict[str, Any]:
     return report
 
 
+COUNT_TEXT = "on `planning.n_goals`"  # the clause `docs_sync._condition` adds for a `count` block
+
+
 def test_a_report_without_a_count_block_renders_no_count_text() -> None:
     for name in ("living_room", "mipnerf360_room", "mipnerf360_garden", "simroom"):
         block = docs_sync.gate_block(_stored_report_without_counts(name))
-        assert "planning.n_goals" not in block, name
+        assert COUNT_TEXT not in block, name
 
 
 def test_a_planning_gate_with_a_count_block_renders_the_count_text() -> None:
@@ -489,7 +492,8 @@ def test_a_planning_gate_with_a_count_block_renders_the_count_text() -> None:
     (planning,) = [g for g in report["gates"] if g["id"] == "M4.planning"]
     planning["default"]["count"] = {"key": "planning.n_goals", "value": 20, "required": 20}
     block = docs_sync.gate_block(report)
-    assert "on `planning.n_goals` >= 20 (20)" in block
+    assert COUNT_TEXT in block
+    assert f"{COUNT_TEXT} >= 20 (20)" in block
 
 
 # --- the results page -------------------------------------------------------------------------------------------

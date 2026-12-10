@@ -1995,13 +1995,13 @@ in this tree (ADR-036).]
   `ca0a2b6e8092…`) and `check-record.json` was replaced by the new record (sha256 `f653f329b…`); these were the only
   two writes outside the work tree.
 - The reports (regenerated with `--require-clean` on the clean tree at `91d6b75`, `generated.when` 2026-12-10 UTC,
-  each `pending`, exit 2; pass · fail · pending · exception, not in scope in brackets): room 23 · 0 · 2 · 2 (0) →
-  23 · 0 · 2 · 2 (5); garden 18 · 0 · 5 · 1 (8) → 18 · 0 · 5 · 1 (13); simroom 3 · 0 · 1 · 1 (28) → 3 · 0 · 1 · 1
-  (33). No verdict changed. The new not-in-scope rows are the five S4 gates (no `capture`, `reloc_real` or
-  `scale_check` stage); `M4.planning` now carries its `count` block (ADR-043; 20 of 20 on room and garden);
-  `M0.check_green` reads `pass` on room and garden for `91d6b75` and is not in scope on simroom. The record counts
-  only while `91d6b75` is HEAD at report time: a report made at any later commit reads `M0.check_green` `pending`
-  until a record is made there.
+  each `pending`, exit 2; pass · fail · pending · exception, not in scope in brackets):
+  room 23 · 0 · 2 · 2 (0) → 23 · 0 · 2 · 2 (5); garden 18 · 0 · 5 · 1 (8) → 18 · 0 · 5 · 1 (13);
+  simroom 3 · 0 · 1 · 1 (28) → 3 · 0 · 1 · 1 (33). No verdict changed. The new not-in-scope rows are the five S4
+  gates (no `capture`, `reloc_real` or `scale_check` stage); `M4.planning` now carries its `count` block (ADR-043;
+  20 of 20 on room and garden); `M0.check_green` reads `pass` on room and garden for `91d6b75` and is not in scope
+  on simroom. The record counts only while `91d6b75` is HEAD at report time: a report made at any later commit
+  reads `M0.check_green` `pending` until a record is made there.
 - The room page was re-rendered with `world2 report --acceptance …` (evidence root `out`, relative): its header names
   the report of 2026-12-10 at `91d6b75`, and the two rows "largest move during the settle" (M2 proxy, M3 rollouts)
   appear, from `SETTLE_MOVE_METRIC` of `63f7704`, now on `main`; `docs/results/mipnerf360_room.json` is unchanged
@@ -2028,8 +2028,10 @@ in this tree (ADR-036).]
   `1380 passed, 1 deselected` (435.99 s of pytest, 439 s wall; no test skipped, so `test_make_check_needs_no_node`
   ran), docs-sync current. `world2 acceptance --verify` reads every evidence file unchanged for room, garden and
   SimRoom (exit 0), and `docs-sync --check` reads every generated block current.
-- Next: the push of `eval/record-after-pr5` and its pull request, on the owner's go-ahead; the `living_room` commit
-  made after this one is for the owner to keep or drop.
+- `living_room`: its report was not made again in this branch. The stored report (`fail`, made at `3f2153a`) is
+  kept; replacing that reading is the owner's act.
+- Next: the push of `eval/record-after-pr5` and its pull request, on the owner's go-ahead;
+  `make acceptance SCENE=living_room` if the stored reading is to be replaced (owner's act).
 - Open: the owner's `M1.ply_opens` attestation and a decision on `M3.silhouette_alignment`; the garden runs (resume,
   throughput) are unmade; ADR-044 part C (the four measured thresholds, the form of `S4.real_reloc_position`, drivable
   floor, a displacement criterion for `M2.mjcf_settles`); an all-skipped planning run `done` or `partial`; the 68
