@@ -216,12 +216,11 @@ config runs, from the stage's own policy settings: `stages.stage_policy`, whose 
 the one copy of `blocked_correction` `head`, `backoff_speed` -0.5 and `yaw_noise` 0.8; since 2026-12-10
 `planning_success` called without `yaw_noise` takes it from there too, while its signature defaults
 `backoff_speed=-0.5` and `blocked_correction="head"` are still literal copies, which every stage call overrides). In
-`jepa_plan_eval` the key
-applies to the headline and every ablation. `plan_protocol` takes the correction only from its `correction` argument
-and the back-off speed only from the stage config; a protocol holding `blocked_correction` or `backoff_speed` with
-another value raises before any episode runs. Under `blocked_correction: posterior` the top-level `posterior_margin`
-(default `null`) is required: a protocol without one raises, and a protocol holding another `posterior_margin` raises
-like the other keys.
+`jepa_plan_eval` the key applies to the headline and every ablation. `plan_protocol` takes the correction only from its
+`correction` argument and the back-off speed only from the stage config; a protocol holding `blocked_correction` or
+`backoff_speed` with another value raises before any episode runs. Under `blocked_correction: posterior` the top-level
+`posterior_margin` (default `null`) is required: a protocol without one raises, and a protocol holding another
+`posterior_margin` raises like the other keys.
 
 The arms run in the stage `blocked_motion` (`stages.stage_blocked_motion`, config `configs/blocked_motion.yaml`,
 kernel `configs/kaggle/blocked_motion.yaml`: T4, upstream proxy, rollouts, jepa_features and jepa_train). Its key
