@@ -1238,3 +1238,948 @@ ADR is the record of its acceptance.
   wait on the owner's drive and clip, in `.worktrees/s4-phone-capture`.
 - To undo: port a Part H group as its own reviewed task, as ADR-036 says; a revert of the merge is the owner's
   act.
+
+## ADR-038 — `make check-fast` is the edit loop and carries the 2-minute limit of NFR-2; `make check` stays the full suite (proposed, 2026-11-23)
+
+**Context.** PRD NFR-2 says `make check` runs in under 2 minutes. INT-1 measured it on the merged tree (`1699afc`,
+clean, Darwin/arm64, 8 cores, 2026-11-23): five runs, each `986 passed, 1 deselected`, exit 0. `make check` took
+1283 s, 745 s and 430 s (median 745 s); pytest inside the five runs took 375.75 s, 529.06 s, 425.49 s, 468.50 s and
+404.11 s (median 425 s). The machine was not idle: the load average rose from 3.0 to 104 during the runs because
+of other work. No idle-machine figure exists. The best pytest time, 376 s at load 3 to 7, is 3.1 times the limit; a
+gap of 3 times is not a matter of machine load. Earlier on record: S3's branch alone, 705 tests, 124 s on an idle
+machine (session log, 2026-11-17/18); the suite has grown to 986 tests. Durations of the 404.11 s run: 57 tests take
+1 s or more (355.8 s together), the other 929 about 48 s; `tests/test_blocked_motion_stage.py` alone takes 181.2 s
+(one fixture setup 116 s). The gate `M0.check_green` reads "`make check` green locally and on CI (3.11 + 3.13)"
+(`configs/gates.yaml`); CI runs `make lint`, `make typecheck`, `make test` and `make e2e-cpu`; S2's value goldens
+compare on Darwin/arm64 only, so the local full run is the only place they are compared.
+
+**Decision (proposed).** `make check-fast` is `lint`, `typecheck`, `test-fast` (`pytest -m "not gpu and not slow"`)
+and `docs-check`. NFR-2's limit of 2 minutes applies to it. `make check`, `make test`, `make check-record` and CI
+stay the full CPU suite. A test carries `@pytest.mark.slow` when its call takes 1 s or more, or when it uses a
+fixture whose setup takes 1 s or more (every user of such a fixture is marked, because the cost lands on whichever
+test runs first); no test body, assertion, fixture, timeout or `addopts` changed. Measured on the tree of commit
+`d85f87e` (marks and targets; the docs commit changes no code), 2026-11-23, load average 8 to 16 (not idle): 848
+tests in the fast tier, 141 slow, 989 run by `make check` (986 plus 3 new tests; 990 collected with the GPU test);
+`make check-fast` took 46 s, 42 s and 43 s wall (pytest 41.71 s, 39.18 s, 39.99 s), and 44 s with `node`, `npm`
+and `npx` absent from `PATH`. The command-line `-m` replaces the `-m 'not gpu'` of `addopts`, so the expression
+names `gpu` itself; the GPU test stays deselected.
+
+**Alternatives.**
+- (a) Make `make check` the fast tier and add `make check-full`. The text of the accepted gate `M0.check_green`,
+  `make check-record` and the Makefile tests would change meaning, and the Darwin-only value goldens would leave the
+  default check.
+- (b) Only speed up the costly fixtures. This cannot close a gap of 3 times; it may still be worth doing for
+  `tests/test_blocked_motion_stage.py` (181 s) later.
+- (c) Raise the limit of NFR-2 to the measured time. This gives up the fast edit loop.
+
+**Consequences.**
+- No gate, threshold, evidence file, register or CI file changes. The tier is a Makefile target and marks on tests.
+- S5-A11's time limit is read against `make check-fast` if the owner accepts, and stays pending until then.
+- Before a commit that is to be recorded or merged, `make check` (full) is still what counts. The fast tier does not
+  run the slow tests, so a red slow test is seen only in `make check` or on CI; the S2 value goldens compare only
+  in the local full run on Darwin/arm64 (they are slow-marked and skipped on Linux CI), so for
+  them only `make check` on that platform sees red.
+- Nothing enforces the 1 s rule or the 2-minute limit. Marks are set by hand from `--durations` runs, a new test is
+  unmarked by default, and the fast tier can drift back over 2 minutes; `make check-fast` is to be re-timed when
+  a spec is integrated.
+- To undo: remove the two targets and the added marks; nothing else depends on them.
+
+**For the owner.** Accept (NFR-2 reads `make check-fast`), choose alternative (a), or keep NFR-2 as written and treat
+the suite's time as a defect to fix.
+
+> Note 2026-12-07: accepted with corrections by ADR-040. The text above is unchanged. Two of its statements do
+> not stand: alternative (b)'s "This cannot close a gap of 3 times", and the undo clause "nothing else depends
+> on them". ADR-040 holds the corrected text and the measurements on the tree with S4 integrated.
+
+## ADR-039 — S4 thresholds as measured on `living_room`, and the contracts S4 changed (proposed, 2026-12-04)
+
+ADR-038 is reserved by the check-tier branch; it is not written here.
+
+**Context.** Spec S4 ran once on the owner's own place, the scene `living_room`: the fourth recording, two
+landscape phone clips of 2026-12-03, covered by the owner's statement of that day that nothing sensitive is in
+view. The chain ran capture (on the development machine) and recon, proxy, name_objects, rollouts, reloc_real,
+jepa_features, jepa_train, jepa_plan_eval and eval on the free T4 (2026-12-03 and 2026-12-04). The acceptance
+report `docs/results/living_room.acceptance.json` (2026-12-04) reads `fail`: 16 pass, 1 fail, 6 pending,
+1 exception, 9 not in scope. The S4 gates are logged, not binding (`configs/gates.yaml`, "logged until an ADR").
+Every number below is read from the acceptance report, the results page `docs/results/living_room.md` or the
+pulled stage files under `out/kaggle/living_room/` and `out/capture/living_room/`; the findings in full are in
+`docs/runbooks/phone-capture.md` ("The chain on Kaggle") and `docs/03` §4.8.
+
+**Decision (proposed).** One capture does not set a threshold. This ADR records the four S4 thresholds as measured
+and recommends; the owner decides. No threshold, gate or default changes with it.
+
+| Gate | Limit `[estimate]` | Measured | Result | Recommendation |
+|---|---|---|---|---|
+| `S4.registered_frac` | ≥ 0.9 | 0.9262 (565 of 610; 0.9362 and 0.9132 by clip) | pass | Keep logged at 0.9 until a second own place. The three earlier recordings failed it, each for a cause in the recording (runbook findings), so the limit did its job once. |
+| `S4.real_reloc_position` | ≤ 0.1 m | 0.2242 m median, 40 held-out frames | **fail** | Keep logged; do not confirm as written. The rendered control, which puts the splat's own render at the reference in place of the photo, reads 0.2316 m and misses the same limit; the no-offset control stays at the reference (median 0 m, 95 % within one search step). So the limit as written measures the search from an offset start of 0.10–0.25 m, not the capture or the photos. The search ends closer to the COLMAP pose than it started in 15 of 40 frames (37.5 %) on the photos and in 13 of 40 (32.5 %) on the rendered control: the median distance is 0.1917 m at the start and 0.2242 m (photos) and 0.2316 m (control) at the end. A gate that reads the real arm against the rendered control, or a search that meets the limit on the control first, are the options; neither is chosen here. |
+| `S4.real_reloc_rotation` | ≤ 5° | 3.299° median | pass | Keep logged (the rendered control reads 3.246°). |
+| `S4.gpu_hours` | ≤ 6 | 2.254 (`gpu_hours.total`, the report's rule) | pass | Keep logged at 6. Beside it, not inside it: the two failed proxy sessions took 0.2872 h (435.1 s and 598.7 s of session time), and the Kaggle quota read 0.00 h used before the chain and 2.67 h after. |
+
+`S4.scale_error` stays for v1.1 (it needs the stage `scale_check`, §6.6, which no scene has); it reads
+`not in scope`.
+
+**`M4.planning` on this place (binding; no threshold change proposed).** The gate fails: `success_rate` 0.0 is a
+reading from zero episodes. The evaluation requested 20 goals and skipped all 20 in every arm, so no episode ran.
+Measured in a local diagnosis (2026-12-04) on the proxy v3 program with the stage's settings: the coverage mask
+blocks 63.6 % of the robot's 0.1 m grid, and at the stage's clearance (inflation 0.35 m) 0.72 m² of free floor is
+left, in six pieces, the largest 0.9 by 1.0 m. Ruling of 2026-12-04: a measured result of this place; nothing is
+tuned and nothing is re-run. Two open questions for the owner: (a) a proxy that leaves drivable floor in a
+cluttered real room; (b) an evaluation that reports "not measurable" when no episode can be sampled, in place of
+0.0. The M4 gates that pass on this place (`M4.latent_gain` 0.3798, `M4.pose_error` 0.06706 m,
+`M4.critic_auroc` 0.8404, logged `M4.blocked_auroc` 0.9599) were measured on rollouts whose motion is confined to
+those small pieces of floor (stopped fraction 0.4555, mean speed 0.137 m/s); they say less than the same gates
+on the room.
+
+**`M2.mjcf_settles` caveat.** The gate passes (`sim_sanity` deterministic, penetration 3.733e-05), but object 51
+moves 1.489 m and object 25 moves 0.114 m during the settle check (`sim_sanity.moved`). The pass reads the
+check's own criteria; a far move of one object is not one of them.
+
+**Rulings of the S4 plan that changed a contract**, recorded here (plan
+`docs/superpowers/plans/2026-11-16-s4-phone-capture.md`):
+- 24: several clips of one place are one source (`capture.source.paths`), one shared stride, one camera, a
+  per-clip registration report, and the warn-only pre-flight check `join`.
+- 26: S4 adds its own five gates to the register, logged.
+- 28: `private: true` is a top-level scene key; a private scene's page carries numbers only.
+- 30: `S4.gpu_hours` is the sum of `metrics.seconds` ÷ 3600 over the manifests of the stages with an accelerator,
+  `reloc_real` included; the last session of each stage only, not start-up, not a rerun, not Kaggle's quota.
+- 31: the capture travels to Kaggle as its own private dataset (`world2-capture-<scene>`), without the clips.
+- 32: `proxy.camera_height_clip` takes the metric scale from one clip's cameras; `living_room` leaves it unset,
+  since every loop of the capture of record is at chest height.
+- 34: real-photo re-localisation is the T4 stage `reloc_real`, with a finer second pass (0.1 m, 5°) on every arm.
+- 39: pre-flight check `soft_run` (the longest soft stretch inside a clip); warns above 2.0 s `[estimate]`; no
+  fail level.
+- 40: the lens step stops the capture stage when `focal_aspect` (fy ÷ fx) lies more than 0.10 `[estimate]` from 1;
+  a stage constant, not a gate. It came from the rehearsal on a registered flat clip, whose fit read fy 4.41
+  times fx; the capture of record reads 0.9961.
+- 41: pre-flight check `orientation` warns on a portrait clip; no number, no fail level.
+- 42: the COLMAP mapper runs with `max_model_overlap` 100000 and `max_num_models` 6 `[estimate]`.
+
+**Proxy contract changes of `docs/01` §6** (made on this branch after two failed proxy sessions):
+- The floor fit has a thin-floor path for a floor seen thinly with floaters under it, fitted on the capture's
+  sparse points when they exist, and records `diagnostics.floor_fit` (`7f95613`).
+- `main_cluster` runs in bounded memory with the same result (`923195e`).
+- The overlap rule of `settle_mobility`: a dynamic box that overlaps a neighbour by more than 3 cm on every axis
+  is fixed whatever the two sizes; of two dynamic boxes that overlap, both are fixed (`4814eeb`). On a future
+  proxy run of `mipnerf360_room`, object 11 becomes static; no stored evidence was re-run.
+
+**Consequences.**
+- Nothing is accepted by this ADR. The S4 gates stay logged and their limits stay `[estimate]`; `M4.planning`
+  stays binding at ≥ 50 %, and `living_room` reads `fail` until the owner decides otherwise.
+- For the owner: confirm, change or keep logged each of the four S4 thresholds; choose for
+  `S4.real_reloc_position` between the forms named above or none; answer questions (a) and (b) on planning.
+- A second own place (v1.1) is the next measurement of every limit above.
+- To undo: reject this ADR; no file other than the documents changes with it.
+
+> Note 2026-12-07: split and superseded. The text above is unchanged and stays `proposed` as written; it is no
+> longer the place to decide from. Its observations are the accepted measurement record ADR-041. Its proposed
+> decisions (the contracts S4 changed, GPU accounting, the floor fit, the overlap rule, the open threshold
+> questions) are ADR-042, proposed. Its question (b) on planning is answered by ADR-043. One reading above does
+> not stand: that the re-localisation limit measures the search "not the capture or the photos"; ADR-041 gives
+> the corrected reading.
+
+## ADR-040 — ADR-038 accepted with corrections: `make check-fast` carries the 2-minute limit of NFR-2; undo clause and alternative (b) corrected; tier re-profiled with S4 integrated (accepted, 2026-12-07)
+
+**Context.** ADR-038 (proposed, 2026-11-23) made `make check-fast` the edit loop and moved NFR-2's limit of
+2 minutes to it. The owner's instruction of 2026-12-07 accepts it with corrections. ADRs are append-only, so
+ADR-038's text stays as written, with a note; this ADR is the acceptance, the corrected text and the measurements
+on the tree with S4 integrated. That tree is the branch `int/s4-adr-038-039`: `chore/check-fast-tier` (`ee3e568`)
+with `s4/phone-capture` (`57decc5`) merged in (`b02aec2`), then the evaluation fixes (`63f7704`, ADR-043). It is not
+pushed and not merged into `main`.
+
+**Decision.**
+1. Accepted as ADR-038 states it: `make check-fast` is `lint`, `typecheck`, `test-fast`
+   (`pytest -m "not gpu and not slow"`) and `docs-check`. It is the edit loop, and NFR-2's limit of 2 minutes
+   applies to it.
+2. `make check`, `make test`, `make check-record` and CI stay the full CPU suite. S2's value goldens compare on
+   Darwin/arm64 only and are slow-marked, so the local `make check` on that platform stays the only place they
+   are compared. The gate `M0.check_green` keeps its text and its meaning.
+3. The mark rule is unchanged: a test carries `@pytest.mark.slow` when its call takes 1 s or more, or when it uses
+   a fixture whose setup takes 1 s or more (every user of such a fixture). No test body, assertion, fixture,
+   timeout or `addopts` changes with a mark.
+4. When a spec is integrated, the fast tier is profiled (call time per test, setup time per fixture), the rule is
+   applied, and `make check-fast` is timed again; the counts and times are recorded with the machine and its load.
+5. Correction to alternative (b) of ADR-038. "This cannot close a gap of 3 times" is withdrawn: nothing measured
+   supports it. ADR-038's own figures say the time sits in few places (57 of 986 tests took 355.8 s of a 404.11 s
+   run; one fixture setup took 116 s), and no fixture was optimised and timed. Whether faster fixtures can bring
+   the full suite under 2 minutes is not known. It stays an open option, and it is not ruled out by this ADR.
+6. Correction to the undo clause of ADR-038. "Nothing else depends on them" is wrong. To undo the tier, all of
+   the following change together:
+   - `Makefile`: the targets `test-fast` and `check-fast` and their two names in `.PHONY`.
+   - The marks added for the tier, and only those: the 59 `@pytest.mark.slow` lines added by `d85f87e`, and the
+     81 added at the S4 integration (below). The marker `slow` and 71 marks are older than ADR-038 and stay.
+     `tests/test_main_cluster.py` gained `import pytest` for its mark; the import goes with the mark.
+   - The tests that depend on the targets: `test_check_fast_runs_the_fast_tier_and_no_record` in
+     `tests/test_check_record.py` and `test_make_check_fast_needs_no_node` in `tests/viewer/test_viewer_make.py`.
+   - The documents that name the tier: the `check-fast` lines of `README.md`, `AGENTS.md` and `CLAUDE.md` (the
+     status paragraph and the command list), and the Makefile comment.
+   - NFR-2 in `docs/05-prd.md` (§7) and the "CPU checks" row of its §9: the limit returns to `make check`, which
+     does not meet it (pytest 376 s at best in ADR-038).
+   - S5-A11 in `docs/specs/S5-browser-viewer.md` (status line and the row of §6.1): its time limit is read
+     against `make check` again, and that half of the criterion reads not met.
+   - A superseding ADR records the undo; this ADR and ADR-038 keep their text.
+
+**How the rule was applied at the S4 integration (a reading under load, the orchestrator's, not the owner's).**
+The machine was loaded during every profile (Darwin/arm64, 8 cores; 1-minute load average 14 to 18 during the
+profiles, because of other work on the machine), and the same test's call time often changed by a factor of 2 or
+more between profiles (one test: 0.23 s, 0.51 s and 3.84 s). Load adds time and never removes it, so the lowest time over the profiles is the nearest figure to the test's own cost. A test was
+therefore marked when it met the rule in every profile taken while it was in the tier.
+- First pass, on the merged tree: 43 marks on six test files that came with S4 (`tests/test_floor_thin.py` 3,
+  `test_lens.py` 5, `test_metric_scale.py` 1, `test_multi_clip.py` 11, `test_portrait_frames.py` 1,
+  `test_preflight.py` 22). The tests written with the evaluation fixes carry 25 marks by the same rule
+  (`tests/test_planning_validity.py` 5, `tests/test_relocalize_real.py` 20; commit `63f7704`).
+- Two profiles of the tier after that (1125 tests each; pytest 125.28 s and 123.75 s with the profiling plugin;
+  load 14.2 → 16.5 and 14.0 → 17.2): 66 tests met the rule in the first, 26 in the second, 14 in both. The 14
+  were marked with 13 marks (one is on a test with two parameter sets): `test_blocked_decision.py` 1,
+  `test_blocked_probe.py` 3, `test_edit_cli.py` 1, `test_jepa.py` 2, `test_main_cluster.py` 1,
+  `test_open_layout.py` 1 (it uses `capture_dir`, setup 3.36 s and 2.02 s), `test_planning_validity.py` 2 (they
+  use `tiny`, setup 1.03 s and 1.16 s), `test_refiner.py` 1, `test_stages_and_kaggle.py` 1.
+- A third profile, of the tier without those 14 (1111 tests; pytest 96.45 s with the plugin; load 14.1 → 18.4):
+  18 tests met the rule; none of them met it in all three profiles.
+- Not marked, and near the limit: 68 tests of the tier met the rule in one profile (54) or in two (14) of the
+  three. 26 did so by their own call time (`test_blocked_probe.py` 5, `test_jepa.py` 5, `test_blocked_decision.py`
+  4, `test_acceptance_report.py` 2, `test_sim_rollout_render.py` 2, and one each in `test_capture_no_torch.py`,
+  `test_capture_registration.py`, `test_dense_alignment.py`, `test_edit_cli.py`, `test_edit_plan.py`,
+  `test_edit_stage.py`, `test_floor_thin.py`, `test_open_layout.py`). 42 did so only through a fixture: the 41
+  viewer tests that use `viewer_ws` (setup 1.21 s, 0.77 s and 0.36 s in the three profiles) and one user of
+  `remote` in `test_blocked_decision.py` (2.01 s, 0.42 s, 0.73 s). A stricter reading (mark what met the rule in
+  any profile) would take these 68 out of the edit loop; it was not taken, because one loaded reading of 1.21 s
+  would then remove every viewer test from the loop. The owner may choose it.
+
+**Measured (2026-12-07, tree of this commit, Darwin/arm64, 8 cores, machine not idle).**
+- Tests: 1340 collected; 1 GPU test deselected; `make check` runs 1339; the fast tier runs 1111; 228 are slow.
+  `@pytest.mark.slow` lines: 71 before ADR-038, 130 at `d85f87e` and at the merge `b02aec2`, 211 now.
+- `make check-fast`, three runs in a row, each exit 0 and `1111 passed, 229 deselected`: 72 s, 40 s and 40 s wall
+  (pytest 67.10 s, 36.83 s, 37.15 s). 1-minute load average before → after each run: 18.6 → 18.7, 18.7 → 13.1,
+  13.1 → 10.6. With `node`, `npm` and `npx` absent from `PATH` (`uv` present): exit 0, 40 s wall, pytest 36.84 s,
+  load 9.3 → 7.6. The limit of 120 s holds in all four runs. No idle-machine figure exists.
+- ADR-038's figures for comparison (tree `d85f87e`, 2026-11-23, load 8 to 16): 848 tests in the tier, 46 s, 42 s
+  and 43 s wall. The tier has 263 tests more and takes about the same time when the load is about the same; at a
+  load of 18 it took 72 s.
+
+**Alternatives.**
+- (a) and (c) of ADR-038 stay rejected for the reasons given there.
+- (b) of ADR-038, faster fixtures, is open (decision 5). It would be additional to the tier, not a replacement,
+  unless a measurement shows the full suite under 2 minutes.
+- Mark by the union of the profiles instead of their intersection: described above; open to the owner.
+- Enforce the limit in CI or in a test: not done. A wall-time assertion fails on a loaded machine for reasons that
+  are not the code's.
+
+**Consequences.**
+- NFR-2 reads `make check-fast` under 2 minutes (`docs/05-prd.md` §7 and §9). No gate, threshold, evidence file,
+  register entry or CI file changes.
+- S5-A11's time limit is read against `make check-fast`. The times above are from the integration branch, which
+  is not on `main`, so the criterion's box stays open until the tier is merged and timed there. S5 is not
+  accepted by this ADR.
+- The fast tier does not run the slow tests. Before a commit is recorded or merged, `make check` (full) is what
+  counts; a red slow test is seen only there or on CI, and the S2 value goldens only in the local full run on
+  Darwin/arm64.
+- Nothing enforces the 1 s rule or the 2-minute limit. Marks are set by hand from profiles, a new test is
+  unmarked by default, and the tier can drift. It is profiled and timed again at each integration (decision 4).
+- The times depend on the load of the machine. A run above 120 s on a loaded machine is a reason to profile, not
+  yet a breach; a run above 120 s at low load is a breach.
+- To undo: decision 6.
+
+## ADR-041 — `living_room` measurement record: what the one S4 run measured (accepted, 2026-12-07)
+
+**Context.** ADR-039 (proposed, 2026-12-04) holds in one text what the S4 run on `living_room` measured and what
+was proposed to follow from it. The owner's instruction of 2026-12-07 splits the two: the observations are
+accepted as a record (this ADR); the decisions stay proposed, in ADR-042. ADR-039's text and heading are not
+edited; a note under it points here. No stage was re-run for this record and no stored file was regenerated.
+Every number is read from the stored acceptance report, the results page, the pulled stage files under
+`out/kaggle/living_room/` and `out/capture/living_room/`, `docs/03` §4.8 and `docs/runbooks/phone-capture.md`
+("The chain on Kaggle"). Two figures are computed for this record from the pulled `real-reloc.json` and are
+marked so.
+
+**Decision.** The record below is accepted as what was measured. Accepting it accepts nothing else:
+- Spec S4 is not accepted. The S4 gates stay logged and their limits stay `[estimate]`.
+- No logged gate becomes binding, no threshold changes and no gate changes.
+- The recorded verdict stands: `living_room` reads `fail`.
+
+**Provenance.**
+- Capture: four recordings of the place. The first three failed and are in "Failed attempts". The capture of
+  record is the fourth, 2026-12-03: two landscape phone clips (`IMG_1820`, `IMG_1821`), 221.2 s, 610 frames kept,
+  one COLMAP model, camera model OPENCV, 61,405 points, reprojection error 0.638 px; undistortion moved pixels by
+  up to 9.92 px and kept 0.9730 of the area. The owner's statement of 2026-12-03 says nothing sensitive is in view.
+  Capture ran on the development machine.
+- Upload: the private dataset `world2-capture-living-room` v1, without the clips. Every kernel is private. No
+  image of the place is in git.
+- Code: recon ran at `world2-src` 65 (`cb0a1fe`); the later stages at 67 (`4814eeb`).
+- Kernels (free T4, 2026-12-03 and 2026-12-04): proxy v3, name_objects v2, every other stage v1.
+- Stage seconds (the last session of each stage): recon 726.55, proxy 513.87, name_objects 256.48 (CPU),
+  rollouts 743.00, reloc_real 1380.61, jepa_features 248.52, jepa_train 4290.96, jepa_plan_eval 210.13,
+  eval 12.97 (CPU).
+- Acceptance report: `docs/results/living_room.acceptance.json`, made 2026-12-04 from a clean tree at `3f2153a`.
+  SHA-256 at the time of this record: acceptance report `044d78b7…7b12a3`, `docs/results/living_room.json`
+  `92220c38…23598b`, `docs/results/living_room.md` `36ea65bb…11095d`.
+
+**Failed attempts.**
+- Recording 1 (2026-11-24, portrait): `registered_frac` 0.648.
+- Recording 2 (2026-12-01, portrait): 0.501; the pre-flight check failed.
+- Recording 3 (2026-12-02, landscape): 0.48; the pre-flight check failed. It has no owner statement and was not
+  uploaded.
+- Proxy v1: killed for memory after 435.1 s (0.1209 GPU-h). Before it died, the floor fit on the Gaussian means
+  held 11 inliers and gave scale 0.077 (the capture of record reads 0.9592).
+- Proxy v2: the settle check failed after 598.7 s (0.1663 GPU-h): `max_speed` 8.1016 m/s, object 46 moved
+  15.79 m. Its manifest read `done`.
+- The two failed proxy sessions took 0.2872 GPU-h together. They are not inside `gpu_hours.total`.
+
+**What was measured.** Acceptance: `fail`; binding gates 16 pass, 1 fail, 6 pending, 1 exception; 9 not in scope.
+
+| Gate | Kind | Limit | Measured | Result |
+|---|---|---|---|---|
+| `S4.registered_frac` | logged | ≥ 0.9 `[estimate]` | 0.9262 (565 of 610; 0.9362 and 0.9132 by clip) | pass |
+| `S4.real_reloc_position` | logged | ≤ 0.1 m `[estimate]` | 0.2242 m median, 40 of 71 held-out frames | fail |
+| `S4.real_reloc_rotation` | logged | ≤ 5° `[estimate]` | 3.299° median | pass |
+| `S4.gpu_hours` | logged | ≤ 6 `[estimate]` | 2.2538 (`gpu_hours.total`) | pass |
+| `S4.scale_error` | logged | — | no `scale_check` stage exists | not in scope |
+| `M4.planning` | binding | ≥ 0.5 | 0.0 recorded, from zero episodes | fail |
+| `M4.latent_gain` | binding | — | 0.3798 | pass |
+| `M4.pose_error` | binding | — | 0.06706 m | pass |
+| `M4.critic_auroc` | binding | — | 0.8404 (wrong-actions 0.5511) | pass |
+| `M4.blocked_auroc` | logged | — | 0.9599 | pass |
+| `M2.mjcf_settles` | binding | — | deterministic; penetration 3.733e-05 m | pass, with the caveat below |
+
+Pending: `M0.check_green`, `M1.ply_opens`, `M1.resume_steps`, `M1.resume_psnr`, `M3.silhouette_alignment`,
+`M3.throughput`. Exception: `M3.depth_alignment`.
+
+- Proxy v3 (the world of record): 69 objects, 10 dynamic; mobility `on_floor` 22, `supported` 5,
+  `fixed_unsupported` 21, `fixed_overlap` 3, `fixed_thin` 6; floor polygon 129.36 m²; mask IoU median 0.511;
+  final speed after the settle 0.001819 m/s.
+- Rollouts: 300 × 60 frames; stopped 46 %, blocked 11.5 %, mean speed 0.137 m/s.
+- GPU-hours by stage (the rule of the report): recon 0.2018, proxy 0.1427, rollouts 0.2064, jepa_features
+  0.0690, jepa_train 1.1919, jepa_plan_eval 0.0584, reloc_real 0.3835; total 2.2538. This is stage time inside
+  the kernel from each stage's last session. It is not the total spend and not Kaggle's quota: the failed proxy
+  sessions (0.2872 h) and kernel start-up are outside it, and Kaggle's quota page read 0.00 h before the chain
+  and 2.67 h after.
+
+**Re-localisation: the arms and the controls.** 40 of 71 held-out frames; each search starts 0.10–0.25 m and
+5–12° from the COLMAP pose; the fine pass steps 0.1 m and 5°; `gain_offset` is off.
+
+| Arm | What is at the reference | Median | Worst | Within both limits |
+|---|---|---|---|---|
+| `real` | the photo | 0.2242 m, 3.299° | 0.567 m, 10.89° | 0.175 |
+| `control_rendered` | the splat's own render | 0.2316 m, 3.246° | 0.588 m, 7.10° | 0.225 |
+| `control_no_offset` | the photo, search started at the reference | 0.000 m, 0.00° | 0.137 m, 0.00° | 0.95 within one step |
+
+- The start is 0.1917 m from the reference at the median. The search ends closer than it started in 15 of 40
+  frames on the photos and in 13 of 40 on the rendered control.
+- Computed for this record from the per-frame rows: `real` minus `control_rendered` is 0.000 m at the median and
+  −0.0007 m on average; 19 of 40 frames end at the same position in both arms, 12 end farther on the photo and
+  9 closer; the largest difference on one frame is 0.367 m. Within 0.1 m: 8 of 40 (photos), 9 of 40 (control).
+
+**Reading of the re-localisation result (corrects ADR-039).** ADR-039 says the limit "measures the search from an
+offset start of 0.10–0.25 m, not the capture or the photos". The controls do not carry that much.
+- What they show: the search misses the limit by about the same amount when the splat's own render stands in
+  for the photo. So the error cannot be put on the photos alone; from this start, the search fails on its own
+  render.
+- What they do not show: that capture quality does not matter. The splat, the cameras and the proxy all come
+  from the same capture, so the rendered control is not independent of it; another capture could move both
+  arms. And while the search fails on the control, the test cannot see a photo effect smaller than the search
+  error.
+- The no-offset control shows only that the search holds a pose it is given.
+
+**Planning.** The stage requested 20 goals and completed none in any of the four arms; the stored
+`success_rate` 0.0 is a reading from zero episodes, and the stored gate reads `fail`. A local diagnosis of
+2026-12-04 on the proxy v3 program with the stage's settings (`out/diagnosis/living_room/plan-eval-free-floor/`):
+the coverage mask blocks 63.6 % of the 0.1 m grid; at the stage's inflation of 0.35 m, 0.72 m² of free floor is
+left in six pieces; sampler seeds 0, 1 and 2 gave 0, 0 and 1 of 20 goals. The stored verdict was made under the
+gate contract of that day and is kept as history; ADR-043 changes how such a run reads from now on.
+
+**`M2.mjcf_settles` caveat.** The gate passes on its own criteria: final rest, penetration and determinism.
+During the settle check object 51 moved 1.489 m and object 25 moved 0.114 m (`sim_sanity.moved`). A far move is
+not one of the gate's criteria. No displacement limit exists and none is set here; a limit would be its own
+proposed decision.
+
+**Limitations.**
+- One capture of one place, one seed, one run. No number here sets a threshold.
+- The M4 gates that pass were measured on rollouts whose motion is confined to small pieces of floor; they say
+  less than the same gates on the room.
+- `registered_frac` is the share of the 610 kept frames that COLMAP registered, not of every frame recorded.
+- GPU-hours are stage time, as defined above.
+- The stored `docs/results/living_room.json` holds 20 `NaN` tokens. It is kept as it is.
+- The re-localisation stage ran with a resume key that did not cover the inputs' contents (fixed on
+  2026-12-07, ADR-043). The run of record is kernel v1 of `reloc_real`, which had no earlier output of its own
+  to resume from, so no stale row is expected in it; a resumed run before the fix would not have this assurance.
+
+**Consequences.**
+- `docs/03` §4.8 and the runbook keep the full findings; where they repeat ADR-039's reading of the
+  re-localisation result, they are corrected to the reading above.
+- The stored reports of `living_room` are unchanged and stay the evidence of this record.
+- To undo: supersede this record with a new ADR. The stored files do not depend on it.
+
+## ADR-042 — What S4 changed in the capture, report and proxy contracts, and what stays to decide (proposed, 2026-12-07)
+
+**Context.** ADR-039 proposed, in one text, the readings of the S4 thresholds, eleven plan rulings that changed
+a contract, and three proxy changes. The measurements are now the accepted record ADR-041. This ADR holds what
+is left to decide. The code for every item is on the branch `s4/phone-capture` and is in no accepted line:
+`main` does not hold S4. The census figures below were made on 2026-12-07 by applying the present
+`settle_mobility` to the stored programs; no proxy stage was re-run.
+
+**Decision (proposed).** Three groups. The owner may accept the ADR as a whole or group by group.
+
+**Group 1 — changes that keep behaviour (no contract change; nothing for the owner to decide).**
+- `main_cluster` runs in bounded memory (`923195e`). Both paths return the same points in the same order;
+  `tests/test_main_cluster.py` holds them equal to a copy of the earlier code.
+- The floor fit's RANSAC candidate path is unchanged by `7f95613`; `tests/test_floor_thin.py` holds it equal to
+  goldens.
+They are listed so that they are not mistaken for contract changes.
+
+**Group 2 — contract changes.**
+
+*Capture and report (plan `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`):*
+- 24: several clips of one place are one source (`capture.source.paths`): one stride, one camera, a per-clip
+  registration report, and the warn-only pre-flight check `join`.
+- 26: S4 adds five gates to the register, all logged.
+- 28: `private: true` is a top-level scene key; a private scene's page carries numbers only.
+- 31: the capture travels to Kaggle as its own private dataset (`world2-capture-<scene>`), without the clips.
+- 32: `proxy.camera_height_clip` takes the metric scale from one clip's cameras; unset by default.
+- 34: real-photo re-localisation is the T4 stage `reloc_real`, with a finer second pass (0.1 m, 5°) on every arm.
+- 39: pre-flight check `soft_run`; warns above 2.0 s `[estimate]`; no fail level.
+- 40: the lens step stops the capture stage when `focal_aspect` lies more than 0.10 `[estimate]` from 1; a
+  stage constant, not a gate.
+- 41: pre-flight check `orientation` warns on a portrait clip.
+- 42: the COLMAP mapper runs with `max_model_overlap` 100000 and `max_num_models` 6 `[estimate]`.
+
+*GPU accounting (ruling 30):* `S4.gpu_hours` reads `gpu_hours.total`: the sum of `metrics.seconds` ÷ 3600 over
+the manifests of this scene's stages whose `configs/kaggle/<stage>.yaml` names an accelerator, `reloc_real`
+included. It is stage time inside the kernel from each stage's last session. It leaves out kernel start-up, an
+earlier session of a resumed stage and a failed session, and it is not Kaggle's quota. So it is a lower bound
+on what the chain took, not the spend. If the owner wants a limit on spend, that is a different quantity and
+would need its own definition; none is proposed here.
+
+*Floor fit (`7f95613`):* when no RANSAC plane holds 5 % of the points, `fit_floor` returns the thin-floor plane
+in place of the earlier lowest-decile fallback, fitted on the capture's sparse points when at least 100 are
+finite; the proxy manifest records `diagnostics.floor_fit`. A scene whose fit takes a candidate is not changed.
+A scene that took the old fallback would get another floor on a re-run. The stored proxy manifests of the room
+and the garden were written before `diagnostics.floor_fit` existed, so the path they took is not recorded
+`[verify]`.
+
+*Overlap rule (`4814eeb`):* in `settle_mobility`, a dynamic box that overlaps any other box by more than 3 cm
+on every axis is fixed, whatever the two sizes and the neighbour's mobility. Before, a neighbour of smaller
+volume was skipped. No threshold or default changed.
+
+**The overlap rule changes the physics of future scenes.** It decides which objects the simulator may move, so
+it changes what a rollout can contain.
+- Census, 2026-12-07 (present rule on stored programs): `mipnerf360_room` proxy v2: 67 objects, dynamic 9 → 8,
+  object 11 becomes static. `living_room` proxy v2: 69 objects, dynamic 11 → 10, object 46 becomes static (the
+  object that moved 15.79 m). `mipnerf360_garden`: 39 objects, dynamic 5 → 5, no change. SimRoom: 8 objects, no
+  change. A census reads a settled, stored program; a proxy re-run may differ in more than this.
+- Compatibility: the `scene_program.json` schema stays v1. But a room proxy re-run from this tree gives another
+  program: object 11 static, so another program hash. Rollouts are deterministic per seed and program hash, so
+  the rollouts, the JEPA features and training, the plan evaluation, the critic and the edit and viewer
+  evidence built on the old program do not carry over. The stored room evidence is valid for the program it
+  names and for no other.
+- No stored evidence was re-run under the rule. The room's and the garden's acceptance reports were made
+  before it.
+- Validation before any room evidence is regenerated: re-run the room proxy from this tree; read `mobility`,
+  the dynamic count and `sim_sanity` (determinism, penetration, `moved`); compare with the stored program;
+  then decide on the downstream chain as its own task with its own GPU budget. None of this is done or
+  scheduled here.
+- Rollback: revert the `4814eeb` change in `src/world2/proxy/objects.py`, `tests/test_settle_mobility.py` and
+  `docs/01` §6. After a rollback the `living_room` world of record (proxy v3) cannot be made again from the
+  tree: without the rule, proxy v2 failed the settle check. ADR-041 and the stored `living_room` reports would
+  then need a note saying so. A re-run of any scene made under the rule would have to be re-made.
+
+**Group 3 — open, not chosen here.**
+- The four S4 thresholds: confirm, change or keep logged each. Recommendation, as in ADR-039: keep all logged
+  and `[estimate]` until a second own place.
+- `S4.real_reloc_position`: a gate that reads the real arm against the rendered control, or a search that
+  meets the limit on the rendered control first, or neither. With ADR-041's reading, the present result does
+  not separate the search from the capture.
+- A proxy that leaves drivable floor in a cluttered real room (ADR-039, question (a)). Question (b), "not
+  measurable" in place of 0.0, is answered by ADR-043.
+- A displacement criterion for `M2.mjcf_settles` (object 51 moved 1.489 m): none is proposed.
+
+**Alternatives.**
+- Accept group 2 as a whole with S4. Then the overlap rule and the thin-floor path become the contract for
+  every scene, and the room's next proxy run differs from its evidence of record.
+- Scope the overlap rule to new scenes by a config key that keeps the old pass for the room. It keeps the
+  room's program reproducible, at the cost of two physics rules in one tree; the old pass is the one that
+  launched object 46.
+- Reject the overlap rule. See "Rollback".
+
+**Consequences.**
+- Nothing is accepted by this ADR. Until the owner decides, the code stays on the S4 branch and on the
+  integration branch `int/s4-adr-038-039`, and `main` is unchanged.
+- To undo: reject the ADR group by group. Rejecting group 2 means reverting the named commits with their
+  tests and their `docs/01` text (for the overlap rule, the steps under "Rollback"); rejecting the capture and
+  report rulings means reverting them on the S4 branch, which is S4's own work and has no smaller unit.
+  Rejecting only the documents changes no behaviour.
+- For the owner: accept or reject group 2 (the overlap rule may be decided apart from the rest), and answer
+  group 3.
+
+> Note 2026-12-07: superseded by ADR-044 (proposed). The text above is unchanged and stays `proposed` as
+> written; it is no longer the place to decide from. A review on the same day found that its rollback for the
+> overlap rule is incomplete and is not a plain revert, that the thin-floor path's new way to stop the proxy
+> stage and the reach of rulings 40 and 42 are not stated, that `S4.gpu_hours` can pass on an incomplete sum,
+> that it gives no recommendation on group 2, and that the census names no source. Three wordings above do not
+> stand as written: ruling 26 against "the four S4 thresholds" (five gates were added; `S4.scale_error` belongs
+> to v1.1), "proxy v2 failed the settle check" (its `sim_sanity.ok` is false while its manifest reads `done`),
+> and `7f95613` named under both group 1 and group 2 without saying which part of the commit is which. ADR-044
+> restates every item.
+
+## ADR-043 — Evaluation validity: a planning run needs 20 completed goals to be judged, real-photo resume is bound to its inputs, and report JSON is strict (accepted, 2026-12-07)
+
+**Context.** The review of ADR-039 and of the `living_room` evaluation (2026-12-06/07) found three defects in
+how the evaluation reports, none of them in a measured number.
+- `M4.planning` on `living_room` reads `fail` at 0.0 although no episode ran (20 goals requested, 20 skipped
+  at sampling, 0 completed). The gate's own text says "on 20 navigation goals", but the register compared the
+  rate alone, and the evaluation wrote 0.0 for a rate over zero episodes and NaN for the means.
+- The `reloc_real` checkpoint was keyed by scene, renderer kind, frame names and settings. A checkpoint made on
+  other images, cameras, splat or scene program with the same names would have been resumed.
+- `report.json` held bare `NaN` (20 in the stored `living_room` report), which is not JSON; the page printed
+  "nan"; the real-photo section printed the start offsets and the step from constants in the code, not from
+  the record; the GPU-hours section listed stages the scene never declares as "not found".
+The owner's instruction of 2026-12-07 decides the contract; this ADR records it.
+
+**Decision.**
+1. *Planning validity (contract correction).* `M4.planning` is judged only when at least 20 goals completed
+   (`configs/gates.yaml`: `count_key: planning.n_goals`, `min_count: 20`). With fewer the gate is `pending`
+   with a reason ("insufficient measurement: N of the 20 required goals completed", or "not measurable: 0 of
+   the 20 required goals completed" followed by the file's reason), never `pass` or `fail`. The threshold
+   (success ≥ 0.5) is unchanged. The gate block carries `count {key, value, required}`.
+   Each planning block counts `n_requested_goals`, `n_sampled_goals`, `n_completed_goals`,
+   `n_sampling_skipped_goals` and `n_budget_unexecuted_goals`; `n_goals` is the completed count;
+   `evaluation_status` is `not_measurable`, `incomplete` or `complete`. With no completed goal every rate and
+   mean is `null` and `not_measurable_reason` says why. The stage writes `planning_status`, and is `partial`
+   when the budget left a sampled goal unexecuted or skipped an ablation. A run whose goals were all skipped at
+   sampling ran to its end, so its manifest stays `done`; `planning_status`, the results page ("done · planning
+   not measurable") and the gate's reason say what it measured (`docs/01` §4).
+2. *Stored reports are history.* `docs/results/living_room.acceptance.json` keeps its `fail` and its 0.0 as
+   recorded on 2026-12-04, and the page and the README scoreboard built from it are unchanged. Nothing was
+   regenerated. Checked into a scratch directory on 2026-12-07 with `--no-docs`: on the same evidence
+   `world2 acceptance` now reads `M4.planning` `pending` (not measurable, value null) and the scene `pending`
+   (16 pass, 0 fail, 7 pending, 1 exception, 9 not in scope); room and garden read `M4.planning` `pass` as
+   before, with a count of 20 of 20. Only an explicit `make acceptance SCENE=living_room` writes the new
+   reading, and that is the owner's to run.
+3. *Real-photo resume.* `real-reloc.progress.json` is `world2.real-reloc-progress/2`. Its key holds the scene,
+   the renderer's kind and the settings that change its image, the record's config, the effective settings
+   (recon `downscale` and `max_image_side`, `max_frames`, `n_held_out`, `frame_indices`), the frame names, and
+   a fingerprint of the inputs: per frame the image and camera, and the SHA-256 of the proxy's `splats.pt` and
+   `scene_program.json` (which carries `world_T_recon`). A checkpoint is used only under an equal key; a
+   legacy (`/1`), unknown, unreadable or malformed checkpoint is rejected, the reason is logged and written to
+   the manifest (`diagnostics.resume.rejected`, field names only), and the frames are run again. The recon
+   settings are read from the producing recon run's manifest when it states them, else from the repository
+   config with a warning; a difference between the two is recorded.
+4. *Strict report JSON.* `write_report`, `world2 report` and `world2 acceptance` write with `allow_nan=False`
+   after replacing every NaN or infinite number by `null`; the replaced paths are listed under
+   `nonfinite_nulls`. The page prints "—" for such a value. `load_json` still reads the older files.
+5. *Report text from the record.* The real-photo section takes the start offsets, the search steps, the seed,
+   the arm order and the step of `within_one_step_share` from `real-reloc.json` (`config`, `arm_order`,
+   `one_step`, the last two new and outside the resume key) and prints "not recorded in this report" for an
+   older record, never the code's defaults. `gpu_hours` keeps `per_stage`, `total`, `rule` and `not_found`
+   and adds `chain` (the `stages:` of `configs/evidence/<scene>.yaml`), `chain_source`, `outside_chain` and
+   `missing`; the page lists the two groups apart and says the total is a lower bound when a declared stage
+   is missing. The definition of the sum is unchanged: the last session's stage seconds of each accelerator
+   stage found, which is neither the spend of all attempts nor Kaggle's quota.
+6. *Settle move, information only.* The scoreboard gains the row "largest move during the settle" after the M2
+   and M3 settle rows (on `living_room`: object 51, 1.489 m), with the words that the gate checks final rest,
+   penetration and determinism, not the move. No gate, threshold or register entry changed; a displacement
+   criterion would need its own proposed ADR (ADR-042, group 3).
+
+**Alternatives.**
+- Read fewer than 20 completed goals as `fail`. A place with no drivable floor would then fail a planner that
+  never ran, and a run cut by the budget would fail on its sample size; the instruction of 2026-12-07 chose
+  `pending`.
+- Mark the empty run `partial`. `partial` means "cut by the budget, resume to go on" in every stage; a run
+  that skipped all goals at sampling gives the same result when run again. Changing it is one line in
+  `stage_jepa_plan_eval` and one test, if the owner prefers it.
+- Regenerate the `living_room` reports. Refused: they are evidence of the run as it was read on 2026-12-04.
+- Keep writing NaN and teach readers to accept it. Any strict JSON reader fails on the file.
+
+**Consequences.**
+- A scene's `M4.planning` can no longer pass or fail on fewer than 20 completed goals. S2's evaluation (80
+  goals) and the room and garden evidence (20 of 20) are unaffected.
+- A `reloc_real` checkpoint from before this change is rejected once and its frames run again. No stored
+  record is touched.
+- A new report of an older run differs from its stored copy in these places only: `null` where NaN stood and
+  the `nonfinite_nulls` list, the `gpu_hours` split, the planning wording, the settle-move row and the
+  real-photo text. Stored pages are not rewritten; `make docs-check` covers only the generated gate blocks.
+- Limits, as built: the headline planning run has no stop check between goals (only the ablations have), so
+  today only an ablation makes the stage `partial`, and the headline path is tested by injecting a stop;
+  stage `metrics.json` files are still written by `save_json` and may hold NaN (for example
+  `blocked_head.auroc` in a SimRoom run), only the reports are strict; the acceptance reason text of a gate
+  whose evidence value is NaN still says "got nan" (a string, so the JSON stays strict).
+- To undo: (1) remove `count_key` and `min_count` from `M4.planning` and its sentence in `docs/03` §2 (the
+  counts in the planning block can stay; they are additive); (3) a `/2` checkpoint is not read by older code,
+  which starts again, so reverting needs no migration; (4)–(6) revert the report commits; older readers ignore
+  the added keys. Tests: `tests/test_planning_validity.py`, `tests/test_relocalize_real_resume.py`,
+  `tests/test_report_correctness.py`.
+
+## ADR-044 — ADR-042 restated: the S4 contract changes with their reach, failure modes, complete rollback and a recommendation each (proposed, 2026-12-07)
+
+**Context.** ADR-042 holds the decisions ADR-039 left open. A review of it on 2026-12-07 found eight gaps:
+(1) the rollback of the overlap rule names three files of six and is not a plain revert; (2) the thin-floor
+path can stop the proxy stage where the earlier fallback never did, and refines its plane differently;
+(3) `S4.gpu_hours` reads the total alone, so it can pass on an incomplete sum, and the stages the sum leaves
+out by name are not stated; (4) group 2 carries no recommendation, and `7f95613` stands in two groups;
+(5) the room's own evidence on object 11 is missing; (6) rulings 40 and 42 have no reach, compatibility or
+rollback; (7) the census names no source, and the garden's is not a proxy artifact; (8) three wordings are
+loose. This ADR supersedes ADR-042 as the place to decide from. ADR-042's text is kept, with a note.
+
+The figures marked "local check" were made on 2026-12-07 on this machine, on the CPU, from stored programs
+under the main tree's `out/` (not in git) with the code of `int/s4-adr-038-039` at `adf13ce`. They are
+indications, not gate evidence. No stage was re-run, no GPU job was started, and nothing under `out/` or
+`docs/results/` was written.
+
+**Decision (proposed).** Part A states two facts. Part B holds four decisions, each with what changes, whom it
+reaches, how it can fail, how to take it back and a recommendation. Part C holds the questions left open. The
+owner may decide B1 to B4 one by one.
+
+**Part A — behaviour that is kept (nothing to decide).**
+- `main_cluster` runs in bounded memory (`923195e`). Both paths return the same points in the same order;
+  `tests/test_main_cluster.py` holds them equal to a copy of the earlier code.
+- `7f95613` has two parts. In `fit_floor` it changed one branch only, the one taken when no RANSAC candidate
+  exists. The hypothesis loop, the choice among candidates and the final least-squares fit on the inliers are
+  as before, and `tests/test_floor_thin.py` holds the candidate path equal to goldens. That part is the fact
+  listed here. The branch it replaced is the contract change B3.
+
+**Part B — contract changes.**
+
+**B1. Capture and report (plan `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`).**
+- 24: several clips of one place are one source (`capture.source.paths`): one stride, one camera, a per-clip
+  registration report, and the warn-only pre-flight check `join`.
+- 26: S4 adds five gates to the register, all logged: `S4.registered_frac`, `S4.real_reloc_position`,
+  `S4.real_reloc_rotation`, `S4.gpu_hours` and `S4.scale_error`. The fifth belongs to v1.1 and is not measured
+  on `living_room` (its stored reason: "scene declares no scale_check stage"). So four thresholds have a
+  measurement and are the ones part C asks about.
+- 28: `private: true` is a top-level scene key; a private scene's page carries numbers only.
+- 31: the capture travels to Kaggle as its own private dataset (`world2-capture-<scene>`), without the clips.
+- 32: `proxy.camera_height_clip` takes the metric scale from one clip's cameras; unset by default.
+- 34: real-photo re-localisation is the T4 stage `reloc_real`, with a finer second pass (0.1 m, 5°) on every arm.
+- 39: pre-flight check `soft_run`; warns above 2.0 s `[estimate]`; no fail level.
+- 40: the lens step stops the capture stage when `focal_aspect` (fy ÷ fx) lies more than 0.10 `[estimate]`
+  from 1 (`FOCAL_ASPECT_LIMIT` in `src/world2/capture/lens.py`, `5a785ca`, 2026-11-27).
+- 41: pre-flight check `orientation` warns on a portrait clip.
+- 42: the COLMAP mapper runs with `max_model_overlap` 100000 and `max_num_models` 6 `[estimate]`
+  (`MAPPER_MAX_MODEL_OVERLAP`, `MAPPER_MAX_NUM_MODELS` in `src/world2/capture/colmap.py`, `171881d`,
+  2026-12-02). COLMAP's own defaults are 20 and 50.
+
+*Reach of 40 and 42.* Both are constants in the code, not gates and not config keys, so they hold for every
+scene that reaches them. The capture stage returns early for a `fetched` and for a `simroom` source, before
+either step. The mapper runs only when the stage fits the poses itself (`pose_source: colmap`, the default);
+the lens step runs after the mapper, or for a `colmap_dir` source whose camera model has distortion. Of the
+scenes in `configs/scene/` that is `living_room` and `rehearsal_flat` (`kind: video`), and every later clip or
+photo scene. `mipnerf360_room`, `mipnerf360_garden`, `playroom` and SimRoom are not reached.
+
+*Compatibility.* The `living_room` capture of record was made with both (runbook §10 lists the mapper
+options). A capture stage run on a clip before `171881d` may register another set of frames than the same clip
+does now, because a model is no longer stopped at 20 frames shared with an earlier one. A lens fit that passed
+before `5a785ca` with unequal focal lengths now stops the stage; none is known. The S1 evidence of the room,
+the garden and SimRoom (reports of 2026-11-16) predates both commits and is not reached by them.
+
+*Rollback.* 40: remove the check in `lens.py` with its tests in `tests/test_lens.py`, and its sentences in
+`docs/01` §6.1, S4 spec §6.3 step 5 and §9, and the runbook; the recorded figure `focal_aspect` may stay, it
+only adds a key. 42: set the two constants back to 20 and 50 in `colmap.py`, with `tests/test_colmap_mapper.py`
+and the sentences in `docs/01` §6.1, S4 spec §6.4 and the runbook's settings table. Neither is a plain
+`git revert`: checked on 2026-12-07, the document hunks of both commits and the `colmap.py` and test hunks of
+`171881d` no longer apply in reverse, because later commits changed the same lines. Whether the fourth
+recording still registers with COLMAP's defaults was not measured `[verify]`; if it does not, the
+`living_room` capture of record cannot be made again after a rollback of 42. The other eight rulings are S4's
+own work and have no smaller unit than the S4 branch.
+
+*Recommendation.* Accept B1 as built. Both figures stay `[estimate]`.
+
+**B2. GPU accounting (ruling 30).**
+- The definition is unchanged from ADR-042 and ADR-043 item 5. `gpu_hours.total` is the sum of
+  `metrics.seconds` ÷ 3600 over the manifests of this scene's stages whose `configs/kaggle/<stage>.yaml` names
+  an accelerator. It is stage time inside the kernel from each stage's last session. It leaves out kernel
+  start-up, an earlier session of a resumed stage and a failed session, and it is not Kaggle's quota.
+- Twelve stages are counted today: `recon`, `proxy`, `rollouts`, `jepa_features`, `jepa_train`,
+  `jepa_plan_eval`, `reloc_real`, `refiner_probe`, `refiner_train`, `refiner_eval`, `edit`, `blocked_motion`
+  (`accelerator_stages`, local check). `capture`, `name_objects` and `eval` name no accelerator. Four names are
+  left out by a constant whatever their config (`NOT_IN_CHAIN` in `src/world2/eval/report.py`): `smoke`,
+  `fetch_data`, `fetch_models`, `synthetic_dense_alignment`. Of these, `smoke` and
+  `synthetic_dense_alignment` do name a T4; their time is in no scene's sum.
+- The gate reads the total alone (`configs/gates.yaml`: `evidence: {source: eval_report, key:
+  gpu_hours.total}`, `<=` 6.0, logged). Neither `src/world2/eval/gates.py` nor `acceptance_report.py` reads
+  `gpu_hours.missing`. A stage whose manifest is not found is not counted, so the sum can only be short, and
+  the gate compares it with an upper limit. A chain with a declared GPU stage whose manifest is not found can
+  therefore read `pass`. The results page says the total is a lower bound in that case (ADR-043); the gate
+  does not.
+- This did not happen on `living_room`. Its stored report (made before the split of ADR-043) lists five stages
+  under `not_found`: `refiner_probe`, `refiner_train`, `refiner_eval`, `edit`, `blocked_motion`. Read against
+  `configs/evidence/living_room.yaml`, all five lie outside the declared chain, so 2.2538 h is the whole sum of
+  the declared chain by the definition. Beside it, the two failed proxy sessions took 0.2872 h (ADR-041) and
+  are in no sum.
+
+*Proposed rule, not built.* `S4.gpu_hours` is judged only when `gpu_hours.missing` is an empty list. When it
+names a stage the gate is `pending` with the reason "incomplete sum: no manifest for <stages>"; when the scene
+declares no chain (`missing` is null) it is `pending` with "no declared chain". The threshold and the
+definition of the sum do not change. The register needs a new field for it: `count_key` and `min_count`
+(ADR-043) test a least count and do not fit. A report written before ADR-043 has no `missing` key; the
+acceptance step holds both `not_found` and the evidence map, so it can make the split itself, and should, so
+that a stored report is not turned `pending` by its age alone. It would be its own change with its tests; no
+stored report is rewritten by it.
+
+*Recommendation.* Accept the definition as it stands. Build the rule before `S4.gpu_hours` is ever made
+binding; while the gate is logged the page's sentence is the guard. A limit on spend is another quantity and
+is still not proposed.
+
+**B3. Floor fit: the thin-floor path (`7f95613`, the replaced branch).**
+- What changes: when no RANSAC plane holds 5 % of the searched points, `fit_floor` returns the thin-floor plane
+  (`fit_thin_floor`) in place of the earlier plane through the lowest tenth of the points. It is fitted on the
+  capture's sparse points (`points.npz`) when at least 100 are finite, else on the searched points. The proxy
+  manifest records `diagnostics.floor_fit`.
+- New way to stop: `fit_thin_floor` raises `ValueError("fit_floor: no floor window lies below every camera")`
+  when, for every normal within 15° of the camera-up hint, no height window lies under the lowest camera
+  position. The earlier fallback always returned a plane. The proxy stage calls `fit_floor` without catching
+  the error (`src/world2/stages.py`, proxy stage), so the stage ends with it and writes no world.
+  `tests/test_floor_thin.py` holds the raise. The window search starts six interquartile ranges under the
+  median height, so the case needs a camera position far under the cloud, for example a wrongly registered
+  frame `[estimate]`. It was not seen in any run.
+- Another refinement: the thin path returns before the candidate path's final least-squares fit on every
+  point within `tol`. It has its own: at most four least-squares rounds on the fit points inside the window,
+  each kept only within 30° of the hint, and none with fewer than 10 points in the window. When the sparse
+  points are used, the Gaussian means do not enter the plane at all.
+- Reach: every scene whose proxy fits the floor (not `align: none`, and not a scene with a ground-truth
+  program under `align: auto`, which is SimRoom) and whose search finds no candidate. `living_room` took it in
+  both stored sessions: `path` `thin_floor`, fitted and checked on the sparse points, 3,221 inliers, tilt
+  1.5427° (proxy v2 and v3 manifests, `diagnostics.floor_fit`). A scene whose fit takes a candidate is not
+  changed.
+- The room and the garden: their stored proxy manifests were written before `diagnostics.floor_fit` existed,
+  so the path they took is not recorded `[verify]`. It cannot be closed from what is stored locally: the room's
+  stored proxy output holds the aligned splats (`metrics.aligned` true), and neither its recon means in the
+  capture frame nor its capture cameras are under `out/`. Either of two things closes it: a room proxy re-run
+  from this tree, which writes `diagnostics.floor_fit`, or the room's recon and capture outputs pulled from
+  Kaggle and `fit_floor` run on them on the CPU. If the path reads `candidate`, B3 does not reach the room. If
+  it reads `thin_floor`, the room gets another floor and another alignment on its next proxy run.
+- Rollback: put the lowest-tenth fallback back in `fit_floor` (`src/world2/proxy/planes.py`), drop the
+  `support` argument at the call in `stages.py`, and revert `tests/test_floor_thin.py` and the text in
+  `docs/01` §6.3 and the runbook §10. The two source hunks still apply in reverse; the test and `docs/01` hunks
+  do not (`7e88ef4` added slow marks to the test; later commits changed the document). After a rollback the
+  `living_room` proxy cannot be made again: the earlier fit found 11 inliers and a metric scale of 0.077, and
+  kernel v1 was killed for memory (runbook §10).
+
+*Recommendation.* Accept B3 as built, the stop included. A stage that stops with a named reason is the better
+answer when no floor lies under the cameras; the earlier fallback returned a plane there without a warning.
+This is a recommendation, not a measured comparison. The room's path stays `[verify]` until one of the two
+steps above is done; it is not a condition of accepting.
+
+**B4. The overlap rule (`4814eeb`).**
+- What changes: in `settle_mobility`, a dynamic box that overlaps any other box by more than 3 cm
+  (`overlap_depth`) on every axis is made static, whatever the two sizes and whether the neighbour is static
+  or dynamic; of two dynamic boxes that overlap so, both are fixed. Before, the pass skipped every neighbour
+  of smaller volume. No threshold or default changed. `settle_mobility` has one caller, the proxy stage.
+- It decides which objects the simulator may move, so it changes what a rollout of a future scene can hold.
+
+*Census, local check.* The present `settle_mobility` applied to each stored program:
+
+| scene | program read (under the main tree's `out/`) | SHA-256 | objects | dynamic | newly static |
+|---|---|---|---|---|---|
+| `mipnerf360_room` | `s5/room-inputs/proxy-v2/artifacts/proxy/mipnerf360_room/scene_program.json` | `7470506a7ff65dd1…` | 67 | 9 → 8 | 11 |
+| `living_room` | `kaggle/living_room/proxy-v2/artifacts/proxy/living_room/scene_program.json` | `f7c7f839e69b0c1e…` | 69 | 11 → 10 | 46 |
+| `living_room` | `kaggle/living_room/proxy-v3/artifacts/proxy/living_room/scene_program.json` | `c80fdc45220dc9ab…` | 69 | 10 → 10 | none |
+| `mipnerf360_garden` | `reliability/results/naming/artifacts/reliability/naming/mipnerf360_garden/original/artifacts/name_objects/mipnerf360_garden/scene_program.json` | `aa2d0d465f268c4e…` | 39 | 5 → 5 | none |
+| SimRoom | `e2e/artifacts/proxy/simroom/scene_program.json` | `0f7a449256cb1590…` | 8 | 2 → 2 | none |
+
+The garden's file is a `name_objects` program, not a proxy artifact; no garden proxy output is stored locally,
+so its row assumes that naming left boxes and mobility as the proxy wrote them `[verify]`. A census reads a
+stored program, which is already settled. The pass is not idempotent on one: on the room's it also raises
+object 43 by 0.1497 m. So a census shows which objects the rule fixes; it does not give the program of a
+re-run, which may differ in more than this.
+
+*The room's object 11, local check.* Object 11 (dynamic, 0.968 × 0.278 × 0.138 m, 0.0371 m³) overlaps object 29
+(static, 0.901 × 0.279 × 0.142 m, 0.0356 m³) by 0.152, 0.528 and 0.040 m on the three axes. Object 29 is the
+smaller of the two, so the earlier pass skipped it and left object 11 dynamic inside a fixed box. This is the
+case that launched object 46 of `living_room` (dynamic, inside the smaller static object 27; runbook §10).
+
+Settle check on the stored room program (`sim_sanity`, 2 s):
+
+| program | `ok` | dynamic | max penetration | max speed | moved more than 1 cm |
+|---|---|---|---|---|---|
+| A: as stored | true | 9 | 0.00011 m | 0.00272 m/s | object 11 0.3844 m, object 52 0.198 m, object 12 0.0187 m |
+| B: object 11 static, nothing else | true | 8 | 0.00011 m | 0.00272 m/s | object 52 0.198 m, object 12 0.0187 m |
+| C: the present pass over all objects | true | 8 | 0.00011 m | 0.00272 m/s | object 52 0.198 m, object 12 0.0187 m |
+
+Row A is equal to the `sim_sanity` block stored in the room proxy's `metrics.json`, so the check reads the
+program the way the stage did. All three rows are deterministic. Under the rule the room still passes, and its
+largest move during the settle (object 11, 0.384 m, out of the box it sat in) is gone. Object 52 moves
+0.198 m with or without the rule.
+
+*Compatibility.* The `scene_program.json` schema stays v1. A room proxy re-run from this tree gives another
+program: object 11 static, so another program hash. Rollouts are deterministic per seed and program hash, so
+the rollouts, the JEPA features and training, the plan evaluation, the critic and the edit and viewer evidence
+built on the stored program do not carry over to the new one. The stored room evidence stays valid for the
+program it names and for no other. No stored evidence was re-run under the rule; the room's and the garden's
+acceptance reports were made before it.
+
+*Validation before any room evidence is made again.* Re-run the room proxy from this tree; read `mobility`,
+the dynamic count, `diagnostics.floor_fit` (B3) and `sim_sanity` (`ok`, determinism, penetration, `moved`);
+compare with the stored program and with rows B and C above; then decide on the downstream chain as its own
+task with its own GPU budget. None of this is done or scheduled here.
+
+*Rollback, complete.* It is not `git revert 4814eeb`: checked on 2026-12-07, the commit's hunks in
+`src/world2/proxy/objects.py` and `docs/01-architecture.md` no longer apply in reverse (`ee2d23f` reworded the
+docstring line the commit added; later commits changed the document). By hand, in one commit:
+1. `src/world2/proxy/objects.py`, `settle_mobility`: put the skip of a smaller neighbour back in the overlap
+   pass (`or float(np.prod(k.bbox_size())) < float(np.prod(o.bbox_size()))`), restore the comment above the
+   pass, and remove the docstring sentence on the rule as `ee2d23f` left it.
+2. `tests/test_settle_mobility.py`: remove the tests `4814eeb` added (this hunk still applies in reverse).
+3. `docs/01-architecture.md` §6.3: the sentence on the overlap rule, and the entry in the header's "Last
+   updated".
+4. `docs/runbooks/phone-capture.md` §10: the fix in item 2 of "Proxy: two failed sessions" and the
+   `fixed_overlap` sentence under "Proxy v3".
+5. `memory/GLOSSARY.md`: the `fixed_overlap` row.
+6. `CLAUDE.md`, the S4 bullet of "Current phase", where it names the overlap rule as a fix.
+After a rollback the `living_room` world of record (proxy v3) cannot be made again from the tree. Without the
+rule, proxy v2 (`923195e`) wrote a world whose `sim_sanity.ok` is false (max speed 8.10 m/s, object 46 moved
+15.79 m) while its manifest reads `done`; `M2.mjcf_settles` would read that. ADR-041 and the stored
+`living_room` reports would need a note saying so, and any scene made under the rule would have to be made
+again.
+
+*Recommendation.* Accept B4 for every scene, with no config key. The earlier pass contradicted its own
+docstring and `docs/01` §6, it is the pass that launched object 46, and the local check shows the room passing
+the settle check under the rule with one unstable object fewer. The cost is the one under "Compatibility": the
+room's next proxy run is a new program, and its evidence of record does not move to it.
+
+**Part C — open, not chosen here (carried over from ADR-042, group 3).**
+- The four measured S4 thresholds (`S4.registered_frac`, `S4.real_reloc_position`, `S4.real_reloc_rotation`,
+  `S4.gpu_hours`): confirm, change or keep logged each. Recommendation, as in ADR-039: keep all logged and
+  `[estimate]` until a second own place. `S4.scale_error` waits for v1.1.
+- `S4.real_reloc_position`: a gate that reads the real arm against the rendered control, or a search that
+  meets the limit on the rendered control first, or neither. With ADR-041's reading, the present result does
+  not separate the search from the capture.
+- A proxy that leaves drivable floor in a cluttered real room (ADR-039, question (a)).
+- A displacement criterion for `M2.mjcf_settles` (object 51 of `living_room` moved 1.489 m; object 52 of the
+  room 0.198 m, local check): none is proposed.
+
+**Alternatives.**
+- Keep ADR-042 and correct it with notes. A note cannot carry a rollback list, a new failure mode and four
+  recommendations without the ADR having to be read in two layers; the convention is to supersede.
+- Scope the overlap rule to new scenes by a config key that keeps the old pass for the room (ADR-042's
+  alternative). It keeps the room's program reproducible at the cost of two physics rules in one tree, and
+  rows B and C give no reason for it: the room is steadier under the rule.
+- Catch the thin-floor error in the proxy stage and fall back to the lowest tenth. That returns the plane the
+  thin path was written to replace, and hides the reason.
+- Build the `S4.gpu_hours` rule with this ADR. It changes how a gate is read, which is the owner's to decide
+  first; the request behind this ADR was the text.
+
+**Consequences.**
+- Nothing is accepted by this ADR. Until the owner decides, the code stays on the S4 branch and on the
+  integration branch `int/s4-adr-038-039`, and `main` is unchanged. No code, gate, threshold or stored report
+  changed with this ADR.
+- ADR-042 is superseded. The documents that named it as the open decision name this ADR.
+- Two statements of the review of 2026-12-07 are corrected here. It said the thin path has no least-squares
+  refinement; it has its own (B3). It said the room's floor path could be closed from stored inputs; the
+  inputs are not stored (B3).
+- To undo: reject part by part, with the steps under each "Rollback". Rejecting only this document changes no
+  behaviour and leaves ADR-042 as the text to decide from.
+- For the owner: accept or reject B1, B2, B3 and B4, each on its own; say whether the `S4.gpu_hours` rule of B2
+  is to be built; answer part C.
+
+> Note 2026-12-09: the owner accepted B1, B2, B3 and B4 (ADR-045). The text above is unchanged and its heading
+> stays `proposed` as written. Part C is not answered and stays open. The rule proposed under B2 is built
+> (ADR-045), so "Proposed rule, not built" and "Neither `src/world2/eval/gates.py` nor `acceptance_report.py`
+> reads `gpu_hours.missing`" describe the tree up to `14478e2`. "Nothing is accepted by this ADR" held until
+> this date.
+
+## ADR-045 — ADR-044 B1 to B4 accepted; `S4.gpu_hours` is judged only on a complete sum (accepted, 2026-12-09)
+
+**Context.** ADR-044 (proposed, 2026-12-07) holds four decisions on what S4 changed (B1 to B4), a rule for
+`S4.gpu_hours` that it proposed and did not build (under B2), and the open questions (part C). On 2026-12-09
+the owner answered: "accept B1–B4 and build the S4.gpu_hours rule". ADRs are append-only, so ADR-044's text
+stays as written, with a note; this ADR is the acceptance and the record of the rule as built. Part C was not
+answered.
+
+**Decision.**
+1. **B1 accepted as built.** Capture and report rulings 24, 26, 28, 31, 32, 34, 39, 40, 41 and 42 stand. The
+   two figures of rulings 40 and 42 (`FOCAL_ASPECT_LIMIT` 0.10; `max_model_overlap` 100000 and
+   `max_num_models` 6) stay `[estimate]`.
+2. **B2 accepted.** The GPU accounting definition stands as ADR-044 B2 and ADR-043 item 5 state it:
+   `gpu_hours.total` is the sum of `metrics.seconds` ÷ 3600 over the manifests of this scene's stages whose
+   `configs/kaggle/<stage>.yaml` names an accelerator. It is stage time inside the kernel from each stage's
+   last session. It leaves out kernel start-up, an earlier session of a resumed stage and a failed session,
+   and it is not Kaggle's quota. A limit on spend is another quantity and is still not proposed.
+3. **B3 accepted as built, the stop included.** When no RANSAC candidate exists, `fit_floor` returns the
+   thin-floor plane, and the proxy stage ends with `ValueError("fit_floor: no floor window lies below every
+   camera")` when no height window lies under the lowest camera. The room's own floor path stays `[verify]`;
+   it was not a condition of accepting.
+4. **B4 accepted for every scene, with no config key.** A dynamic box that overlaps any other box by more
+   than 3 cm on every axis is made static, whatever the sizes. The cost stands as ADR-044 states it: the
+   room's next proxy run gives another program, and its evidence of record does not move to it.
+5. **The `S4.gpu_hours` rule is built.** The gate is judged only when the sum is complete.
+   - Register: a gate may carry `missing_key`, the key (in the same evidence source as the value) of the list
+     of what the value leaves out. `S4.gpu_hours` carries `missing_key: gpu_hours.missing`. No other gate
+     carries one. The field needs a numeric comparator and a key without a wildcard; the register is
+     rejected otherwise.
+   - Verdict: an empty list, and the value is compared with the threshold as before. A list that names a
+     stage is `pending` with "incomplete sum: no manifest with metrics.seconds for <stages> (<where the list
+     was read>)". A null list is `pending` with "no declared chain (gpu_hours.missing is null)". A list that
+     cannot be read as stage names is `pending` with the reason. `pending` is never pass and never fail.
+     The reason adds "with metrics.seconds" to the wording ADR-044 proposed ("no manifest for <stages>"),
+     because the report also lists a stage whose manifest exists without a numeric `metrics.seconds`; the
+     rule itself is ADR-044's.
+   - Exceptions: a gate exception changes the protocol, not this condition. A value read under an exception
+     is judged only on an empty list too, read from the exception's own evidence file. No exception is
+     registered for `S4.gpu_hours`.
+   - Order: a value that is not judged for another reason (no report, no value, a count that is short) keeps
+     that reason. The partial sum stays in the report beside the reason; it is not hidden.
+   - A report older than the key (before ADR-043, no `gpu_hours.missing`): the acceptance step makes the
+     split itself, from the report's `gpu_hours.not_found` and the `stages` of
+     `configs/evidence/<scene>.yaml`, and records it (`read_from`: "gpu_hours.not_found, split by the
+     declared stages"). A stored report is not turned `pending` by its age alone.
+   - What a report shows: the gate's block gains `missing` (`key`, `value`, and `read_from` when a list was
+     read). The acceptance page and the generated gate blocks print "on `gpu_hours.missing` empty (…)"
+     beside the condition, and the reason in the score cell whenever a value was read and not judged
+     (an incomplete sum, no declared chain, a list that cannot be read). A block without `missing` renders
+     exactly as before.
+   - Unchanged: the comparator `<=`, the threshold 6.0 `[estimate]`, `binding: false`, the gate's text and
+     scope, and `gpu_hours` in `src/world2/eval/report.py` (the sum, the chain and the split).
+6. **Not decided, not changed.** Part C of ADR-044 stays open: the four measured S4 thresholds, the form of
+   `S4.real_reloc_position`, drivable floor in a cluttered room, and a displacement criterion for
+   `M2.mjcf_settles` (object 51 of `living_room` moved 1.489 m; the gate checks final rest, penetration and
+   determinism, and no threshold is proposed). S4 is not accepted. No threshold is confirmed and every S4
+   gate stays logged. ADR-021 and ADR-022 stay proposed.
+
+**Stored evidence.** No stored report or page is rewritten. `docs/results/living_room.acceptance.json` still
+reads `S4.gpu_hours` `pass` at 2.2538 and carries no `missing` block; `git status` shows nothing changed
+under `docs/results/`. A test reads the stored `docs/results/living_room.json` against the committed
+`configs/evidence/living_room.yaml` under the rule: the five stages under `not_found` (`refiner_probe`,
+`refiner_train`, `refiner_eval`, `edit`, `blocked_motion`) all lie outside the declared chain, the split is
+empty, and the gate reads `pass` at 2.2538. That is a reading of stored evidence on the CPU, not a new
+measurement; only the owner's explicit `make acceptance SCENE=living_room` writes a new report.
+
+**Alternatives.**
+- Reuse `count_key` and `min_count` (ADR-043). They test a least count of one number; this rule tests that a
+  list is empty and has to name what is in it.
+- Read `gpu_hours.not_found` directly. It also lists GPU stages the scene never declared (five on
+  `living_room`), so every own-place scene without a refiner would read `pending` for ever.
+- Have the acceptance step always make the split from its own evidence map and ignore the report's list. It
+  would catch a map changed after the report was written, at the cost of two sources for one fact; the
+  report's own list is the one made beside the sum. Kept as a limit below.
+- Fail an incomplete sum. An incomplete sum is not a measurement of the chain, so it is neither verdict
+  (the precedent is ADR-043: fewer than 20 completed goals is `pending`).
+
+**Consequences.**
+- From this tree on, a report in which a declared GPU stage has no manifest reads `S4.gpu_hours` `pending`
+  where it read `pass` before. The gate is logged, so no scene's status changes by it today.
+- Limits, as built: (a) the rule trusts the report's own `gpu_hours.missing`; a map whose `stages` changed
+  after the report was written is not detected for such a report, while a report older than the key is split
+  by the map as it is at acceptance time. (b) A report collected with no evidence map for the scene has a
+  null list and reads `pending` ("no declared chain") even when the acceptance step holds a map; making the
+  report again with the map in place closes it. (c) "Complete" means every declared stage with an accelerator
+  has a manifest with a numeric `metrics.seconds`. Such a manifest counts whatever its `status`: the sum does
+  not read the status, so a stage whose last manifest records an error and its seconds is in the sum. It
+  does not make the sum the spend: an earlier session of a resumed stage, a failed session whose manifest a
+  later session replaced or that wrote none, and kernel start-up are still outside it (decision 2). (d) The reason wording "incomplete sum: no manifest with metrics.seconds for …"
+  fits a value summed from stage manifests; another gate that takes `missing_key` would need its wording
+  looked at.
+- ADR-044's open marks stand: the room's floor path, the garden's census row and whether the fourth recording
+  registers under COLMAP's default mapper options are `[verify]`.
+- Tests: `tests/test_gpu_hours_complete.py` (register parsing, verdicts, the exception path, the acceptance
+  step on new and older reports, the stored `living_room` evidence, page rendering) and
+  `tests/test_s4_report.py::test_gpu_hours_gate_reads_the_eval_report` (no declared chain, complete chain, a
+  declared stage whose manifest is removed).
+- To undo: 1 to 4, reject part by part with the steps under each "Rollback" of ADR-044. 5, by a superseding
+  ADR: remove `missing_key` from `S4.gpu_hours` in `configs/gates.yaml` with its comment lines; the gate then
+  reads the total alone again. In the same commit, the tests that assert the rule on the committed register
+  must go or be changed, or `make check` fails: `tests/test_gpu_hours_complete.py` (the committed-register
+  test, the acceptance-step tests, the stored-evidence test and the page test load `configs/gates.yaml`) and
+  `tests/test_s4_report.py::test_gpu_hours_gate_reads_the_eval_report`. The rule's sentences go from every
+  document that states it: `docs/03` §2 (the `S4.gpu_hours` row) and §4.8, `docs/01` §6.5,
+  `docs/specs/S4-phone-capture.md` (Status, §6.5, S4-A10), `docs/05-prd.md` (roadmap row 4), `README.md`,
+  `CLAUDE.md` (the S4 bullet and the reading list) and `memory/GLOSSARY.md`. The field in
+  `src/world2/eval/gates.py`, `_read_gaps` in `acceptance_report.py` and the two rendering branches in
+  `docs_sync.py` do nothing for a gate without the key; they may stay, with the unit tests that build their
+  own gate, or be reverted with them. No stored report needs a migration: none carries a `missing` block.

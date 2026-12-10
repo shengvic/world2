@@ -260,7 +260,8 @@ def sample_episodes(
     """The episodes of ``planning_success`` in its rng order: per goal up to 50 tries of two
     ``random_free_point`` draws (``min_dist``–``max_dist`` apart, A* reachable), then one yaw draw
     ``uniform(-yaw_noise, yaw_noise)``. With ``goals`` only the yaw is drawn; a pair without an A*
-    path is skipped without a draw. ``None`` marks a goal index that produced no episode.
+    path is skipped without a draw. ``None`` marks a goal index that produced no episode. Skipped goals are
+    logged as a warning with the requested and skipped counts, and a second warning when no episode is left.
 
     ``exclude`` (``episode_key`` tuples; default ``None`` = the draw above, draw for draw) names ``(start, goal)``
     pairs that must not be drawn: a candidate that passed the distance test and whose key is in ``exclude`` is
@@ -300,6 +301,11 @@ def sample_episodes(
         heading = float(np.arctan2(goal[1] - start[1], goal[0] - start[0]))
         yaw0 = heading + float(rng.uniform(-yaw_noise, yaw_noise))
         out.append(Episode(g, start, goal, list(path), heading, yaw0))
+    n_skipped = sum(e is None for e in out)
+    if n_skipped:  # log only: the draw, the records and the gates are unchanged
+        log.warning("%d goals requested, %d skipped (no start and goal with an A* path)", len(out), n_skipped)
+        if n_skipped == len(out):
+            log.warning("zero episodes remain: every success rate of this evaluation is a reading from zero episodes")
     return out
 
 
@@ -381,6 +387,41 @@ def _encode_context(
 
 
 MIN_DIST, MAX_DIST = 1.0, 3.0  # the start-goal distance band of every planning episode (m); one source
+
+EVALUATION_STATUSES = ("not_measurable", "incomplete", "complete")
+
+
+def goal_counts(episodes: Sequence[Any | None], n_completed: int) -> dict[str, int]:
+    """The goal counts of one planning run: requested = sampled + sampling-skipped (a ``None`` episode: no start and
+    goal with an A* path), sampled = completed + budget-unexecuted (the time budget ended the loop first)."""
+    n_requested = len(episodes)
+    n_sampled = sum(1 for ep in episodes if ep is not None)
+    if not 0 <= n_completed <= n_sampled:
+        raise ValueError(f"{n_completed} completed episodes of {n_sampled} sampled")
+    return {
+        "n_sampled_goals": n_sampled,
+        "n_completed_goals": n_completed,
+        "n_sampling_skipped_goals": n_requested - n_sampled,
+        "n_budget_unexecuted_goals": n_sampled - n_completed,
+    }
+
+
+def evaluation_status(counts: dict[str, int]) -> str:
+    """``not_measurable`` (no episode completed), ``incomplete`` (some sampled episodes left unexecuted) or
+    ``complete`` (every sampled episode ran)."""
+    if counts["n_completed_goals"] == 0:
+        return "not_measurable"
+    return "incomplete" if counts["n_budget_unexecuted_goals"] else "complete"
+
+
+def not_measurable_reason(counts: dict[str, int]) -> str:
+    """Why a run with no completed episode measures nothing, from its counts."""
+    n_requested = counts["n_sampled_goals"] + counts["n_sampling_skipped_goals"]
+    return (
+        f"no episode completed: {n_requested} requested, {counts['n_sampled_goals']} sampled "
+        f"({counts['n_sampling_skipped_goals']} had no start and goal with an A* path), "
+        f"{counts['n_budget_unexecuted_goals']} left unexecuted by the time budget"
+    )
 
 
 def planning_success(
@@ -506,7 +547,14 @@ def planning_success(
 
     ``should_stop`` (S2 stage ``blocked_motion``) is called before each episode starts; when it returns
     true the loop ends and the output gains ``stopped_early: true`` (absent otherwise, so with ``None``
-    the output is unchanged)."""
+    the output is unchanged).
+
+    **Goal counts (owner decision 2026-12-07).** ``n_goals`` = ``n_completed_goals`` (episodes that ran),
+    ``n_requested_goals`` = ``n_sampled_goals`` + ``n_sampling_skipped_goals`` and ``n_sampled_goals`` =
+    ``n_completed_goals`` + ``n_budget_unexecuted_goals`` (``goal_counts``); ``n_skipped_goals`` is the legacy
+    total of both skips. ``evaluation_status`` is ``not_measurable`` / ``incomplete`` / ``complete``
+    (``evaluation_status``). With no completed episode ``measurable`` is false, ``not_measurable_reason`` says
+    why, and every rate and mean is ``None`` (never 0.0 or NaN); with one or more every other key is as before."""
     if max_steps <= 0 or fps <= 0 or goal_radius <= 0:
         raise ValueError("max_steps, fps and goal_radius must be positive")
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
@@ -893,34 +941,41 @@ def planning_success(
             time.time() - t_goal,
         )
     n = len(results)
+    counts = goal_counts(episodes, n)
     probe_out: dict[str, Any] = (
         {"probe": {"k": int(panel.shape[0]), "panel": panel.tolist(), "classes": panel_classes}}
         if panel is not None
         else {}
     )
+    # Zero completed episodes measure nothing: rates and means are null (never 0.0 or NaN), with the reason.
+    not_measurable = {} if n else {"not_measurable_reason": not_measurable_reason(counts)}
     return {
         **probe_out,
         **({"stopped_early": True} if stopped_early else {}),
         "blocked_head_available": model.blocked_head is not None,
         "blocked_trace_precision": "float32_unrounded",
         "n_goals": n,
-        "success_rate": float(np.mean([r["success"] for r in results])) if n else 0.0,
-        "astar_success_rate": float(np.mean([r["astar_execution"]["success"] for r in results])) if n else 0.0,
+        "success_rate": float(np.mean([r["success"] for r in results])) if n else None,
+        "astar_success_rate": float(np.mean([r["astar_execution"]["success"] for r in results])) if n else None,
         "astar_baseline_kind": "executed",
-        "astar_reachable_rate": float(np.mean([r["astar_execution"]["reachable"] for r in results])) if n else 0.0,
+        "astar_reachable_rate": float(np.mean([r["astar_execution"]["reachable"] for r in results])) if n else None,
         "n_requested_goals": n_episodes,
-        "n_skipped_goals": n_episodes - n,
-        "mean_final_dist": float(np.mean([r["final_dist"] for r in results])) if n else float("nan"),
-        "mean_closest": float(np.mean([r["closest"] for r in results])) if n else float("nan"),
-        "mean_start_dist": float(np.mean([r["start_dist"] for r in results])) if n else float("nan"),
-        "mean_drift_m": float(np.mean([r["drift_m"] for r in results])) if n else float("nan"),
+        "n_skipped_goals": n_episodes - n,  # legacy total: sampling-skipped + budget-unexecuted
+        **counts,
+        "measurable": bool(n),
+        **not_measurable,
+        "evaluation_status": evaluation_status(counts),
+        "mean_final_dist": float(np.mean([r["final_dist"] for r in results])) if n else None,
+        "mean_closest": float(np.mean([r["closest"] for r in results])) if n else None,
+        "mean_start_dist": float(np.mean([r["start_dist"] for r in results])) if n else None,
+        "mean_drift_m": float(np.mean([r["drift_m"] for r in results])) if n else None,
         "total_blocked_moves": int(sum(int(r["n_blocked_moves"]) for r in results)),
         "total_replans": int(sum(int(r["n_replans"]) for r in results)),
         "total_backoffs": int(sum(int(r["n_backoffs"]) for r in results)),
         "backoff_after": backoff_after,
         "backoff_steps": backoff_steps,
         "total_est_blocked": int(sum(int(r["n_est_blocked"]) for r in results)),
-        "mean_drift_deg": float(np.mean([r["drift_deg"] for r in results])) if n else float("nan"),
+        "mean_drift_deg": float(np.mean([r["drift_deg"] for r in results])) if n else None,
         # re-localisation (ADR-014): corrections made, how far they moved the estimate and the drift
         # of the estimated frame just before / after them, over every correction of every goal
         "total_relocs": int(sum(int(r["n_reloc"]) for r in results)),

@@ -31,6 +31,58 @@ def save_json(path: Path | str, obj: Any, indent: int = 2) -> None:
     _atomic_write(Path(path), lambda p: p.write_text(text, encoding="utf-8"))
 
 
+def save_json_strict(path: Path | str, obj: Any, indent: int = 2) -> None:
+    """`save_json` that refuses NaN and Infinity (`allow_nan=False`): strict JSON or a ValueError, nothing
+    written. Pass the object through `finite_or_null` first to turn non-finite numbers into null."""
+    text = json.dumps(obj, indent=indent, sort_keys=True, default=_json_default, allow_nan=False)
+    _atomic_write(Path(path), lambda p: p.write_text(text, encoding="utf-8"))
+
+
+def finite_or_null(obj: Any, path: str = "") -> tuple[Any, list[str]]:
+    """A copy of `obj` with every NaN or infinite float replaced by None, and the sorted JSON paths it replaced
+    (keys and list indices joined by ".", e.g. `planning.head.mean_final_dist` or `pairs.3.x`). Walks dicts,
+    lists, tuples (as lists), numpy arrays (as lists) and numpy scalars (as Python scalars); ints, bools,
+    strings, None and other values are returned as they are."""
+    paths: list[str] = []
+    clean = _finite_walk(obj, path, paths)
+    return clean, sorted(paths)
+
+
+NONFINITE_NULLS = "nonfinite_nulls"
+
+
+def finite_report(report: Mapping[str, Any]) -> dict[str, Any]:
+    """`report` through `finite_or_null`, with the replaced paths listed (sorted) under `nonfinite_nulls`, merged
+    with a list the report already holds (a report written before keeps what it recorded). The key is added only
+    when there is a path to list, so a report with nothing to replace keeps its keys and bytes."""
+    clean, paths = finite_or_null(dict(report))
+    before = report.get(NONFINITE_NULLS)
+    if isinstance(before, list):
+        paths = [*paths, *(p for p in before if isinstance(p, str))]
+    paths = sorted(set(paths) - {NONFINITE_NULLS})
+    if paths:
+        clean[NONFINITE_NULLS] = paths
+    return dict(clean)
+
+
+def _finite_walk(obj: Any, path: str, paths: list[str]) -> Any:
+    def sub(key: Any) -> str:
+        return f"{path}.{key}" if path else str(key)
+
+    if isinstance(obj, dict):
+        return {k: _finite_walk(v, sub(k), paths) for k, v in obj.items()}
+    if isinstance(obj, np.ndarray):
+        obj = obj.tolist()
+    if isinstance(obj, list | tuple):
+        return [_finite_walk(v, sub(i), paths) for i, v in enumerate(obj)]
+    if isinstance(obj, np.generic):
+        obj = obj.item()
+    if isinstance(obj, float) and not np.isfinite(obj):
+        paths.append(path)
+        return None
+    return obj
+
+
 def load_json(path: Path | str) -> Any:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 

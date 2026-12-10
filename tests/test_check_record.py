@@ -152,7 +152,8 @@ def test_command_reports_pending_without_ci(tmp_path: Path, monkeypatch: pytest.
     assert "pending" in result.output
 
 
-def test_make_target_runs_check_first_then_the_record() -> None:
+def make_dry_run(target: str) -> list[str]:
+    """The lines `make -n <target>` prints, from a clean Make environment (shared by the Makefile tests)."""
     import shutil
 
     if shutil.which("make") is None:
@@ -162,17 +163,47 @@ def test_make_target_runs_check_first_then_the_record() -> None:
     # make print "Entering/Leaving directory" lines (GNU Make 4 does so for the nested call), so the child
     # starts from a clean Make environment and is told not to print directories.
     env = {k: v for k, v in os.environ.items() if k not in {"MAKELEVEL", "MAKEFLAGS", "MAKEOVERRIDES", "MFLAGS"}}
-    lines = subprocess.run(
-        ["make", "-n", "--no-print-directory", "check-record"],
+    return subprocess.run(
+        ["make", "-n", "--no-print-directory", target],
         cwd=root,
         env=env,
         check=True,
         capture_output=True,
         text=True,
     ).stdout.splitlines()
+
+
+def test_make_target_runs_check_first_then_the_record() -> None:
+    lines = make_dry_run("check-record")
     record = [i for i, line in enumerate(lines) if "world2 check-record --out out/validation/check-record.json" in line]
     assert len(record) == 1
     assert "--local-green" in lines[record[0]]  # the local result is passed explicitly (A7)
     assert record[0] == len(lines) - 1  # the record is written last, after every check command
     for command in ("ruff check", "mypy", "pytest"):
         assert any(command in line for line in lines[: record[0]]), command
+
+
+def test_check_fast_runs_the_fast_tier_and_no_record() -> None:
+    """The edit loop (ADR-038): lint, type check, the tests not marked slow or gpu, the docs check; no record."""
+    lines = make_dry_run("check-fast")
+    commands = [
+        "ruff check",
+        "ruff format --check",
+        "mypy",
+        'pytest -m "not gpu and not slow"',
+        "world2 docs-sync --check",
+    ]
+    found = [next((i for i, line in enumerate(lines) if command in line), None) for command in commands]
+    missing = [command for command, i in zip(commands, found, strict=True) if i is None]
+    assert not missing, f"make check-fast lacks the step(s) {missing}: {lines}"
+    assert found == sorted(found) and len(set(found)) == len(found), (commands, lines)
+    pytest_lines = [line for line in lines if "pytest" in line]
+    assert len(pytest_lines) == 1, f"check-fast must run pytest exactly once (not also the full suite): {pytest_lines}"
+    assert not any("check-record" in line for line in lines)
+
+
+def test_check_still_runs_the_full_suite() -> None:
+    """`make check` keeps its meaning: plain pytest (the addopts deselect only gpu), no marker expression."""
+    pytest_lines = [line for line in make_dry_run("check") if "pytest" in line]
+    assert len(pytest_lines) == 1
+    assert "-m" not in pytest_lines[0].split()

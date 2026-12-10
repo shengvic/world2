@@ -15,6 +15,7 @@ from world2.recon.gaussians import GaussianSet
 from world2.recon.train import ReconConfig, train_cpu
 
 
+@pytest.mark.slow
 def test_recon_cpu_fit_improves_psnr(capture_dir: Path, tmp_path: Path) -> None:
     from world2.recon.eval import evaluate_nvs
     from world2.render.backend import CpuSplatRenderer
@@ -38,6 +39,7 @@ def test_recon_cpu_fit_improves_psnr(capture_dir: Path, tmp_path: Path) -> None:
     assert (tmp_path / "run" / "ckpt_latest.pt").exists() and load_json(tmp_path / "run" / "state.json")["step"] == 25
 
 
+@pytest.mark.slow
 def test_recon_resume_matches_uninterrupted(capture_dir: Path, tmp_path: Path) -> None:
     from world2.recon.eval import evaluate_nvs
     from world2.recon.train import steps_done
@@ -81,6 +83,20 @@ def test_manifest_and_find_input(tmp_path: Path) -> None:
     assert find_input("recon", "x", ws) == d and find_input("recon", "x", ws, require_done=True) is None
     write_manifest(d, "recon", "x", "done", {}, [], {"psnr": 1.0})
     assert find_input("recon", "x", ws, require_done=True) == d and find_input("proxy", "x", ws) is None
+
+
+def test_write_manifest_extra_and_diagnostics(tmp_path: Path) -> None:
+    m = write_manifest(tmp_path / "a", "capture", "x", "done", {}, [], extra={"note": 1}, diagnostics={"k": 2})
+    assert m["note"] == 1 and m["diagnostics"] == {"k": 2}
+    assert load_json(tmp_path / "a" / "manifest.json")["note"] == 1
+    for diagnostics in (None, {"k": 2}):
+        with pytest.raises(ValueError, match="diagnostics"):
+            write_manifest(
+                tmp_path / "b", "capture", "x", "done", {}, [], extra={"diagnostics": {}}, diagnostics=diagnostics
+            )
+    with pytest.raises(ValueError, match="stage"):
+        write_manifest(tmp_path / "c", "capture", "x", "done", {}, [], extra={"stage": "x"})
+    assert not (tmp_path / "b").exists() and not (tmp_path / "c").exists()
 
 
 def test_find_input_under_nested_kaggle_mounts(tmp_path: Path) -> None:
@@ -142,6 +158,7 @@ def test_jit_cache_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert (srcs / "cuda" / "csrc" / "k.cu").stat().st_mtime_ns == t_o - 86400 * 10**9
 
 
+@pytest.mark.slow
 def test_capture_and_proxy_stages_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ws = Workspace(tmp_path / "ws")
     cap = stages.run(
@@ -303,6 +320,7 @@ def test_render_kernel_metadata(tmp_path: Path, monkeypatch) -> None:  # type: i
     )
 
 
+@pytest.mark.slow
 def test_gsplat_csrc_status_reports_import_failure(tmp_path: Path) -> None:
     from world2.kaggle.bootstrap import cuda_tag, find_gsplat_wheel, gsplat_csrc_status
 

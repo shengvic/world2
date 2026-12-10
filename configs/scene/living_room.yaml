@@ -1,0 +1,23 @@
+# The owner's own place: loops of one room, one clip each (S4, ADR-025).
+# The clips stay under data/ (git-ignored); no image of the place enters git.
+private: true
+capture:
+  source:
+    kind: video
+    paths:
+      # The fourth recording of 2026-12-03, its two landscape clips. The first clips (IMG_1622/1624/1625) registered
+      # 0.648, the re-take (IMG_1798/1799/1800) 0.501 and the third recording (IMG_1805…1808) 0.48; none was used.
+      - data/captures/living_room/IMG_1820.MOV
+      - data/captures/living_room/IMG_1821.MOV
+    device: iPhone 15, main camera
+    target_frames: 720
+    max_side: 1280
+    min_sharpness: 20.0
+    matcher: exhaustive
+    camera_model: OPENCV
+    undistort: auto
+  min_registered_frac: 0.9
+  preflight: enforce
+recon: {max_steps: 7000, cap_max: 600000}
+proxy: {segmenter: sam2, align: floor, metric_scale: camera_height, camera_height_m: 1.40}
+rollouts: {n_rollouts: 300}

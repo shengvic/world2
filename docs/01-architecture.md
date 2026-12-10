@@ -1,8 +1,8 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-11-18
-- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
+- **Last updated:** 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-027, ADR-028 for the own-place capture and the T4; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
 
@@ -85,9 +85,14 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
  "status": "done", "metrics": {"psnr": 0.0}, "started": "<iso8601>", "finished": "<iso8601>"}
 ```
 `status` is `partial` when a `TimeBudget` stopped the stage early; the next run resumes.
+`metrics` holds scalars only. A stage may also fill `diagnostics` (`StageContext.diagnostics`): lists
+and nested values that `metrics` cannot hold, such as the capture stage's registration report. It is
+written on success and on failure (a failed manifest's `metrics` is only `{"error": …}`), and the key
+is present only when the stage filled it, so other manifests keep their shape.
 
 ### 6.1 frames / colmap
-- `frames/images/000123.jpg`, `frames/meta.json` (`source`, `fps`, `downscale`, `count`).
+- `frames/images/000123.jpg`, `frames/meta.json` (`source`, `fps`, `downscale`, `count`; several clips add
+  `clips`, below).
 - **Capture source by ID (ADR-020).** `source: {kind: video, capture: <id>}` resolves the file through
   the shared registry `sources/captures.json` under the data root named by the `SLI_DATA_ROOT`
   environment variable (`world2.capture.sli_sources`). `capture` and `path` are mutually exclusive; an
@@ -99,7 +104,197 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   adds `capture_id` / `ingest_id` to the manifest metrics. A record that cannot be written is logged
   and reported as `ingest_error` in the metrics; it does not fail the stage. Directory ingest skips
   `._*` AppleDouble sidecars.
-- `colmap/database.db`, `colmap/sparse/0/{cameras,images,points3D}.bin`, `colmap/points.ply`.
+- **Capture settings (S4 §6.1).** `world2.capture.settings.capture_settings` reads, once per run,
+  `source.{min_sharpness, camera_model, undistort, matcher, target_frames, max_side}` and the top-level
+  `min_registered_frac`, `preflight`, `preflight_thresholds`; an unknown value raises `ValueError`
+  naming the key. `configs/capture.yaml`'s `source` mapping is replaced whole by a scene file, so the
+  `source` keys default in code (20.0, `SIMPLE_RADIAL`, `auto`, `exhaustive`, 120, 1024). `min_sharpness`
+  reaches `ingest` (video blur filter) and `camera_model` reaches `run_colmap`.
+- **Registration gate (S4 §6.4).** Applies when COLMAP fits the poses: kinds `video` and `photos`
+  with `pose_source: colmap` (the default). Supplied poses (`cameras_json`, `colmap_dir`) and the kinds
+  `simroom`, `fetched` and `dataset` keep the earlier rule (`registered > 0` marks the registry record
+  `ok`). `registered_frac` = registered ÷ ingested, where *ingested* is `ingest`'s frame stems
+  (`meta["names"]`, e.g. `00000`) and *registered* is the camera names of the largest COLMAP model
+  (also stems); 0 when nothing was ingested. Below `capture.min_registered_frac` (default 0.9;
+  exactly 0.9 passes; nothing registered never passes) the stage fails with `CaptureRejected`. A
+  run where COLMAP produces no model at all (`ColmapNoModel`) counts as `registered_frac` 0 with
+  every frame unregistered. Order: ingest → COLMAP → registration report → on failure, the failed
+  registry record and the rejection → (lens step, S4 §6.3) → the success registry record. The
+  report goes to the manifest's `diagnostics.registration` (`registered_frac`, `n_ingested`,
+  `n_registered`, `n_models`, `model_sizes` largest first, `unregistered` frame names,
+  `mean_reproj_error`, `min_registered_frac`, `passed`) on failure and on success; a successful
+  manifest also carries `registered_frac`, `n_models` and `mean_reproj_error` in `metrics`. With a
+  capture ID the registry record's params gain `registered_frac`, `n_models`, `model_sizes`,
+  `unregistered`, `mean_reproj_error`, `min_sharpness` and `camera_model`; a failed record that cannot
+  be written is logged and does not mask the rejection. The message gives the fraction (two decimals),
+  the threshold, the number and sizes of models, the lost stretches by frame name (`00003–00007`) and,
+  in order, the suggestions `matcher: exhaustive`, a higher `target_frames`, the spare take. No
+  automatic retry.
+- **Mapper options.** `run_colmap` passes `pycolmap.IncrementalPipelineOptions` to
+  `incremental_mapping` with `max_model_overlap` = `MAPPER_MAX_MODEL_OVERLAP` (100000; COLMAP's default
+  20 stops a model once it shares 20 registered frames with the models before it) and `max_num_models`
+  = `MAPPER_MAX_NUM_MODELS` (6 `[estimate]`; COLMAP's default 50); every other mapper option keeps
+  COLMAP's default. Both are keyword arguments of `run_colmap`, not scene keys. With the stop lifted a
+  model may grow through every frame it links to, so mapping time grows with the number of models COLMAP
+  starts; that is why the number is bounded. The registration gate above still counts the largest model.
+- **Pre-flight (S4 §6.2).** `world2.capture.preflight.run_preflight(source, kind, settings)` checks a
+  `video` file or `photos` folder on CPU (numpy and cv2; no pycolmap) and never raises on a bad file.
+  Report `preflight.json`, schema `world2.preflight/1`: `schema`, `source` (file name only), `kind`,
+  `status` (`pass | warn | fail`: fail if any check fails, else warn if any warns), `seconds`,
+  `checks` (in order format, projection, orientation, frame_count, sharpness, soft_run, exposure, overlap,
+  parallax, loop; each `name`, `status` `pass | warn | fail | not_checked`, `value`, `threshold`, `sentence`),
+  `soft_runs` and `not_checked` (moving people, mirrors, something moved mid-capture). When format fails
+  (does not open, no frame decodes, or a `.insv` suffix) the other nine are `not_checked`. `soft_run`
+  (warn only, no fail level): a soft stretch is a maximal run of consecutive sampled frames under
+  `min_sharpness`, from the source time of its first frame to that of the next sampled frame (or the
+  clip's duration when none follows); the value is the longest, in seconds; it warns above
+  `warn_seconds_above` and is `not_checked` for a photo folder or a clip whose frame rate is unknown.
+  `soft_runs` lists every stretch over that limit, `{clip, start_s, end_s, seconds}` (file name, times
+  from the clip's own start, two decimals), by clip in the order of `paths`, then by start time; `[]` when none or not checked. Thresholds:
+  `capture.preflight_thresholds` in `configs/capture.yaml` (the §6.2 table), mirrored by
+  `DEFAULT_THRESHOLDS` (a test keeps them equal); a scene's partial mapping is merged over it key by
+  key, and an unknown check or key raises `ValueError`. The projection comparison is inclusive
+  (`|w/h − 2| ≤ 0.02 × 2`: 2 × 1.02 fails); every other comparison is strict (exactly 150 kept frames
+  does not warn). `orientation` (thresholds `{}`, warn only, no fail level) reads the size of the first decoded
+  full-resolution frame, after cv2's automatic rotation of a phone clip: value `[w, h]`, `warn` when taller
+  than wide (portrait), else `pass` (a square frame passes); `not_checked` with value `None` for a photo folder,
+  which may mix orientations. Sampling predicts `ingest`: stride `max(1, n // target_frames)` (several clips: the
+  shared stride, below), Laplacian variance on the full-resolution grey frame against `min_sharpness`;
+  photos count every readable image. Each sampled frame keeps its source frame index, and the clip its
+  frame rate, for the soft-stretch times.
+  Internal constants (module constants, not config): at most 240 decoded frames per clip (`grab()` for the
+  skipped ones; when the stride gives more, 240 evenly and the kept count scaled); image checks on
+  frames shrunk to 640 px on the long side; SIFT ≤ 2000 features, brute-force L2, Lowe ratio 0.75; a
+  neighbour pair of kept frames links with ≥ 30 matches; feature shift = median displacement ÷
+  width; a linked pair is a pure rotation when homography RANSAC inliers ≥ 0.9 × fundamental-matrix
+  RANSAC inliers, both RANSAC thresholds `2.0 × width / 640` px (the plan's 1.0 left a pure turn at a
+  median inlier ratio of 0.87 on mp4v frames; at 2.0 the synthetic turn reads 0.98–1.00 and the walk
+  0.66–0.82, 10th–90th percentile on the plan's 320 × 240 frames, measured before the tests' fixture shrank
+  to 256 × 192 and not measured again); loop = any of the first 3 kept frames links
+  to any of the last 3 (`not_checked` under 6 kept frames; overlap and parallax are `not_checked` with no pair or no linked pair;
+  a linked pair for which `findFundamentalMat` fits no model is left out of the parallax share, numerator
+  and denominator; an error raised by SIFT, matching, RANSAC or the loop check makes the checks it
+  feeds `not_checked`, with a sentence naming the error, instead of escaping); a pixel is
+  clipped at grey ≤ 5 or ≥ 250 and a frame counts as clipped above `clipped_pixel_share`.
+  **Command:** `world2 capture-check --scene <name> [--out out/preflight] [--configs PATH]` loads the
+  capture config through `load_stage_config` (configs root default `configs/`), resolves the source
+  (`world2.capture.source.resolve_capture_sources`, shared with the stage: `path`, `paths`, or a registered
+  `capture` id), writes `<out>/<scene>/preflight.json`, prints the status, one line per check and one
+  `soft stretch` line per entry of `soft_runs`, and exits 0 on pass or warn, 1 on fail, 2 when the kind is not `video` or `photos` or for a configuration
+  or source error (none or more than one of `path`, `paths` and `capture`, `SLI_DATA_ROOT` unset, an unknown
+  key or threshold, an unknown `capture` id, a `path` or one of `paths` that does not exist, clips of different
+  frame sizes), each with a one-line message; a file that exists but does not open is a format fail (exit 1); it ignores
+  `pose_source`. **Stage hook:** for kinds `video` and `photos` with `pose_source: colmap`, after
+  source resolution and before `ingest` (so before COLMAP), the stage writes
+  `artifacts/capture/<scene>/preflight.json`, puts the report in `diagnostics.preflight` and
+  `preflight_status` in the metrics. `capture.preflight: enforce` (default) stops on a fail with
+  `CaptureRejected` naming the failed checks, after appending a `failed` registry record when a
+  capture ID was used (params `scene`, `max_side`, `target_frames`, `pose_source`, `min_sharpness`,
+  `preflight_status`, `preflight_failed`); `report` records it and continues. Supplied poses
+  (`cameras_json`, `colmap_dir`) run no pre-flight and record `diagnostics.preflight =
+  {status: not_checked, reason}` and `preflight_status: not_checked`; `simroom`, `fetched` and
+  `dataset` record nothing. Synthetic test clips (`world2.capture.synthetic_clip`, fixture values):
+  SimRoom boxes ray-cast with seeded two-scale value noise (0.05 m and 0.2 m cells), field of view
+  70°, eye height 1.4 m, 256 × 192 frames at 2 fps; walk loop of 160 frames on a 1.5 × 1.1 m ellipse
+  looking at (0, 0, 0.8); a Gaussian-blurred copy (sigma 4); a turn on the spot of 80 frames; a
+  320 × 160 noise file for the 2:1 case.
+- **Several clips of one place (S4 §6.1, §6.2, §6.4).** `source: {kind: video, paths: [<a>.mp4, <b>.mp4]}`
+  names the clips in walking order. `world2.capture.source.resolve_capture_sources` takes exactly one of
+  `capture`, `path` and `paths` (else `ValueError`); `paths` must be a non-empty list of distinct path
+  strings, kind `video` only. A `paths` source of any length, one clip included, takes the several-clip
+  path; `path` and `capture` keep the single-clip path and outputs. Stage order: source resolution →
+  `frames/distorted/` and `frames/images/` removed → `ingest.check_clip_sizes` (the first decoded frame of
+  every clip that opens has one size, else `ValueError` listing each clip's size; a clip that does not
+  open is left to pre-flight's format check) → pre-flight → `ingest.ingest_clips` → COLMAP → registration
+  report → gate → lens step → success record. `ingest_clips` uses one stride for all clips,
+  `ingest.frame_stride(summed frame count, target_frames)` = `max(1, total // target_frames)`, samples
+  each clip from its own frame 0 with the single-clip rule (`_sample_video`, shared with `ingest`) and
+  numbers the kept frames `00000…` without a gap in clip order, in one `frames/images/`. Its `meta.json`
+  has `source` (the list of paths), `fps` (the first clip's), `stride`, `total_frames` (summed),
+  `n_frames`, `names` and `clips`, one entry per clip: `path`, `name`, `sha256`, `total_frames`, `fps`,
+  `rotation_deg` (cv2 `CAP_PROP_ORIENTATION_META`), `decoded_size` `[w, h]`, `n_frames`, `names`.
+  **Pre-flight:** `run_preflight` given a sequence of clips returns the pooled report: the checks of
+  `MULTI_CHECKS` (the ten, then `join`), `source` the clip names joined by `, `, and `clips`, one entry
+  per clip (`name`, `duration_s`, `frames`, `sampled`, `kept`, `blurred_share`, `loop` status). Each clip
+  is decoded with the shared stride. Pooling: format fails when any clip fails (value: the failed clip
+  names; the ten others `not_checked`), else warns on the summed duration; projection takes the worst
+  clip (value: one per clip); orientation warns when any clip warns, else passes (value: each clip's
+  `[w, h]` in clip order; the sentence joins `<file name>: <sentence>` of the clips with that status);
+  frame count sums the kept frames; sharpness and exposure weight each clip's share by its sampled
+  frames; soft_run is measured inside each clip (a stretch never spans two clips) and takes the longest
+  of any clip; overlap and parallax judge the neighbour pairs of all clips together, no
+  pair spanning two clips; loop warns when any clip warns, else passes when any clip passes, else is
+  `not_checked`. `join` (thresholds `{}`, never `fail`): up to `JOIN_SAMPLES` = 12 kept frames of each
+  clip, evenly spaced; two clips are linked when any pair of their samples links by the loop rule
+  (≥ 30 matches); it passes when every clip is reached from the first through links, else warns naming
+  the clips not reached. Value `{links: [[a, b], …], unjoined: [names]}`; `not_checked` for one clip or on an analysis
+  error. **Registration:** `sparse_model.image_reproj_errors` gives each registered image's mean
+  reprojection error (observations with a 3D point), keyed by camera name, as
+  `SparseModel.image_reproj_error` of the largest model. With `meta["clips"]` the stage passes `clips`
+  and `image_reproj_error` to `registration_report`, which adds `per_clip` in clip order (`name`,
+  `n_ingested`, `n_registered`, `registered_frac`, `mean_reproj_error` over the clip's registered frames
+  with a value, else null); `passed` stays the overall fraction, and `rejection_message` adds one line per
+  clip, `<name>: <n> of <m> frames registered`. A single source makes the earlier call, with no `per_clip`.
+  COLMAP fits one shared camera for all clips. Metrics gain `n_clips`. `capture-check` prints
+  `clip <name>: <duration> s, <kept> frames kept` per clip after the status line.
+- **Lens (S4 §6.3; `world2.capture.lens`).** Invariant: `cameras.json` stays pinhole; distortion is
+  removed from the pictures, not carried in the camera. The step runs after the registration gate and
+  before the success registry record, for kinds `video` and `photos` with `pose_source: colmap`, and
+  with `pose_source: colmap_dir` only when the supplied model has a distortion term (then with no gate
+  and no pre-flight; its camera names must be the ingested frame stems, else `ValueError` naming both).
+  Never for `dataset`, `cameras_json`, `fetched` or `simroom`. Steps: (1) `measure_lens` on COLMAP's
+  `camera_model` and parameter list at the ingested frame size (the model's camera size must equal it)
+  gives `max_distortion_px` = max |p − K_pinhole·cam_from_img(p)| over the border pixels and an 8 px
+  interior grid (0 without pycolmap when no distortion term; fisheye models always count as distorted;
+  a model that cannot be inverted over the frame raises `ValueError`), and `focal_aspect` = fy ÷ fx for
+  the models with two focal lengths (`PINHOLE`, `OPENCV`, `FULL_OPENCV`, `OPENCV_FISHEYE`; null for the
+  others; a focal length that is not finite or not above zero raises `ValueError`); the record goes to
+  `diagnostics.lens` before the decision. (2) `decide`: first, a `focal_aspect` further than 0.10
+  `[estimate]` from 1 (`lens.FOCAL_ASPECT_LIMIT`) fails in every mode, before any resampling, with
+  `CaptureRejected` "the fitted lens has unequal focal lengths (fy/fx = A; …)" (A to two decimals),
+  naming the model, the accepted band 0.90 to 1.10 and the way out (`capture.source.camera_model:
+  RADIAL`, or loops at more than one camera height); this sentence wins when the figure is over the
+  `false` limit too. Otherwise `auto` (default) undistorts above 0.5 px, `true` whenever there is a
+  distortion term (a no-op otherwise), `false` fails above 1.0 px with `CaptureRejected` "lens
+  distortion of N px would be ignored" (N to one decimal) plus the hint `undistort: auto`. Either
+  failure comes after a `failed` registry record when a capture ID was used (registration counts,
+  `max_distortion_px`, `undistorted: false` and, when not null, `focal_aspect`). (3) Undistortion: a
+  pinhole camera with the same focal lengths, cropped to the valid rectangle (left = ceil of the
+  largest x of the mapped left edge, right = floor of the smallest x of the mapped right edge,
+  likewise top and bottom, clipped to the frame so a frame never grows); principal point = old −
+  crop offset; `cv2.remap` bilinear, black outside;
+  originals move to `frames/distorted/` and resampled frames take their names in `frames/images/`;
+  `cameras.json` and `colmap/cameras.json` get the new `w h fx fy cx cy` with poses untouched (one
+  shared camera only: distinct camera intrinsics raise `ValueError`). `colmap/sparse/` and
+  `colmap_info.json` keep the fitted distorted model. `valid_area_frac` = output area ÷ source area;
+  `source_used_frac` = the share of the source frame's area the output samples (the output
+  rectangle's border, 4 samples per pixel, sent through the lens model, clipped to the source frame,
+  shoelace area ÷ source area), which shows a strong barrel's lost outer field even when the crop
+  keeps the whole output frame. When `min(valid_area_frac, source_used_frac)` is under 2/3,
+  `crop_unsuitable` is set and a warning names both shares lost; it does not fail. For the video and
+  photos kinds a re-run removes `frames/distorted/` and `frames/images/` right after source
+  resolution, before pre-flight and ingest (neither holds resume state). Record (`diagnostics.lens`):
+  `camera_model`, `params`, `focal_aspect`, `undistort`, `max_distortion_px`, `size_before` `[w, h]`,
+  `undistorted`, `size_after`, `valid_area_frac`, `source_used_frac`, `crop_unsuitable` (the last four
+  `null` when not resampled). Metrics gain `camera_model`, `max_distortion_px`, `undistorted` and, when
+  not null, `focal_aspect`, `valid_area_frac`, `source_used_frac` and `crop_unsuitable`; the success
+  registry record's params gain `max_distortion_px`, `undistorted` and, when not null,
+  `valid_area_frac` and `source_used_frac`. pycolmap is imported only inside `lens._model_maps` (it
+  cannot share a process with torch on macOS); tests run the real maths in a torch-free child process.
+- `colmap/colmap_info.json`: `registered`, `images`, `points`, `matcher`, `maps`, `model_sizes`,
+  `mean_reproj_error` (largest model, px), `camera_model` and `params` (its single camera's model and
+  full COLMAP parameter list), `mapper` (`max_model_overlap`, `max_num_models`: the values the run
+  used), `best_model_index` (COLMAP's index of the model with the most registered images) and
+  `sparse_folders` (`{folder: COLMAP index}` for every folder under `sparse/`). Intrinsics are read per model
+  through `pycolmap.Camera`'s focal length
+  and principal point, so `RADIAL` and `RADIAL_FISHEYE` read correctly; the distortion terms never
+  reach `cameras.json`.
+- `colmap/database.db`, `colmap/sparse/<k>/{cameras,images,points3D}.bin`, `colmap/points.ply`.
+  `run_colmap` first removes what an earlier run left in its folder (`database.db*`, `sparse/`,
+  `cameras.json`, `points.npz`, `colmap_info.json`), then writes every model of this run once: the best in
+  `sparse/0`, where readers expect it, COLMAP's model 0 in the best model's folder, every other model at its
+  own index. (Before this, a re-run left the previous run's models beside its own; the 2026-12-03 runs of
+  `living_room` were tidied by hand, runbook `phone-capture.md` §6.)
 - **`cameras.json`** — the only pose format downstream code reads:
 ```json
 [{"name": "000123.jpg", "w": 960, "h": 540, "fx": 700.0, "fy": 700.0, "cx": 480.0, "cy": 270.0,
@@ -119,17 +314,40 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   `proxy/metrics.json` (`n_objects`, `classes`, `mask_agreement{,_before,_median}`, `per_object_iou`,
   `n_views_used/total`, `timings`, `sim_sanity`).
 - Scale knobs (real scenes have hundreds of views and ~10⁶ Gaussians): `max_views` segments and lifts an
-  evenly spaced subset of the capture (default 80); lifting is sparse-matrix vectorised (segment
+  evenly spaced subset of the capture (`configs/proxy.yaml`: 120); lifting is sparse-matrix vectorised (segment
   co-occurrence = `MᵀM`, votes = `M·S`); the refiner sees the `refine_max_views` largest masks per object
   and at most `refine_max_fev` Powell evaluations. The floor is the lowest RANSAC plane (local-neighbour
   hypotheses, heights along the camera-up hint) with ≥ 25 % of the best plane's inliers and every camera
-  ≥ 0.3 m above it; the best-supported plane within 0.2 m of it wins. Room estimation ignores Gaussians
-  more than 0.3 m under the floor. SAM 2 gives no labels, so real-scene objects are `object_<id>` with
-  size-based priors.
+  ≥ 0.3 m above it; the best-supported plane within 0.2 m of it wins. When no RANSAC plane holds 5 % of the
+  points (a floor seen thinly, e.g. under furniture, with floaters beneath it), the thin-floor path takes over:
+  over a cone of 15° around the camera-up hint (1° rings, 24 azimuths) it scores each height window of width
+  IQR/8 (IQR of the point heights along the hint) by its points minus every point beneath it, keeps the best
+  window that lies below every camera and refines the plane by at most 4 least-squares rounds inside the
+  window. It is fitted on the capture's sparse points (`points.npz`, at least 100) when the capture has them,
+  because floaters of the splat sit below the floor; without them it runs on the Gaussian means and the stage
+  logs a warning. It assumes the mean camera up is within about 10° of the floor normal. The RANSAC path is
+  unchanged. Room estimation ignores Gaussians more than 0.3 m under the floor. SAM 2 gives no labels, so
+  real-scene objects are `object_<id>` with size-based priors.
 - Metric scale: COLMAP frames are not metric. With `metric_scale: camera_height` the floor-aligned
   cloud is scaled so the median camera height equals `camera_height_m` (1.5 m, hand-held capture);
   `world_T_recon` is then a similarity (`GaussianSet.transformed` / `Camera.transformed` handle it)
-  and `metrics.metric_scale` records the factor (0.445 on `mipnerf360_room`).
+  and `metrics.metric_scale` records the factor (0.445 on `mipnerf360_room`). A capture of several clips
+  held at different heights (S4 §5) names the clip the prior is measured on with `proxy.camera_height_clip`
+  (a clip file name from the capture's `frames/meta.json`, e.g. `IMG_1622.MOV`):
+  the median is then taken over that clip's cameras only (`proxy/metric_scale.py`). An unknown name, a
+  capture without a clip list or a clip with no registered camera stops the stage. Unset, every camera
+  counts, as before (`living_room`: both clips of its capture are at chest height, 1.40 m, the owner's figure stated on
+  2026-11-24 for the first recording and carried over, not measured again). Whenever the
+  capture lists clips, `diagnostics.clip_heights` in the proxy manifest gives each clip's camera count and
+  median, min and max height above the floor in the scaled world frame (the cameras of the `max_views`
+  subset).
+  `diagnostics.floor_fit` in the proxy manifest records the fit whenever the floor is fitted: `path`
+  (`candidate` or `thin_floor`), `fit_points` and `check_points` (`gaussians` or `sparse_points`),
+  `n_check_points`, `inliers`, `tilt_deg` (to the camera-up hint), `band` (the window width in capture
+  units; null on the RANSAC path), `below_frac` (share of the check points more than 3 % of the median
+  camera height under the plane), `camera_height_median` (capture units), `camera_height_spread`
+  ((p95 − p5) / median) and `warnings` (`points_below_floor` when `below_frac` exceeds 0.10 `[estimate]`,
+  `cameras_below_floor`, `thin_floor_on_gaussians`).
 - Room rectangle (`planes.estimate_room_layout`): the largest connected patch of floor Gaussians
   (a hallway floor beyond a doorway is a separate patch) gives the visible floor; each side is pushed
   outward to the strongest vertical plane within 2.5 m (the wall behind the sofa), else by 0.3 m;
@@ -152,8 +370,9 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   boxes outside the room, tiny boxes (< 0.15 m / < 1 L), wall-like and wall-hugging tall boxes are
   dropped, boxes ≥ 70 % inside a bigger box are absorbed (their masks join it); then every object
   either rests on the floor, rests on another box (bottom snapped to its top) or is fixed in place
-  (`static`), and a dynamic box overlapping a neighbour by > 3 cm on every axis is fixed too. Counts
-  land in `metrics.json` (`pruned`, `mobility`).
+  (`static`), and a dynamic box overlapping a neighbour by > 3 cm on every axis is fixed too,
+  whatever the two sizes and whether the neighbour is fixed or dynamic (of two dynamic boxes that
+  overlap, both are fixed). Counts land in `metrics.json` (`pruned`, `mobility`).
 - `masks.npz` in the stage directory (or `-o masks=<path>`) is reused instead of running SAM 2 again,
   so everything after segmentation can be re-run offline on a pulled kernel output.
 - **Names (ADR-015, `proxy.naming`).** SAM 2 gives no labels, so boxes leave the lift as `object_<id>`
@@ -240,7 +459,25 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
 - `jepa/predictor.pt {state_dict, cfg, step, norm, train_cfg, pose_trained, blocked_trained}`,
   `jepa/metrics.json` (horizon curve + pose-head held-out error + blocked-head AUROC / precision /
   recall), `jepa/plan_eval.json`.
-- `eval/report.json`, `eval/report.md`.
+  Each planning block of the plan evaluation (`planning`, and one `planning_<name>` per ablation) counts its goals
+  (2026-12-07, ADR-043): `n_requested_goals` = `n_sampled_goals` + `n_sampling_skipped_goals` (no start and goal
+  with an A* path), `n_sampled_goals` = `n_completed_goals` + `n_budget_unexecuted_goals` (the time budget ended
+  the loop first). `n_goals` is the completed count, the denominator of every rate; `n_skipped_goals` (older
+  key) is kept and holds both kinds of skip. `evaluation_status` is `not_measurable` (no goal completed),
+  `incomplete` (sampled goals left unexecuted) or `complete`; `measurable` is false only for the first, which
+  also carries `not_measurable_reason` and writes every rate and mean as `null`, never 0.0 or NaN. The stage
+  copies the headline block's status to `planning_status` (and `planning_not_measurable_reason`), and sets
+  `complete: false` (manifest `partial`) when the budget left a sampled goal unexecuted in any block or skipped
+  an ablation (`skipped_<name>`). A run whose goals were all skipped at sampling ran to its end and is `done`;
+  what it measured is in `planning_status`, which the results page prints beside the stage's status and the gate
+  `M4.planning` reads through its count (`planning.n_goals` ≥ 20, else `pending` with the reason).
+- `eval/report.json`, `eval/report.md` (with `capture`, `gpu_hours` and `private` since S4: "Capture, GPU-hours
+  and private scenes" below; `real_reloc` when the `reloc_real` stage's file is found, §6.5.2).
+  The report JSON is strict (2026-12-07): `write_report`, `world2 report` and `world2 acceptance` (both of its
+  files) write with `allow_nan=False` after `common.io.finite_report`, which turns every NaN or infinite number
+  into `null` and lists the JSON paths it replaced (keys and list indices joined by `.`, sorted) under the
+  top-level `nonfinite_nulls`, added only when that list is not empty. `load_json` still reads an older file that
+  holds bare `NaN`, and the page prints the not-available mark `—` for a non-finite number, never `nan`.
 - **Gate register and acceptance report (S1, 2026-11-16).** `configs/gates.yaml` names every gate of
   `docs/03` §2 (ID, threshold, comparator, evidence source and key, binding or logged).
   `configs/evidence/<scene>.yaml` (the *evidence map*) names, per source, the file, its base
@@ -429,6 +666,28 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
   added stage, a value that does not parse, or `--add-artifacts` without `--json` exits 2 before anything is
   written. The room evidence map declares `edit`, so `M6.report_regenerated` reads the
   page's `sources.edit` once the page is rebuilt this way.
+- **Capture, GPU-hours and private scenes (S4 §6.5, 2026-11-26).** `collect` adds three keys. `capture`
+  (`collect_capture`, only when a `capture` manifest is found): `source` ("own clip", "own clips (N)", "own photos",
+  "registered clip <ID>"; never a file path), `kind`, `device` (the scene file's free text, or `null`), `n_clips`,
+  `camera_model`, `max_distortion_px`, `undistorted`, `valid_area_frac`, `registered_frac`, read from the manifest's
+  `config.source` and `metrics`. `gpu_hours` (`gpu_hours`, always): `per_stage` (hours per stage, 4 places),
+  `total` (the sum of the unrounded hours, 4 places), `not_found` and `rule`; the stages are those whose
+  `configs/kaggle/<stage>.yaml` names an accelerator, less `smoke`, `fetch_data`, `fetch_models` and
+  `synthetic_dense_alignment`, and the hours are the manifest's `metrics.seconds` / 3600 (stage time inside the
+  kernel from its last session, not Kaggle's billed quota); a stage whose manifest or `metrics.seconds` is not found
+  is listed in `not_found`, not counted. `not_found` is split by the scene's declared chain (2026-12-07): `chain` is
+  the `stages:` list of `configs/evidence/<scene>.yaml` and `chain_source` that path; `outside_chain` holds the
+  stages of `not_found` the chain does not declare and `missing` those it declares (a manifest not found, so the
+  total is a lower bound). Without an evidence map for the scene, `chain`, `chain_source`, `outside_chain` and
+  `missing` are `null` and the page prints the single not-found list as before. The gate `S4.gpu_hours` reads `total` and is judged only on a complete sum (2026-12-09, ADR-045): its register entry names the list with `missing_key: gpu_hours.missing`; an empty list is judged against the threshold, a list that names a stage is `pending` ("incomplete sum: no manifest with metrics.seconds for …"), and a `null` list is `pending` ("no declared chain"). For a report without the key (made before the split) the acceptance step makes the split itself from `not_found` and the map's `stages`. A value read under a gate exception is held to the same condition, on the exception's own evidence file. The gate's block in the acceptance report then carries `missing` (`key`, `value`, `read_from`); a gate without `missing_key` has no such block. `private: true` only when the scene file's top-level `private` is true
+  (`stage_eval` reads `scene_meta.private`; `world2 report` reads `configs/scene/<scene>.yaml`). `to_markdown` prints
+  `## Capture` (source, device "as stated in the scene file", lens, registered share) and `## GPU-hours` (a row per
+  counted stage, the total, the stages not found (with a chain: "Not part of this scene's chain (not counted)" and
+  "Declared for this scene, manifest not found (not counted, the total is a lower bound)") and one sentence of
+  limits; absent when no stage is counted) after
+  Sources. With `private` (the argument or `report["private"]`) the page has no `![`, no image or video file name
+  (metric rows naming one are left out) and no link to the page of images, and says so in one sentence; every
+  number and table stays. A report with none of the three keys, or with no stage counted, renders as before.
 
 ### 6.5.1 blocked_motion (S2)
 The stage `blocked_motion` (`world2.stages.stage_blocked_motion`, config `configs/blocked_motion.yaml`, kernel
@@ -477,6 +736,78 @@ config `configs/kaggle/blocked_motion.yaml`, T4) runs the closed-loop planning e
     `eval.blocked_motion`.
 - Pulls and decisions live under `out/s2/<kernel-slug>-v<N>[-decision]/` (never committed). The room result is in
   `docs/03` §4.5.1 (ADR-035).
+
+### 6.5.2 reloc_real (S4 §6.7)
+The stage `reloc_real` (`world2.stages.stage_reloc_real`, config `configs/reloc_real.yaml`, kernel config
+`configs/kaggle/reloc_real.yaml`, T4 with the gsplat stack, upstream `proxy`; the capture comes as the scene's
+capture dataset) asks whether a search against the splat finds where a real photo it was not trained on was taken.
+It reads `capture` and `proxy` through `find_input` and writes no image.
+- **Frames.** Recon's held-out frames: the `val` split of `ColmapDataset` (every eighth), read with recon's
+  `downscale` and `max_image_side`; at most `max_frames` (40), evenly spaced. Since 2026-12-07 (ADR-043) the two
+  settings come from the producing run when its manifest is found (`relocalize_real.effective_recon_settings`): the
+  `recon` manifest's `config`, read through `ctx.input("recon", required=False)`. When no recon manifest is found, or
+  it states no settings, the stage falls back to `load_stage_config("recon", scene)` and logs a warning; the record's
+  `recon_settings.source` says which was used (`recon manifest`, `repository config (producing artifact not found)`
+  or `repository config (recon manifest states no settings)`). The kernel config's upstream is still `proxy` only,
+  so a Kaggle run falls back unless recon is mounted (`--upstream proxy,recon`). Each frame's COLMAP camera is moved to the world frame by the proxy program's
+  `world_T_recon` (the reference; not ground truth). The map is the proxy's `splats.pt` (the whole splat in the world
+  frame) and the stage's renderer (`renderer: auto`).
+- **Search** (`eval.relocalize_real`, which imports only numpy, the stdlib, `Camera` and `eval.relocalize`).
+  `planar_pose(cam)` is `(x, y, yaw)` of the centre and the optical axis; `pose_from_planar(p, ref)` turns `ref`
+  about world z and moves it in the plane, keeping height, pitch, roll and intrinsics. `run_real_reloc(frames,
+  render, cfg)` runs `relocalize` unchanged from a start `start_offsets` draws (seeded; 0.10–0.25 m along a uniform
+  direction, 5–12° with a random sign), then, with `fine: true`, a second `relocalize` from its result at
+  `xy_m` 0.1, `yaw_deg` 5.0. Three arms on the same frames and offsets: `real` (the photo), `control_rendered` (the
+  render at the reference in place of the photo) and `control_no_offset` (the photo, started at the reference).
+  `gain_offset: true` maps every observed image, in every arm, to the reference render by one gain and offset per
+  channel first.
+- **Output** `artifacts/reloc_real/<scene>/real-reloc.json`, schema `world2.real-reloc/1`: `schema`, `status`
+  (`ok` or `too_few_frames`), `n_frames`, `frames`, `config` (the run's settings, `reloc` and `reloc_fine`),
+  `seconds`, `arms` (per arm `median_position_m`, `worst_position_m`, `median_rotation_deg`, `worst_rotation_deg`,
+  `per_frame` rows; `control_no_offset` adds `within_one_step_share`, the share within 0.1 m and 5°), and the
+  `real` arm's `median_position_m` and `median_rotation_deg` at the top; the stage adds `scene`, `renderer`,
+  `n_held_out`, `max_frames`, `frame_indices` (the held-out frames taken), `renderer_settings` (`eps2d`, `near`,
+  `packed`), `recon_settings` (`downscale`, `max_image_side`, `source`), `input_fingerprint` (below) and, when the
+  capture's `frames/meta.json` names clips, `clips` (frame → clip name); since 2026-12-07 also `one_step`
+  (`position_m`, `rotation_deg`: the step `within_one_step_share` counts within, `ONE_STEP_M` and `ONE_STEP_DEG`)
+  and `arm_order` (the arms in the order the code ran them, as the saved record sorts `arms` by name). Neither is
+  part of the resume key.
+  Fewer frames than `min_frames` (10): no arm runs, `arms` is empty, both medians are `null`, and the stage still
+  ends `done`. Manifest metrics: `median_position_m`, `median_rotation_deg`, `n_frames`, `n_done`, `seconds` (the
+  medians are left out when `null`); `diagnostics.controls` holds the two control arms without their rows.
+- **Budget and resume.** The frames run one after another; before each frame still to run the search asks the
+  stage's time budget (`ctx.budget.should_stop()`), and once it answers yes no further frame starts. After each
+  frame the stage writes `real-reloc.progress.json` atomically next to the record: a key and the rows of every
+  frame done so far. The key (schema `world2.real-reloc-progress/2`, 2026-12-07, ADR-043) binds the rows to what
+  they were computed from: `scene`; `renderer` (`kind`, `eps2d`, `near`, `packed`); `config` (the record's
+  `config`); `settings` (`recon` with `downscale`, `max_image_side` and `source`, `max_frames`, `n_held_out`,
+  `frame_indices`); `frames` (names); and `inputs`, the content fingerprint: `splats_sha256` and
+  `scene_program_sha256` (the bytes of the proxy's `splats.pt` and `scene_program.json`, which holds
+  `world_T_recon`) and, per frame, `name`, `image_sha256`, `image_dtype`, `image_shape` and `camera_sha256` (the
+  image as loaded and its world-frame camera). A later run takes the frames done from that file when it is found in
+  the stage's own folder or under an input root (as `_seed_rollouts` reads one) and its key is equal
+  (`relocalize_real.load_checkpoint`). Any other file is not used and not deleted: a file without a key, a file of
+  the first schema (`world2.real-reloc-progress/1`, whose key did not cover the inputs), an unknown schema, a key
+  that differs in any field, or a frames block that does not fit the run. The reason names the fields that differ,
+  never their values; it is logged (`reloc_real: <path> not used: <reason>`) and kept in the manifest's
+  `diagnostics.resume` (`from`, `n_cached`, `rejected`: path and reason). The run then starts from frame 0 and the
+  first finished frame overwrites a stale file in the stage's own folder. The start offsets are drawn for all frames
+  at once, so with equal inputs a resumed run gives the record an uninterrupted run gives (`seconds` aside). The
+  source of the recon settings is part of the key, so a run that finds the recon manifest does not resume from a
+  checkpoint made under the fallback. A record that does not cover
+  every frame has `status: partial`, `n_done` frames done, `arms` empty and both medians `null` (so the S4 gates read
+  pending), and keeps the arm summaries over the frames done under `partial_arms`; the manifest is then `partial`.
+  A complete record has `n_done == n_frames`.
+- **Readers.** `report.collect` adds `real_reloc` (status, `n_frames`, the four values per arm,
+  `within_one_step_share`, and since 2026-12-07 the record's `config` and `one_step`, `null` when the record lacks
+  them, and `arm_order`: the record's `arm_order`, then any other arm it holds; for a record without one, `real`,
+  `control_rendered`, `control_no_offset`, then the others as the file lists them; every arm is kept, an unknown one
+  under its recorded name) when the file is found, and the page a "Real-photo re-localisation" section built from
+  the record: the start offsets, the search steps and the seed from `config`, one row and one label per arm in that
+  order (with `gain_offset: true` each label says the observed image was fitted to the reference render), and the
+  step of the no-offset share from `one_step`; what a record does not hold reads "not recorded"; the
+  logged gates `S4.real_reloc_position` and `S4.real_reloc_rotation` read the top-level medians (evidence source
+  `real_reloc`). `gpu_hours` counts the stage from its manifest's `metrics.seconds`.
 
 ### 6.7 Viewer bundle (S5, ADR-032)
 (ADR-032 names this section §6.6; it was renumbered when S3's §6.6 arrived by merge.)

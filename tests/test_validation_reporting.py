@@ -376,6 +376,10 @@ def test_no_edit_stage_leaves_page_unchanged() -> None:
     room = json.loads((Path(__file__).resolve().parents[1] / "docs" / "results" / "mipnerf360_room.json").read_text())
     room = {**room, **{k: {s: v for s, v in room[k].items() if s != "edit"} for k in ("stages", "sources")}}
     page = to_markdown(room, eval_kernel="shengruan/world2-eval-mipnerf360-room-clean", eval_version=3)
+    # the settle caveat rows (one under proxy, one under rollouts) came after the hash; the rest is unchanged
+    settle = [ln for ln in page.splitlines(keepends=True) if "| largest move during the settle |" in ln]
+    assert len(settle) == 2 and all("0.384 m (object 11)" in ln for ln in settle)
+    page = "".join(ln for ln in page.splitlines(keepends=True) if ln not in settle)
     room_sha = "fe53cc6f696a6bfdf344fec0c908fc47913e610a4a03f0e369d9d7f5db70b424"
     assert hashlib.sha256(page.encode()).hexdigest() == room_sha
     assert "## Edits" not in page
@@ -406,7 +410,7 @@ def _base_report(path) -> dict[str, object]:  # type: ignore[no-untyped-def]
 
     from world2.eval.report import STAGES
 
-    stages = [s for s in STAGES if s != "edit"][:9]
+    stages = [s for s in STAGES if s not in ("edit", "reloc_real")][:9]
     rep = {
         "scene": "room",
         "generated": {"commit": "d52fcfd3c79a" + "0" * 28, "when": "2026-11-16T10:00:00+00:00"},

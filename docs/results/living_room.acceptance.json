@@ -1,0 +1,721 @@
+{
+  "counts": {
+    "exception": 1,
+    "fail": 1,
+    "pass": 16,
+    "pending": 6
+  },
+  "gates": [
+    {
+      "binding": true,
+      "default": {
+        "comparator": "==",
+        "evidence": {
+          "kernel": "shengruan/world2-smoke-simroom",
+          "key": "ok",
+          "sha256": "0fdf82d2157a6fa4185081abb2c13d52a7a5c0dcf72db4993a0acd1f7026d600",
+          "source": "smoke_metrics"
+        },
+        "passes": true,
+        "threshold": true,
+        "value": true
+      },
+      "exception": null,
+      "id": "M0.smoke_ok",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "<",
+        "evidence": {
+          "kernel": "shengruan/world2-smoke-simroom",
+          "key": "seconds",
+          "sha256": "0fdf82d2157a6fa4185081abb2c13d52a7a5c0dcf72db4993a0acd1f7026d600",
+          "source": "smoke_metrics"
+        },
+        "passes": true,
+        "threshold": 600.0,
+        "value": 81.77996134757996
+      },
+      "exception": null,
+      "id": "M0.smoke_minutes",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "==",
+        "evidence": {
+          "key": "all_green",
+          "sha256": "ca0a2b6e8092bfc0f31076c8d6d1fa22b013fedb44f0cac5dbeb98378b855be4",
+          "source": "check_record"
+        },
+        "passes": null,
+        "reason": "record is of commit 8f177d413f6fb49008bc4410eb45eec197e3c911, HEAD is 3f2153a7e3b288cd2ec7a97aa4c096088b2e3d41",
+        "threshold": true,
+        "value": null
+      },
+      "exception": null,
+      "id": "M0.check_green",
+      "split": null,
+      "status": "pending"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "kernel": "shengruan/world2-recon-living-room",
+          "key": "psnr",
+          "sha256": "897f0497d0612e3c46a3229279575805c45ee6d963d78b89f4524ee8b5bfa735",
+          "source": "recon_metrics"
+        },
+        "passes": true,
+        "threshold": 24.0,
+        "value": 27.63107919692993
+      },
+      "exception": null,
+      "id": "M1.psnr",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "kernel": "shengruan/world2-recon-living-room",
+          "key": "ssim",
+          "sha256": "897f0497d0612e3c46a3229279575805c45ee6d963d78b89f4524ee8b5bfa735",
+          "source": "recon_metrics"
+        },
+        "passes": true,
+        "threshold": 0.8,
+        "value": 0.9297816082835197
+      },
+      "exception": null,
+      "id": "M1.ssim",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "==",
+        "evidence": {
+          "key": "M1.ply_opens",
+          "sha256": null,
+          "source": "attestations"
+        },
+        "passes": null,
+        "reason": "no attestation for M1.ply_opens on living_room",
+        "threshold": true,
+        "value": null
+      },
+      "exception": null,
+      "id": "M1.ply_opens",
+      "split": null,
+      "status": "pending"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "<",
+        "evidence": {
+          "key": "gates.camera_pose.details.translation_m",
+          "sha256": "0288dd18f2915c8eea67fe0df867317905f2863d59ff0d0e048475f9fbed94dd",
+          "source": "synthetic_acceptance"
+        },
+        "passes": true,
+        "threshold": 0.02,
+        "value": 0.0009841460356914324
+      },
+      "exception": null,
+      "id": "M1.colmap_position",
+      "reference": "simroom",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "<",
+        "evidence": {
+          "key": "gates.camera_pose.details.rotation_deg",
+          "sha256": "0288dd18f2915c8eea67fe0df867317905f2863d59ff0d0e048475f9fbed94dd",
+          "source": "synthetic_acceptance"
+        },
+        "passes": true,
+        "threshold": 1.0,
+        "value": 0.016677763367793592
+      },
+      "exception": null,
+      "id": "M1.colmap_rotation",
+      "reference": "simroom",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "==",
+        "evidence": {
+          "keys": [
+            "resume.full_steps",
+            "resume.resumed_steps",
+            "resume.noop_steps"
+          ],
+          "reduce": "all_equal",
+          "sha256": null,
+          "source": "recon_resume"
+        },
+        "passes": null,
+        "reason": "source recon_resume is not in the evidence map of living_room",
+        "threshold": true,
+        "value": null
+      },
+      "exception": null,
+      "id": "M1.resume_steps",
+      "split": null,
+      "status": "pending"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "<=",
+        "evidence": {
+          "key": "resume.psnr_delta_db",
+          "sha256": null,
+          "source": "recon_resume"
+        },
+        "passes": null,
+        "reason": "source recon_resume is not in the evidence map of living_room",
+        "threshold": 0.1,
+        "value": null
+      },
+      "exception": {
+        "adr": "ADR-023",
+        "comparator": "<=",
+        "conditions": [
+          {
+            "comparator": "==",
+            "evidence": {
+              "key": "shared_prefix_sha256_verified",
+              "reduce": "is_sha256",
+              "sha256": null,
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": null,
+            "reason": "source gpu_diagnostic_audit is not in the evidence map of living_room",
+            "text": "restart twice from a byte-identical copy of its step-2,000 checkpoint",
+            "threshold": true,
+            "value": null
+          },
+          {
+            "comparator": "==",
+            "evidence": {
+              "key": "restore_state_reports.resume-a.exact",
+              "sha256": null,
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": null,
+            "reason": "source gpu_diagnostic_audit is not in the evidence map of living_room",
+            "text": "exact restoration of optimizer, schedule, strategy and RNG state (restart A)",
+            "threshold": true,
+            "value": null
+          },
+          {
+            "comparator": "==",
+            "evidence": {
+              "key": "restore_state_reports.resume-b.exact",
+              "sha256": null,
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": null,
+            "reason": "source gpu_diagnostic_audit is not in the evidence map of living_room",
+            "text": "exact restoration of optimizer, schedule, strategy and RNG state (restart B)",
+            "threshold": true,
+            "value": null
+          },
+          {
+            "comparator": ">",
+            "evidence": {
+              "key": "steps_all",
+              "sha256": null,
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": null,
+            "reason": "source gpu_diagnostic_audit is not in the evidence map of living_room",
+            "text": "the same final step count, past the step-2,000 restart",
+            "threshold": 2000.0,
+            "value": null
+          },
+          {
+            "comparator": "==",
+            "evidence": {
+              "key": "same_eval_cameras_and_configs",
+              "sha256": null,
+              "source": "gpu_diagnostic_audit"
+            },
+            "passes": null,
+            "reason": "source gpu_diagnostic_audit is not in the evidence map of living_room",
+            "text": "the same evaluation cameras and configuration for the three runs",
+            "threshold": true,
+            "value": null
+          }
+        ],
+        "evidence": {
+          "keys": [
+            "paired_psnr_differences_db.full_vs_resume-a",
+            "paired_psnr_differences_db.full_vs_resume-b",
+            "paired_psnr_differences_db.resume-a_vs_resume-b"
+          ],
+          "reduce": "max",
+          "sha256": null,
+          "source": "gpu_diagnostic_audit"
+        },
+        "passes": null,
+        "protocol": "shared-prefix",
+        "reason": "source gpu_diagnostic_audit is not in the evidence map of living_room",
+        "threshold": 0.1,
+        "value": null
+      },
+      "id": "M1.resume_psnr",
+      "split": null,
+      "status": "pending"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "key": "gates.object_recovery.value",
+          "sha256": "0288dd18f2915c8eea67fe0df867317905f2863d59ff0d0e048475f9fbed94dd",
+          "source": "synthetic_acceptance"
+        },
+        "passes": true,
+        "threshold": 0.8,
+        "value": 0.875
+      },
+      "exception": null,
+      "id": "M2.simroom_recovery",
+      "reference": "simroom",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "kernel": "shengruan/world2-name-objects-living-room",
+          "key": "n_named",
+          "sha256": "428dfd5eaf67e9a66756c854367fc11bc2bc1b875b4258ac04cedc96131f9d70",
+          "source": "name_objects_metrics"
+        },
+        "passes": true,
+        "threshold": 6.0,
+        "value": 11
+      },
+      "exception": null,
+      "id": "M2.named_objects",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "kernel": "shengruan/world2-proxy-living-room",
+          "key": "mask_agreement_median",
+          "sha256": "dcab9f58dc27ba0d774f104198045c2505fd4c0f2d1ff1d85e1257c1b4d709f4",
+          "source": "proxy_metrics"
+        },
+        "passes": true,
+        "threshold": 0.5,
+        "value": 0.5109983215867167
+      },
+      "exception": null,
+      "id": "M2.mask_iou",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "==",
+        "evidence": {
+          "kernel": "shengruan/world2-proxy-living-room",
+          "key": "sim_sanity.ok",
+          "sha256": "dcab9f58dc27ba0d774f104198045c2505fd4c0f2d1ff1d85e1257c1b4d709f4",
+          "source": "proxy_metrics"
+        },
+        "passes": true,
+        "threshold": true,
+        "value": true
+      },
+      "exception": null,
+      "id": "M2.mjcf_settles",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "==",
+        "evidence": {
+          "kernel": "shengruan/world2-rollouts-living-room",
+          "key": "sim_sanity.deterministic",
+          "sha256": "3ba7eff6671810e543c4661f7c2dba6c7a9f1995f2da45d8a17428d25048096c",
+          "source": "rollouts_metrics"
+        },
+        "passes": true,
+        "threshold": true,
+        "value": true
+      },
+      "exception": null,
+      "id": "M3.determinism",
+      "note": "proxy: two settles end in the same MuJoCo state hash; no rollout replay",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "<=",
+        "evidence": {
+          "kernel": "shengruan/world2-proxy-living-room",
+          "key": "sim_sanity.max_penetration",
+          "sha256": "dcab9f58dc27ba0d774f104198045c2505fd4c0f2d1ff1d85e1257c1b4d709f4",
+          "source": "proxy_metrics"
+        },
+        "passes": true,
+        "threshold": 0.02,
+        "value": 3.732992528768242e-05
+      },
+      "exception": null,
+      "id": "M3.penetration",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "==",
+        "evidence": {
+          "key": "M3.silhouette_alignment",
+          "sha256": null,
+          "source": "attestations"
+        },
+        "passes": null,
+        "reason": "no attestation for M3.silhouette_alignment on simroom",
+        "threshold": true,
+        "value": null
+      },
+      "exception": null,
+      "id": "M3.silhouette_alignment",
+      "reference": "simroom",
+      "split": null,
+      "status": "pending"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "<",
+        "evidence": {
+          "kernel": "shengruan/world2-synthetic-dense-alignment-simroom",
+          "key": "default.worst_view_median_m",
+          "sha256": "641e0ae7f11d47460d5bf8f11de6de5fe8807cf2d170a184d228e20507af6219",
+          "source": "synthetic_dense_alignment"
+        },
+        "passes": false,
+        "threshold": 0.02,
+        "value": 0.02362477597948831
+      },
+      "exception": {
+        "adr": "ADR-024",
+        "comparator": "<",
+        "evidence": {
+          "kernel": "shengruan/world2-synthetic-dense-alignment-simroom",
+          "key": "dense.worst_view_median_m",
+          "sha256": "641e0ae7f11d47460d5bf8f11de6de5fe8807cf2d170a184d228e20507af6219",
+          "source": "synthetic_dense_alignment"
+        },
+        "passes": true,
+        "profile": "configs/validation/synthetic-dense.yaml",
+        "profile_sha256": "b4cd9169c36c91ff45a4c664fe011c78c2c8f55e804ef8e0a9575577a7ce609a",
+        "protocol": "dense-profile",
+        "threshold": 0.02,
+        "value": 0.017452187251176365
+      },
+      "id": "M3.depth_alignment",
+      "reference": "simroom",
+      "split": null,
+      "status": "exception"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "<=",
+        "evidence": {
+          "key": "allocated_gpu_hours",
+          "sha256": null,
+          "source": "throughput_verification"
+        },
+        "passes": null,
+        "reason": "source throughput_verification is not in the evidence map of living_room",
+        "threshold": 4.0,
+        "value": null
+      },
+      "exception": null,
+      "id": "M3.throughput",
+      "split": null,
+      "status": "pending"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "kernel": "shengruan/world2-jepa-train-living-room",
+          "key": "improvement_at_h4",
+          "sha256": "0e0f7ee3064b8f1e0fbf7824a5500cc150ade1108f8214f90ee2d40e13a38d47",
+          "source": "jepa_metrics"
+        },
+        "passes": true,
+        "threshold": 0.3,
+        "value": 0.3798453211784363
+      },
+      "exception": null,
+      "id": "M4.latent_gain",
+      "split": "rollout",
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "<",
+        "evidence": {
+          "kernel": "shengruan/world2-jepa-plan-eval-living-room",
+          "key": "pose_err_m",
+          "sha256": "efc0cade2e7e049e4764e83cd9da85f690536ef84a51e56ec4b22a52568173ac",
+          "source": "jepa_plan_eval"
+        },
+        "passes": true,
+        "threshold": 0.3,
+        "value": 0.06705991923809052
+      },
+      "exception": null,
+      "id": "M4.pose_error",
+      "split": "rollout",
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "kernel": "shengruan/world2-jepa-plan-eval-living-room",
+          "key": "success_rate",
+          "sha256": "efc0cade2e7e049e4764e83cd9da85f690536ef84a51e56ec4b22a52568173ac",
+          "source": "jepa_plan_eval"
+        },
+        "passes": false,
+        "threshold": 0.5,
+        "value": 0.0
+      },
+      "exception": null,
+      "id": "M4.planning",
+      "split": "rollout",
+      "status": "fail"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "kernel": "shengruan/world2-jepa-plan-eval-living-room",
+          "key": "auroc_mean",
+          "sha256": "efc0cade2e7e049e4764e83cd9da85f690536ef84a51e56ec4b22a52568173ac",
+          "source": "jepa_plan_eval"
+        },
+        "passes": true,
+        "threshold": 0.8,
+        "value": 0.8403703703703703
+      },
+      "exception": null,
+      "id": "M4.critic_auroc",
+      "split": "rollout",
+      "status": "pass"
+    },
+    {
+      "binding": false,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "kernel": "shengruan/world2-jepa-train-living-room",
+          "key": "blocked_auroc",
+          "sha256": "0e0f7ee3064b8f1e0fbf7824a5500cc150ade1108f8214f90ee2d40e13a38d47",
+          "source": "jepa_metrics"
+        },
+        "passes": true,
+        "threshold": 0.8,
+        "value": 0.9598752693965518
+      },
+      "exception": null,
+      "id": "M4.blocked_auroc",
+      "split": "rollout",
+      "status": "pass"
+    },
+    {
+      "binding": true,
+      "default": {
+        "comparator": "subset",
+        "evidence": {
+          "kernel": "shengruan/world2-eval-living-room",
+          "key": "sources.*.status",
+          "reduce": "distinct",
+          "sha256": "92220c38e8c2c7df82969542fb1a719873ab48b030152824a33963f3d423598b",
+          "source": "eval_report"
+        },
+        "passes": true,
+        "threshold": [
+          "done",
+          "partial"
+        ],
+        "value": [
+          "done"
+        ]
+      },
+      "exception": null,
+      "id": "M6.report_regenerated",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": false,
+      "default": {
+        "comparator": ">=",
+        "evidence": {
+          "key": "metrics.registered_frac",
+          "sha256": "8070b9d4f67a4a02ca6431715280699c4466b5b77df81c87658ca51c1c6ee10b",
+          "source": "capture_manifest"
+        },
+        "passes": true,
+        "threshold": 0.9,
+        "value": 0.9262295081967213
+      },
+      "exception": null,
+      "id": "S4.registered_frac",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": false,
+      "default": {
+        "comparator": "<=",
+        "evidence": {
+          "kernel": "shengruan/world2-reloc-real-living-room",
+          "key": "median_position_m",
+          "sha256": "9a0d36fadc6715e5b10e418cb4df0a889eaa3a57d8e17c66d49ba9245629c94f",
+          "source": "real_reloc"
+        },
+        "passes": false,
+        "threshold": 0.1,
+        "value": 0.22423718103643997
+      },
+      "exception": null,
+      "id": "S4.real_reloc_position",
+      "split": null,
+      "status": "fail"
+    },
+    {
+      "binding": false,
+      "default": {
+        "comparator": "<=",
+        "evidence": {
+          "kernel": "shengruan/world2-reloc-real-living-room",
+          "key": "median_rotation_deg",
+          "sha256": "9a0d36fadc6715e5b10e418cb4df0a889eaa3a57d8e17c66d49ba9245629c94f",
+          "source": "real_reloc"
+        },
+        "passes": true,
+        "threshold": 5.0,
+        "value": 3.2991618331347103
+      },
+      "exception": null,
+      "id": "S4.real_reloc_rotation",
+      "split": null,
+      "status": "pass"
+    },
+    {
+      "binding": false,
+      "default": {
+        "comparator": "<=",
+        "evidence": {
+          "kernel": "shengruan/world2-eval-living-room",
+          "key": "gpu_hours.total",
+          "sha256": "92220c38e8c2c7df82969542fb1a719873ab48b030152824a33963f3d423598b",
+          "source": "eval_report"
+        },
+        "passes": true,
+        "threshold": 6.0,
+        "value": 2.2538
+      },
+      "exception": null,
+      "id": "S4.gpu_hours",
+      "split": null,
+      "status": "pass"
+    }
+  ],
+  "generated": {
+    "commit": "3f2153a7e3b288cd2ec7a97aa4c096088b2e3d41",
+    "dirty": false,
+    "when": "2026-12-04T14:06:33+00:00"
+  },
+  "not_in_scope": [
+    {
+      "id": "M4.blocked_motion",
+      "reason": "scene declares no blocked_motion stage"
+    },
+    {
+      "id": "M5.probe_memory",
+      "reason": "scene declares no refiner_probe stage"
+    },
+    {
+      "id": "M5.probe_step_time",
+      "reason": "scene declares no refiner_probe stage"
+    },
+    {
+      "id": "M5.lpips",
+      "reason": "scene declares no refiner_eval stage"
+    },
+    {
+      "id": "S3.source_unchanged",
+      "reason": "scene declares no edit stage"
+    },
+    {
+      "id": "S3.locality_psnr",
+      "reason": "scene declares no edit stage"
+    },
+    {
+      "id": "S3.settle_penetration",
+      "reason": "scene declares no edit stage"
+    },
+    {
+      "id": "S3.determinism",
+      "reason": "scene declares no edit stage"
+    },
+    {
+      "id": "S4.scale_error",
+      "reason": "scene declares no scale_check stage"
+    }
+  ],
+  "scene": "living_room",
+  "schema": "world2.acceptance/1",
+  "status": "fail"
+}

@@ -12,25 +12,35 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **Audited baseline (S1 built, 2026-11-16; not accepted):** the gate register `configs/gates.yaml`
   and `world2 acceptance` give one report per scene, `docs/results/<scene>.acceptance.json`; the README
   scoreboard and the results-page gate blocks are generated from them (`make docs-check`). Since the
-  S1 closure (2026-11-17; reports regenerated 2026-11-18 UTC on the integration branch `int/v1.0`, with the S2
-  and S3 gates, from a clean tree) all three scenes read `pending`:
-  room 22 pass · 0 fail · 3 pending · 2 exception (its page is built from the clean eval kernel
+  S1 closure (2026-11-17; reports regenerated 2026-11-23 UTC at `8f177d4` (`main`, CI green) on the branch
+  `eval/check-green`, with the S2 and S3 gates, from a clean tree) all three scenes read `pending`:
+  room 23 pass · 0 fail · 2 pending · 2 exception (its page is built from the clean eval kernel
   `shengruan/world2-eval-mipnerf360-room-clean` v3, which mounts `refiner_probe`; `M6.report_regenerated`
   passes; 6 logged gates: `M4.blocked_auroc` passes, `M4.blocked_motion` is pending, and of the four S3 gates
-  `S3.locality_psnr` fails); garden 17 pass · 6 pending · 1 exception · 8 not in scope (no refiner, no edit
+  `S3.locality_psnr` fails); garden 18 pass · 5 pending · 1 exception · 8 not in scope (no refiner, no edit
   stage, no blocked-motion evaluation); simroom 3 pass · 1 pending · 1 exception · 28 not in scope. Exceptions:
   `M1.resume_psnr` (ADR-023, shared-prefix, 0.0746 dB vs default 0.1535 dB) and `M3.depth_alignment`
   (ADR-024, dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). Open: `M1.ply_opens`
-  (owner attestation), `M3.silhouette_alignment` (owner decision), `M0.check_green` (`make check-record`
-  needs a green CI run of its commit, none yet), garden `M1.resume_*` and `M3.throughput` (no garden run). Room
-  blocked motion fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013;
-  measured again by S2, below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass;
-  garden M4 gates are split `legacy`. Latest checks: 986 CPU tests pass in `make check` on `c5a27c5` (2026-11-23),
-  full CPU e2e passes (2026-11-18), and CI on `main` (`173bfb5`) fails in two test defects (`viewer` passes).
+  (owner attestation), `M3.silhouette_alignment` (owner decision), garden `M1.resume_*` and `M3.throughput` (no
+  garden run). `M0.check_green` passes on room and garden: `make check-record` wrote the record for `8f177d4` from
+  CI run 45112444538; it counts only while that commit is HEAD at report time, so a later commit needs a new
+  record. Room blocked motion fails closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding,
+  ADR-013; measured again by S2, below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass;
+  garden M4 gates are split `legacy`. Latest checks: 986 CPU tests pass in `make check` on `8f177d4` (2026-11-23),
+  full CPU e2e passes on `8f177d4` (2026-11-23), and CI on `main` at `8f177d4` is green (run 45112444538: `viewer`,
+  `check (3.11)` and `check (3.13)` succeed, 981 passed, 5 skipped, 1 deselected on each Python). INT-1 measured
+  `make check` at a median 745 s wall; its pytest time (median 425 s, 376 s at best) is 3 to 4 times the 2-minute
+  limit of NFR-2. `make check-fast` is the edit loop and carries NFR-2's limit (ADR-038, accepted with
+  corrections by ADR-040 on 2026-12-07): 42 to 46 s for 848 of 989 tests on `d85f87e` (2026-11-23); 72 s, 40 s and
+  40 s for 1111 of 1339 tests on the tree with S4 integrated (2026-12-07, load average 18 falling to 11; branch
+  `int/s4-adr-038-039`, not merged). `make check`, `make test`, `make check-record` and CI stay the full suite. On that
+  branch at `7e88ef4`, `make check` passes 1339 CPU tests (483 s of pytest, 2026-12-07) and full CPU e2e passes; neither
+  is a result for `main`, and CI has not run on it.
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3 and S5 are on `main` (below); S4
-  waits on the owner in `.worktrees/s4-phone-capture`. The owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` =
-  `173bfb5`); that accepts ADR-036 (ADR-037) and no spec. The two CI defects are in tests only; the fix is on the
-  branch `fix/ci-linux-tests` (`c5a27c5`, not pushed). The spec branches and `codex/new-approach` are not pushed.
+  is built on its branch (below), not merged. The owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` =
+  `173bfb5`); that accepts ADR-036 (ADR-037) and no spec. The first CI run of `173bfb5` failed in two test
+  defects; the fix (`c5a27c5`, tests only) was merged by the owner as PR #4 on 2026-11-23 (`main` = `8f177d4`, tree
+  identical to the branch's). The spec branches and `codex/new-approach` are not pushed.
 - **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; on `main`, not accepted):**
   plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10, F1–F4, C1, final review, one fix
   wave, re-review clean. The room evaluation (80 goals, frozen profile) ended with the exit `open`,
@@ -52,14 +62,45 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   splat, object boxes and names, replays rollout tracks, previews and exports an edit file `world2.edits/1`, and
   `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 and ADR-033 are proposed.
   S5-A10 awaits the owner's bench on the reference device; the CI viewer job in `.github/` awaits owner review.
+- **S4 own-place capture (built and reviewed 2026-12-04, final review and one fix wave 2026-12-05, branch `s4/phone-capture` in
+  `.worktrees/s4-phone-capture`; not merged, not accepted):** plan `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`,
+  Tasks 1–12. Scene `living_room`: the fourth recording of the owner's living room (two landscape clips at chest
+  height, 2026-12-03; owner's privacy statement of that day), run on the free T4; acceptance `fail` (16 pass,
+  1 fail, 6 pending, 1 exception, 9 not in scope; page `docs/results/living_room.md`, numbers only). The binding
+  `M4.planning` reads 0.0 from zero episodes: no episode ran (20 of 20 requested goals skipped), because under
+  1 m² of free floor is left at the stage's clearance. The logged `S4.real_reloc_position` fails (0.2242 m
+  against 0.1 m `[estimate]`; the rendered control misses too, 0.2316 m). The passing M4 gates were measured on
+  rollouts confined to small pieces of floor; `M2.mjcf_settles` passes while object 51 moves 1.489 m and object 25
+  0.114 m during the settle. GPU: `S4.gpu_hours` 2.254 of 6; beside it, two failed proxy sessions took 0.2872 h,
+  fixed by the thin-floor path, a bounded-memory `main_cluster` and the overlap rule. ADR-039 (proposed) was split
+  on 2026-12-07 and its text kept: ADR-041 (accepted) is the measurement record of this run and accepts neither S4
+  nor a threshold; ADR-044 (in place of ADR-042, whose text is kept) holds the capture, report and
+  proxy contract changes, the floor-fit behaviour, GPU accounting and the overlap rule, each with its reach,
+  failure mode, rollback and a recommendation (`docs/runbooks/phone-capture.md` §10, `docs/03` §4.8). The owner
+  accepted its B1 to B4 on 2026-12-09 (ADR-045): the capture and report rulings, the GPU accounting definition,
+  the thin-floor path with its stop, and the overlap rule for every scene. Its part C is open (the four measured
+  thresholds, the form of `S4.real_reloc_position`, drivable floor, a displacement criterion for
+  `M2.mjcf_settles`). That accepts neither S4 nor a threshold, and every S4 gate stays logged. Since ADR-045
+  `S4.gpu_hours` is judged only on a complete sum (`missing_key: gpu_hours.missing`): `pending` when a declared
+  GPU stage has no manifest or the report names no declared chain; the stored `living_room` evidence still reads
+  pass at 2.254 under it, and the stored reports are unchanged.
+- **Evaluation validity (2026-12-07, branch `int/s4-adr-038-039` in `.worktrees/int-s4`: `chore/check-fast-tier`
+  with `s4/phone-capture` merged in; not pushed, not merged into `main`):** ADR-043 (accepted): `M4.planning` is
+  judged only on 20 completed goals (`count_key: planning.n_goals`, `min_count: 20`), otherwise `pending` with a
+  reason; a run with no completed episode writes null rates and `not_measurable`, not 0.0; the threshold is
+  unchanged. The `reloc_real` progress file is bound to its inputs (`world2.real-reloc-progress/2`) and older files
+  are rejected. Emitted report JSON is strict (non-finite values become null, listed in `nonfinite_nulls`). The
+  stored `living_room` reports are history and still read `fail` with 0.0 and 20 bare `NaN`; a report made again
+  from the same evidence would read `M4.planning` `pending` (not measurable), and only the owner's explicit
+  `make acceptance SCENE=living_room` writes that. No new measurement, no GPU run, S4 not accepted.
 - **Integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`; PR #3 against `main`, merged by the owner
   2026-11-23; no spec accepted):** S2, S3 and S5 are merged on top of S1. The merge re-recorded S2's three
   value goldens after S3's stable tie order in the CPU renderer (428 floats moved, no discrete value) and
   regenerated the viewer's edit schema from S3's final `EditFile` model. S4 (phone capture) is not in the merge:
-  its Tasks 5–6 wait on the owner's drive and clip. A whole-branch review (0 Critical, 3 Important, 7 Minor) and
-  one fix wave followed; the re-review reads every finding addressed. On 2026-11-23 `main` was merged in with the
+  at the time its Tasks 5–6 waited on the owner's drive and clip (S4 bullet above). A whole-branch review
+  (0 Critical, 3 Important, 7 Minor) and one fix wave followed; the re-review reads every finding addressed. On 2026-11-23 `main` was merged in with the
   v1.0 tree kept: Part H of `main` is not carried (ADR-036, accepted by the merge, ADR-037). Record: the last
-  three entries of `memory/SESSION_LOG.md`.
+  four entries of `memory/SESSION_LOG.md`.
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
   (≈ 21 T4 GPU-h; `docs/04`), then the clean rollout-split room retraining (predictor 35.01 %, pose
   6.52 cm, planning 20/20 vs executed A* 16/20, critic 0.8578 on 30 unseen rollouts), the throughput
@@ -98,7 +139,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   sensitive in view is not captured during development. The free T4 stays the default and the
   reference.
 - Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033,
-  ADR-035, ADR-036 and ADR-037; ADR-034 is unused).
+  ADR-035, ADR-036 and ADR-037; ADR-038 (accepted with corrections by ADR-040) and ADR-039 (split: its text is
+  history); then ADR-040, ADR-041 and ADR-043 (accepted 2026-12-07), ADR-042 (superseded by ADR-044; its text is history),
+  ADR-044 (B1 to B4 accepted by ADR-045, part C open) and ADR-045 (accepted 2026-12-09); ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |
@@ -111,6 +154,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 | `docs/05-prd.md` | Product requirements: goals, personas, scope by release (v1.0 / v1.1 / v2.0), roadmap steps 1–8, requirements, definition of done per release, success metrics, open questions (proposed) |
 | `docs/specs/S1…S8-*.md` | One buildable spec per roadmap step (S1–S5 = v1.0, S6 = v1.1, S7–S8 = v2.0): requirements, contracts, acceptance criteria, build order (proposed) |
 | `docs/runbooks/kaggle-run.md` | Step-by-step: token, smoke, stages, pulling outputs |
+| `docs/runbooks/phone-capture.md` | Owner's phone-capture guide, scene file, pre-flight (`capture-check`), hand-over checklist |
 | `docs/runbooks/viewer.md` | Browser viewer: build, export, serve, bench, what a bundle may not be used for |
 
 ## Conventions
@@ -148,6 +192,7 @@ viewer/              browser viewer (TypeScript, Vite): src/, tests/ (Vitest), e
 ```
 make install      # uv sync
 make check        # ruff + mypy + pytest + docs-check (CPU, synthetic scenes)
+make check-fast   # the edit loop: make check without the tests marked slow; under 2 minutes (NFR-2, ADR-040)
 make synth        # out/simroom
 make e2e-cpu      # out/e2e full pipeline with CPU stand-ins
 make acceptance SCENE=…   # acceptance report: out/acceptance/<scene>.{json,md} + docs/results/<scene>.acceptance.json
@@ -158,6 +203,7 @@ uv run world2 kaggle push --stage … --scene … --suffix -vN --upstream-suffix
 uv run world2 edit --scene … --edits configs/edits/<scene>/<name>.json   # object edit (or --scan; S3)
 uv run world2 report --json <pulled report.json> --scene … --out docs/results/<scene>.md   # results page
 SLI_DATA_ROOT=<data root> python -m world2.capture.sli_sources scan|verify|record|report   # shared capture registry (ADR-020)
+uv run world2 capture-check --scene <name> [--out out/preflight]   # pre-flight a video/photo capture (S4 §6.2): exit 0 pass/warn, 1 fail, 2 config/source error
 make viewer-install viewer-check viewer-build viewer-e2e   # browser viewer (Node >= 22.12; not in make check)
 uv run world2 viewer export|serve|corners|bench-record|results|schema   # bundle, server, checks, bench page, edit schema
 ```

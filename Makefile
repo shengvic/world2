@@ -1,4 +1,4 @@
-.PHONY: install lint fmt typecheck test check check-record docs-sync docs-check synth e2e-cpu acceptance report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-wheels-from kaggle-promote-models kaggle-promote-data kaggle-render-all
+.PHONY: install lint fmt typecheck test test-fast check check-fast check-record docs-sync docs-check synth e2e-cpu acceptance report kaggle-src kaggle-smoke kaggle-push kaggle-status kaggle-output kaggle-promote kaggle-promote-wheels kaggle-promote-wheels-from kaggle-promote-models kaggle-promote-data kaggle-render-all
 
 UV ?= uv
 STAGE ?= smoke
@@ -25,6 +25,11 @@ test:
 	$(UV) run pytest
 
 check: lint typecheck test docs-check   ## what CI runs (CPU only)
+
+test-fast:          ## the CPU tests not marked slow (the -m here replaces the addopts' -m 'not gpu')
+	$(UV) run pytest -m "not gpu and not slow"
+
+check-fast: lint typecheck test-fast docs-check   ## the edit loop, under 2 minutes (NFR-2; ADR-038, accepted by ADR-040); slow-marked tests run in make check
 
 docs-sync:          ## rewrite the generated blocks (results pages' acceptance gates, README scoreboard)
 	$(UV) run world2 docs-sync

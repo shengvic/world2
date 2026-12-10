@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from world2.eval.proxy_metrics import box_iou_3d, match_objects
 from world2.proxy.lift import lift_masks
@@ -16,6 +17,7 @@ def _lift(rendered):  # type: ignore[no-untyped-def]
     return res, excl
 
 
+@pytest.mark.slow
 def test_lift_groups_are_pure(rendered) -> None:  # type: ignore[no-untyped-def]
     res, _ = _lift(rendered)
     gt = rendered.room.gaussians.object_ids.numpy()
@@ -30,6 +32,7 @@ def test_lift_groups_are_pure(rendered) -> None:  # type: ignore[no-untyped-def]
     assert {"bed", "sofa", "cabinet"} <= names
 
 
+@pytest.mark.slow
 def test_objects_match_ground_truth(rendered) -> None:  # type: ignore[no-untyped-def]
     room = rendered.room
     res, _ = _lift(rendered)
@@ -42,6 +45,7 @@ def test_objects_match_ground_truth(rendered) -> None:  # type: ignore[no-untype
     assert remap.max() == len(objs) - 1
 
 
+@pytest.mark.slow
 def test_refiner_does_not_decrease_agreement(rendered) -> None:  # type: ignore[no-untyped-def]
     room = rendered.room
     res, _ = _lift(rendered)
@@ -58,6 +62,7 @@ def test_refiner_does_not_decrease_agreement(rendered) -> None:  # type: ignore[
     assert len(reports) == len(prog.objects)
 
 
+@pytest.mark.slow
 def test_refinement_respects_geometry_trust_region(rendered) -> None:  # type: ignore[no-untyped-def]
     room = rendered.room
     res, _ = _lift(rendered)
@@ -211,6 +216,7 @@ def test_similarity_transform_of_gaussians_and_cameras(simroom) -> None:  # type
     assert np.allclose(cam2.R @ cam2.R.T, np.eye(3), atol=1e-9)
 
 
+@pytest.mark.slow
 def test_refiner_view_cap(rendered) -> None:  # type: ignore[no-untyped-def]
     ref = GeometricRefiner(max_views=2)
     vmap = {v.name: v for v in rendered.views}
@@ -221,6 +227,7 @@ def test_refiner_view_cap(rendered) -> None:  # type: ignore[no-untyped-def]
     assert min(int(m.sum()) for m in capped.values()) >= sorted(int(m.sum()) for m in full.values())[-2]
 
 
+@pytest.mark.slow
 def test_box_iou_and_masks_io(tmp_path, rendered) -> None:  # type: ignore[no-untyped-def]
     a = rendered.room.program.objects[0]
     assert abs(box_iou_3d(a, a) - 1.0) < 1e-6

@@ -52,5 +52,5 @@ Not in scope for this scene:
 
 Status **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 28 not in scope (binding gates; 0 logged).
 
-Report generated at commit `9500cff128b9` on 2026-11-18.
+Report generated at commit `8f177d413f6f` on 2026-11-23.
 <!-- acceptance:end -->

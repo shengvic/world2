@@ -3,11 +3,13 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from world2.common.camera import Camera, save_cameras
 from world2.common.io import save_npz, write_image
 
 
+@pytest.mark.slow
 def test_resume_protocol_uses_persisted_checkpoint(tmp_path: Path) -> None:
     from world2.eval.recon_resume import validate_resume
 

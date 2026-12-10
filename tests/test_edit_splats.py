@@ -330,6 +330,7 @@ def _ray_box_z(cam: Any, u: int, v: int, obj: SceneObject) -> float:
     return t_near
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("oid", "new_pos"), [(4, [-1.8, 1.0]), (7, [1.0, 0.0])], ids=["table-static", "box-dynamic"])
 def test_compose_shows_object_at_new_pose(
     edit_room: EditRoom, renderer: CpuSplatRenderer, oid: int, new_pos: list[float]

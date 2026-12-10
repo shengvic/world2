@@ -72,9 +72,13 @@ def write_manifest(
     metrics: dict[str, Any] | None = None,
     started: str | None = None,
     extra: Mapping[str, Any] | None = None,
+    diagnostics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``manifest.json``; ``extra`` adds top-level blocks a stage names (``StageContext.manifest_extra``, e.g. the
-    ``profile`` of ``blocked_motion`` in mode eval) and may not replace a standard key."""
+    ``profile`` of ``blocked_motion`` in mode eval) and may not replace a standard key.
+
+    ``diagnostics`` holds lists and nested values ``metrics`` cannot; the key is written only when non-empty, and
+    it is reserved either way: ``extra`` may not name it."""
     now = datetime.now(UTC).isoformat()
     m = {
         "stage": stage,
@@ -87,7 +91,9 @@ def write_manifest(
         "started": started or now,
         "finished": now if status in ("done", "failed") else None,
     }
-    clash = sorted(set(extra or {}) & set(m))
+    if diagnostics:
+        m["diagnostics"] = diagnostics
+    clash = sorted(set(extra or {}) & (set(m) | {"diagnostics"}))
     if clash:
         raise ValueError(f"manifest extra keys {clash} would replace standard keys")
     m.update(extra or {})

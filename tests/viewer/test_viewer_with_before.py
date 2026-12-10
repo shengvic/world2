@@ -50,6 +50,7 @@ def _copy_ws(ws: Workspace, tmp_path: Path) -> Workspace:
     return Workspace(tmp_path / "ws")
 
 
+@pytest.mark.slow
 def test_with_before_writes_both_worlds(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     d = _edit_dir(viewer_edit_ws)
     proxy = viewer_edit_ws.artifacts / "proxy" / SCENE
@@ -120,6 +121,7 @@ def test_with_before_writes_both_worlds(viewer_edit_ws: Workspace, tmp_path: Pat
         Bundle.model_validate(doc)
 
 
+@pytest.mark.slow
 def test_with_before_no_site_no_media(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     ws = _copy_ws(viewer_edit_ws, tmp_path)
     d = _edit_dir(ws)
@@ -135,6 +137,7 @@ def test_with_before_no_site_no_media(viewer_edit_ws: Workspace, tmp_path: Path)
     assert not (tmp_path / "bundle" / "media").exists() and not (tmp_path / "bundle" / "before" / "media").exists()
 
 
+@pytest.mark.slow
 def test_with_before_refuses_foreign_proxy_program(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     ws = _copy_ws(viewer_edit_ws, tmp_path)
     path = ws.artifacts / "proxy" / SCENE / "scene_program.json"

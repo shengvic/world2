@@ -328,6 +328,7 @@ def test_missing_output_marks_partial(tmp_path: Path, src: Src, monkeypatch: pyt
     assert load_json(tmp_path / "artifacts" / "edit" / SCENE / "manifest.json")["status"] == "partial"
 
 
+@pytest.mark.slow
 def test_drive_no_route(tmp_path: Path, src: Src, monkeypatch: pytest.MonkeyPatch) -> None:
     import world2.sim.planner as planner
 
@@ -440,6 +441,7 @@ def test_residue_measurable_reaches_the_gates(tmp_path: Path, src: Src, add_inte
     assert "residue_ratio" not in m["gates"]["not_measured"]
 
 
+@pytest.mark.slow
 def test_drive_no_camera(tmp_path: Path, src: Src, monkeypatch: pytest.MonkeyPatch) -> None:
     import world2.render.edit_clips as ec
 
@@ -543,6 +545,7 @@ def test_time_budget(tmp_path: Path, src: Src) -> None:
 # ---- imports and the e2e edit file --------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_stage_imports_no_pycolmap() -> None:
     code = (
         "import world2.stages, world2.proxy.edit, world2.render.edit, world2.eval.edit_metrics, "

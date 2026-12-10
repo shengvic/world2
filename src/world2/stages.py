@@ -11,10 +11,9 @@ import os
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 import numpy as np
-import torch
 
 from world2.common.budget import TimeBudget
 from world2.common.camera import load_cameras
@@ -27,6 +26,8 @@ from world2.eval.edit_plan import drive_rollout, plan_drive
 from world2.kaggle.artifacts import find_input, read_manifest
 
 if TYPE_CHECKING:
+    from world2.capture.settings import CaptureSettings
+    from world2.capture.sparse_model import SparseModel
     from world2.eval.planning_eval import Episode
     from world2.jepa.encoder import VideoEncoder
     from world2.jepa.planner import CemConfig
@@ -52,6 +53,8 @@ class StageContext:
         self.out = ws.stage_dir(stage, scene)
         self.inputs: list[dict[str, Any]] = []
         self.manifest_extra: dict[str, Any] = {}  # top-level manifest blocks beside ``config`` (write_manifest)
+        # Lists and nested values for the manifest's ``diagnostics`` key, kept on success and on failure.
+        self.diagnostics: dict[str, Any] = {}
 
     def input(self, stage: str, required: bool = True) -> Path | None:
         d = find_input(stage, self.scene, self.ws)
@@ -76,6 +79,8 @@ class StageContext:
         return get_renderer(str(self.cfg.get("renderer", "auto")), eps2d=float(self.cfg.get("renderer_eps2d", 0.3)))
 
     def device(self) -> str:
+        import torch
+
         return "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -92,6 +97,11 @@ def stage(name: str) -> Callable[[StageFn], StageFn]:
 def stage_capture(ctx: StageContext) -> dict[str, Any]:
     """Frames + cameras.json. Sources: simroom (synthetic), photos/video dir (ingest + COLMAP),
     dataset (images + existing cameras.json or COLMAP sparse)."""
+    from world2.capture import lens
+    from world2.capture.registration import rejection_message
+    from world2.capture.settings import capture_settings
+
+    settings = capture_settings(ctx.cfg)
     src = ctx.cfg.get("source", {"kind": "simroom"})
     kind = src.get("kind", "simroom")
     out = ctx.out
@@ -122,44 +132,52 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
             "kind": kind,
             "registered": len(load_cameras(out / "cameras.json")) if (out / "cameras.json").exists() else 0,
         }
-    from world2.capture.ingest import ingest
+    from world2.capture.ingest import check_clip_sizes, ingest, ingest_clips
 
     frames = out / "frames"
     capture_id = src.get("capture")
     sli_root: Path | None = None
+    pose_source = src.get("pose_source", "colmap")
+    multi = False  # several clips of one place: a `paths` source, whatever its length (S4 §6.1)
     if kind in ("photos", "video"):
-        source_path = src.get("path")
-        if capture_id is not None:
-            # A capture registered on the shared data root (docs/01 §capture): resolve the id to a file.
-            from world2.capture import sli_sources
+        import shutil
 
-            if source_path is not None:
-                raise ValueError("capture source: give either `capture` (a registered id) or `path`, not both")
-            env_root = os.environ.get("SLI_DATA_ROOT")
-            if not env_root:
-                raise RuntimeError(f"capture {capture_id!r} needs SLI_DATA_ROOT set to the shared data root")
-            sli_root = Path(env_root)
-            if not sli_root.is_dir():
-                raise RuntimeError(f"SLI_DATA_ROOT={sli_root} is not a directory (is the drive mounted?)")
-            suffix = sli_sources.resolve(sli_root, str(capture_id)).suffix.lower()
-            if suffix != ".mp4":
-                raise ValueError(
-                    f"capture {capture_id!r} is a {suffix} file; world2 ingests flat .mp4 captures only "
-                    "(.insv is raw dual-fisheye 360 footage and needs exporting first)"
-                )
-            # Hash now, before any frame is written: a changed capture must not cost a full ingest + COLMAP.
-            source_path = sli_sources.check(sli_root, str(capture_id), full=True)
-        meta = ingest(
-            source_path,
-            frames,
-            max_side=int(src.get("max_side", 1024)),
-            target_frames=int(src.get("target_frames", 120)),
-        )
+        from world2.capture.source import resolve_capture_sources
+
+        # A registered capture id resolves on the shared data root and is hashed before any frame is written.
+        sources, sli_root = resolve_capture_sources(src)
+        multi = src.get("paths") is not None
+        # Frames of an earlier run would be taken for this run's (S4 §6.3): the originals an undistorted run kept,
+        # and ingested frames this run does not overwrite (a shorter re-run). Nothing in either is resume state.
+        shutil.rmtree(frames / "distorted", ignore_errors=True)
+        shutil.rmtree(frames / "images", ignore_errors=True)
+        if multi:
+            check_clip_sizes(sources)  # one shared camera needs one frame size (S4 §6.1)
+        preflight_source: Path | list[Path] = sources if multi else sources[0]
+        preflight_status = _capture_preflight(ctx, settings, kind, preflight_source, pose_source, sli_root, capture_id)
+        if multi:
+            meta = ingest_clips(
+                sources,
+                frames,
+                max_side=settings.max_side,
+                target_frames=settings.target_frames,
+                min_sharpness=settings.min_sharpness,
+            )
+        else:
+            meta = ingest(
+                sources[0],
+                frames,
+                max_side=settings.max_side,
+                target_frames=settings.target_frames,
+                min_sharpness=settings.min_sharpness,
+            )
     elif kind == "dataset":
-        meta = ingest(src["images"], frames, max_side=int(src.get("max_side", 1024)))
+        meta = ingest(src["images"], frames, max_side=settings.max_side)
+        preflight_status = None
     else:
         raise ValueError(f"unknown capture source kind {kind!r}")
-    pose_source = src.get("pose_source", "colmap")
+    report: dict[str, Any] | None = None  # the registration gate's report, when it ran
+    sm: SparseModel | None
     if pose_source == "cameras_json":
         from world2.capture.colmap import sparse_from_cameras_json
 
@@ -170,47 +188,285 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         sm = read_colmap_dir(Path(src["colmap_dir"]))
         sm.save(out)
     else:
-        from world2.capture.colmap import run_colmap
-
-        sm = run_colmap(frames / "images", out / "colmap", matcher=src.get("matcher", "exhaustive"))
-        (out / "cameras.json").write_bytes((out / "colmap" / "cameras.json").read_bytes())
-        (out / "points.npz").write_bytes((out / "colmap" / "points.npz").read_bytes())
-    metrics = {"n_frames": meta["n_frames"], "registered": sm.n_registered, "kind": kind, "pose_source": pose_source}
+        sm, report = _capture_colmap(ctx, settings, kind, frames, meta)
+    record_params: dict[str, Any] = {
+        "scene": ctx.scene,
+        "max_side": settings.max_side,
+        "target_frames": settings.target_frames,
+        "pose_source": pose_source,
+        "n_frames": meta["n_frames"],
+        "registered": sm.n_registered if sm is not None else 0,
+    }
+    if report is not None:
+        record_params.update({k: report[k] for k in _REGISTRATION_RECORD_KEYS})
+        record_params.update({"min_sharpness": settings.min_sharpness, "camera_model": settings.camera_model})
+        if not report["passed"]:
+            _reject_capture(ctx, sli_root, capture_id, record_params, rejection_message(report))
+    assert sm is not None  # a missing model always fails the gate above
+    # The lens step (S4 §6.3): after the gate, before the success record; COLMAP's poses of a clip or photo
+    # folder, or a supplied COLMAP model with a distortion term. Never for the `dataset` kind.
+    lens_record: dict[str, Any] | None = None
+    if kind in ("photos", "video") and (
+        report is not None or (pose_source == "colmap_dir" and lens.has_distortion(sm.camera_model, sm.camera_params))
+    ):
+        lens_record = _capture_lens(
+            ctx, settings, sm, meta, sli_root, capture_id, record_params, check_names=pose_source == "colmap_dir"
+        )
+        record_params.update(
+            {"max_distortion_px": lens_record["max_distortion_px"], "undistorted": lens_record["undistorted"]}
+        )
+        record_params.update(
+            {k: lens_record[k] for k in ("valid_area_frac", "source_used_frac") if lens_record[k] is not None}
+        )
+    metrics: dict[str, Any] = {
+        "n_frames": meta["n_frames"],
+        "registered": sm.n_registered,
+        "kind": kind,
+        "pose_source": pose_source,
+    }
+    if multi:
+        metrics["n_clips"] = len(meta["clips"])
+    if preflight_status is not None:
+        metrics["preflight_status"] = preflight_status
+    if report is not None:
+        metrics.update({"registered_frac": report["registered_frac"], "n_models": report["n_models"]})
+        if report["mean_reproj_error"] is not None:
+            metrics["mean_reproj_error"] = report["mean_reproj_error"]
+    if lens_record is not None:
+        metrics.update({k: lens_record[k] for k in ("camera_model", "max_distortion_px", "undistorted")})
+        metrics.update(
+            {
+                k: lens_record[k]
+                for k in ("focal_aspect", "valid_area_frac", "source_used_frac", "crop_unsuitable")
+                if lens_record[k] is not None
+            }
+        )
     if sli_root is not None:
-        from world2.capture import sli_sources
-
         metrics.update({"capture_id": capture_id, "ingest_id": None})
+        status = "ok" if meta["n_frames"] > 0 and sm.n_registered > 0 else "failed"
         try:
-            # A re-run into the same output replaces the earlier result: link the records.
-            earlier = [
-                r["ingest_id"]
-                for r in sli_sources.read_ingests(sli_root, "world2", bad=[])
-                if r["capture_id"] == capture_id and r.get("outputs") == str(out)
-            ]
-            rec = sli_sources.record(
-                sli_root,
-                "world2",
-                str(capture_id),
-                run=str(out / "manifest.json"),
-                outputs=str(out),
-                params={
-                    "scene": ctx.scene,
-                    "max_side": int(src.get("max_side", 1024)),
-                    "target_frames": int(src.get("target_frames", 120)),
-                    "pose_source": pose_source,
-                    "n_frames": meta["n_frames"],
-                    "registered": sm.n_registered,
-                },
-                status="ok" if meta["n_frames"] > 0 and sm.n_registered > 0 else "failed",
-                supersedes=earlier[-1] if earlier else None,
-                check_hash=False,  # hashed before ingest; the size is re-checked here
-            )
+            rec = _record_capture_ingest(ctx, sli_root, str(capture_id), record_params, status)
             metrics["ingest_id"] = rec["ingest_id"]
         except (OSError, ValueError, KeyError) as e:
             # The frames and poses are done; losing the bookkeeping line must not throw them away.
             log.warning("capture %s: ingest record not written: %s", capture_id, e)
             metrics["ingest_error"] = str(e)
     return metrics
+
+
+def _capture_preflight(
+    ctx: StageContext,
+    settings: CaptureSettings,
+    kind: str,
+    source_path: Path | list[Path],
+    pose_source: str,
+    sli_root: Path | None,
+    capture_id: Any,
+) -> str:
+    """Pre-flight inside the stage (S4 §6.2), before ingest and COLMAP; returns the status for the metrics.
+
+    It runs only when COLMAP fits the poses (plan ruling 4): supplied poses never reach COLMAP, so the run
+    records pre-flight as not checked. Under ``enforce`` a fail writes the failed registry record (when a
+    capture id was used) and stops the stage; under ``report`` the stage carries on. A list (a ``paths``
+    source) gets the multi-clip report.
+    """
+    from world2.capture.preflight import failed_checks, run_preflight, write_preflight
+
+    if pose_source in ("cameras_json", "colmap_dir"):
+        reason = f"poses supplied by pose_source: {pose_source}; pre-flight runs only before COLMAP"
+        ctx.diagnostics["preflight"] = {"status": "not_checked", "reason": reason}
+        (ctx.out / "preflight.json").unlink(missing_ok=True)  # a report from an earlier run would mislead
+        return "not_checked"
+    report = run_preflight(source_path, kind, settings)
+    write_preflight(report, ctx.out / "preflight.json")
+    ctx.diagnostics["preflight"] = report
+    failed = failed_checks(report)
+    log.info("capture %s: pre-flight %s%s", ctx.scene, report["status"], f" ({', '.join(failed)})" if failed else "")
+    if report["status"] == "fail" and settings.preflight == "enforce":
+        params = {
+            "scene": ctx.scene,
+            "max_side": settings.max_side,
+            "target_frames": settings.target_frames,
+            "pose_source": pose_source,
+            "min_sharpness": settings.min_sharpness,
+            "preflight_status": report["status"],
+            "preflight_failed": failed,
+        }
+        sentences = "; ".join(f"{c['name']}: {c['sentence']}" for c in report["checks"] if c["status"] == "fail")
+        _reject_capture(
+            ctx,
+            sli_root,
+            capture_id,
+            params,
+            f"pre-flight failed on {', '.join(failed)} ({sentences}); see {ctx.out / 'preflight.json'}, "
+            "or set capture.preflight: report to continue anyway",
+        )
+    return str(report["status"])
+
+
+def _capture_colmap(
+    ctx: StageContext, settings: CaptureSettings, kind: str, frames: Path, meta: dict[str, Any]
+) -> tuple[SparseModel | None, dict[str, Any] | None]:
+    """COLMAP on the ingested frames, then the registration gate's report (S4 §6.4) for a clip or photo folder.
+
+    The gate applies when COLMAP fits the poses of a clip or photo folder; the `dataset` kind keeps the earlier
+    rule (registered > 0) and gets no report. Returns ``(model or None, report or None)``; the caller acts on it.
+    """
+    from world2.capture import colmap
+    from world2.capture.registration import registration_report
+
+    out = ctx.out
+    gated = kind in ("photos", "video")
+    matcher: Literal["exhaustive", "sequential"] = "sequential" if settings.matcher == "sequential" else "exhaustive"
+    sm: SparseModel | None
+    try:
+        sm = colmap.run_colmap(frames / "images", out / "colmap", matcher=matcher, camera_model=settings.camera_model)
+    except colmap.ColmapNoModel:
+        if not gated:
+            raise
+        sm = None
+    if sm is not None:
+        (out / "cameras.json").write_bytes((out / "colmap" / "cameras.json").read_bytes())
+        (out / "points.npz").write_bytes((out / "colmap" / "points.npz").read_bytes())
+    if not gated:
+        return sm, None
+    per_clip: dict[str, Any] = {}  # several clips (S4 §6.1); a single source keeps today's call and report
+    if meta.get("clips") is not None:
+        per_clip = {"clips": meta["clips"], "image_reproj_error": sm.image_reproj_error if sm is not None else None}
+    report = registration_report(
+        list(meta["names"]),
+        [c.name for c in sm.cameras] if sm is not None else [],
+        sm.model_sizes if sm is not None else [],
+        sm.mean_reproj_error if sm is not None else None,
+        settings.min_registered_frac,
+        **per_clip,
+    )
+    ctx.diagnostics["registration"] = report
+    return sm, report
+
+
+def _reject_capture(
+    ctx: StageContext, sli_root: Path | None, capture_id: Any, params: dict[str, Any], message: str
+) -> NoReturn:
+    """Stop the stage with ``CaptureRejected``, first writing the failed registry record when a capture id was used."""
+    from world2.capture.settings import CaptureRejected
+
+    if sli_root is not None:
+        try:
+            _record_capture_ingest(ctx, sli_root, str(capture_id), params, "failed")
+        except (OSError, ValueError, KeyError) as e:
+            log.warning("capture %s: failed-run record not written: %s", capture_id, e)
+    raise CaptureRejected(message)
+
+
+def _undistort_setting(settings: CaptureSettings) -> str:
+    return "auto" if settings.undistort == "auto" else ("true" if settings.undistort else "false")
+
+
+def _capture_lens(
+    ctx: StageContext,
+    settings: CaptureSettings,
+    sm: SparseModel,
+    meta: dict[str, Any],
+    sli_root: Path | None,
+    capture_id: Any,
+    record_params: dict[str, Any],
+    check_names: bool,
+) -> dict[str, Any]:
+    """The lens step (S4 §6.3): measure, decide, then undistort, pass through or reject; returns the record.
+
+    The record is in ``ctx.diagnostics["lens"]`` before the decision, so a rejection's failed manifest carries it.
+    ``check_names`` (a supplied COLMAP model) requires the model's cameras to be the ingested frames, since the
+    undistortion resamples exactly those.
+    """
+    import cv2
+
+    from world2.capture import lens
+
+    images = ctx.out / "frames" / "images"
+    names = list(meta["names"])
+    if check_names:
+        model_names = sorted({c.name for c in sm.cameras})
+        unknown = [n for n in model_names if n not in set(names)]
+        if unknown:
+            raise ValueError(
+                f"the supplied COLMAP model's camera names do not match the ingested frames: the model has "
+                f"{unknown[:3]}{' …' if len(unknown) > 3 else ''}, the frames are named {names[:3]}"
+                f"{' …' if len(names) > 3 else ''}; the lens step resamples the frames named in the model, so the "
+                "model must use the ingested frame names"
+            )
+    first = cv2.imread(str(images / f"{names[0]}.jpg"), cv2.IMREAD_UNCHANGED) if names else None
+    if first is None:
+        raise ValueError(f"capture {ctx.scene}: no ingested frame in {images} to measure the lens on")
+    height, width = first.shape[:2]
+    sizes = {(c.w, c.h) for c in sm.cameras}
+    if sizes != {(width, height)}:
+        raise ValueError(
+            f"the COLMAP camera is {sorted(sizes)} (w, h) but the ingested frames are {width}×{height}; the lens "
+            "parameters would not fit the frames"
+        )
+    record = lens.measure_lens(sm.camera_model, sm.camera_params, width, height, _undistort_setting(settings))
+    ctx.diagnostics["lens"] = record
+    action = lens.decide(record)
+    if action == "reject":
+        params = {**record_params, "max_distortion_px": record["max_distortion_px"], "undistorted": False}
+        if record["focal_aspect"] is not None:
+            params["focal_aspect"] = record["focal_aspect"]
+        _reject_capture(ctx, sli_root, capture_id, params, lens.rejection_message(record))
+    if action == "undistort":
+        plan = lens.undistort_plan(sm.camera_model, sm.camera_params, width, height)
+        cameras = [p for p in (ctx.out / "cameras.json", ctx.out / "colmap" / "cameras.json") if p.exists()]
+        record = lens.apply_undistortion(ctx.out / "frames", cameras, plan, record)
+        ctx.diagnostics["lens"] = record
+        if record["crop_unsuitable"]:
+            log.warning(
+                "capture %s: undistortion keeps %.0f%% of the frame (%d×%d of %d×%d) and samples %.0f%% of the "
+                "source frame; the crop loses %.0f%% of the frame and %.0f%% of the source view",
+                ctx.scene,
+                100 * record["valid_area_frac"],
+                *record["size_after"],
+                width,
+                height,
+                100 * record["source_used_frac"],
+                100 * (1 - record["valid_area_frac"]),
+                100 * (1 - record["source_used_frac"]),
+            )
+    log.info(
+        "capture %s: lens %s, %.2f px distortion, %s",
+        ctx.scene,
+        sm.camera_model,
+        record["max_distortion_px"],
+        "undistorted" if record["undistorted"] else "passed through",
+    )
+    return record
+
+
+# Registration counts copied into the capture registry record (S4 §6.4).
+_REGISTRATION_RECORD_KEYS = ("registered_frac", "n_models", "model_sizes", "unregistered", "mean_reproj_error")
+
+
+def _record_capture_ingest(
+    ctx: StageContext, sli_root: Path, capture_id: str, params: dict[str, Any], status: str
+) -> dict[str, Any]:
+    """Append this run's record to the shared registry; a re-run into the same output supersedes the earlier one."""
+    from world2.capture import sli_sources
+
+    earlier = [
+        r["ingest_id"]
+        for r in sli_sources.read_ingests(sli_root, "world2", bad=[])
+        if r["capture_id"] == capture_id and r.get("outputs") == str(ctx.out)
+    ]
+    return sli_sources.record(
+        sli_root,
+        "world2",
+        capture_id,
+        run=str(ctx.out / "manifest.json"),
+        outputs=str(ctx.out),
+        params=params,
+        status=status,
+        supersedes=earlier[-1] if earlier else None,
+        check_hash=False,  # hashed before ingest; the size is re-checked here
+    )
 
 
 @stage("recon")
@@ -279,8 +535,11 @@ def stage_recon(ctx: StageContext) -> dict[str, Any]:
 
 @stage("proxy")
 def stage_proxy(ctx: StageContext) -> dict[str, Any]:
+    import torch
+
     from world2.proxy.compile_mjcf import compile_mjcf
     from world2.proxy.lift import lift_masks
+    from world2.proxy.metric_scale import clip_camera_heights, metric_scale_height
     from world2.proxy.objects import objects_from_lift, prune_objects, settle_mobility
     from world2.proxy.planes import (
         architecture_mask,
@@ -289,6 +548,8 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         estimate_room_layout,
         fit_floor,
         floor_alignment,
+        floor_fit_diagnostics,
+        load_floor_support,
         yaw_matrix,
     )
     from world2.proxy.program import RobotSpec, SceneProgram
@@ -333,19 +594,61 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     )
     align_cfg = ctx.cfg.get("align", "auto")
     T = np.eye(4)
+    # a capture of several clips lists them in frames/meta.json (S4 §6.1); proxy.camera_height_clip names
+    # the clip whose median camera height the metric-scale prior divides (unset: every camera)
+    meta_path = cap / "frames" / "meta.json"
+    clips = load_json(meta_path).get("clips") if meta_path.exists() else None
+    height_clip = ctx.cfg.get("camera_height_clip")
+    height_clip_used = False
     if align_cfg == "none" or (align_cfg == "auto" and gt_program is not None):
         room = gt_program.room if gt_program is not None else None
         yaw = 0.0
     else:
         up_hint = np.mean([c.up for c in cams], axis=0)
         cam_pos = np.stack([c.position for c in cams])
-        plane = fit_floor(means, up_hint, above=cam_pos)
+        # the thin-floor path is fitted on the capture's sparse points when it has them: floaters of the splat
+        # sit below the floor (a RANSAC candidate does not use them)
+        support = load_floor_support(cap)
+        plane = fit_floor(means, up_hint, above=cam_pos, support=support)
+        check_name = "gaussians" if support is None else "sparse_points"
+        floor_fit = floor_fit_diagnostics(plane, up_hint, cam_pos, means if support is None else support, check_name)
+        ctx.diagnostics["floor_fit"] = floor_fit
+        log.info(
+            "proxy: floor fit path %s on %s, checked on %s (%d points), band %s, below_frac %s",
+            floor_fit["path"],
+            floor_fit["fit_points"],
+            floor_fit["check_points"],
+            floor_fit["n_check_points"],
+            floor_fit["band"],
+            floor_fit["below_frac"],
+        )
+        for warning in floor_fit["warnings"]:
+            if warning == "points_below_floor":
+                log.warning(
+                    "proxy: floor fit: %.1f %% of the %s lie under the floor plane (points_below_floor); "
+                    "the floor may be fitted too high or tilted",
+                    100 * floor_fit["below_frac"],
+                    "Gaussian means" if support is None else "sparse points",
+                )
+            elif warning == "cameras_below_floor":
+                log.warning("proxy: floor fit: the median camera is not above the floor plane (cameras_below_floor)")
+            else:
+                log.warning(
+                    "proxy: floor fit: the thin-floor path ran on the Gaussian means because the capture has no "
+                    "usable points.npz (thin_floor_on_gaussians); floaters under the floor can pull it down"
+                )
         T = floor_alignment(plane)
         means = means @ T[:3, :3].T + T[:3, 3]
         # COLMAP frames have no metric scale: a hand-held capture's camera height is the prior
         scale = 1.0
         if ctx.cfg.get("metric_scale", "none") == "camera_height":
-            cam_h = float(np.median((cam_pos @ T[:3, :3].T + T[:3, 3])[:, 2]))
+            cam_z = (cam_pos @ T[:3, :3].T + T[:3, 3])[:, 2]
+            cam_h = metric_scale_height(
+                {c.name: float(z) for c, z in zip(cams, cam_z, strict=True)},
+                clips,
+                None if height_clip is None else str(height_clip),
+            )
+            height_clip_used = True
             if cam_h > 1e-3:
                 scale = float(ctx.cfg.get("camera_height_m", 1.5)) / cam_h
                 T = np.diag([scale, scale, scale, 1.0]) @ T
@@ -375,6 +678,25 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
             len(room.walls),
             len(room.floor_polygon),
         )
+    if height_clip is not None and not height_clip_used:
+        log.warning(
+            "proxy: camera_height_clip %r is unused: no floor alignment with metric_scale camera_height", height_clip
+        )
+    if clips is not None:  # each clip's camera height above the floor, in the scaled world frame (S4-A7)
+        world_z = (np.stack([c.position for c in cams]) @ T[:3, :3].T + T[:3, 3])[:, 2]
+        rows = clip_camera_heights({c.name: float(z) for c, z in zip(cams, world_z, strict=True)}, clips)
+        for r in rows:
+            for k in ("median_height_m", "min_height_m", "max_height_m"):
+                r[k] = None if r[k] is None else round(float(r[k]), 4)
+            log.info(
+                "proxy: clip %s: %d cameras, height median %s m, min %s m, max %s m",
+                r["name"],
+                r["n_cameras"],
+                r["median_height_m"],
+                r["min_height_m"],
+                r["max_height_m"],
+            )
+        ctx.diagnostics["clip_heights"] = rows
     timings["align_s"] = round(time.time() - t_phase, 1)
     gs_w = gs.transformed(T) if not np.allclose(T, np.eye(4)) else gs
     cams_w = [c.transformed(T) for c in cams] if not np.allclose(T, np.eye(4)) else cams
@@ -611,6 +933,8 @@ def _seed_rollouts(ctx: StageContext, done_dir: Path) -> int:
 
 
 def _n_gpus(cfg: dict[str, Any]) -> int:
+    import torch
+
     v = cfg.get("n_gpus", "auto")
     if v in (None, "auto"):
         return max(1, torch.cuda.device_count()) if torch.cuda.is_available() else 1
@@ -621,6 +945,8 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
     """One child process per GPU (``CUDA_VISIBLE_DEVICES=i``), each taking every ``n_gpus``-th
     rollout (``shard`` / ``n_shards``) into the same output folder; the parent only waits and
     collects. The children share this run's deadline."""
+    import torch
+
     from world2.proxy.program import SceneProgram
 
     prox = ctx.input("proxy")
@@ -789,6 +1115,8 @@ def _encoder(ctx: StageContext) -> Any:
 
 def _encoder_device(ctx: StageContext, enc: Any) -> str:
     """Where an encoder runs: ``cpu`` for a plain ``nn.Module`` stand-in (TinyEncoder), else the stage device."""
+    import torch
+
     return "cpu" if isinstance(enc, torch.nn.Module) else ctx.device()
 
 
@@ -1199,7 +1527,15 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     )
     norm = ck.get("norm")
     out["planning"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, protocol, cem, **plan_kw)
+    # null when no episode completed (never 0.0): the gate M4.planning reads it with planning.n_goals as its count
     out["success_rate"] = out["planning"]["success_rate"]
+    out["planning_status"] = out["planning"]["evaluation_status"]
+    if not out["planning"]["measurable"]:
+        out["planning_not_measurable_reason"] = out["planning"]["not_measurable_reason"]
+        log.warning("headline planning not measurable: %s", out["planning_not_measurable_reason"])
+    # cut by the budget (manifest `partial`): the headline left sampled goals unexecuted, or an ablation was
+    # skipped or cut; goals skipped at sampling alone leave the stage `done` with `planning_status` saying so
+    budget_cut = out["planning"]["n_budget_unexecuted_goals"] > 0
     out["protocol"] = dict(protocol)
     ablations: dict[str, dict[str, Any]] = {}
     for abl in ctx.cfg.get("localization_ablations", []) or []:
@@ -1213,12 +1549,15 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         if ctx.budget.should_stop():
             log.warning("budget spent before the %s ablation; skipped", name)
             out[f"skipped_{name}"] = True
+            budget_cut = True
             continue
         log.info("planning ablation %s: %s", name, over)
         p = {**protocol, **over}
         out[f"planning_{name}"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, p, cem, **plan_kw)
         out[f"success_rate_{name}"] = out[f"planning_{name}"]["success_rate"]
+        budget_cut = budget_cut or out[f"planning_{name}"]["n_budget_unexecuted_goals"] > 0
     out["auroc_mean"] = out["critic"]["auroc_mean"]
+    out["complete"] = not budget_cut
     return out
 
 
@@ -1581,7 +1920,8 @@ def stage_eval(ctx: StageContext) -> dict[str, Any]:
     from world2.eval.report import write_report
 
     versions = ctx.cfg.get("kernel_versions") or {}
-    rep = write_report(ctx.ws.artifacts, ctx.scene, ctx.out, versions=dict(versions))
+    private = bool((ctx.cfg.get("scene_meta") or {}).get("private", False))
+    rep = write_report(ctx.ws.artifacts, ctx.scene, ctx.out, versions=dict(versions), private=private)
     for stage, src in rep["sources"].items():
         log.info(
             "eval: %s ← %s (%s, commit %s)",
@@ -1717,6 +2057,142 @@ def stage_name_objects(ctx: StageContext) -> dict[str, Any]:
     }
     out["complete"] = True
     return out
+
+
+@stage("reloc_real")
+def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
+    """Re-localisation on real photos (S4 §6.7): recon's held-out frames, their COLMAP poses moved to the world
+    frame, the proxy's splat as the map → ``real-reloc.json`` (``world2.real-reloc/1``). Writes no image."""
+    import dataclasses
+
+    from world2.eval import relocalize_real as rr
+    from world2.eval.relocalize_real import RealRelocConfig, record_config, run_real_reloc
+    from world2.kaggle.artifacts import input_roots
+    from world2.proxy.program import SceneProgram
+    from world2.recon.dataset import ColmapDataset
+    from world2.recon.gaussians import GaussianSet
+    from world2.recon.train import ReconConfig
+    from world2.render import edit_clips as ec
+
+    cap = ctx.input("capture")
+    prox = ctx.input("proxy")
+    assert cap is not None and prox is not None
+    # the held-out frames are recon's val split, picked and scaled with the settings the producing recon run used
+    # (its manifest's config); the repository's recon config only when no recon artifact states them
+    rec = ctx.input("recon", required=False)
+    recon_set, warnings = rr.effective_recon_settings(
+        read_manifest(rec) if rec is not None else None,
+        load_stage_config("recon", ctx.scene),
+        ReconConfig().model_dump(include=set(rr.RECON_KEYS)),
+        proxy_manifest=read_manifest(prox),
+    )
+    for w in warnings:
+        log.warning("reloc_real: %s", w)
+    images = cap / "frames" / "images"
+    ds_val = ColmapDataset(
+        cap / "cameras.json",
+        images,
+        "val",
+        downscale=recon_set["downscale"],
+        max_image_side=recon_set["max_image_side"],
+    )
+    n_held_out = len(ds_val)
+    max_frames = int(ctx.cfg.get("max_frames", 40))
+    idx = list(range(n_held_out))
+    if n_held_out > max_frames > 0:
+        idx = sorted({int(i) for i in np.linspace(0, n_held_out - 1, max_frames).round()})
+    program = SceneProgram.load(prox / "scene_program.json")
+    T = np.asarray(program.world_T_recon, dtype=np.float64)
+    gs = GaussianSet.load_pt(prox / "splats.pt")  # the whole splat in the world frame, with object ids
+    renderer = ctx.renderer()
+
+    def render(cam: Any) -> np.ndarray:
+        return np.clip(np.asarray(renderer.render(gs, cam).rgb), 0.0, 1.0)
+
+    frames: list[tuple[str, np.ndarray, Any]] = []
+    for i in idx:
+        item = ds_val[i]
+        cam = item.camera.transformed(T) if not np.allclose(T, np.eye(4)) else item.camera
+        frames.append((cam.name, item.image.numpy(), cam))
+    keys = {f.name for f in dataclasses.fields(RealRelocConfig)}
+    rr_kw: dict[str, Any] = {k: tuple(v) if isinstance(v, list) else v for k, v in ctx.cfg.items() if k in keys}
+    rr_cfg = RealRelocConfig(**rr_kw)
+    log.info("reloc_real: %d of %d held-out frames, renderer %s", len(frames), n_held_out, ec.renderer_kind(renderer))
+    # Resume: the frames done by an earlier run of this stage (this folder, or an input root as
+    # ``_seed_rollouts`` reads one) are taken from its checkpoint only under an equal progress key: the same
+    # images, cameras, splat, program, effective settings and renderer (rr.progress_key). Any other checkpoint
+    # is logged with why and left where it is; this run writes only its own progress file.
+    progress_name = "real-reloc.progress.json"
+    rend = {"kind": ec.renderer_kind(renderer), **rr.renderer_settings(renderer)}
+    fingerprint = rr.input_fingerprint(frames, prox / "splats.pt", prox / "scene_program.json")
+    settings = {
+        "recon": {k: recon_set[k] for k in (*rr.RECON_KEYS, "source")},
+        "max_frames": max_frames,
+        "n_held_out": n_held_out,
+        "frame_indices": idx,
+    }
+    key = rr.progress_key(ctx.scene, rend, record_config(rr_cfg), settings, fingerprint)
+    done: dict[str, Any] = {}
+    resume: dict[str, Any] = {"from": None, "n_cached": 0, "rejected": []}
+    seen: set[Path] = set()
+    for path in [ctx.out / progress_name] + [r / ctx.stage / ctx.scene / progress_name for r in input_roots(ctx.ws)]:
+        if not path.is_file() or path.resolve() in seen:
+            continue
+        seen.add(path.resolve())
+        cached, problem = rr.load_checkpoint(path, key)
+        if problem is None:
+            done = cached
+            resume.update({"from": str(path), "n_cached": len(done)})
+            log.info("reloc_real: resuming from %s (%d frames done)", path, len(done))
+            break
+        resume["rejected"].append({"path": str(path), "reason": problem})
+        log.warning("reloc_real: %s not used: %s", path, problem)
+    ctx.diagnostics["resume"] = resume
+
+    def on_frame(checkpoint: dict[str, Any]) -> None:
+        save_json(ctx.out / progress_name, {"key": key, "frames": checkpoint})
+
+    result = run_real_reloc(frames, render, rr_cfg, should_stop=ctx.budget.should_stop, done=done, on_frame=on_frame)
+    if result["status"] == "partial":
+        log.warning(
+            "reloc_real: the time budget stopped the run after %d of %d frames; the record is partial (no median)",
+            result["n_done"], result["n_frames"],
+        )  # fmt: skip
+    meta_path = cap / "frames" / "meta.json"
+    clips = (load_json(meta_path).get("clips") if meta_path.exists() else None) or []
+    clip_of = {n: c["name"] for c in clips for n in c.get("names", [])}
+    out: dict[str, Any] = {
+        **result,
+        "scene": ctx.scene,
+        "renderer": ec.renderer_kind(renderer),
+        "n_held_out": n_held_out,
+        "max_frames": max_frames,
+        # provenance (additive): what the record was made on; hashes and settings, no path and no pixel
+        "frame_indices": idx,
+        "renderer_settings": rr.renderer_settings(renderer),
+        "recon_settings": recon_set,
+        "input_fingerprint": fingerprint,
+        # how the report reads the record (additive, outside the resume key): the step `within_one_step_share`
+        # counts within, and the arms in the order the code ran them (a saved record sorts its keys)
+        "one_step": {"position_m": rr.ONE_STEP_M, "rotation_deg": rr.ONE_STEP_DEG},
+        "arm_order": list(rr.ARMS),
+    }
+    if clip_of:
+        out["clips"] = {n: clip_of.get(n) for n in result["frames"]}
+    save_json(ctx.out / "real-reloc.json", out)
+    arms = result.get("arms") or {}
+    ctx.diagnostics["controls"] = {
+        name: {k: v for k, v in arms[name].items() if k != "per_frame"}
+        for name in ("control_rendered", "control_no_offset")
+        if name in arms
+    }
+    return {
+        "median_position_m": result["median_position_m"],
+        "median_rotation_deg": result["median_rotation_deg"],
+        "n_frames": result["n_frames"],
+        "n_done": result["n_done"],
+        "complete": result["status"] != "partial",
+    }
 
 
 @stage("fetch_models")
@@ -1900,6 +2376,8 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     """
     import shutil
     import tempfile
+
+    import torch
 
     from world2.common import io
     from world2.common.paths import repo_root
@@ -2252,6 +2730,8 @@ def _edit_scan(ctx: StageContext) -> dict[str, Any]:
     its top-level ``complete`` is this scan's own, so a failed scan is never ``done``, and ``last_run`` reads
     ``scan``. The top-level ``gates`` and ``gates_of`` (the edit they copy) are left as they were.
     """
+    import torch
+
     from world2.common import io
     from world2.eval import edit_metrics as em
     from world2.proxy.edit import EditFile, apply_edits, edited_ids, placement_report
@@ -2400,7 +2880,15 @@ def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget:
         metrics = fn(ctx)
     except Exception as e:
         write_manifest(
-            ctx.out, stage_name, scene, "failed", cfg, ctx.inputs, {"error": repr(e)}, extra=ctx.manifest_extra
+            ctx.out,
+            stage_name,
+            scene,
+            "failed",
+            cfg,
+            ctx.inputs,
+            {"error": repr(e)},
+            extra=ctx.manifest_extra,
+            diagnostics=ctx.diagnostics,
         )
         raise
     status = "done" if metrics.get("complete", True) else "partial"
@@ -2415,6 +2903,7 @@ def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget:
         ctx.inputs,
         {k: v for k, v in metrics.items() if isinstance(v, (int, float, str, bool))},
         extra=ctx.manifest_extra,
+        diagnostics=ctx.diagnostics,
     )
     log.info("stage %s/%s %s in %.1fs", stage_name, scene, status, metrics["seconds"])
     return metrics

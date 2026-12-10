@@ -174,6 +174,7 @@ def test_estimate_open_layout_outlines_the_dense_lawn_only() -> None:
     assert abs(float((~grid.occupied).sum()) * 0.01 - 48.0) < 6.0
 
 
+@pytest.mark.slow
 def test_image_side_cap_in_dataset_and_proxy_images(capture_dir: Path) -> None:
     from world2.common.camera import load_cameras
     from world2.common.io import read_image

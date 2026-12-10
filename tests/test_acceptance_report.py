@@ -737,7 +737,8 @@ def test_garden_learned_gates_read_their_split_from_the_evidence_file(
         "reliability/results/garden/artifacts/reliability/garden/artifacts/jepa_plan_eval/"
         "mipnerf360_garden/metrics.json"
     )
-    files = {plan: {"pose_err_m": 0.028, "success_rate": 1.0, "held_out": {"trained_split": trained_split}}}
+    metrics = {"pose_err_m": 0.028, "success_rate": 1.0, "held_out": {"trained_split": trained_split}}
+    files = {plan: {**metrics, "planning": {"n_goals": 20}}}  # M4.planning is judged on 20 completed goals
     gates = _committed_report(tmp_path, "mipnerf360_garden", files, "M4.p")
     assert set(gates) == {"M4.pose_error", "M4.planning"}
     for gate in gates.values():

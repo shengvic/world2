@@ -1630,3 +1630,346 @@ in this tree (ADR-036).]
   033 and ADR-035; S3's amendments; S5-A10 (the frame-rate bench on the reference device); INT-1 (the timing of
   `make check`); the room evidence reads `name_objects` v7, made with Part H naming code that is not in the tree
   (ADR-036); the PRD sweep named in the entry of 2026-11-18.
+
+## 2026-11-23 — PR #4 merged by the owner; CI green on `main`; `M0.check_green` recorded at `8f177d4`
+
+- Done: the branch `fix/ci-linux-tests` (head `003cd30`: test fix `c5a27c5` + docs commit `003cd30`) was pushed on the
+  owner's go-ahead on 2026-11-23 and opened as PR #4 against `main`. CI run 45109703263 (pull request, head `003cd30`)
+  concluded success: `viewer` success; `check (3.11)` and `check (3.13)` each `981 passed, 5 skipped, 1 deselected`
+  (1071.43 s and 1178.40 s); the step "CPU end-to-end" ran on CI for the first time and passed in both jobs. The
+  5 skips are the S2 value goldens, which compare only on the recording platform (Darwin/arm64) by design. The owner
+  merged PR #4 at 04:32:12 UTC: merge commit `8f177d4`, parents `173bfb5` and `003cd30`, its tree identical to that of
+  `003cd30` (`git diff --quiet 003cd30 8f177d4` exits 0). The merge accepts no spec and no ADR. CI run 45112444538
+  (push to `main`, `8f177d4`) concluded success: `viewer`, `check (3.11)` and `check (3.13)` success, each check job
+  `981 passed, 5 skipped, 1 deselected` (782.83 s and 1329.53 s), "CPU end-to-end" success in both. `main` is green on
+  CI at `8f177d4`; at `173bfb5` it was red (run 45105149588).
+- The record: on the clean tree at `8f177d4` (branch `eval/check-green`) `make check-record` ran `make check` and wrote
+  `out/validation/check-record.json`: commit `8f177d413f6fb49008bc4410eb45eec197e3c911`, `dirty: false`, local green,
+  CI run 45112444538 with `check (3.11)`, `check (3.13)` and `viewer` success, `all_green: true`. The first attempt
+  was stopped by its own 25-minute timeout at 43 % of pytest (the machine was loaded); the second ran to the end.
+  I copied the record (not moved) to the evidence root, the main checkout's `out/validation/check-record.json`, the
+  only write outside the work tree; both files have sha256
+  `ca0a2b6e8092bfc0f31076c8d6d1fa22b013fedb44f0cac5dbeb98378b855be4`.
+- The reports (regenerated on the clean tree at `8f177d4`, `generated.when` 2026-11-23 UTC, each `pending`, exit 2):
+  room 22 pass · 0 fail · 3 pending · 2 exception → 23 · 0 · 2 · 2; garden 17 · 0 · 6 · 1 (8 not in scope) →
+  18 · 0 · 5 · 1 (8); simroom 3 · 0 · 1 · 1 (28) unchanged. `M0.check_green` reads `pass` on room and garden and is not
+  in scope on simroom. The gate counts only while `8f177d4` is HEAD at report time; a report regenerated at a later
+  commit needs a new record for that commit. The room page was re-rendered with `world2 report --acceptance …`
+  (its header names the new report; `docs/results/mipnerf360_room.json` is byte-identical).
+- By hand: the README paragraph above "Quick start", the Status line and date of `docs/03`, the acceptance-reports
+  row, the step-1 roadmap row, the owner-dependencies paragraph, the repository row and the date of `docs/05`, §7.1
+  of S1 (rows S1-A10 and S1-A11) and the date, and "Current phase" of `CLAUDE.md`. S1-A10 moves to `met`: its text
+  ("`make check` and `make e2e-cpu` green on a committed revision; CI green on 3.11 and 3.13") is covered by `make
+  check` and `make e2e-cpu` on `8f177d4` and CI run 45112444538. S1-A11 stays `open` (pending: room
+  `M1.ply_opens`, `M3.silhouette_alignment`; garden those two and `M1.resume_steps`, `M1.resume_psnr`,
+  `M3.throughput`; simroom `M3.silhouette_alignment`). S1 stays built, not accepted.
+- Correction of the record: the claim that a CI run would be "the first Linux run of S2's value goldens" (corrected in
+  the entry before this one) also stands in two earlier entries. (1) The entry of 2026-11-18 "Local integration
+  `int/v1.0`: S2 + S3 + S5 merged on S1, final review and fix wave, not pushed", in its "Open:" bullet: "S2's goldens
+  are compared on Darwin/arm64 only (the first Linux CI run is the test)". (2) The entry of 2026-11-23 "`int/v1.0`
+  pushed as PR #3; `main` merged in with the v1.0 tree kept, Part H not carried", in its "Next:" bullet: "the first CI
+  run on Linux (also the first comparison of S2's goldens off Darwin/arm64)". Both are wrong for the reason given in
+  the entry before this one: the values compare only on Darwin/arm64, and the 5 skips on CI are those comparisons.
+  Those entries are not edited; this is the correction.
+- Checks: `make check` on `8f177d4`: 986 passed, 1 deselected in 389.29 s (0:06:29), exit 0 (inside `make
+  check-record`); `make e2e-cpu` exits 0 (acceptance simroom pass, 1 pass, 32 not in scope); `acceptance --verify`
+  exits 0 on the three scenes; `docs-sync --check` current.
+- Next: push `eval/check-green` and its pull request on the owner's go-ahead; S4 Tasks 5–6 when the drive is mounted
+  and the clip exists.
+- Open: the owner's `M1.ply_opens` attestation and a decision on `M3.silhouette_alignment`; the garden runs (resume,
+  throughput) are unmade; the review of `.github/workflows/ci.yml` (the viewer job; the bundle-size warning);
+  `S3.locality_psnr` 37.81 dB against 40 dB `[estimate]` (logged, not binding); ADR-029 … 033 and ADR-035 stay
+  proposed; S3's amendments; S5-A10 (the frame-rate bench on the reference device); INT-1 (the timing of `make
+  check`); the room evidence reads `name_objects` v7, made with Part H naming code that is not in the tree
+  (ADR-036); the PRD sweep named in the entry of 2026-11-18. The spec branches and `codex/new-approach` are not
+  pushed; `eval/check-green` is local.
+
+## 2026-11-23 — INT-1: `make check` measured at 3 to 4 times the limit of NFR-2; `make check-fast` added; ADR-038 proposed
+
+- Done: INT-1 timed `make check` on the clean merged tree `1699afc` (Darwin/arm64, 8 cores, machine not idle: load
+  average 3.0 to 104 from other work). Five runs, each `986 passed, 1 deselected`: `make check` 1283 s, 745 s and
+  430 s wall; pytest 375.75 s, 529.06 s, 425.49 s, 468.50 s (Node-free run) and 404.11 s (durations run). The best
+  pytest time is 3.1 times the 120 s limit of NFR-2; no idle-machine figure exists. A Node-free run (`node`, `npm`,
+  `npx` absent, `uv` present) exits 0, so the Node-free half of S5-A11 holds. Durations: 57 tests take 1 s or more
+  (355.8 s), the other 929 about 48 s; `tests/test_blocked_motion_stage.py` takes 181.2 s. Built on the branch
+  `chore/check-fast-tier`: `make check-fast` (lint, type check, `pytest -m "not gpu and not slow"`, docs-check) and
+  `test-fast`; 68 more tests carry `slow` (call or fixture setup of 1 s or more; the marking rule is in ADR-038);
+  three new tests (the `make -n check-fast` order, `make check` still plain pytest, the Node walk of `check-fast`).
+  `make check`, `make test`, `make check-record` and CI are unchanged. ADR-038 (proposed) records the decision.
+  By hand: NFR-2 in `docs/05-prd.md`, row S5-A11 and the Status line of `docs/specs/S5-browser-viewer.md`,
+  `CLAUDE.md`, `README.md`, `AGENTS.md`. The PRD success-metric row "CPU checks" (target and source columns) follows
+  NFR-2; only its "489 tests" count is left to a separate sweep.
+- Checks: `make check-fast` three times, 46 s, 42 s and 43 s wall (pytest 41.71 s, 39.18 s, 39.99 s; load average
+  16.4, 11.6, 8.7 before each), each `848 passed, 142 deselected`; Node-free `make check-fast` 44 s, exit 0; full
+  `make check` at the end (load average 6.75 before): `989 passed, 1 deselected in 419.16 s`, 425 s wall, exit 0.
+- Next: the owner decides ADR-038 (accept, alternative (a), or keep NFR-2 as written); the sweep of the "489 tests"
+  counts in the PRD.
+- Open: ADR-038 is proposed, so S5-A11 stays pending; no idle-machine time of `make check` exists;
+  `tests/test_blocked_motion_stage.py` (181 s) could be sped up later (alternative (b)); the other open items of the
+  entry before this one are unchanged.
+
+## 2026-12-04 — S4 own-place capture: `living_room` built and run on the T4; acceptance `fail`; ADR-039 proposed
+
+- Done: spec S4 is built and reviewed on the branch `s4/phone-capture` (Tasks 1–12 of
+  `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`, each with its own review; not pushed, not merged, not
+  accepted). Code: pre-flight `world2 capture-check` with the checks `soft_run`, `orientation` and, for several
+  clips, `join`; the lens step with the `focal_aspect` stop; the registration gate with a per-clip report; several
+  clips as one source (`capture.source.paths`); the S4 report and its five logged gates; the local promote of a
+  capture as its own private dataset; the T4 stage `reloc_real`; during the run, three proxy fixes (below).
+  Documents: the runbook `docs/runbooks/phone-capture.md` §10 (four recordings, the capture of record, the chain on
+  Kaggle), `docs/03` §4.8, the spec's status and §7, `docs/05` step 4, the glossary, ADR-039.
+- Capture: four recordings of the owner's living room. The first (2026-11-24, three clips at three heights),
+  the re-take (2026-12-01) and the third (2026-12-02) did not give a capture of record: the first and the re-take
+  were portrait, against the guide; the re-take and the third failed pre-flight on overlap; their mappings
+  registered 0.648, 0.501 and 0.48 of the frames, so the pre-flight warnings were right each time. The fourth
+  (2026-12-03, landscape, chest height, two of its four clips: `IMG_1820`, `IMG_1821`) is the capture of record:
+  pre-flight `warn` on `soft_run` (longest 5.7 s against 2.0 s `[estimate]`), accepted (S4-A7) because the mapping
+  registered 0.9262 of 610 frames in one model. Owner statements that nothing sensitive is in view: 2026-11-24,
+  2026-12-01 and 2026-12-03; the last covers what was uploaded. The third recording has none and nothing made from
+  it was uploaded. One height, not three: every loop of the capture of record is at chest height (owner,
+  2026-12-01 and 2026-12-03).
+- Chain on the free T4 (2026-12-03 and 2026-12-04): recon, proxy (third session), name_objects, rollouts,
+  reloc_real, jepa_features, jepa_train, jepa_plan_eval, eval; acceptance `fail` (16 pass, 1 fail, 6 pending,
+  1 exception, 9 not in scope), page `docs/results/living_room.md` (numbers only, `private: true`).
+- The two failures. Binding `M4.planning` reads 0.0, a reading from zero episodes: the evaluation requested 20 goals
+  and skipped all 20 in every arm, so no episode ran. Measured in a local diagnosis (2026-12-04): the coverage mask
+  blocks 63.6 % of the robot's 0.1 m grid and at the stage's 0.35 m inflation 0.72 m² of free floor is left, in six
+  pieces. Ruling (2026-12-04): a measured result of this place; nothing tuned, no re-run. Logged
+  `S4.real_reloc_position` reads 0.2242 m against 0.1 m `[estimate]`; the rendered control reads 0.2316 m, so the
+  limit as written measures the search from an offset start; ruling (2026-12-04): no re-run with `gain_offset`.
+  Rotation 3.299° passes.
+- Caveats on passes. The M4 gates that pass (`M4.latent_gain` 0.3798, `M4.pose_error` 0.06706 m,
+  `M4.critic_auroc` 0.8404, logged `M4.blocked_auroc` 0.9599) were measured on rollouts confined to those small
+  pieces of floor. `M2.mjcf_settles` passes, but object 51 moves 1.489 m and object 25 moves 0.114 m during the
+  settle check.
+- GPU: `S4.gpu_hours` 2.254 of 6 (logged pass, the report's rule). Beside it, not in it: the two failed proxy
+  sessions, 435.1 s (kernel v1, out of memory) and 598.7 s (kernel v2, settle check failed), 0.2872 h together.
+  Kaggle's quota read 0.00 h used on 2026-12-03 and 2.67 h used, 27.33 h left on 2026-12-04.
+- Failed proxy sessions and fixes. v1: the floor fit found no plane on the thinly seen floor (11 inliers), the metric scale came
+  out at 0.077 and `main_cluster`'s pair list ran out of memory; fixed by the thin-floor path
+  (`7f95613`) and a bounded-memory `main_cluster` with the same result (`923195e`). v2: object 46, dynamic,
+  overlapped the smaller static object 27 and was launched out of the room, because the overlap pass skipped every
+  neighbour of smaller volume, against its docstring and `docs/01` §6 (local diagnosis, 2026-12-04); fixed by the
+  overlap rule (`4814eeb`: a dynamic box that overlaps a
+  neighbour by more than 3 cm on every axis is fixed, whatever the sizes; of two dynamic boxes both are fixed). On a
+  future proxy run of `mipnerf360_room`, object 11 becomes static; no stored evidence was re-run.
+- Task 5, the rehearsal on a registered flat Insta360 clip (`5079b5a`): 252 of 252 frames registered at 0.527 px,
+  but the fit read fy 4.41 times fx, which gave the `focal_aspect` stop (ruling 40); its pre-flight took 239–252 s
+  against the two-minute `[estimate]`. The owner has not looked through that clip; it was not uploaded and its
+  capture is never promoted.
+- Checks: `make check` on the Task 11 head `6cdf205`: 1151 passed, 1 deselected; `make docs-check` and
+  `make e2e-cpu` on the documents commit of this entry. The older acceptance reports were not regenerated.
+- Next: the owner reads ADR-039 and decides the four S4 thresholds and the two planning questions; the branch's
+  final review and fix wave (the open code items below); then the merge of `s4/phone-capture` on the owner's word.
+- Open: for the owner, ADR-039 (thresholds; the form of `S4.real_reloc_position`; a proxy that leaves drivable
+  floor in a cluttered real room; an evaluation that reports "not measurable" in place of 0.0 from zero episodes);
+  the scale check against a taped length (`S4.scale_error`, v1.1); a second own place (v1.1). Code items for the
+  fix wave (no verdict changes): a skipped goal leaves no log line and the stage ends done on zero episodes; no
+  stage reports the free floor; `random_navigation_timeline` records `astar` when no path was found; `run_real_reloc`
+  has no budget check; `run_colmap` must empty `sparse/` first; the proxy manifest reads done when `sim_sanity`
+  fails; manifests carry `started` equal to `finished`.
+
+## 2026-12-05 — S4 final review and its one fix wave: `sparse/` cleared, promote guard, `reloc_real` budget
+
+- Review: the whole-branch review of `s4/phone-capture` against `2471a41` found 0 Critical, 3 Important and
+  15 Minor; verdict "with fixes". One fix wave (W1–W9) followed, on the branch, not pushed or merged. No
+  acceptance report or results page was regenerated, no threshold changed, and nothing ran on a real scene.
+- W1, `run_colmap`: it now removes `database.db*`, `sparse/` and the stage-level `cameras.json`, `points.npz` and
+  `colmap_info.json` of an earlier run first, then writes each model once: the best in `sparse/0`, COLMAP's model 0
+  in the best model's folder. `colmap_info.json` gains `best_model_index` and `sparse_folders` (folder → COLMAP's
+  index). The four stale folders of 2026-12-03 were moved by hand at the time (runbook §6); the code now does it.
+- W2, `promote --from-dir`: `--subdir` and `--suffix` are refused before anything is copied; the search finds any
+  absolute local path (home, `/Users`, `/home`, `/Volumes`, `/private`, `/mnt`, `/media`, a Windows drive), not a
+  URL, a `/kaggle/` path, a relative path or a fraction; `.yml` is searched; `colmap/database.db*` is left out; a
+  malformed manifest names the file.
+- W3, `reloc_real`: it asks the time budget before each frame, writes `real-reloc.progress.json` atomically after
+  each, resumes from it (its own folder or an input root, matching key only) and gives the uninterrupted record. A
+  record short of frames has `status: partial`, `n_done`, `partial_arms`, empty `arms` and null medians, so the two
+  S4 gates read pending; the manifest is `partial`; the page says so. A complete record only gains `n_done`; the
+  pulled `living_room` record and every committed report stay as they were.
+- W4–W7: the `living_room` evidence-map comment says where the failed sessions' GPU time is stated and names
+  `attempts/name_objects-v1/`; `capture-check` exits 2 on an unknown capture id or a missing clip (1 stays a check
+  fail); `rehearsal_flat.yaml` says at its top that it records the refused Task 5 run and a new run needs
+  `camera_model: RADIAL`; the plan evaluation logs how many goals it skipped and when no episode remains (log only).
+- W8–W9, documents: `docs/01`, `docs/02`, `docs/03`, both runbooks, the S4 spec §9 (one row per item left for
+  later with a trigger), ADR-039 (one sentence: the search ended closer than it started in 15 of 40 frames real,
+  13 of 40 control; median 0.1917 m at the start, 0.2242 m real and 0.2316 m control at the end), the
+  `settle_mobility` docstring, the `living_room` scene comment (0.648, 0.501). The planning diagnosis of
+  2026-12-04 is kept at `out/diagnosis/living_room/plan-eval-free-floor/`; the overlap-rule diagnosis text was
+  not kept.
+- Checks: `make check` on the fix-wave tree: 1211 passed, 1 deselected; `make e2e-cpu` passes; `make
+  docs-check` reads no stale block.
+- Left for later, bound to a trigger (S4 spec §9): before another scene runs the chain, what a zero-episode plan
+  evaluation reports (ADR-039), the free floor of the robot grid, `random_navigation_timeline` recording `astar`
+  with no path; before a private scene runs `edit` or the refiner, the media filter covers only "All metrics";
+  before `reloc_real` runs on a scene whose recon was pushed with overrides, it reads recon's file config; before
+  the next eval run, 20 bare `NaN` in the report JSON, the "not found" list naming stages outside the chain, the
+  constant start-offset sentence with copied arm names; once, `run_colmap` with real pycolmap (Kaggle session or
+  marked slow test).
+- Left for later, no trigger: lens leftovers (review Minor 11); floor-fit leftovers (Minor 12); setting and
+  pre-flight items of the ledger; manifests with `started` equal to `finished`; the `--from-dir` paragraph sits
+  under "Resuming a partial stage" in `docs/runbooks/kaggle-run.md`; stale dated room rows in `docs/05` §5 and §9;
+  the proxy manifest reads done while an object moves in the settle check (the owner decides with ADR-039).
+- Re-review of the fix wave (`2471a41..ee2d23f`, the one scoped re-review): every item W1–W9 addressed, no
+  Critical or Important breakage. Three Minor items are parked, not fixed (there is one fix wave): (1) the
+  `reloc_real` resume key names the scene, the renderer, the frame names and the settings but not the map, and
+  `real-reloc.progress.json` stays after a complete run, so a re-run in the same workspace after a new proxy,
+  recon or capture (or with an earlier `reloc_real` output mounted as an input) takes the old rows and writes
+  them as a new record; before any such re-run, delete the progress file or fix the key (S4 spec §9). The pulled
+  `living_room` record was made before this code and is not affected. (2) `docs/01` §6.5.2 does not list the
+  manifest metric `complete`. (3) The "Latest checks" sentence of `CLAUDE.md` names the tree, not a commit.
+  `make check` was run again on `ee2d23f`: 1211 passed, 1 deselected, no stale block.
+- This entry supersedes the sentence "Code items for the fix wave" of the 2026-12-04 entry, which stays as written.
+- Next: the owner reads ADR-039 and the review; the merge of `s4/phone-capture` on the owner's word.
+
+## 2026-12-07 — ADR-038 accepted with corrections (ADR-040); ADR-039 split (ADR-041 accepted, ADR-042 proposed); evaluation validity fixed (ADR-043)
+
+- Instruction: the owner's message of 2026-12-07 after the review of ADR-038, ADR-039 and the `living_room`
+  evaluation. It accepts ADR-038 with corrections, splits ADR-039 into observations and decisions, and orders
+  the evaluation fixes. It forbids a merge into `main`, a push, a GPU job, an upload and any regeneration of
+  stored evidence. None of those was done.
+- Tree: branch `int/s4-adr-038-039` in `.worktrees/int-s4`, made from `chore/check-fast-tier` (`ee3e568`) with
+  `s4/phone-capture` (`57decc5`) merged in (`b02aec2`). Commits on it: `63f7704`
+  (evaluation fixes, ADR-041, 042, 043), `7e88ef4` (slow marks, ADR-040, tier documents), then this entry. The
+  main tree, `.worktrees/int-v1` and `.worktrees/s4-phone-capture` are as they were.
+- ADR-040 (accepted): `make check-fast` is the edit loop and carries NFR-2's limit of 2 minutes; `make check`,
+  `make test`, `make check-record` and CI stay the full CPU suite, and the Darwin/arm64 value goldens of S2 stay
+  in the local full run. It withdraws "this cannot close a gap of 3 times" (faster fixtures stay an open
+  option) and replaces the undo clause (targets, the 140 marks added for the tier, two tests, the documents,
+  NFR-2, the reading of S5-A11). ADR-038 keeps its text, with a note.
+- Fast tier with S4 integrated: 81 `@pytest.mark.slow` lines added (43 on six S4 test files, 25 on the tests of
+  the evaluation fixes, 13 after two profiles of the tier). 1340 tests collected, 1339 run by `make check`, 1111
+  in the fast tier, 228 slow. `make check-fast`: 72 s, 40 s and 40 s wall (pytest 67.10 s, 36.83 s, 37.15 s;
+  1-minute load average 18.6 → 18.7, 18.7 → 13.1, 13.1 → 10.6), and 40 s with `node`, `npm` and `npx` absent
+  from `PATH` (load 9.3 → 7.6); Darwin/arm64, 8 cores, machine not idle. Reading taken under load, the
+  orchestrator's: a test is marked when it met the 1 s rule in every profile; 68 tests met it in one or two of
+  three profiles and are not marked (41 of them only through the fixture `viewer_ws`: 1.21 s, 0.77 s, 0.36 s).
+  ADR-040 lists them and leaves the stricter reading to the owner.
+- ADR-039: its text is kept and it stays `proposed` as written, with a note that it is split. ADR-041 (accepted)
+  is the measurement record of the one `living_room` run: provenance, the failed attempts, the controls, the
+  limits and the recorded acceptance `fail`. It accepts neither S4 nor a threshold and promotes no logged gate.
+  It corrects one reading: the rendered control fails as the photos do, so the error cannot be put on the
+  photos alone; that does not show that the capture has no effect. ADR-042 (proposed) holds the decisions: the
+  changes that keep behaviour apart from the contract changes (capture, report, proxy), GPU accounting, the
+  floor fit, and the overlap rule with its effect on future physics (`mipnerf360_room` object 11 becomes
+  static on a re-run), compatibility, validation and rollback steps.
+- ADR-043 (accepted) and its code: `M4.planning` is judged only on 20 completed goals (`count_key`,
+  `min_count` in `configs/gates.yaml`), else `pending` with a reason; the threshold stays 0.5. The planning
+  block counts requested, sampled, completed, sampling-skipped and budget-unexecuted goals; with no completed
+  goal every rate is `null` with `not_measurable_reason`. The stage writes `planning_status` and is `partial`
+  on a budget cut. `real-reloc.progress.json` is schema `/2`, keyed by a fingerprint of the images, cameras,
+  `splats.pt`, `scene_program.json` and the effective settings (recon settings read from the producing
+  manifest when it states them); legacy and unequal checkpoints are rejected with a logged reason. Reports are
+  strict JSON (`null` for NaN and infinite values, `nonfinite_nulls`); the real-photo text and arm labels come
+  from the record; `gpu_hours` separates stages outside the declared chain from declared stages that are
+  missing, and keeps its definition; the scoreboard shows the largest move during the settle (object 51,
+  1.489 m on `living_room`) as information, with no new gate.
+- Stored evidence: nothing under `docs/results/` changed (`git diff --stat b02aec2 HEAD -- docs/results` is
+  empty). `living_room.acceptance.json` keeps `fail` and 0.0 for `M4.planning`, and `living_room.json` keeps its
+  20 `NaN`. On the same evidence the new code reads the scene `pending` (checked in a scratch directory with
+  `--no-docs`); only an explicit `make acceptance SCENE=living_room` by the owner writes that.
+- Judgment calls to confirm: (1) a planning run whose goals were all skipped at sampling writes a `done`
+  manifest with `planning_status: not_measurable`; `partial` is kept for budget cuts (alternative in ADR-043).
+  (2) the slow marks follow the lowest time over the profiles (ADR-040).
+- Checks, all on this machine (Darwin/arm64, 8 cores, not idle): targeted runs while building (the three new test
+  files, the acceptance, stage, report and re-localisation tests, the tier tests) pass. On `7e88ef4`: `make check`
+  exits 0 in 486 s wall, ruff and mypy clean (126 source files), `1339 passed, 1 deselected in 483.26s`, no
+  stale generated block (1-minute load 11.1 at the start, 8.6 at the end); `make e2e-cpu` exits 0 in 158 s wall
+  and reads `acceptance simroom: pass`, and its `report.json` and acceptance report parse as strict JSON.
+  `make check-fast`: the times above, each run `1111 passed, 229 deselected`. After this entry: `make lint` and
+  `make docs-check` on the final commit.
+- Not claimed: no new `living_room` measurement, no GPU validation, no acceptance of S4 or S5. Limits as built:
+  the headline planning run has no stop check between goals (the `partial` path is tested by injecting a
+  stop); stage `metrics.json` files may still hold NaN (only reports are strict); a gate reason can read "got
+  nan"; nothing enforces the 1 s rule or the 2-minute limit; no idle-machine time exists.
+- Next: the owner reads ADR-042 (proposed) and decides its groups; says whether the empty planning run is
+  `done` or `partial` and whether the 68 near-limit tests are marked; then the merge of `int/s4-adr-038-039`
+  (or of its parts) on the owner's word, `make check-fast` timed on `main` after it (S5-A11), and
+  `make acceptance SCENE=living_room` if the stored reading is to be replaced.
+
+## 2026-12-07 — ADR-042 reviewed; ADR-044 (proposed) supersedes it
+- **Done:** the owner asked for a review of ADR-042, then for its eight findings to be fixed in a superseding
+  proposed ADR. ADR-044 (proposed) restates every item of ADR-042 in three parts: A, the two changes that keep
+  behaviour; B, four decisions the owner may take one by one (B1 capture and report rulings, B2 GPU
+  accounting, B3 the thin-floor path, B4 the overlap rule), each with its reach, how it can fail, a complete
+  rollback and a recommendation; C, the open questions of ADR-042's group 3, unchanged. ADR-042 keeps its
+  text and heading, with a note of supersession under it. Documents only: no code, gate, threshold, config or
+  stored report changed.
+- What ADR-044 adds over ADR-042, by finding: (1) the rollback of the overlap rule is six places by hand, not
+  `git revert 4814eeb` (its `objects.py` and `docs/01` hunks no longer apply in reverse); (2) the thin-floor
+  path can stop the proxy stage with a `ValueError` the earlier fallback never raised, and has its own
+  refinement; (3) `S4.gpu_hours` reads `gpu_hours.total` alone, so a declared GPU stage with no manifest can
+  leave it `pass`; a rule is proposed and not built (judge only when `gpu_hours.missing` is empty); the twelve
+  counted stages and the four names in `NOT_IN_CHAIN` are stated; (4) a recommendation on each of B1 to B4
+  (accept as built; build the `S4.gpu_hours` rule before that gate is ever binding); (5) the room's object 11
+  with figures; (6) reach, compatibility and rollback of rulings 40 and 42 (clip and photo scenes only; not
+  fetched scenes, not SimRoom); (7) the census with the path and SHA-256 of each program read, the garden's
+  marked as a `name_objects` program; (8) five gates added, four thresholds measured; proxy v2 wrote
+  `sim_sanity.ok` false under a manifest that reads `done`.
+- Local checks (CPU, this machine, stored programs under the main tree's `out/`, read only; indications, not
+  gate evidence): object 11 of `mipnerf360_room` (dynamic) overlaps the smaller static object 29 by 0.152,
+  0.528 and 0.040 m, the case the earlier pass skipped. Settle check on the stored room program, 2 s: as
+  stored `ok` true, 9 dynamic, object 11 moves 0.3844 m (equal to the stored `sim_sanity`); with object 11
+  static, and with the present pass over all objects, `ok` true, 8 dynamic, and the moves above 1 cm are
+  object 52 (0.198 m) and object 12 (0.0187 m). The pass is not idempotent on a stored program (it raises
+  object 43 by 0.1497 m), so a census is not a re-run.
+- Two statements of the review are corrected in ADR-044: the thin path does have a least-squares refinement
+  of its own (at most four rounds inside the window); the room's floor path cannot be closed from stored
+  inputs (no recon means in the capture frame and no capture cameras under `out/`), so it stays `[verify]`.
+- Checks: `make docs-check` and `make lint` on the commit of this entry. No test was run again: no code changed.
+- Not claimed: no new `living_room` measurement, no GPU validation, no acceptance of S4; nothing accepted by
+  ADR-044.
+- **Next:** the owner decides B1, B2, B3 and B4 of ADR-044, says whether the `S4.gpu_hours` rule is to be
+  built, and answers part C. The earlier open items stand (the all-skipped planning run `done` or `partial`,
+  the 68 near-limit tests, the merge of `int/s4-adr-038-039`, S5-A11).
+- **Open threads:** the room's floor path (`[verify]`: a room proxy re-run from this tree, or its recon and
+  capture outputs pulled from Kaggle); the garden's census row rests on a `name_objects` program `[verify]`;
+  whether the fourth recording registers under COLMAP's default mapper options was not measured `[verify]`.
+
+## 2026-12-09 — ADR-044 B1 to B4 accepted (ADR-045); the `S4.gpu_hours` completeness rule built
+- **Done:** the owner accepted B1, B2, B3 and B4 of ADR-044 and asked for the rule proposed in B2 to be
+  built. ADR-045 (accepted) records it; ADR-044 keeps its text and its heading (`proposed`, because its part C
+  is open), with a note under it. Accepted: the capture and report rulings 24, 26, 28, 31, 32, 34, 39, 40, 41
+  and 42; the GPU accounting definition; the thin-floor path with its stop; the overlap rule for every scene,
+  with no config key. Not accepted: S4, any threshold, any change of a logged gate to binding.
+- **Built:** `S4.gpu_hours` is judged only on a complete sum. The register entry carries
+  `missing_key: gpu_hours.missing` (a new optional field; numeric comparator, no wildcard). An empty list is
+  judged against 6.0 as before; a list that names a stage is `pending` ("incomplete sum: no manifest with
+  metrics.seconds for …"); a null list is `pending` ("no declared chain"); a list that cannot be read is
+  `pending` with the reason. The partial sum stays visible. For a report older than the key the acceptance step
+  splits `gpu_hours.not_found` by the evidence map's `stages` and records where the list came from. The gate's
+  block gains `missing`; the acceptance page and the generated blocks print the condition. Unchanged: the
+  comparator, the threshold, `binding: false`, the gate's text and scope, and `gpu_hours()` in
+  `src/world2/eval/report.py`. Files: `src/world2/eval/gates.py`, `acceptance_report.py`, `docs_sync.py`,
+  `configs/gates.yaml`, `tests/test_gpu_hours_complete.py` (40 tests), one reworked test in
+  `tests/test_s4_report.py`; documents `docs/01` §6.5, `docs/03` §2 and §4.8, S4 spec (Status, §6.5, S4-A10),
+  `docs/05` row 4, `README.md`, `CLAUDE.md`, `memory/GLOSSARY.md`.
+- Stored evidence: nothing under `docs/results/` changed (`git status --short docs/results` is empty). A test
+  reads the stored `docs/results/living_room.json` against `configs/evidence/living_room.yaml` under the
+  rule: the five stages under `not_found` lie outside the declared chain, so the gate reads pass at 2.2538.
+  That is a reading of stored evidence on the CPU, not a new measurement.
+- Review (independent subagent, before the commit): no blocking defect, the six hard constraints hold, eight
+  findings. Fixed: (1) ADR-045's "To undo" named too few tests and documents; (2) a value read under a gate
+  exception was not held to the completeness condition (latent: no exception exists for the gate), now it is,
+  on the exception's own evidence file; (3) ADR-045 said the score cell shows the reason only for an incomplete
+  sum, it shows it whenever a value was read and not judged; (4) the reason said "no manifest" also for a
+  manifest without `metrics.seconds`, so it now reads "no manifest with metrics.seconds" (it adds two words to
+  the wording ADR-044 proposed; stated in ADR-045), and limit (c) says a manifest with seconds counts whatever
+  its `status`; (6) tests for the exception path, a key without a parent and an evidence map without stages;
+  (7) `docs/03` §4.8 no longer calls 2.254 "the whole sum". Not built: (5) comparing the report's
+  `gpu_hours.chain` with the map's `stages` (kept as limit (a) of ADR-045); (8) a pointer in the runbook §10.
+- Checks, on this machine (Darwin/arm64, not idle: 1-minute load 82 near the start, 8 at the end): `make check`
+  on the final tree exits 0, ruff and mypy clean (126 source files), `1379 passed, 1 deselected in 416.32s`,
+  no stale generated block. 1379 is the 1339 of `7e88ef4` plus the 40 new tests. An earlier full run was
+  stopped before the review fixes and is not a result.
+- Not claimed: no new `living_room` measurement, no GPU validation, no acceptance of S4. Nothing pushed or
+  merged, no GPU job, no upload, no stored report made again.
+- **Next:** the owner answers part C of ADR-044 (the four measured thresholds, the form of
+  `S4.real_reloc_position`, drivable floor, a displacement criterion for `M2.mjcf_settles`); the earlier open
+  items stand (an all-skipped planning run `done` or `partial`, the 68 near-limit tests, the merge of
+  `int/s4-adr-038-039`, S5-A11, `make acceptance SCENE=living_room` if the stored reading is to be replaced).
+- **Open threads:** limit (a) of ADR-045 (a map whose `stages` changed after a report was written is not
+  detected for a report that carries its own list); the same exception-path gap exists for `count_key`
+  (ADR-043; no exception is registered for `M4.planning`), seen and not changed here; ADR-044's `[verify]`
+  marks stand (the room's floor path, the garden's census row, the fourth recording under COLMAP's default
+  mapper options).

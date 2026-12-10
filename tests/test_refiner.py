@@ -101,6 +101,7 @@ def _write_rollouts(root: Path, n: int, frames: int, h: int = 48, w: int = 64) -
     return root
 
 
+@pytest.mark.slow
 def test_probe_on_synthetic_and_mp4_pairs(tmp_path: Path) -> None:
     pairs = synthetic_pairs(2, 9, 32)
     assert pairs[0]["proxy"].shape == (9, 32, 32, 3) and pairs[0]["context"].shape == (1, 32, 32, 3)
@@ -194,6 +195,7 @@ def test_refiner_kernel_render_has_pip_extras_and_no_gpu_stack(tmp_path: Path, m
     assert "tester/world2-models" in json.loads((f2 / "kernel-metadata.json").read_text())["dataset_sources"]
 
 
+@pytest.mark.slow
 def test_train_resume_and_eval_stages(tmp_path: Path) -> None:
     """refiner_train on tiny mp4 rollouts (latent cache, checkpoints, state.json), a second run
     that resumes from the first through an input root, then refiner_eval with the stand-in

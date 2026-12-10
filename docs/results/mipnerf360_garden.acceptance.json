@@ -2,8 +2,8 @@
   "counts": {
     "exception": 1,
     "fail": 0,
-    "pass": 17,
-    "pending": 6
+    "pass": 18,
+    "pending": 5
   },
   "gates": [
     {
@@ -50,18 +50,17 @@
         "comparator": "==",
         "evidence": {
           "key": "all_green",
-          "sha256": null,
+          "sha256": "ca0a2b6e8092bfc0f31076c8d6d1fa22b013fedb44f0cac5dbeb98378b855be4",
           "source": "check_record"
         },
-        "passes": null,
-        "reason": "evidence file missing: validation/check-record.json",
+        "passes": true,
         "threshold": true,
-        "value": null
+        "value": true
       },
       "exception": null,
       "id": "M0.check_green",
       "split": null,
-      "status": "pending"
+      "status": "pass"
     },
     {
       "binding": true,
@@ -611,9 +610,9 @@
     }
   ],
   "generated": {
-    "commit": "9500cff128b9788b557ac2a8d48279a847c1936b",
+    "commit": "8f177d413f6fb49008bc4410eb45eec197e3c911",
     "dirty": false,
-    "when": "2026-11-18T00:05:59+00:00"
+    "when": "2026-11-23T05:39:48+00:00"
   },
   "not_in_scope": [
     {

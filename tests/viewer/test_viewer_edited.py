@@ -77,6 +77,7 @@ def _assert_refused(r: Any, out: Path, *needles: str) -> None:
 # ---- the after world (S5-A2 on the edited world, I1) ---------------------------------------------
 
 
+@pytest.mark.slow
 def test_edit_bundle_is_after_world(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     d = _edit_dir(viewer_edit_ws)
     out = _export(viewer_edit_ws, tmp_path / "bundle")
@@ -116,6 +117,7 @@ def test_edit_bundle_is_after_world(viewer_edit_ws: Workspace, tmp_path: Path) -
         assert sha256_file(out / rel) == sha, rel
 
 
+@pytest.mark.slow
 def test_edit_bundle_attaches_drive_after(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     out = _export(viewer_edit_ws, tmp_path / "bundle")
     b = _bundle(out)
@@ -133,6 +135,7 @@ def test_edit_bundle_attaches_drive_after(viewer_edit_ws: Workspace, tmp_path: P
     assert b.rollouts_note is None
 
 
+@pytest.mark.slow
 def test_edit_bundle_shows_set_fields_next_to_a_move(viewer_ws: Workspace, tmp_path: Path) -> None:
     """Final integration review M7: an edit whose `set` changes name, class and colour of the object it also
     moves; the bundle shows the object as the edit left it (S3 × S5 seam on the Python side)."""
@@ -163,6 +166,7 @@ def test_edit_bundle_shows_set_fields_next_to_a_move(viewer_ws: Workspace, tmp_p
     assert b.source.edit is not None and b.source.edit.name == name
 
 
+@pytest.mark.slow
 def test_proxy_rollout_refused_against_edited_program(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     after = SceneProgram.load(_edit_dir(viewer_edit_ws) / "program_after.json")
     r0 = viewer_edit_ws.artifacts / "rollouts" / SCENE / "rollouts" / "r00000"
@@ -173,6 +177,7 @@ def test_proxy_rollout_refused_against_edited_program(viewer_edit_ws: Workspace,
     assert not (tmp_path / "bundle" / "tracks" / "r00000.json").exists()
 
 
+@pytest.mark.slow
 def test_edit_bundle_without_site_exports_note(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     """Damaged-copy form (S3 Task 8 is not merged): the metrics rewritten to the no-site form, no clips."""
     ws = _copy_ws(viewer_edit_ws, tmp_path)
@@ -188,6 +193,7 @@ def test_edit_bundle_without_site_exports_note(viewer_edit_ws: Workspace, tmp_pa
     assert not (tmp_path / "bundle" / "tracks").exists()
 
 
+@pytest.mark.slow
 def test_edit_bundle_labels_attach_by_before_id(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     from world2.kaggle.artifacts import write_manifest
 
@@ -208,6 +214,7 @@ def test_edit_bundle_labels_attach_by_before_id(viewer_edit_ws: Workspace, tmp_p
     assert b.source.name_objects_manifest_sha == sha256_file(nd / "manifest.json")
 
 
+@pytest.mark.slow
 def test_cli_edit_export_default_out(
     viewer_edit_ws: Workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -227,6 +234,7 @@ def test_cli_edit_export_default_out(
 # ---- refusals (ruling 30): exit 2, the message, nothing written ---------------------------------------
 
 
+@pytest.mark.slow
 def test_edit_without_drive_refused(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     ws = _copy_ws(viewer_edit_ws, tmp_path)
     shutil.rmtree(_edit_dir(ws) / "drive" / "after")
@@ -234,6 +242,7 @@ def test_edit_without_drive_refused(viewer_edit_ws: Workspace, tmp_path: Path) -
     _assert_refused(_cli(ws, out), out, "the edit is marked complete but has no drive clip")
 
 
+@pytest.mark.slow
 def test_edit_drive_missing_file_refused(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     ws = _copy_ws(viewer_edit_ws, tmp_path)
     (_edit_dir(ws) / "drive" / "after" / "cameras.json").unlink()
@@ -241,6 +250,7 @@ def test_edit_drive_missing_file_refused(viewer_edit_ws: Workspace, tmp_path: Pa
     _assert_refused(_cli(ws, out), out, "cameras.json", "drive/after")
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("case", ["missing", "before_world"])
 def test_edit_drive_foreign_hash_refused(viewer_edit_ws: Workspace, tmp_path: Path, case: str) -> None:
     ws = _copy_ws(viewer_edit_ws, tmp_path)
@@ -263,6 +273,7 @@ def test_edit_drive_foreign_hash_refused(viewer_edit_ws: Workspace, tmp_path: Pa
     assert not out.exists()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("case", ["incomplete", "source_changed", "unknown", "bad_name"])
 def test_incomplete_or_unknown_edit_refused(viewer_edit_ws: Workspace, tmp_path: Path, case: str) -> None:
     ws = _copy_ws(viewer_edit_ws, tmp_path)
@@ -282,6 +293,7 @@ def test_incomplete_or_unknown_edit_refused(viewer_edit_ws: Workspace, tmp_path:
     _assert_refused(r, out, *needles)
 
 
+@pytest.mark.slow
 def test_edit_whose_program_after_differs_from_its_record_refused(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     """S5 final review C-1: metrics.json's edit.program_after_sha must be the hash of program_after.json."""
     ws = _copy_ws(viewer_edit_ws, tmp_path)
@@ -294,6 +306,7 @@ def test_edit_whose_program_after_differs_from_its_record_refused(viewer_edit_ws
     _assert_refused(_cli(ws, out), out, "program_after.json hashes to", after_sha, "0" * 64)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("case", ["not_json", "not_schema"])
 def test_edit_whose_edits_json_is_damaged_refused(viewer_edit_ws: Workspace, tmp_path: Path, case: str) -> None:
     """Final integration review M3: a damaged edits.json is a refusal (exit 2), not a traceback."""
@@ -314,6 +327,7 @@ def test_edit_whose_edits_json_is_damaged_refused(viewer_edit_ws: Workspace, tmp
     _assert_refused(_cli(ws, out), out, f"edit {NAME!r}", "edits.json", needle)
 
 
+@pytest.mark.slow
 def test_edit_bundle_guard_rejects_edit_dir(viewer_edit_ws: Workspace, tmp_path: Path) -> None:
     ws = _copy_ws(viewer_edit_ws, tmp_path)
     stage = _stage_dir(ws)

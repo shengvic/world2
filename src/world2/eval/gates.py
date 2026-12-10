@@ -82,6 +82,13 @@ class Gate:
     note: str | None = None  # shown in the report's Note column; never changes the status
     commit_key: str | None = None  # the record's commit at this key must equal git HEAD at report time
     stages_key: str | None = None  # every declared stage `report.STAGES` knows must be a key under this one
+    # how many items the value was measured on (an integer at this key of the same source) and how many it needs:
+    # fewer is `pending` (insufficient measurement), never pass or fail; both or neither, numeric comparators only
+    count_key: str | None = None
+    min_count: int | None = None
+    # the list (at this key of the same source) of what the value leaves out: the gate is judged only when the list
+    # is empty; a name in it, or no list, is `pending`, never pass or fail (ADR-045); numeric comparators only
+    missing_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -126,6 +133,14 @@ class Measurement:
     reduce: str | None = None
     threshold: float | None = None
     record: dict[str, Any] = field(default_factory=dict)
+    count: Any = None  # the value at the gate's `count_key` (None: not read, or missing: `count_reason` says why)
+    count_reason: str | None = None
+    not_measurable_reason: str | None = None  # the file's own `not_measurable_reason` next to the count key
+    # what the value leaves out, for a gate with a `missing_key` (None: no list, `gaps_reason` says why), and where
+    # the list was read (`gaps_from`: the key itself, or the list an older file was split from)
+    gaps: tuple[str, ...] | None = None
+    gaps_reason: str | None = None
+    gaps_from: str | None = None
 
     @classmethod
     def missing(cls, reason: str, path: str | None = None, key: str | None = None) -> Measurement:
@@ -291,6 +306,20 @@ def _parse_gate(entry: Any, index: int) -> Gate:
     commit_key = entry.get("commit_key")
     if commit_key is not None:
         commit_key = parse_key(commit_key, name, "commit_key", wildcard=False)
+    count_key, min_count = entry.get("count_key"), entry.get("min_count")
+    if (count_key is None) != (min_count is None):
+        raise GateRegisterError(f"{name}: give both count_key and min_count, or neither")
+    if count_key is not None:
+        count_key = parse_key(count_key, name, "count_key", wildcard=False)
+        if isinstance(min_count, bool) or not isinstance(min_count, int) or min_count <= 0:
+            raise GateRegisterError(f"{name}: min_count must be a positive integer, got {min_count!r}")
+        if comparator in ("==", "subset"):
+            raise GateRegisterError(f"{name}: count_key needs a numeric comparator, not {comparator!r}")
+    missing_key = entry.get("missing_key")
+    if missing_key is not None:
+        missing_key = parse_key(missing_key, name, "missing_key", wildcard=False)
+        if comparator in ("==", "subset"):
+            raise GateRegisterError(f"{name}: missing_key needs a numeric comparator, not {comparator!r}")
     return Gate(
         id=gate_id,
         milestone=milestone,
@@ -306,6 +335,9 @@ def _parse_gate(entry: Any, index: int) -> Gate:
         note=_str(entry, "note", name, optional=True) if "note" in entry else None,
         commit_key=commit_key,
         stages_key=stages_key,
+        count_key=count_key,
+        min_count=min_count,
+        missing_key=missing_key,
     )
 
 
@@ -459,14 +491,82 @@ def _judge(
     return bool(COMPARATORS[comparator](value, threshold)), None
 
 
+def _count_problem(count_key: str, min_count: int, measurement: Measurement) -> tuple[str | None, bool]:
+    """(reason, not measurable) when the count at `count_key` holds the verdict back, else (None, False).
+
+    A count the file does not give, or not a non-negative integer, holds it back; so does a count below
+    `min_count` ("insufficient measurement"). A count of 0 means nothing was measured: the value is dropped.
+    """
+    noun = count_key.rsplit(".", 1)[-1].removeprefix("n_")
+    count = measurement.count
+    if count is None:
+        return measurement.count_reason or f"count {count_key} not read", False
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        return f"count {count_key}: expected a non-negative integer, got {count!r}", False
+    if count == 0:
+        reason = f"not measurable: 0 of the {min_count} required {noun} completed ({count_key})"
+        if measurement.not_measurable_reason:
+            reason += f"; {measurement.not_measurable_reason}"
+        return reason, True
+    if count < min_count:
+        return f"insufficient measurement: {count} of the {min_count} required {noun} completed ({count_key})", False
+    return None, False
+
+
+def _gaps_problem(missing_key: str, measurement: Measurement) -> str | None:
+    """Why the list at `missing_key` holds the verdict back, or None when it is an empty list.
+
+    A name in the list means the value leaves that item out: for a sum it is a lower bound, so neither a pass under
+    the threshold nor a fail over it is known ("incomplete sum"). No list at all holds the verdict back too. A stage
+    is in the list when it has no manifest or a manifest without numeric `metrics.seconds`, hence the wording.
+    """
+    gaps = measurement.gaps
+    if gaps is None:
+        return measurement.gaps_reason or f"{missing_key} not read"
+    if gaps:
+        where = measurement.gaps_from or missing_key
+        return f"incomplete sum: no manifest with metrics.seconds for {', '.join(gaps)} ({where})"
+    return None
+
+
 def _block(
-    comparator: str, threshold: Threshold | None, threshold_key: str | None, measurement: Measurement | None
+    comparator: str,
+    threshold: Threshold | None,
+    threshold_key: str | None,
+    measurement: Measurement | None,
+    count_key: str | None = None,
+    min_count: int | None = None,
+    missing_key: str | None = None,
 ) -> dict[str, Any]:
     passes, reason = _judge(comparator, threshold, measurement)
+    value = measurement.value if measurement is not None else None
+    count: dict[str, Any] | None = None
+    if count_key is not None and min_count is not None:
+        recorded = measurement.count if measurement is not None else None
+        is_count = isinstance(recorded, int) and not isinstance(recorded, bool)
+        count = {"key": count_key, "value": recorded if is_count else None, "required": min_count}
+        # judged only on enough items; checked once the file was read (else the file's own reason stands)
+        if measurement is not None and (measurement.count is not None or measurement.count_reason is not None):
+            problem, not_measurable = _count_problem(count_key, min_count, measurement)
+            if problem is not None:
+                passes, reason = None, problem
+                if not_measurable:
+                    value = None
+    missing: dict[str, Any] | None = None
+    if missing_key is not None:
+        gaps = measurement.gaps if measurement is not None else None
+        missing = {"key": missing_key, "value": None if gaps is None else list(gaps)}
+        if measurement is not None and gaps is not None and measurement.gaps_from is not None:
+            missing["read_from"] = measurement.gaps_from
+        # judged only on a complete value; a value that was not judged keeps its own reason, and it stays shown
+        if measurement is not None and passes is not None:
+            problem = _gaps_problem(missing_key, measurement)
+            if problem is not None:
+                passes, reason = None, problem
     if threshold_key is not None:
         threshold = measurement.threshold if measurement is not None else None
     block: dict[str, Any] = {
-        "value": measurement.value if measurement is not None else None,
+        "value": value,
         "comparator": comparator,
         "threshold": list(threshold) if isinstance(threshold, tuple) else threshold,
         "passes": passes,
@@ -474,6 +574,10 @@ def _block(
     }
     if threshold_key is not None:
         block["threshold_key"] = threshold_key
+    if count is not None:
+        block["count"] = count
+    if missing is not None:
+        block["missing"] = missing
     if reason is not None:
         block["reason"] = reason
     elif measurement is not None and measurement.reason is not None:
@@ -534,13 +638,22 @@ def evaluate_gate(
     """One entry of the report's `gates` list (spec §5.3). Missing evidence is `pending`, never `pass`."""
     if exception is not None and exception.gate != gate.id:
         raise ValueError(f"exception for {exception.gate} given to gate {gate.id}")
-    default_block = _block(gate.comparator, gate.threshold, gate.threshold_key, default)
+    default_block = _block(
+        gate.comparator, gate.threshold, gate.threshold_key, default, gate.count_key, gate.min_count, gate.missing_key
+    )
     exception_block: dict[str, Any] | None = None
     if exception is not None:
         exception_block = {
             "adr": exception.adr,
             "protocol": exception.protocol,
-            **_block(exception.comparator, exception.threshold, exception.threshold_key, exception_measurement),
+            # an exception changes the protocol, never the completeness condition: same `missing_key` (ADR-045)
+            **_block(
+                exception.comparator,
+                exception.threshold,
+                exception.threshold_key,
+                exception_measurement,
+                missing_key=gate.missing_key,
+            ),
         }
         if exception.profile is not None:
             exception_block["profile"] = exception.profile
