@@ -1,7 +1,7 @@
 # S2 — Blocked motion and the scene-reliability exit (roadmap step 2)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0 (ADR-022); built and measured 2026-11-18; blocked motion ended on the exit `open` (ADR-035, proposed): step 2 stays open; thresholds tagged `[estimate]` and the §6.6 amendment await the owner
-- **Last updated:** 2026-12-10 (§6.3: `planning_success` takes the `yaw_noise` default from `STAGE_POLICY_DEFAULTS`); 2026-11-18
+- **Last updated:** 2026-12-10 (§6.3: `planning_success` takes the `yaw_noise` default from `STAGE_POLICY_DEFAULTS`; §6.6: `decide` holds each arm to the pull's episode list); 2026-11-18
 - **Related:** `docs/05-prd.md` (FR-C3, FR-C5, FR-C6, FR-A5), `docs/runbooks/scene-reliability.md` (evidence), `docs/superpowers/plans/2026-11-12-scene-reliability.md`, `memory/DECISIONS.md` (ADR-013, ADR-014, ADR-035), `docs/03-eval-plan.md` §4.5.1 (S2 results), `src/world2/eval/planning_eval.py`, `src/world2/eval/reliability.py`, `src/world2/jepa/planner.py`, `configs/jepa_plan_eval.yaml`, `configs/rollouts.yaml`
 
 ## 1. Intent
@@ -362,6 +362,21 @@ the recorded decision file is unchanged by these points):
   version gets it from the settle, which records both (`version`, `push_version`). Each `ledger show` row carries
   its whole charged seconds (`charged_s`), and `ledger push` checks the budget on them. Rows written before this
   amendment are read as they are.
+
+Corrected 2026-12-10 (S2 ledger ruling [336], the follow-up of [93]): rows rebuilt from `trace.npz` carry a goal id
+and no episode keys, so `decide` also reads the episode list the run drew from the pull. The stage runs every arm
+on one list: `tuning_episodes.json` in tune mode, `evaluation_episodes.json` in eval mode. Problems are written
+into `missing` like the others, and each leaves the exit `open` with `closed: null`:
+
+- `file:<name>` when the list is missing or is not a list of episodes (null for a goal without one);
+- `mismatch:<mode>_episodes_sha256` when `eval_result.json` hashed other bytes;
+- `mismatch:episodes.<arm>` when an arm's goals are not the list's goals in order (a goal without an episode is
+  skipped; an incomplete arm must have run a prefix).
+
+The list is not hashed into `inputs_sha256`, which still names `artifact_hashes.json`, `eval_result.json` and
+`trace.npz`, so the recorded decision is unchanged (`decide` on the evaluation pull gives the same bytes). The
+check binds goal ids and their order, not positions: two arms that ran other starts under the same goal ids are
+still caught only by the stage's `check_pairing` (`pairing: ok` in `eval_result.json`).
 
 ## 7. Acceptance criteria
 
