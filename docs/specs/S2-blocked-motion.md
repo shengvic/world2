@@ -1,7 +1,7 @@
 # S2 — Blocked motion and the scene-reliability exit (roadmap step 2)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0 (ADR-022); built and measured 2026-11-18; blocked motion ended on the exit `open` (ADR-035, proposed): step 2 stays open; thresholds tagged `[estimate]` and the §6.6 amendment await the owner
-- **Last updated:** 2026-11-18
+- **Last updated:** 2026-12-10 (§6.3: `planning_success` takes the `yaw_noise` default from `STAGE_POLICY_DEFAULTS`); 2026-11-18
 - **Related:** `docs/05-prd.md` (FR-C3, FR-C5, FR-C6, FR-A5), `docs/runbooks/scene-reliability.md` (evidence), `docs/superpowers/plans/2026-11-12-scene-reliability.md`, `memory/DECISIONS.md` (ADR-013, ADR-014, ADR-035), `docs/03-eval-plan.md` §4.5.1 (S2 results), `src/world2/eval/planning_eval.py`, `src/world2/eval/reliability.py`, `src/world2/jepa/planner.py`, `configs/jepa_plan_eval.yaml`, `configs/rollouts.yaml`
 
 ## 1. Intent
@@ -213,7 +213,10 @@ Each arm is two settings: `cem.blocked_weight` (the planner cost) and the protoc
 0/`posterior`, `costonly` 2.0/`none`), `build_arm` (unknown keys raise), `check_pairing` (equal goals,
 starts, goal poses and initial yaw, else it raises) and `default_policy_arm` (which arm the committed
 config runs, from the stage's own policy settings: `stages.stage_policy`, whose defaults `STAGE_POLICY_DEFAULTS` are
-the one copy of `blocked_correction` `head`, `backoff_speed` -0.5 and `yaw_noise` 0.8). In `jepa_plan_eval` the key
+the one copy of `blocked_correction` `head`, `backoff_speed` -0.5 and `yaw_noise` 0.8; since 2026-12-10
+`planning_success` called without `yaw_noise` takes it from there too, while its signature defaults
+`backoff_speed=-0.5` and `blocked_correction="head"` are still literal copies, which every stage call overrides). In
+`jepa_plan_eval` the key
 applies to the headline and every ablation. `plan_protocol` takes the correction only from its `correction` argument
 and the back-off speed only from the stage config; a protocol holding `blocked_correction` or `backoff_speed` with
 another value raises before any episode runs. Under `blocked_correction: posterior` the top-level `posterior_margin`

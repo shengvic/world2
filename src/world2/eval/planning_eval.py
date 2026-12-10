@@ -441,7 +441,7 @@ def planning_success(
     min_dist: float = MIN_DIST,
     max_dist: float = MAX_DIST,
     blocked: OccupancyGrid | None = None,
-    yaw_noise: float = 0.8,
+    yaw_noise: float | None = None,
     context: int = 2,
     goal_clip: bool = True,
     clip_len: int = 16,
@@ -471,7 +471,8 @@ def planning_success(
     with true-pose feedback, the same starting heading, collision grid, and maximum frame budget.
     Reachability and path length are separate from measured execution success.
     The robot starts facing the goal up to ``yaw_noise`` radians off (0 =
-    facing it). Every executed frame is observed; the planner's context is the last ``context`` latent
+    facing it; ``None``, the default, takes ``stages.STAGE_POLICY_DEFAULTS["yaw_noise"]``, the one copy).
+    Every executed frame is observed; the planner's context is the last ``context`` latent
     steps (the predictor's training context) with the actions that produced them, and the goal latent
     comes from a short clip approaching the goal at full speed (``goal_clip``) rather than a repeated
     static view. Both are encoded from ``clip_len``-frame clips (the ``jepa_features`` clip length:
@@ -557,6 +558,10 @@ def planning_success(
     why, and every rate and mean is ``None`` (never 0.0 or NaN); with one or more every other key is as before."""
     if max_steps <= 0 or fps <= 0 or goal_radius <= 0:
         raise ValueError("max_steps, fps and goal_radius must be positive")
+    if yaw_noise is None:  # the stage's default, one copy (S2 [337] a); imported lazily like every `world2.stages` use
+        from world2.stages import STAGE_POLICY_DEFAULTS
+
+        yaw_noise = float(STAGE_POLICY_DEFAULTS["yaw_noise"])
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     if localization not in LOCALIZATIONS:
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")

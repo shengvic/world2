@@ -844,6 +844,42 @@ def test_stage_policy_is_the_one_source_of_the_policy_defaults(monkeypatch: pyte
     for f in (src / "stages.py", src / "eval" / "blocked_motion.py"):
         assert not literal.findall(f.read_text()), f
     assert "yaw_noise" not in bm.DEFAULTS
+    # [337] (a): no other copy of the yaw-noise default anywhere in the package (a signature default, a dict value,
+    # a keyword or a `.get` default given as a number); only STAGE_POLICY_DEFAULTS holds the number
+    copy = re.compile(r"""\byaw_noise["']?\s*(?:,|(?::[^=\n]*?)?[:=])\s*[-+.0-9]""")
+    copies = [
+        (f.relative_to(src).as_posix(), line.strip())
+        for f in sorted(src.rglob("*.py"))
+        for line in f.read_text(encoding="utf-8").splitlines()
+        if copy.search(line)
+    ]
+    assert [(p, text.split(":", 1)[0]) for p, text in copies] == [("stages.py", "STAGE_POLICY_DEFAULTS")], copies
+
+
+def test_planning_success_draws_with_the_stage_yaw_noise_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[337] (a): ``planning_success`` without ``yaw_noise`` draws its episodes with
+    ``STAGE_POLICY_DEFAULTS["yaw_noise"]``, not a second copy of the number."""
+    from world2 import stages
+    from world2.eval import planning_eval as pe
+    from world2.render.backend import CpuSplatRenderer
+
+    class DrawnError(Exception):
+        pass
+
+    seen: list[float] = []
+
+    def spy(grid: Any, n_goals: int, seed: int, yaw_noise: float, *args: Any, **kwargs: Any) -> Any:
+        seen.append(yaw_noise)
+        raise DrawnError
+
+    monkeypatch.setattr(pe, "sample_episodes", spy)
+    monkeypatch.setitem(stages.STAGE_POLICY_DEFAULTS, "yaw_noise", 0.25)
+    room, assets, enc, model = _tiny_world()
+    with pytest.raises(DrawnError):
+        pe.planning_success(room.program, assets, CpuSplatRenderer(), enc, model, None, n_goals=1)
+    with pytest.raises(DrawnError):
+        pe.planning_success(room.program, assets, CpuSplatRenderer(), enc, model, None, n_goals=1, yaw_noise=0.5)
+    assert seen == [0.25, 0.5]
 
 
 def test_unfrozen_profile_raises_before_any_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
