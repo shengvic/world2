@@ -45,20 +45,26 @@ def auroc(pos: np.ndarray, neg: np.ndarray) -> float:
     return float(wins / (pos.size * neg.size))
 
 
-def bootstrap_auroc(pos: list[float], neg: list[float], n: int = 1000, seed: int = 0) -> dict[str, Any]:
+def bootstrap_auroc(
+    pos: list[float], neg: list[float], n: int = 1000, seed: int = 0, *, paired: bool = False
+) -> dict[str, Any]:
     """``auroc(pos, neg)`` with a 95 % bootstrap interval (percentiles 2.5 and 97.5 of ``n`` resamples).
 
-    Paired lists (equal length, as the edit critic's possible/impossible pairs) are resampled jointly by pair
-    index; otherwise each list is resampled on its own. Every value is ``None`` when either list is empty."""
+    ``paired=True`` (the edit critic's possible/impossible pairs: ``pos[i]`` and ``neg[i]`` are one pair) resamples
+    both lists jointly by pair index and needs lists of equal length (``ValueError`` otherwise). Unpaired lists are
+    each resampled on their own, whatever their lengths; pairing is never inferred from equal length. Every value
+    is ``None`` when either list is empty."""
     p = np.asarray(pos, dtype=np.float64)
     q = np.asarray(neg, dtype=np.float64)
+    if paired and p.size != q.size:
+        raise ValueError(f"bootstrap_auroc: paired lists differ in length ({p.size} pos, {q.size} neg)")
     out: dict[str, Any] = {"auroc": None, "lo": None, "hi": None, "n_pos": int(p.size), "n_neg": int(q.size)}
     if p.size == 0 or q.size == 0:
         return out
     rng = np.random.default_rng(seed)
     stats = np.empty(n, dtype=np.float64)
     for i in range(n):
-        if p.size == q.size:
+        if paired:
             k = rng.integers(0, p.size, size=p.size)
             stats[i] = auroc(p[k], q[k])
         else:
