@@ -1,7 +1,7 @@
 # S2 — Blocked motion and the scene-reliability exit (roadmap step 2)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0 (ADR-022); built and measured 2026-11-18; blocked motion ended on the exit `open` (ADR-035, proposed): step 2 stays open; thresholds tagged `[estimate]` and the §6.6 amendment await the owner
-- **Last updated:** 2026-11-18
+- **Last updated:** 2026-12-10 (§6.3: `planning_success` takes the `yaw_noise` default from `STAGE_POLICY_DEFAULTS`; §6.6: `decide` holds each arm to the pull's episode list and, with two or more complete arms, requires the stage's `pairing: ok`); 2026-11-18
 - **Related:** `docs/05-prd.md` (FR-C3, FR-C5, FR-C6, FR-A5), `docs/runbooks/scene-reliability.md` (evidence), `docs/superpowers/plans/2026-11-12-scene-reliability.md`, `memory/DECISIONS.md` (ADR-013, ADR-014, ADR-035), `docs/03-eval-plan.md` §4.5.1 (S2 results), `src/world2/eval/planning_eval.py`, `src/world2/eval/reliability.py`, `src/world2/jepa/planner.py`, `configs/jepa_plan_eval.yaml`, `configs/rollouts.yaml`
 
 ## 1. Intent
@@ -213,12 +213,14 @@ Each arm is two settings: `cem.blocked_weight` (the planner cost) and the protoc
 0/`posterior`, `costonly` 2.0/`none`), `build_arm` (unknown keys raise), `check_pairing` (equal goals,
 starts, goal poses and initial yaw, else it raises) and `default_policy_arm` (which arm the committed
 config runs, from the stage's own policy settings: `stages.stage_policy`, whose defaults `STAGE_POLICY_DEFAULTS` are
-the one copy of `blocked_correction` `head`, `backoff_speed` -0.5 and `yaw_noise` 0.8). In `jepa_plan_eval` the key
-applies to the headline and every ablation. `plan_protocol` takes the correction only from its `correction` argument
-and the back-off speed only from the stage config; a protocol holding `blocked_correction` or `backoff_speed` with
-another value raises before any episode runs. Under `blocked_correction: posterior` the top-level `posterior_margin`
-(default `null`) is required: a protocol without one raises, and a protocol holding another `posterior_margin` raises
-like the other keys.
+the one copy of `blocked_correction` `head`, `backoff_speed` -0.5 and `yaw_noise` 0.8; since 2026-12-10
+`planning_success` called without `yaw_noise` takes it from there too, while its signature defaults
+`backoff_speed=-0.5` and `blocked_correction="head"` are still literal copies, which every stage call overrides). In
+`jepa_plan_eval` the key applies to the headline and every ablation. `plan_protocol` takes the correction only from its
+`correction` argument and the back-off speed only from the stage config; a protocol holding `blocked_correction` or
+`backoff_speed` with another value raises before any episode runs. Under `blocked_correction: posterior` the top-level
+`posterior_margin` (default `null`) is required: a protocol without one raises, and a protocol holding another
+`posterior_margin` raises like the other keys.
 
 The arms run in the stage `blocked_motion` (`stages.stage_blocked_motion`, config `configs/blocked_motion.yaml`,
 kernel `configs/kaggle/blocked_motion.yaml`: T4, upstream proxy, rollouts, jepa_features and jepa_train). Its key
@@ -359,6 +361,26 @@ the recorded decision file is unchanged by these points):
   version gets it from the settle, which records both (`version`, `push_version`). Each `ledger show` row carries
   its whole charged seconds (`charged_s`), and `ledger push` checks the budget on them. Rows written before this
   amendment are read as they are.
+
+Corrected 2026-12-10 (S2 ledger ruling [336], the follow-up of [93]): rows rebuilt from `trace.npz` carry a goal id
+and no episode keys, so `decide` also reads the episode list the run drew from the pull. The stage runs every arm
+on one list: `tuning_episodes.json` in tune mode, `evaluation_episodes.json` in eval mode. Problems are written
+into `missing` like the others, and each leaves the exit `open` with `closed: null`:
+
+- `file:<name>` when the list is missing or is not a list of episodes (null for a goal without one);
+- `mismatch:<mode>_episodes_sha256` when `eval_result.json` hashed other bytes;
+- `mismatch:episodes.<arm>` when an arm's goals are not the list's goals in order (a goal without an episode is
+  skipped; an incomplete arm must have run a prefix);
+- `mismatch:pairing` when two or more arms are complete and `eval_result.json` does not read `pairing: ok`, the
+  verdict of the stage's `check_pairing`. The stage writes the field on every run (`not_checked` below two complete
+  arms, where nothing is paired and `decide` does not read it), so a missing field is refused too.
+
+The list is not hashed into `inputs_sha256`, which still names `artifact_hashes.json`, `eval_result.json` and
+`trace.npz`, so the recorded decision is unchanged (`decide` on the evaluation pull gives the same bytes; that pull
+reads `pairing: ok` over its two complete arms). What `decide` binds is each arm's goal ids and their order, and,
+with two or more complete arms, the stage's pairing verdict. `trace.npz` holds no start, goal pose or initial yaw,
+so `decide` does not compare positions itself: two arms that ran other positions under the same goal ids are caught
+only by the stage's `check_pairing`, whose verdict `decide` reads. That limit of [336] stays open.
 
 ## 7. Acceptance criteria
 

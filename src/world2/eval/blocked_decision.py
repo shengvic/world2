@@ -18,13 +18,13 @@ from world2.eval.blocked_motion import (
     ARMS,
     SUPPORT_MINIMA,
     BlockedProfile,
-    _resolve_pull,
     arm_summary,
     atomic_write_bytes,
     canonical_json,
     json_safe,
     load_blocked_profile,
     load_trace,
+    resolve_pull,
 )
 
 # --- the §6.6 decision (S2-R7, plan D11/D12, Task 9) ---
@@ -413,11 +413,59 @@ def _recompute(
     return problems, probe, astar
 
 
+def _episode_problems(d: Path, ev: Mapping[str, Any], trace: Mapping[str, Any]) -> list[str]:
+    """The arms against the episode list the run drew (S2 [336]): ``trace.npz`` rows name a goal and nothing that
+    pairs it, so the list is read from the pull. All arms of a run share one list, ``tuning_episodes.json`` in tune
+    mode, ``evaluation_episodes.json`` otherwise; ``file:<name>`` when it is missing or not such a list,
+    ``mismatch:<mode>_episodes_sha256`` when ``eval_result.json`` hashed other bytes, and ``mismatch:episodes.<arm>``
+    when an arm's goals are not the list's (goals without an episode skipped; an incomplete arm: a prefix). Goal ids
+    do not bind starts, goal poses or initial yaw (``trace.npz`` holds none), so with two or more complete arms the
+    stage's own verdict must read ``pairing: ok`` (``check_pairing`` ran and passed), else ``mismatch:pairing``, last;
+    the stage writes the field on every run (``not_checked`` below two complete arms, where nothing is paired).
+    Nothing without ``eval_result.json``: no list is named. The file is not hashed into ``inputs_sha256``."""
+    import hashlib
+
+    if not ev:
+        return []
+    arms = trace.get("arms")
+    arm_items = sorted(arms.items() if isinstance(arms, Mapping) else (), key=lambda kv: str(kv[0]))
+    n_complete = sum(1 for _, arm in arm_items if isinstance(arm, Mapping) and bool(arm.get("complete")))
+    pairing = ["mismatch:pairing"] if n_complete >= 2 and ev.get("pairing") != "ok" else []
+    stem = "tuning_episodes" if ev.get("mode") == "tune" else "evaluation_episodes"
+    name = f"{stem}.json"
+    p = d / name
+    raw: bytes | None = None
+    eps: Any = None
+    try:
+        raw = p.read_bytes() if p.is_file() else None
+        eps = json.loads(raw) if raw is not None else None
+    except (OSError, ValueError):
+        raw = None
+    ok = isinstance(eps, list) and all(
+        e is None or (isinstance(e, Mapping) and isinstance(e.get("goal"), int) and not isinstance(e["goal"], bool))
+        for e in eps
+    )
+    if raw is None or not ok:
+        return [f"file:{name}", *pairing]
+    problems: list[str] = []
+    if ev.get(f"{stem}_sha256") != hashlib.sha256(raw).hexdigest():
+        problems.append(f"mismatch:{stem}_sha256")
+    want = [e["goal"] for e in eps if e is not None]
+    for a, arm in arm_items:
+        rows = arm.get("per_goal") if isinstance(arm, Mapping) else None
+        goals = [r.get("goal") if isinstance(r, Mapping) else _MISSING for r in rows or []]
+        full = isinstance(arm, Mapping) and bool(arm.get("complete"))
+        if not isinstance(rows, list) or goals != (want if full else want[: len(goals)]):
+            problems.append(f"mismatch:episodes.{a}")
+    return [*problems, *pairing]
+
+
 def decide_pull(pull: Path, rel: str, dest: Path, repo_root: Path) -> dict[str, Any]:
     """The ``decide`` CLI: hash-check the pulled ``blocked_motion`` eval output ``pull``, recompute it from
     ``trace.npz``, run ``decide`` and write ``dest/blocked-decision.json`` (canonical JSON, atomic). Refuses
     (``ValueError``) an existing ``dest`` or an unreadable profile; every problem with the pull is written into the
-    decision instead (``file:<name>``, ``hash:<name>``, ``mismatch:<field>``)."""
+    decision instead (``file:<name>``, ``hash:<name>``, ``mismatch:<field>``), among them arms that did not run the
+    pull's episode list and complete arms the stage did not pair (``_episode_problems``)."""
     from world2.common.io import sha256_file
 
     dest = Path(dest)
@@ -430,7 +478,7 @@ def decide_pull(pull: Path, rel: str, dest: Path, repo_root: Path) -> dict[str, 
     pull = Path(pull)
     problems: list[str] = []
     try:
-        d = _resolve_pull(pull)
+        d = resolve_pull(pull)
     except ValueError:
         d = pull
     read: dict[str, str] = {}
@@ -480,6 +528,7 @@ def decide_pull(pull: Path, rel: str, dest: Path, repo_root: Path) -> dict[str, 
             got = read.get(name) or (sha256_file(d / name) if (d / name).is_file() else None)
             if got != h:
                 problems.append(f"hash:{name}")
+    problems.extend(_episode_problems(d, ev, trace))
     probe: dict[str, Any] | None = None
     astar: int | None = None
     if ev and trace:

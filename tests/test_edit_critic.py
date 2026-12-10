@@ -182,6 +182,37 @@ def test_auroc_direction_pinned() -> None:
     assert s["threshold"] is None and s["threshold_status"] == ec.THRESHOLD_STATUS and s["a11_met"] is False
 
 
+def test_bootstrap_auroc_pairing_is_stated_not_inferred_from_equal_lengths() -> None:
+    """``paired=True`` resamples by pair index; unpaired lists, equal in length or not, are resampled each on its
+    own; ``paired=True`` with lists of unequal length is refused."""
+    pos, neg = [0.1, 0.5, 0.3, 0.7, 0.2], [0.2, 0.6, 0.4, 0.2, 0.9]
+    p, q = np.asarray(pos), np.asarray(neg)
+
+    def interval(paired: bool, seed: int) -> tuple[float, float]:
+        rng, stats = np.random.default_rng(seed), []
+        for _ in range(300):
+            if paired:
+                k = rng.integers(0, p.size, size=p.size)
+                stats.append(auroc(p[k], q[k]))
+            else:
+                stats.append(auroc(p[rng.integers(0, p.size, size=p.size)], q[rng.integers(0, q.size, size=q.size)]))
+        return float(np.percentile(stats, 2.5)), float(np.percentile(stats, 97.5))
+
+    for seed in (0, 1):
+        joint = bootstrap_auroc(pos, neg, n=300, seed=seed, paired=True)
+        apart = bootstrap_auroc(pos, neg, n=300, seed=seed)
+        assert (joint["lo"], joint["hi"]) == interval(True, seed)
+        assert (apart["lo"], apart["hi"]) == interval(False, seed)
+        assert (apart["lo"], apart["hi"]) != (joint["lo"], joint["hi"])  # equal lengths, still resampled apart
+        assert joint["auroc"] == apart["auroc"] == auroc(p, q)
+    with pytest.raises(ValueError, match="paired"):
+        bootstrap_auroc([0.1, 0.2], [0.3], paired=True)
+    with pytest.raises(ValueError, match="paired"):
+        bootstrap_auroc([], [0.3], paired=True)
+    assert bootstrap_auroc([], [], paired=True) == {"auroc": None, "lo": None, "hi": None, "n_pos": 0, "n_neg": 0}
+    assert bootstrap_auroc([0.1, 0.2], [0.3], n=50)["n_neg"] == 1  # unpaired, unequal: still allowed
+
+
 def _row(i: int, cls: str, sha: str | None = None, valid: bool = True) -> dict[str, Any]:
     clip = None if sha is None else {side: {"rgb.mp4": f"{sha}-{side}"} for side in ec.SIDES}
     return {
@@ -216,11 +247,13 @@ def test_summarise_counts_distinct_pairs() -> None:
 def test_summarise_auroc_unchanged_and_distinct_in_row_order() -> None:
     rows = _rows(22, 2)
     s = ec.summarise(rows)
-    assert s["auroc"]["overall"] == bootstrap_auroc([r["e_possible"] for r in rows], [r["e_impossible"] for r in rows])
+    assert s["auroc"]["overall"] == bootstrap_auroc(
+        [r["e_possible"] for r in rows], [r["e_impossible"] for r in rows], paired=True
+    )
     keep = ec.distinct_valid(rows)
     assert keep == rows[:20]
     assert s["auroc_distinct"]["overall"] == bootstrap_auroc(
-        [r["e_possible"] for r in keep], [r["e_impossible"] for r in keep]
+        [r["e_possible"] for r in keep], [r["e_impossible"] for r in keep], paired=True
     )
 
 

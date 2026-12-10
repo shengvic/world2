@@ -361,7 +361,10 @@ def distinct_valid(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _auroc_groups(valid: list[dict[str, Any]]) -> dict[str, Any]:
     groups = {"overall": valid, **{c: [r for r in valid if r["cls"] == c] for c in IMPOSSIBLE_CLASSES}}
-    return {k: bootstrap_auroc([r["e_possible"] for r in g], [r["e_impossible"] for r in g]) for k, g in groups.items()}
+    return {  # a row is one pair: possible and impossible are resampled together
+        k: bootstrap_auroc([r["e_possible"] for r in g], [r["e_impossible"] for r in g], paired=True)
+        for k, g in groups.items()
+    }
 
 
 def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:

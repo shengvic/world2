@@ -5,6 +5,7 @@ stage run copies that workspace, so the runs do not share an output folder."""
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import math
@@ -811,6 +812,59 @@ def test_default_policy_arm_reads_the_profile_values() -> None:
         default_policy_arm(cfg, v)
 
 
+def _is_number(node: ast.expr | None) -> bool:
+    """A numeric literal, signed or not (``0.8``, ``-1``, ``+.5``); a bool is not one."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        node = node.operand
+    return isinstance(node, ast.Constant) and type(node.value) in (int, float)
+
+
+def _yaw_noise_numbers(src: Path) -> list[tuple[str, int, str]]:
+    """Every numeric literal bound to ``yaw_noise`` in the package, as ``(path, line, kind)``: a keyword argument
+    (``f(yaw_noise=0.8)``), a parameter default, a ``"yaw_noise"`` dict key, an assignment or class field, or the
+    default of ``.get("yaw_noise", 0.8)`` / ``.pop`` / ``.setdefault``. The dict assigned to
+    ``STAGE_POLICY_DEFAULTS`` is reported with that kind; it is the one allowed copy."""
+    found: list[tuple[str, int, str]] = []
+    for f in sorted(src.rglob("*.py")):
+        path = f.relative_to(src).as_posix()
+        tree = ast.parse(f.read_text(encoding="utf-8"), filename=str(f))
+        allowed: set[int] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Dict):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if any(isinstance(t, ast.Name) and t.id == "STAGE_POLICY_DEFAULTS" for t in targets):
+                    allowed.add(id(node.value))
+        for node in ast.walk(tree):
+            hits: list[tuple[int, str]] = []
+            if isinstance(node, ast.keyword) and node.arg == "yaw_noise" and _is_number(node.value):
+                hits.append((node.value.lineno, "keyword"))
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                a = node.args
+                positional = [*a.posonlyargs, *a.args]
+                pairs = [
+                    *zip(positional[len(positional) - len(a.defaults) :], a.defaults, strict=True),
+                    *zip(a.kwonlyargs, a.kw_defaults, strict=True),
+                ]
+                hits += [(d.lineno, "parameter") for arg, d in pairs if arg.arg == "yaw_noise" and d and _is_number(d)]
+            elif isinstance(node, ast.Dict):
+                kind = "STAGE_POLICY_DEFAULTS" if id(node) in allowed else "dict"
+                for k, v in zip(node.keys, node.values, strict=True):
+                    if isinstance(k, ast.Constant) and k.value == "yaw_noise" and _is_number(v):
+                        hits.append((v.lineno, kind))
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)) and _is_number(node.value):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                names = [t.id if isinstance(t, ast.Name) else getattr(t, "attr", None) for t in targets]
+                if "yaw_noise" in names:
+                    hits.append((node.lineno, "assignment"))
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and len(node.args) >= 2:
+                key, default = node.args[0], node.args[1]
+                is_key = isinstance(key, ast.Constant) and key.value == "yaw_noise"
+                if node.func.attr in ("get", "pop", "setdefault") and is_key and _is_number(default):
+                    hits.append((default.lineno, f".{node.func.attr} default"))
+            found += [(path, line, kind) for line, kind in hits]
+    return sorted(found)
+
+
 def test_stage_policy_is_the_one_source_of_the_policy_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     """[111] + [199] ``stages.stage_policy`` fills the stage's policy defaults once; ``default_policy_arm``,
     ``freeze`` and the run config read it, and no other copy of the literals is left."""
@@ -844,6 +898,36 @@ def test_stage_policy_is_the_one_source_of_the_policy_defaults(monkeypatch: pyte
     for f in (src / "stages.py", src / "eval" / "blocked_motion.py"):
         assert not literal.findall(f.read_text()), f
     assert "yaw_noise" not in bm.DEFAULTS
+    # [337] (a): no other copy of the yaw-noise default anywhere in the package; only STAGE_POLICY_DEFAULTS holds it
+    copies = _yaw_noise_numbers(src)
+    assert [c for c in copies if c[2] != "STAGE_POLICY_DEFAULTS"] == [], copies
+    assert [(path, kind) for path, _, kind in copies] == [("stages.py", "STAGE_POLICY_DEFAULTS")], copies
+
+
+def test_planning_success_draws_with_the_stage_yaw_noise_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[337] (a): ``planning_success`` without ``yaw_noise`` draws its episodes with
+    ``STAGE_POLICY_DEFAULTS["yaw_noise"]``, not a second copy of the number."""
+    from world2 import stages
+    from world2.eval import planning_eval as pe
+    from world2.render.backend import CpuSplatRenderer
+
+    class DrawnError(Exception):
+        pass
+
+    seen: list[float] = []
+
+    def spy(grid: Any, n_goals: int, seed: int, yaw_noise: float, *args: Any, **kwargs: Any) -> Any:
+        seen.append(yaw_noise)
+        raise DrawnError
+
+    monkeypatch.setattr(pe, "sample_episodes", spy)
+    monkeypatch.setitem(stages.STAGE_POLICY_DEFAULTS, "yaw_noise", 0.25)
+    room, assets, enc, model = _tiny_world()
+    with pytest.raises(DrawnError):
+        pe.planning_success(room.program, assets, CpuSplatRenderer(), enc, model, None, n_goals=1)
+    with pytest.raises(DrawnError):
+        pe.planning_success(room.program, assets, CpuSplatRenderer(), enc, model, None, n_goals=1, yaw_noise=0.5)
+    assert seen == [0.25, 0.5]
 
 
 def test_unfrozen_profile_raises_before_any_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

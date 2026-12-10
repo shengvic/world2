@@ -297,6 +297,7 @@ def remote() -> dict[str, Any]:
         "n_goals": 4,
         "arms": [{"arm": a, "complete": True, **bm.arm_summary(v["per_goal"])} for a, v in arms.items()],
         "probe": bm.json_safe(probe_metrics(rows)),
+        "pairing": "ok",  # the stage's verdict: two complete arms, ``check_pairing`` passed
         "identity_ok": True,
         "retire_candidate": "nohead",
     }
@@ -344,13 +345,37 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def _write_pull(pull: Path, ev: dict[str, Any]) -> None:
+def _episodes(goals: list[int | None]) -> bytes:
+    """An episode list as the stage writes it (``bm.episodes_json``'s form); ``None``: a goal index without one."""
+    rows = [
+        None
+        if g is None
+        else {
+            "goal": g,
+            "start": [0.0, 0.5 * g],
+            "goal_xy": [1.5, 0.5 * g],
+            "path": [[0.0, 0.5 * g], [1.5, 0.5 * g]],
+            "heading": 0.0,
+            "yaw0": 0.1 * g,
+        }
+        for g in goals
+    ]
+    return bm.canonical_json(rows)
+
+
+def _write_pull(pull: Path, ev: dict[str, Any], episodes: bytes | None = None) -> None:
+    """A pull as the eval-mode stage writes it: ``trace.npz`` of ``_tiny_arms``, the episode list the arms ran
+    (goals 0 … 3 unless ``episodes`` is given; ``ev`` gets its hash unless it names one) and
+    ``artifact_hashes.json``."""
     from world2.common.io import sha256_file
 
+    eps = _episodes([0, 1, 2, 3]) if episodes is None else episodes
+    ev = {"evaluation_episodes_sha256": hashlib.sha256(eps).hexdigest(), **ev}
     pull.mkdir(parents=True)
     bm.write_trace(pull / "trace.npz", _tiny_arms())
+    (pull / "evaluation_episodes.json").write_bytes(eps)
     (pull / "eval_result.json").write_text(json.dumps(ev, sort_keys=True, indent=1) + "\n")
-    hashes = {n: sha256_file(pull / n) for n in ("eval_result.json", "trace.npz")}
+    hashes = {n: sha256_file(pull / n) for n in ("eval_result.json", "evaluation_episodes.json", "trace.npz")}
     (pull / "artifact_hashes.json").write_text(json.dumps(hashes, sort_keys=True, indent=1) + "\n")
 
 
@@ -385,6 +410,25 @@ def test_cli_decide_writes_the_decision(
     text = (tmp_path / "s2" / "x-v1-decision" / "blocked-decision.json").read_text()
     assert str(tmp_path) not in text and str(repo) not in text and "/Users/" not in text
     assert text.encode() == bm.canonical_json(d)
+
+
+def test_resolve_pull_is_public_and_finds_the_one_result(tmp_path: Path) -> None:
+    """[337] (c): the decide path imports the public ``resolve_pull``; the private name is gone."""
+    from world2.eval import blocked_decision
+
+    assert blocked_decision.resolve_pull is bm.resolve_pull
+    assert not hasattr(bm, "_resolve_pull") and not hasattr(blocked_decision, "_resolve_pull")
+    (tmp_path / "eval_result.json").write_text("{}")
+    assert bm.resolve_pull(tmp_path) == tmp_path
+    pulled = tmp_path / "pulled"
+    inner = pulled / "artifacts" / "blocked_motion" / "room"
+    inner.mkdir(parents=True)
+    (inner / "eval_result.json").write_text("{}")
+    assert bm.resolve_pull(pulled) == inner
+    (pulled / "other").mkdir()
+    (pulled / "other" / "eval_result.json").write_text("{}")
+    with pytest.raises(ValueError, match=r"expected one eval_result\.json, found 2"):
+        bm.resolve_pull(pulled)
 
 
 def test_recompute_pools_every_complete_arm_in_arm_priority_order(repo: Path, remote: dict[str, Any]) -> None:
@@ -429,6 +473,102 @@ def test_cli_decide_missing_files(
     rc, d, _ = _decide(pull, tmp_path / "dec2", capsys)
     assert rc == 0 and d is not None and (d["exit"], d["closed"]) == ("open", None)
     assert "file:eval_result.json" in d["missing"]
+
+
+def test_cli_decide_refuses_arms_that_ran_another_episode_list(
+    tmp_path: Path, repo: Path, remote: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """S2 [336] follow-up: trace rows carry no episode keys, so ``decide`` reads the pull's episode list and refuses
+    arms whose goals are not the ones it names, and a list that is missing or not the one ``eval_result.json``
+    hashed. The list is not one of the decision's inputs; a matching one leaves the decision as it was
+    (``test_cli_decide_writes_the_decision``)."""
+    inputs = ["artifact_hashes.json", "eval_result.json", "trace.npz"]
+    pull = tmp_path / "other-order"
+    _write_pull(pull, {**remote, "config_sha256": bm.load_blocked_profile(repo).sha256}, _episodes([0, 1, 3, 2]))
+    rc, d, _ = _decide(pull, tmp_path / "dec1", capsys)
+    assert rc == 0 and d is not None and (d["exit"], d["closed"]) == ("open", None)
+    assert d["missing"] == ["mismatch:episodes.head", "mismatch:episodes.nohead"]
+    assert sorted(d["inputs_sha256"]) == inputs
+    pull = _pull(tmp_path, repo, remote, evaluation_episodes_sha256="0" * 64)
+    rc, d, _ = _decide(pull, tmp_path / "dec2", capsys)
+    assert rc == 0 and d is not None and (d["exit"], d["closed"]) == ("open", None)
+    assert d["missing"] == ["mismatch:evaluation_episodes_sha256"]
+    (pull / "evaluation_episodes.json").unlink()
+    rc, d, _ = _decide(pull, tmp_path / "dec3", capsys)
+    assert rc == 0 and d is not None and (d["exit"], d["closed"]) == ("open", None)
+    assert d["missing"] == ["hash:evaluation_episodes.json", "file:evaluation_episodes.json"]
+
+
+def test_cli_decide_refuses_complete_arms_the_stage_did_not_pair(
+    tmp_path: Path, repo: Path, remote: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """S2 [336], review I1: goal ids bind the arms to the list, not to each other's starts, goal poses and yaw
+    (``trace.npz`` holds none), so with two or more complete arms ``decide`` also requires the stage's own verdict
+    ``pairing: ok`` (``check_pairing`` ran and passed). Any other value, or none, is ``mismatch:pairing``; the
+    stage always writes the field. ``"ok"`` decides as before (``test_cli_decide_writes_the_decision``)."""
+    absent = object()
+    for i, value in enumerate(["not_checked", "failed", None, absent]):
+        ev = {k: v for k, v in remote.items() if k != "pairing"}
+        if value is not absent:
+            ev["pairing"] = value
+        pull = tmp_path / f"pull{i}"
+        _write_pull(pull, {**ev, "config_sha256": bm.load_blocked_profile(repo).sha256})
+        rc, d, _ = _decide(pull, tmp_path / f"dec{i}", capsys)
+        assert rc == 0 and d is not None and (d["exit"], d["closed"]) == ("open", None), value
+        assert d["missing"] == ["mismatch:pairing"], value
+        assert sorted(d["inputs_sha256"]) == ["artifact_hashes.json", "eval_result.json", "trace.npz"]
+
+
+def test_episode_problems_require_the_stage_pairing_only_for_two_complete_arms(tmp_path: Path) -> None:
+    from world2.eval.blocked_decision import _episode_problems
+
+    def trace(**arms: tuple[bool, list[Any]]) -> dict[str, Any]:
+        return {"arms": {a: {"complete": c, "per_goal": [{"goal": g} for g in gs]} for a, (c, gs) in arms.items()}}
+
+    eps = _episodes([0, 1, 2])
+    (tmp_path / "evaluation_episodes.json").write_bytes(eps)
+    ev = {"mode": "eval", "evaluation_episodes_sha256": hashlib.sha256(eps).hexdigest()}
+    two = trace(head=(True, [0, 1, 2]), nohead=(True, [0, 1, 2]))
+    assert _episode_problems(tmp_path, {**ev, "pairing": "ok"}, two) == []
+    assert _episode_problems(tmp_path, {**ev, "pairing": "not_checked"}, two) == ["mismatch:pairing"]
+    assert _episode_problems(tmp_path, ev, two) == ["mismatch:pairing"]  # the stage always writes it
+    # one complete arm (the stage writes "not_checked"): nothing to pair, whatever the field holds
+    one = trace(head=(True, [0, 1, 2]), nohead=(False, [0]))
+    for single in ({**ev, "pairing": "not_checked"}, {**ev, "pairing": "ok"}, ev):
+        assert _episode_problems(tmp_path, single, one) == []
+        assert _episode_problems(tmp_path, single, trace(head=(True, [0, 1, 2]))) == []
+    # named beside the list's own problems, after them
+    (tmp_path / "evaluation_episodes.json").unlink()
+    assert _episode_problems(tmp_path, ev, two) == ["file:evaluation_episodes.json", "mismatch:pairing"]
+    assert _episode_problems(tmp_path, {**ev, "pairing": "ok"}, two) == ["file:evaluation_episodes.json"]
+
+
+def test_episode_problems_hold_each_arm_to_the_list_it_ran(tmp_path: Path) -> None:
+    from world2.eval.blocked_decision import _episode_problems
+
+    def trace(**arms: tuple[bool, list[Any]]) -> dict[str, Any]:
+        return {"arms": {a: {"complete": c, "per_goal": [{"goal": g} for g in gs]} for a, (c, gs) in arms.items()}}
+
+    eps = _episodes([0, None, 2, 3])  # goal 1 drew no episode
+    (tmp_path / "evaluation_episodes.json").write_bytes(eps)
+    ev = {"mode": "eval", "evaluation_episodes_sha256": hashlib.sha256(eps).hexdigest()}
+    ok = trace(head=(True, [0, 2, 3]), nohead=(False, [0, 2]))  # an incomplete arm ran a prefix
+    assert _episode_problems(tmp_path, ev, ok) == []
+    assert _episode_problems(tmp_path, ev, trace(head=(True, [0, 2]))) == ["mismatch:episodes.head"]
+    assert _episode_problems(tmp_path, ev, trace(head=(True, [0, 1, 2, 3]))) == ["mismatch:episodes.head"]
+    assert _episode_problems(tmp_path, ev, trace(nohead=(False, [0, 3]))) == ["mismatch:episodes.nohead"]
+    assert _episode_problems(tmp_path, ev, trace(head=(True, [0, "2", 3]))) == ["mismatch:episodes.head"]
+    assert _episode_problems(tmp_path, ev, {}) == []  # an unreadable trace is named elsewhere; the list alone
+    assert _episode_problems(tmp_path, {}, ok) == []  # no eval_result.json: nothing names the list
+    tune = {"mode": "tune", "tuning_episodes_sha256": ev["evaluation_episodes_sha256"]}
+    assert _episode_problems(tmp_path, tune, ok) == ["file:tuning_episodes.json"]  # tune mode runs the tuning list
+    (tmp_path / "tuning_episodes.json").write_bytes(eps)
+    assert _episode_problems(tmp_path, tune, ok) == []
+    bad_lists = [b"not json", b"{}", bm.canonical_json([{"goal": True}]), bm.canonical_json([{"start": [0.0, 0.0]}])]
+    for bad in bad_lists:
+        (tmp_path / "evaluation_episodes.json").write_bytes(bad)
+        ev_bad = {**ev, "evaluation_episodes_sha256": hashlib.sha256(bad).hexdigest()}
+        assert _episode_problems(tmp_path, ev_bad, ok) == ["file:evaluation_episodes.json"], bad
 
 
 @pytest.mark.slow
