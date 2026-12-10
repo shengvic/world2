@@ -18,6 +18,8 @@ from typing import Any
 
 import yaml
 
+from world2.common.io import note_read
+
 STATUSES = ("pass", "fail", "pending", "exception")
 EXIT_CODES = {"pass": 0, "fail": 1, "pending": 2}
 SCOPES = ("scene", "synthetic", "repo")
@@ -170,6 +172,7 @@ _CONDITION_FIELDS = {"text", "evidence", "comparator", "threshold"}
 
 def read_yaml(path: Path) -> Any:
     """Parse a configuration file; a missing, unreadable or invalid file is a `GateRegisterError` naming it."""
+    note_read(path)
     try:
         return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except OSError as exc:

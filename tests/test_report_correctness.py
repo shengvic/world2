@@ -6,6 +6,7 @@ the stored results pages are only read."""
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -173,6 +174,91 @@ def test_report_command_refuses_to_overwrite_an_input(
     assert res.exit_code == 2, res.output
     assert flag in res.output and "nothing written" in res.output
     assert {p.name: p.read_bytes() for p in work.iterdir()} == before  # the input unchanged, no file added
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def _edit_stage(root: Path, scene: str = "strictroom") -> Path:
+    """`<root>/edit/<scene>/`: the stage index, its manifest and one edit's own `metrics.json` (`demo/`)."""
+    d = _stage(root, "edit", {"edits": {"demo": {"path": "demo/metrics.json"}}}, scene)
+    (d / "demo").mkdir()
+    save_json(d / "demo" / "metrics.json", {"locality_psnr": 37.8})
+    return d
+
+
+@pytest.mark.parametrize(
+    ("flag", "stage", "page"),
+    [
+        ("--add-artifacts", "edit", "metrics.md"),  # the .json beside the page is the edit stage's index
+        ("--add-artifacts", "edit", "demo/metrics.md"),  # an edit's own metrics.json
+        ("--add-artifacts", "edit", "manifest.md"),  # the stage's manifest
+        ("--artifacts", "recon", "metrics.md"),  # a stage `collect` reads
+        ("--artifacts", "recon", "manifest.md"),
+    ],
+)
+def test_report_command_refuses_to_overwrite_a_file_it_reads(tmp_path: Path, flag: str, stage: str, page: str) -> None:
+    # review M1: `--add-artifacts <root> --out <root>/edit/<scene>/metrics.md` wrote the page's .json over the edit
+    # stage's metrics.json; every file read under --artifacts / --add-artifacts counts as an input
+    root = tmp_path / "artifacts"
+    if stage == "edit":
+        _edit_stage(root)
+    else:
+        _stage(root, "recon", {"psnr": 25.0}, "strictroom")
+    src = tmp_path / "pulled.json"
+    src.write_text(json.dumps({"scene": "strictroom", "stages": {"recon": {"psnr": 25.0}}}))
+    args = ["--artifacts", str(root)] if flag == "--artifacts" else ["--json", str(src), "--add-artifacts", str(root)]
+    out = root / stage / "strictroom" / page
+    before = _tree(tmp_path)
+    res = CliRunner().invoke(app, ["report", *args, "--scene", "strictroom", "--out", str(out)])
+    assert res.exit_code == 2, res.output
+    assert "reads" in res.output and "nothing written" in res.output
+    assert _tree(tmp_path) == before  # every file unchanged, no file added
+
+
+def test_report_command_refuses_a_hard_link_to_an_input(tmp_path: Path) -> None:
+    # review M2: a path that names the input under another spelling resolves elsewhere; the same file is refused
+    work = tmp_path / "work"
+    work.mkdir()
+    src = work / "pulled.json"
+    src.write_text(json.dumps({"scene": "strictroom", "stages": {"recon": {"psnr": NAN}}}))
+    os.link(src, work / "page.json")
+    before = _tree(work)
+    res = CliRunner().invoke(app, ["report", "--json", str(src), "--scene", "strictroom", "--out", f"{work}/page.md"])
+    assert res.exit_code == 2, res.output
+    assert "--json" in res.output and "nothing written" in res.output
+    assert _tree(work) == before
+
+
+def test_report_command_refuses_a_case_variant_of_an_input(tmp_path: Path) -> None:
+    # review M2: on a case-insensitive file system (APFS, NTFS) `--json Page.json --out page.md` wrote over Page.json
+    work = tmp_path / "work"
+    work.mkdir()
+    src = work / "Page.json"
+    src.write_text(json.dumps({"scene": "strictroom", "stages": {"recon": {"psnr": NAN}}}))
+    if not (work / "page.json").exists():
+        pytest.skip("case-sensitive file system: page.json is another file")
+    before = _tree(work)
+    res = CliRunner().invoke(app, ["report", "--json", str(src), "--scene", "strictroom", "--out", f"{work}/page.md"])
+    assert res.exit_code == 2, res.output
+    assert "--json" in res.output and "nothing written" in res.output
+    assert _tree(work) == before
+
+
+def test_recording_reads_lists_the_files_read_inside_the_block_only(tmp_path: Path) -> None:
+    from world2.common.config import load_yaml
+    from world2.common.io import recording_reads
+
+    a, b = tmp_path / "a.json", tmp_path / "b.yaml"
+    save_json(a, {"x": 1})
+    b.write_text("y: 2\n")
+    load_json(a)
+    with recording_reads() as reads:
+        load_json(a)
+        load_yaml(b)
+    load_json(a)
+    assert reads == [a, b]
 
 
 def test_acceptance_writer_writes_strict_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -193,7 +193,11 @@ edit=shengruan/world2-edit-mipnerf360-room-s3demo-v2 --add-version edit=1 --add-
 edit.jepa_train=shengruan/world2-jepa-train-mipnerf360-room-clean-20261109 --add-version edit.jepa_train=1`.
 A later run of the same command needs a `--json` without the `edit` stage (the eval kernel's `report.json`).
 Since 2026-12-10 `world2 report` exits 2 and writes nothing when the page or the `.json` it writes beside the
-page is one of its inputs (`--json`, `--acceptance`, `--evidence-map`, compared after `Path.resolve()`). The
+page is one of its inputs: `--json`, `--acceptance`, `--evidence-map`, and every file it reads while it builds the
+page (each stage's `metrics.json` and `manifest.json` under `--artifacts` or `--add-artifacts`, each edit's own
+`metrics.json`, `real-reloc.json`, the scene file and the configs it loads). Two paths are one file when they are
+equal after `Path.resolve()` or, when both exist, `os.path.samefile` says so (a hard link, or another spelling of the
+name on a case-insensitive file system such as APFS: `--json Page.json --out page.md` is refused). The
 in-place form `--json docs/results/<scene>.json --out docs/results/<scene>.md` once wrote over its own input on
 `living_room` (`docs/results/living_room.json`; NaN became null) and is now refused, on every scene: the room
 command above with `--out docs/results/mipnerf360_room.md` is refused too. To rebuild a page from its committed

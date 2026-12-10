@@ -8,10 +8,13 @@ from typing import Any, TypeVar
 import yaml
 from pydantic import BaseModel
 
+from world2.common.io import note_read
+
 T = TypeVar("T", bound=BaseModel)
 
 
 def load_yaml(path: Path | str) -> dict[str, Any]:
+    note_read(path)
     with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
     if not isinstance(data, dict):

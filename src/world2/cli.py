@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, TypeVar
@@ -314,6 +315,17 @@ def _key_values(items: list[str], option: str, cast: Callable[[str], _T]) -> dic
     return out
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    """``a`` and ``b`` name one file: equal after ``Path.resolve()``, or, when both exist, the same file by
+    ``os.path.samefile`` (a hard link, or another spelling on a case-insensitive file system)."""
+    if a.resolve() == b.resolve():
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # one of them does not exist (or cannot be read): nothing there to overwrite
+        return False
+
+
 @app.command()
 def report(
     artifacts: Annotated[
@@ -363,7 +375,7 @@ def report(
     every check runs before anything is written, and a refused merge exits 2. A scene file
     (``configs/scene/<scene>.yaml``) that sets ``private: true`` gives a numbers-only page (ADR-025)."""
     from world2.common.config import load_yaml
-    from world2.common.io import finite_report, load_json, save_json_strict
+    from world2.common.io import finite_report, load_json, recording_reads, save_json_strict
     from world2.common.paths import configs_dir
     from world2.eval.report import ReportMergeError, collect, to_markdown
     from world2.eval.report import add_artifacts as merge_artifacts
@@ -375,50 +387,57 @@ def report(
         typer.echo("--add-artifacts needs --json (the report to add the stages to)", err=True)
         raise typer.Exit(2)
     # the page and the .json beside it never overwrite an input (a re-render in place replaced its --json)
+    written = (out, out.with_suffix(".json"))
     inputs = {"--json": from_json, "--acceptance": acceptance, "--evidence-map": evidence_map}
-    for written in (out, out.with_suffix(".json")):
+    for target in written:
         for flag, given in inputs.items():
-            if given is not None and written.resolve() == given.resolve():
-                typer.echo(f"report: {written} is the {flag} input; write elsewhere; nothing written", err=True)
+            if given is not None and _same_file(target, given):
+                typer.echo(f"report: {target} is the {flag} input; write elsewhere; nothing written", err=True)
                 raise typer.Exit(2)
-    scene_file = configs_dir() / "scene" / f"{scene}.yaml"
-    private = bool(load_yaml(scene_file).get("private", False)) if scene_file.exists() else False
-    rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene, private=private)
-    if add_artifacts is not None:
-        try:
-            kernels = _key_values(add_kernel or [], "--add-kernel", str)
-            versions = _key_values(add_version or [], "--add-version", int)
-            rep = merge_artifacts(rep, add_artifacts, scene, kernels, versions)
-        except (ReportMergeError, ValueError) as e:
-            typer.echo(f"report: {e}; nothing written", err=True)
-            raise typer.Exit(2) from e
-    if private:
-        rep["private"] = True  # the saved <out>.json renders numbers only on its own too
-    rep = finite_report(rep)  # strict JSON: NaN and infinities become null, their paths under `nonfinite_nulls`
-    acc = dict(load_json(acceptance)) if acceptance else None
-    files: dict[str, str] | None = None
-    page_file: str | None = None
-    if evidence_map is not None:
-        from world2.eval.acceptance_report import load_evidence_map
+    with recording_reads() as reads:  # and no file read under --artifacts / --add-artifacts either (review M1)
+        scene_file = configs_dir() / "scene" / f"{scene}.yaml"
+        private = bool(load_yaml(scene_file).get("private", False)) if scene_file.exists() else False
+        rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene, private=private)
+        if add_artifacts is not None:
+            try:
+                kernels = _key_values(add_kernel or [], "--add-kernel", str)
+                versions = _key_values(add_version or [], "--add-version", int)
+                rep = merge_artifacts(rep, add_artifacts, scene, kernels, versions)
+            except (ReportMergeError, ValueError) as e:
+                typer.echo(f"report: {e}; nothing written", err=True)
+                raise typer.Exit(2) from e
+        if private:
+            rep["private"] = True  # the saved <out>.json renders numbers only on its own too
+        rep = finite_report(rep)  # strict JSON: NaN and infinities become null, their paths under `nonfinite_nulls`
+        acc = dict(load_json(acceptance)) if acceptance else None
+        files: dict[str, str] | None = None
+        page_file: str | None = None
+        if evidence_map is not None:
+            from world2.eval.acceptance_report import load_evidence_map
 
-        emap = load_evidence_map(evidence_map)
-        files = {
-            name: src.path if src.base == "repo" else (evidence_root / src.path).as_posix()
-            for name, src in emap.sources.items()
-        }
-        if from_json is not None:
-            page_file = next((f for f in files.values() if Path(f).resolve() == from_json.resolve()), None)
+            emap = load_evidence_map(evidence_map)
+            files = {
+                name: src.path if src.base == "repo" else (evidence_root / src.path).as_posix()
+                for name, src in emap.sources.items()
+            }
+            if from_json is not None:
+                page_file = next((f for f in files.values() if Path(f).resolve() == from_json.resolve()), None)
+        page = to_markdown(
+            rep,
+            title=title,
+            acceptance=acc,
+            eval_kernel=eval_kernel,
+            eval_version=eval_version,
+            evidence_files=files,
+            page_file=page_file,
+            private=private,
+        )
+    for target in written:
+        read = next((r for r in reads if _same_file(target, r)), None)
+        if read is not None:
+            typer.echo(f"report: {target} is {read}, a file it reads; write elsewhere; nothing written", err=True)
+            raise typer.Exit(2)
     out.parent.mkdir(parents=True, exist_ok=True)
-    page = to_markdown(
-        rep,
-        title=title,
-        acceptance=acc,
-        eval_kernel=eval_kernel,
-        eval_version=eval_version,
-        evidence_files=files,
-        page_file=page_file,
-        private=private,
-    )
     out.write_text(page, encoding="utf-8")
     save_json_strict(out.with_suffix(".json"), rep)
     typer.echo(f"{len(rep['stages'])} stages → {out}")

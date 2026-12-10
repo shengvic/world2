@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -83,7 +85,30 @@ def _finite_walk(obj: Any, path: str, paths: list[str]) -> Any:
     return obj
 
 
+_READS: ContextVar[list[Path] | None] = ContextVar("world2_reads", default=None)
+
+
+@contextmanager
+def recording_reads() -> Iterator[list[Path]]:
+    """The files read through :func:`load_json`, ``load_yaml`` and the gate register's ``read_yaml`` inside the
+    block, in the order read (a command that writes compares its targets with them; ``world2 report``)."""
+    reads: list[Path] = []
+    token = _READS.set(reads)
+    try:
+        yield reads
+    finally:
+        _READS.reset(token)
+
+
+def note_read(path: Path | str) -> None:
+    """Add ``path`` to the list of the innermost :func:`recording_reads` block, if one is open."""
+    reads = _READS.get()
+    if reads is not None:
+        reads.append(Path(path))
+
+
 def load_json(path: Path | str) -> Any:
+    note_read(path)
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
