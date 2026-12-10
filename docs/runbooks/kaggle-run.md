@@ -193,10 +193,11 @@ edit=shengruan/world2-edit-mipnerf360-room-s3demo-v2 --add-version edit=1 --add-
 edit.jepa_train=shengruan/world2-jepa-train-mipnerf360-room-clean-20261109 --add-version edit.jepa_train=1`.
 A later run of the same command needs a `--json` without the `edit` stage (the eval kernel's `report.json`).
 Since 2026-12-10 `world2 report` exits 2 and writes nothing when the page or the `.json` it writes beside the
-page is one of its inputs (`--json`, `--acceptance`, `--evidence-map`, compared after `Path.resolve()`): the
-in-place form above (`--json docs/results/mipnerf360_room.json --out docs/results/mipnerf360_room.md`) once wrote
-over its own input (NaN became null) and is now refused. To rebuild a page from its committed `.json`, copy that
-file elsewhere first and pass the copy.
+page is one of its inputs (`--json`, `--acceptance`, `--evidence-map`, compared after `Path.resolve()`). The
+in-place form `--json docs/results/<scene>.json --out docs/results/<scene>.md` once wrote over its own input on
+`living_room` (`docs/results/living_room.json`; NaN became null) and is now refused, on every scene: the room
+command above with `--out docs/results/mipnerf360_room.md` is refused too. To rebuild a page from its committed
+`.json`, copy that file elsewhere first and pass the copy.
 
 The kernel log lists `eval: <stage> ← <kernel> (<status>, commit …)` per stage; `n_stages` in its metrics must equal the
 number of upstream kernels, otherwise a mount is missing (check `kernel_sources` in the rendered `kernel-metadata.json`).
