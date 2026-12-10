@@ -1973,3 +1973,68 @@ in this tree (ADR-036).]
   (ADR-043; no exception is registered for `M4.planning`), seen and not changed here; ADR-044's `[verify]`
   marks stand (the room's floor path, the garden's census row, the fourth recording under COLMAP's default
   mapper options).
+
+## 2026-12-10 — PR #5 merged by the owner; CI green on `main`; `M0.check_green` recorded at `91d6b75`
+
+- Done: PR #5 (`int/s4-adr-038-039`, head `192d73f`, 51 commits over `8f177d4`: `eval/check-green`,
+  `chore/check-fast-tier`, `s4/phone-capture` and the work of ADR-040, 041, 043 and 045) was pushed on 2026-12-10. CI
+  run 48470674808 (pull request, head `192d73f`) concluded success: `viewer` success; `check (3.11)`
+  `1374 passed, 5 skipped, 1 deselected` (1437.31 s) and `check (3.13)` the same (752.39 s). The owner merged PR #5 at
+  05:57:30 UTC: merge commit `91d6b75`, parents `8f177d4` and `192d73f`, its tree identical to that of `192d73f`. The
+  merge accepts no spec; ADR-040, 041, 043 and 045 were accepted before it (2026-12-07, 2026-12-09) and are now on
+  `main`; ADR-044 part C stays open, and ADR-029 … 033 and ADR-035 stay proposed. CI run 48483506550 (push to `main`,
+  `91d6b75`, attempt 1) concluded success: `viewer` (05:57:59 UTC), `check (3.13)` (06:25:06 UTC,
+  `1374 passed, 5 skipped, 1 deselected`, 1417.52 s) and `check (3.11)` (06:28:47 UTC, the same counts, 1590.91 s),
+  "CPU end-to-end" success in both.
+- The record: on the clean tree at `91d6b75` (branch `eval/record-after-pr5`) `make check-record` ran `make check`
+  (`1379 passed, 1 deselected in 413.54s`, ruff and mypy clean, generated blocks current; exit 0, 423 s wall) and
+  wrote `out/validation/check-record.json`: commit `91d6b7576a67348c1934c6b365b29e19b60e42ba`, `dirty: false`, local
+  green, CI run 48483506550 with `check (3.11)`, `check (3.13)` and `viewer` success, `all_green: true`.
+  `make e2e-cpu` exited 0 on the same tree (acceptance simroom pass, 1 pass, 37 not in scope). In the evidence root,
+  the main checkout's `out/validation/`, the record for `8f177d4` was kept as `check-record.8f177d4.json` (sha256
+  `ca0a2b6e8092…`) and `check-record.json` was replaced by the new record (sha256 `f653f329b…`); these were the only
+  two writes outside the work tree.
+- The reports (regenerated with `--require-clean` on the clean tree at `91d6b75`, `generated.when` 2026-12-10 UTC,
+  each `pending`, exit 2; pass · fail · pending · exception, not in scope in brackets):
+  room 23 · 0 · 2 · 2 (0) → 23 · 0 · 2 · 2 (5); garden 18 · 0 · 5 · 1 (8) → 18 · 0 · 5 · 1 (13);
+  simroom 3 · 0 · 1 · 1 (28) → 3 · 0 · 1 · 1 (33). No verdict changed. The new not-in-scope rows are the five S4
+  gates (no `capture`, `reloc_real` or `scale_check` stage); `M4.planning` now carries its `count` block (ADR-043;
+  20 of 20 on room and garden); `M0.check_green` reads `pass` on room and garden for `91d6b75` and is not in scope
+  on simroom. The record counts only while `91d6b75` is HEAD at report time: a report made at any later commit
+  reads `M0.check_green` `pending` until a record is made there.
+- The room page was re-rendered with `world2 report --acceptance …` (evidence root `out`, relative): its header names
+  the report of 2026-12-10 at `91d6b75`, and the two rows "largest move during the settle" (M2 proxy, M3 rollouts)
+  appear, from `SETTLE_MOVE_METRIC` of `63f7704`, now on `main`; `docs/results/mipnerf360_room.json` is unchanged
+  (sha256 checked).
+- Test: `test_stored_acceptance_reports_render_without_count_text` (`tests/test_planning_validity.py`) read the stored
+  reports as they stood at `63f7704`; reports made under ADR-043 carry the `count` block, so it failed on the
+  regenerated reports. On the controller's ruling it was replaced, in its own commit before the reports, by two tests
+  of the property: a stored report with every `count` block removed renders no count text, and an `M4.planning` gate
+  with a `count` block renders `on `planning.n_goals` >= 20 (20)`.
+- Fast tier and S5-A11: `make check-fast` on the clean tree at `91d6b75` (2026-12-10, 14:17 to 14:19 local) took 39 s,
+  38 s and 37 s wall, each exit 0 with `1151 passed, 229 deselected` (pytest 35.74 s, 35.27 s and 34.45 s), and 38 s,
+  exit 0, with `node`, `npm` and `npx` absent from `PATH` (35.03 s); the 1-minute load average fell from 3.66 to 3.07
+  (15-minute 13.79 to 11.99). `test_make_check_needs_no_node` passes. S5-A11 is met (box ticked, §6.1 row); S5 stays
+  built, not accepted. Four earlier runs (45 s, 43 s, 42 s and 38 s, exit 2, `6 failed, 1145 passed`) ran on a tree
+  where only the three reports had changed, before the generated blocks and the test above: an invalid ordering, not
+  the S5-A11 result.
+- By hand: the README paragraph above "Quick start"; the Status line and date of `docs/03`; in `docs/05` the
+  acceptance-reports, Repository and CPU-checks rows, the rows of steps 1, 3, 4 and 5, the owner-dependencies
+  paragraph and the date (the rows of steps 3 and 5 said "merged locally on `int/v1.0`" and now say on `main` since
+  PR #3); §7.1 of S1 (S1-A10 stays met, its evidence moved to `91d6b75` with the HEAD-only limit; S1-A11 stays open,
+  same pending gates) and the date; the Status and date of S4; the Status, the S5-A11 box and row and the date of S5;
+  "Current phase" of `CLAUDE.md`. S1 stays built, not accepted; S4 is not accepted and every S4 gate stays logged.
+- Checks: `make check` on the final tree (2026-12-10) passes: ruff, format and mypy (126 source files) clean,
+  `1380 passed, 1 deselected` (435.99 s of pytest, 439 s wall; no test skipped, so `test_make_check_needs_no_node`
+  ran), docs-sync current. `world2 acceptance --verify` reads every evidence file unchanged for room, garden and
+  SimRoom (exit 0), and `docs-sync --check` reads every generated block current.
+- `living_room`: its report was not made again in this branch. The stored report (`fail`, made at `3f2153a`) is
+  kept; replacing that reading is the owner's act.
+- Next: the push of `eval/record-after-pr5` and its pull request, on the owner's go-ahead;
+  `make acceptance SCENE=living_room` if the stored reading is to be replaced (owner's act).
+- Open: the owner's `M1.ply_opens` attestation and a decision on `M3.silhouette_alignment`; the garden runs (resume,
+  throughput) are unmade; ADR-044 part C (the four measured thresholds, the form of `S4.real_reloc_position`, drivable
+  floor, a displacement criterion for `M2.mjcf_settles`); an all-skipped planning run `done` or `partial`; the 68
+  near-limit tests; limit (a) of ADR-045; the exception-path gap for `count_key` (ADR-043); ADR-044's `[verify]`
+  marks; S5-A10 (the owner's bench). The spec branches and `codex/new-approach` are not pushed;
+  `eval/record-after-pr5` is local.
