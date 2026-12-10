@@ -1,7 +1,7 @@
 # S2 — Blocked motion and the scene-reliability exit (roadmap step 2)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0 (ADR-022); built and measured 2026-11-18; blocked motion ended on the exit `open` (ADR-035, proposed): step 2 stays open; thresholds tagged `[estimate]` and the §6.6 amendment await the owner
-- **Last updated:** 2026-12-10 (§6.3: `planning_success` takes the `yaw_noise` default from `STAGE_POLICY_DEFAULTS`; §6.6: `decide` holds each arm to the pull's episode list); 2026-11-18
+- **Last updated:** 2026-12-10 (§6.3: `planning_success` takes the `yaw_noise` default from `STAGE_POLICY_DEFAULTS`; §6.6: `decide` holds each arm to the pull's episode list and, with two or more complete arms, requires the stage's `pairing: ok`); 2026-11-18
 - **Related:** `docs/05-prd.md` (FR-C3, FR-C5, FR-C6, FR-A5), `docs/runbooks/scene-reliability.md` (evidence), `docs/superpowers/plans/2026-11-12-scene-reliability.md`, `memory/DECISIONS.md` (ADR-013, ADR-014, ADR-035), `docs/03-eval-plan.md` §4.5.1 (S2 results), `src/world2/eval/planning_eval.py`, `src/world2/eval/reliability.py`, `src/world2/jepa/planner.py`, `configs/jepa_plan_eval.yaml`, `configs/rollouts.yaml`
 
 ## 1. Intent
@@ -371,12 +371,17 @@ into `missing` like the others, and each leaves the exit `open` with `closed: nu
 - `file:<name>` when the list is missing or is not a list of episodes (null for a goal without one);
 - `mismatch:<mode>_episodes_sha256` when `eval_result.json` hashed other bytes;
 - `mismatch:episodes.<arm>` when an arm's goals are not the list's goals in order (a goal without an episode is
-  skipped; an incomplete arm must have run a prefix).
+  skipped; an incomplete arm must have run a prefix);
+- `mismatch:pairing` when two or more arms are complete and `eval_result.json` does not read `pairing: ok`, the
+  verdict of the stage's `check_pairing`. The stage writes the field on every run (`not_checked` below two complete
+  arms, where nothing is paired and `decide` does not read it), so a missing field is refused too.
 
 The list is not hashed into `inputs_sha256`, which still names `artifact_hashes.json`, `eval_result.json` and
-`trace.npz`, so the recorded decision is unchanged (`decide` on the evaluation pull gives the same bytes). The
-check binds goal ids and their order, not positions: two arms that ran other starts under the same goal ids are
-still caught only by the stage's `check_pairing` (`pairing: ok` in `eval_result.json`).
+`trace.npz`, so the recorded decision is unchanged (`decide` on the evaluation pull gives the same bytes; that pull
+reads `pairing: ok` over its two complete arms). What `decide` binds is each arm's goal ids and their order, and,
+with two or more complete arms, the stage's pairing verdict. `trace.npz` holds no start, goal pose or initial yaw,
+so `decide` does not compare positions itself: two arms that ran other positions under the same goal ids are caught
+only by the stage's `check_pairing`, whose verdict `decide` reads. That limit of [336] stays open.
 
 ## 7. Acceptance criteria
 

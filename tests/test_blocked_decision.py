@@ -297,6 +297,7 @@ def remote() -> dict[str, Any]:
         "n_goals": 4,
         "arms": [{"arm": a, "complete": True, **bm.arm_summary(v["per_goal"])} for a, v in arms.items()],
         "probe": bm.json_safe(probe_metrics(rows)),
+        "pairing": "ok",  # the stage's verdict: two complete arms, ``check_pairing`` passed
         "identity_ok": True,
         "retire_candidate": "nohead",
     }
@@ -496,6 +497,50 @@ def test_cli_decide_refuses_arms_that_ran_another_episode_list(
     rc, d, _ = _decide(pull, tmp_path / "dec3", capsys)
     assert rc == 0 and d is not None and (d["exit"], d["closed"]) == ("open", None)
     assert d["missing"] == ["hash:evaluation_episodes.json", "file:evaluation_episodes.json"]
+
+
+def test_cli_decide_refuses_complete_arms_the_stage_did_not_pair(
+    tmp_path: Path, repo: Path, remote: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """S2 [336], review I1: goal ids bind the arms to the list, not to each other's starts, goal poses and yaw
+    (``trace.npz`` holds none), so with two or more complete arms ``decide`` also requires the stage's own verdict
+    ``pairing: ok`` (``check_pairing`` ran and passed). Any other value, or none, is ``mismatch:pairing``; the
+    stage always writes the field. ``"ok"`` decides as before (``test_cli_decide_writes_the_decision``)."""
+    absent = object()
+    for i, value in enumerate(["not_checked", "failed", None, absent]):
+        ev = {k: v for k, v in remote.items() if k != "pairing"}
+        if value is not absent:
+            ev["pairing"] = value
+        pull = tmp_path / f"pull{i}"
+        _write_pull(pull, {**ev, "config_sha256": bm.load_blocked_profile(repo).sha256})
+        rc, d, _ = _decide(pull, tmp_path / f"dec{i}", capsys)
+        assert rc == 0 and d is not None and (d["exit"], d["closed"]) == ("open", None), value
+        assert d["missing"] == ["mismatch:pairing"], value
+        assert sorted(d["inputs_sha256"]) == ["artifact_hashes.json", "eval_result.json", "trace.npz"]
+
+
+def test_episode_problems_require_the_stage_pairing_only_for_two_complete_arms(tmp_path: Path) -> None:
+    from world2.eval.blocked_decision import _episode_problems
+
+    def trace(**arms: tuple[bool, list[Any]]) -> dict[str, Any]:
+        return {"arms": {a: {"complete": c, "per_goal": [{"goal": g} for g in gs]} for a, (c, gs) in arms.items()}}
+
+    eps = _episodes([0, 1, 2])
+    (tmp_path / "evaluation_episodes.json").write_bytes(eps)
+    ev = {"mode": "eval", "evaluation_episodes_sha256": hashlib.sha256(eps).hexdigest()}
+    two = trace(head=(True, [0, 1, 2]), nohead=(True, [0, 1, 2]))
+    assert _episode_problems(tmp_path, {**ev, "pairing": "ok"}, two) == []
+    assert _episode_problems(tmp_path, {**ev, "pairing": "not_checked"}, two) == ["mismatch:pairing"]
+    assert _episode_problems(tmp_path, ev, two) == ["mismatch:pairing"]  # the stage always writes it
+    # one complete arm (the stage writes "not_checked"): nothing to pair, whatever the field holds
+    one = trace(head=(True, [0, 1, 2]), nohead=(False, [0]))
+    for single in ({**ev, "pairing": "not_checked"}, {**ev, "pairing": "ok"}, ev):
+        assert _episode_problems(tmp_path, single, one) == []
+        assert _episode_problems(tmp_path, single, trace(head=(True, [0, 1, 2]))) == []
+    # named beside the list's own problems, after them
+    (tmp_path / "evaluation_episodes.json").unlink()
+    assert _episode_problems(tmp_path, ev, two) == ["file:evaluation_episodes.json", "mismatch:pairing"]
+    assert _episode_problems(tmp_path, {**ev, "pairing": "ok"}, two) == ["file:evaluation_episodes.json"]
 
 
 def test_episode_problems_hold_each_arm_to_the_list_it_ran(tmp_path: Path) -> None:

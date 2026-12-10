@@ -418,12 +418,19 @@ def _episode_problems(d: Path, ev: Mapping[str, Any], trace: Mapping[str, Any]) 
     pairs it, so the list is read from the pull. All arms of a run share one list, ``tuning_episodes.json`` in tune
     mode, ``evaluation_episodes.json`` otherwise; ``file:<name>`` when it is missing or not such a list,
     ``mismatch:<mode>_episodes_sha256`` when ``eval_result.json`` hashed other bytes, and ``mismatch:episodes.<arm>``
-    when an arm's goals are not the list's (goals without an episode skipped; an incomplete arm: a prefix). Nothing
-    without ``eval_result.json``: no list is named. The file is not hashed into ``inputs_sha256``."""
+    when an arm's goals are not the list's (goals without an episode skipped; an incomplete arm: a prefix). Goal ids
+    do not bind starts, goal poses or initial yaw (``trace.npz`` holds none), so with two or more complete arms the
+    stage's own verdict must read ``pairing: ok`` (``check_pairing`` ran and passed), else ``mismatch:pairing``, last;
+    the stage writes the field on every run (``not_checked`` below two complete arms, where nothing is paired).
+    Nothing without ``eval_result.json``: no list is named. The file is not hashed into ``inputs_sha256``."""
     import hashlib
 
     if not ev:
         return []
+    arms = trace.get("arms")
+    arm_items = sorted(arms.items() if isinstance(arms, Mapping) else (), key=lambda kv: str(kv[0]))
+    n_complete = sum(1 for _, arm in arm_items if isinstance(arm, Mapping) and bool(arm.get("complete")))
+    pairing = ["mismatch:pairing"] if n_complete >= 2 and ev.get("pairing") != "ok" else []
     stem = "tuning_episodes" if ev.get("mode") == "tune" else "evaluation_episodes"
     name = f"{stem}.json"
     p = d / name
@@ -439,19 +446,18 @@ def _episode_problems(d: Path, ev: Mapping[str, Any], trace: Mapping[str, Any]) 
         for e in eps
     )
     if raw is None or not ok:
-        return [f"file:{name}"]
+        return [f"file:{name}", *pairing]
     problems: list[str] = []
     if ev.get(f"{stem}_sha256") != hashlib.sha256(raw).hexdigest():
         problems.append(f"mismatch:{stem}_sha256")
     want = [e["goal"] for e in eps if e is not None]
-    arms = trace.get("arms")
-    for a, arm in sorted(arms.items() if isinstance(arms, Mapping) else (), key=lambda kv: str(kv[0])):
+    for a, arm in arm_items:
         rows = arm.get("per_goal") if isinstance(arm, Mapping) else None
         goals = [r.get("goal") if isinstance(r, Mapping) else _MISSING for r in rows or []]
         full = isinstance(arm, Mapping) and bool(arm.get("complete"))
         if not isinstance(rows, list) or goals != (want if full else want[: len(goals)]):
             problems.append(f"mismatch:episodes.{a}")
-    return problems
+    return [*problems, *pairing]
 
 
 def decide_pull(pull: Path, rel: str, dest: Path, repo_root: Path) -> dict[str, Any]:
@@ -459,7 +465,7 @@ def decide_pull(pull: Path, rel: str, dest: Path, repo_root: Path) -> dict[str, 
     ``trace.npz``, run ``decide`` and write ``dest/blocked-decision.json`` (canonical JSON, atomic). Refuses
     (``ValueError``) an existing ``dest`` or an unreadable profile; every problem with the pull is written into the
     decision instead (``file:<name>``, ``hash:<name>``, ``mismatch:<field>``), among them arms that did not run the
-    pull's episode list (``_episode_problems``)."""
+    pull's episode list and complete arms the stage did not pair (``_episode_problems``)."""
     from world2.common.io import sha256_file
 
     dest = Path(dest)
