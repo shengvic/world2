@@ -1098,7 +1098,9 @@ def check_redraw(pulled: Sequence[Any], redrawn: Sequence[Any]) -> None:
                 raise ValueError(f"episode {i}: {k} pulled {x!r}, redrawn {b[k]!r}, differ by more than {REDRAW_ATOL}")
 
 
-def _resolve_pull(pull: Path) -> Path:
+def resolve_pull(pull: Path) -> Path:
+    """The directory of a pull's one ``eval_result.json``: ``pull`` itself when it holds one, else the one found
+    below it (``freeze``, ``decide``); none or more than one raises ``ValueError``."""
     if (pull / "eval_result.json").is_file():
         return pull
     found = sorted(pull.rglob("eval_result.json"))
@@ -1151,7 +1153,7 @@ def freeze(
     prof = load_blocked_profile(repo_root, rel)
     if prof.values["frozen"]:
         raise ValueError(f"{rel} is already frozen; a frozen profile is never overwritten")
-    d = _resolve_pull(Path(pull))
+    d = resolve_pull(Path(pull))
     for name in FREEZE_INPUTS:  # a missing file is a refusal with a reason, not a traceback (final review [197])
         if not (d / name).is_file():
             raise ValueError(f"{d}: {name} is missing")

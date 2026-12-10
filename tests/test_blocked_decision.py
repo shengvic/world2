@@ -387,6 +387,25 @@ def test_cli_decide_writes_the_decision(
     assert text.encode() == bm.canonical_json(d)
 
 
+def test_resolve_pull_is_public_and_finds_the_one_result(tmp_path: Path) -> None:
+    """[337] (c): the decide path imports the public ``resolve_pull``; the private name is gone."""
+    from world2.eval import blocked_decision
+
+    assert blocked_decision.resolve_pull is bm.resolve_pull
+    assert not hasattr(bm, "_resolve_pull") and not hasattr(blocked_decision, "_resolve_pull")
+    (tmp_path / "eval_result.json").write_text("{}")
+    assert bm.resolve_pull(tmp_path) == tmp_path
+    pulled = tmp_path / "pulled"
+    inner = pulled / "artifacts" / "blocked_motion" / "room"
+    inner.mkdir(parents=True)
+    (inner / "eval_result.json").write_text("{}")
+    assert bm.resolve_pull(pulled) == inner
+    (pulled / "other").mkdir()
+    (pulled / "other" / "eval_result.json").write_text("{}")
+    with pytest.raises(ValueError, match=r"expected one eval_result\.json, found 2"):
+        bm.resolve_pull(pulled)
+
+
 def test_recompute_pools_every_complete_arm_in_arm_priority_order(repo: Path, remote: dict[str, Any]) -> None:
     # [225] (63559d3): the probe is pooled as the stage pools it — every complete arm of the trace, the profile's
     # arms or not, in ``ARM_PRIORITY`` order — whatever order the trace lists them in

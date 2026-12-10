@@ -18,13 +18,13 @@ from world2.eval.blocked_motion import (
     ARMS,
     SUPPORT_MINIMA,
     BlockedProfile,
-    _resolve_pull,
     arm_summary,
     atomic_write_bytes,
     canonical_json,
     json_safe,
     load_blocked_profile,
     load_trace,
+    resolve_pull,
 )
 
 # --- the §6.6 decision (S2-R7, plan D11/D12, Task 9) ---
@@ -430,7 +430,7 @@ def decide_pull(pull: Path, rel: str, dest: Path, repo_root: Path) -> dict[str, 
     pull = Path(pull)
     problems: list[str] = []
     try:
-        d = _resolve_pull(pull)
+        d = resolve_pull(pull)
     except ValueError:
         d = pull
     read: dict[str, str] = {}
