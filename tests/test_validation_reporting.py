@@ -117,7 +117,7 @@ def test_report_cli_names_the_kernel_and_reads_the_evidence_map(tmp_path) -> Non
         f"  recon_metrics: {{path: {eval_json.name}, base: repo}}\n"
         "  critic_holdout: {path: validation/remaining-gpu-audit.json, base: evidence}\n"
     )
-    out = tmp_path / "kitchen.md"
+    out = tmp_path / "page" / "kitchen.md"  # not beside --json: the page's .json may not overwrite its input
     args = ["report", "--json", str(eval_json), "--scene", "kitchen", "--out", str(out), "--acceptance", str(acc),
             "--eval-kernel", "owner/world2-eval-kitchen-clean", "--eval-version", "2",
             "--evidence-map", str(emap)]  # fmt: skip

@@ -138,6 +138,43 @@ def test_report_command_writes_strict_json(tmp_path: Path) -> None:
     assert not NONFINITE_WORD.search(out.read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize(
+    ("flag", "input_name", "out_name"),
+    [
+        ("--json", "page.json", "page.md"),  # the .json beside the page is the input (the 2026-12 overwrite)
+        ("--json", "page.json", "page.json"),  # the page itself is the input
+        ("--acceptance", "page.json", "page.md"),
+        ("--evidence-map", "page.yaml", "page.yaml"),
+    ],
+)
+def test_report_command_refuses_to_overwrite_an_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str, input_name: str, out_name: str
+) -> None:
+    # deferred finding F1: `--json docs/results/<scene>.json --out docs/results/<scene>.md` wrote the page's .json over
+    # its own input (NaN -> null); a file the command would write that resolves to an input exits 2, nothing written
+    work = tmp_path / "work"
+    work.mkdir()
+    rep = {"scene": "strictroom", "stages": {"recon": {"psnr": NAN, "ssim": 0.8}}}
+    src = work / "pulled.json"
+    src.write_text(json.dumps(rep))
+    target = work / input_name
+    if flag == "--json":
+        target.write_text(json.dumps(rep))
+        args = ["--json", str(target)]
+    elif flag == "--acceptance":
+        target.write_text(json.dumps({"scene": "strictroom", "gates": []}))
+        args = ["--json", str(src), "--acceptance", str(target)]
+    else:
+        target.write_text("scene: strictroom\n")
+        args = ["--json", str(src), "--evidence-map", str(target)]
+    before = {p.name: p.read_bytes() for p in work.iterdir()}
+    monkeypatch.chdir(work)  # a relative --out still resolves to the input
+    res = CliRunner().invoke(app, ["report", *args, "--scene", "strictroom", "--out", out_name])
+    assert res.exit_code == 2, res.output
+    assert flag in res.output and "nothing written" in res.output
+    assert {p.name: p.read_bytes() for p in work.iterdir()} == before  # the input unchanged, no file added
+
+
 def test_acceptance_writer_writes_strict_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ar, "git_state", lambda repo_root: dict(CLEAN))
     configs = tmp_path / "configs"

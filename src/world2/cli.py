@@ -374,6 +374,13 @@ def report(
     if add_artifacts is not None and from_json is None:
         typer.echo("--add-artifacts needs --json (the report to add the stages to)", err=True)
         raise typer.Exit(2)
+    # the page and the .json beside it never overwrite an input (a re-render in place replaced its --json)
+    inputs = {"--json": from_json, "--acceptance": acceptance, "--evidence-map": evidence_map}
+    for written in (out, out.with_suffix(".json")):
+        for flag, given in inputs.items():
+            if given is not None and written.resolve() == given.resolve():
+                typer.echo(f"report: {written} is the {flag} input; write elsewhere; nothing written", err=True)
+                raise typer.Exit(2)
     scene_file = configs_dir() / "scene" / f"{scene}.yaml"
     private = bool(load_yaml(scene_file).get("private", False)) if scene_file.exists() else False
     rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene, private=private)
