@@ -115,9 +115,9 @@
     }
   ],
   "generated": {
-    "commit": "8f177d413f6fb49008bc4410eb45eec197e3c911",
+    "commit": "91d6b7576a67348c1934c6b365b29e19b60e42ba",
     "dirty": false,
-    "when": "2026-11-23T05:39:48+00:00"
+    "when": "2026-12-10T07:20:04+00:00"
   },
   "not_in_scope": [
     {
@@ -230,6 +230,26 @@
     },
     {
       "id": "S3.determinism",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "S4.registered_frac",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "S4.real_reloc_position",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "S4.real_reloc_rotation",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "S4.scale_error",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "S4.gpu_hours",
       "reason": "scope scene: measured in real-scene reports"
     }
   ],

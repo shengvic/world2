@@ -50,7 +50,7 @@
         "comparator": "==",
         "evidence": {
           "key": "all_green",
-          "sha256": "ca0a2b6e8092bfc0f31076c8d6d1fa22b013fedb44f0cac5dbeb98378b855be4",
+          "sha256": "f653f329bdae88e85148f5cdfdc56f41cb9cf840ac387fe66c37fe3cde5fb046",
           "source": "check_record"
         },
         "passes": true,
@@ -524,6 +524,11 @@
       "binding": true,
       "default": {
         "comparator": ">=",
+        "count": {
+          "key": "planning.n_goals",
+          "required": 20,
+          "value": 20
+        },
         "evidence": {
           "kernel": "shengruan/world2-jepa-plan-eval-mipnerf360-room-clean-1111",
           "key": "success_rate",
@@ -762,11 +767,32 @@
     }
   ],
   "generated": {
-    "commit": "8f177d413f6fb49008bc4410eb45eec197e3c911",
+    "commit": "91d6b7576a67348c1934c6b365b29e19b60e42ba",
     "dirty": false,
-    "when": "2026-11-23T05:39:47+00:00"
+    "when": "2026-12-10T07:20:03+00:00"
   },
-  "not_in_scope": [],
+  "not_in_scope": [
+    {
+      "id": "S4.registered_frac",
+      "reason": "scene declares no capture stage"
+    },
+    {
+      "id": "S4.real_reloc_position",
+      "reason": "scene declares no reloc_real stage"
+    },
+    {
+      "id": "S4.real_reloc_rotation",
+      "reason": "scene declares no reloc_real stage"
+    },
+    {
+      "id": "S4.scale_error",
+      "reason": "scene declares no scale_check stage"
+    },
+    {
+      "id": "S4.gpu_hours",
+      "reason": "scene declares no capture stage"
+    }
+  ],
   "scene": "mipnerf360_room",
   "schema": "world2.acceptance/1",
   "status": "pending"

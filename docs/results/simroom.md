@@ -49,8 +49,13 @@ Not in scope for this scene:
 - `S3.locality_psnr`: scope scene: measured in real-scene reports
 - `S3.settle_penetration`: scope scene: measured in real-scene reports
 - `S3.determinism`: scope scene: measured in real-scene reports
+- `S4.registered_frac`: scope scene: measured in real-scene reports
+- `S4.real_reloc_position`: scope scene: measured in real-scene reports
+- `S4.real_reloc_rotation`: scope scene: measured in real-scene reports
+- `S4.scale_error`: scope scene: measured in real-scene reports
+- `S4.gpu_hours`: scope scene: measured in real-scene reports
 
-Status **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 28 not in scope (binding gates; 0 logged).
+Status **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 33 not in scope (binding gates; 0 logged).
 
-Report generated at commit `8f177d413f6f` on 2026-11-23.
+Report generated at commit `91d6b7576a67` on 2026-12-10.
 <!-- acceptance:end -->
