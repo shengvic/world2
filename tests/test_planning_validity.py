@@ -468,12 +468,28 @@ def test_room_shaped_without_the_count_is_pending(tmp_path: Path) -> None:
     assert "count" in gate["default"]["reason"] and "planning.n_goals" in gate["default"]["reason"]
 
 
-def test_stored_acceptance_reports_render_without_count_text() -> None:
-    """The committed reports predate the count block: their generated blocks render as before (docs-check)."""
+def _stored_report_without_counts(name: str) -> dict[str, Any]:
+    """A stored report with every gate's `count` block removed: the shape of a report made before ADR-043."""
+    report: dict[str, Any] = json.loads((ROOT / "docs" / "results" / f"{name}.acceptance.json").read_text())
+    for gate in report["gates"]:
+        for side in ("default", "exception"):
+            if isinstance(gate.get(side), dict):
+                gate[side].pop("count", None)
+    return report
+
+
+def test_a_report_without_a_count_block_renders_no_count_text() -> None:
     for name in ("living_room", "mipnerf360_room", "mipnerf360_garden", "simroom"):
-        report = json.loads((ROOT / "docs" / "results" / f"{name}.acceptance.json").read_text())
-        block = docs_sync.gate_block(report)
+        block = docs_sync.gate_block(_stored_report_without_counts(name))
         assert "planning.n_goals" not in block, name
+
+
+def test_a_planning_gate_with_a_count_block_renders_the_count_text() -> None:
+    report = _stored_report_without_counts("mipnerf360_room")
+    (planning,) = [g for g in report["gates"] if g["id"] == "M4.planning"]
+    planning["default"]["count"] = {"key": "planning.n_goals", "value": 20, "required": 20}
+    block = docs_sync.gate_block(report)
+    assert "on `planning.n_goals` >= 20 (20)" in block
 
 
 # --- the results page -------------------------------------------------------------------------------------------
