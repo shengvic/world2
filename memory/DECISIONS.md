@@ -2099,10 +2099,12 @@ room's next proxy run is a new program, and its evidence of record does not move
 > the fourth recording (its sha256 equals the archive's), with COLMAP's default options (overlap 20, 50 models;
 > pycolmap 4.2.1, the version locked at `171881d`; colours off; unseeded), made one model of 565 of 610 frames in each
 > of two runs, the same 565 frames by name as the capture of record, with 61,429 and 61,481 points against 61,405 (371
-> and 375 s on the CPU). No later model reached 10 frames. So a rollback of 42 does not stop the `living_room` capture
-> of record from being made again, and the condition in "if it does not" above does not arise. Not checked: feature
-> extraction and matching were not run again, poses were not compared, and no seeded run was made. That the kept run
-> used pycolmap 4.2.1 is read from the lock file, not from a run record.
+> and 375 s on the CPU). No later model reached 10 frames. So the registration that the mark asks about holds under
+> the two defaults that a rollback of 42 restores, and "if it does not" above did not arise in these runs. This is the
+> mapper step only: whether the whole capture of record can be made again after such a rollback is not measured. Not
+> checked: feature extraction and matching were not run again (the stored ones were used), poses were not compared
+> with the kept model, the lens step and the rest of the capture stage were not run, and no seeded run was made. That
+> the kept run used pycolmap 4.2.1 is read from the lock file, not from a run record.
 >
 > **The garden's floor path stays `[verify]`.** No garden proxy output or log is stored; a pull of its proxy output
 > with the same 2 s replay, or a garden proxy re-run, settles it. ADR-045's two restatements of these marks (its
