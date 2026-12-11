@@ -50,7 +50,7 @@
         "comparator": "==",
         "evidence": {
           "key": "all_green",
-          "sha256": "f653f329bdae88e85148f5cdfdc56f41cb9cf840ac387fe66c37fe3cde5fb046",
+          "sha256": "3b3114c6cebc7efb4060bb33d905cb651c4d8862771a16668b1b476d6473b630",
           "source": "check_record"
         },
         "passes": true,
@@ -767,9 +767,9 @@
     }
   ],
   "generated": {
-    "commit": "91d6b7576a67348c1934c6b365b29e19b60e42ba",
+    "commit": "9b66c1146f8d7c0de1a1b7c134357e36f950a5eb",
     "dirty": false,
-    "when": "2026-12-10T07:20:03+00:00"
+    "when": "2026-12-10T16:17:35+00:00"
   },
   "not_in_scope": [
     {
