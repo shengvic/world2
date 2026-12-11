@@ -50,10 +50,12 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   (`eval/record-after-pr7`: the record for `9b66c11` and the reports made with it; `main` = `4c0b7da`, tree identical
   to `daec90d`'s) and PR #9 (`fix/deferred-findings-2`: the report page's own `.json`, the exception count condition,
   the policy defaults, ADR-046 proposed; `main` = `9ca062d`, tree identical to `b906ff2`'s); PR #9 accepts no spec and
-  no ADR. GitHub deletes a branch when its PR is merged (`delete_branch_on_merge`, since 2026-12-10), so
-  `eval/record-after-pr7` and `fix/deferred-findings-2` are gone from `origin`. The branch `eval/record-after-pr9` (the
-  record for `9ca062d` and the reports made with it) is not pushed. The spec branches and `codex/new-approach` are
-  not on `origin` and no longer exist locally; their tips are in `main`'s history.
+  no ADR. The owner merged PR #10 (`eval/record-after-pr9`: the record for `9ca062d` and the reports made with it) on
+  2026-12-11 (`main` = `10ed541`, tree identical to `3161bdb`'s); the record does not count at `10ed541`. GitHub
+  deletes a branch when its PR is merged (`delete_branch_on_merge`, since 2026-12-10), so `eval/record-after-pr7`,
+  `fix/deferred-findings-2` and `eval/record-after-pr9` are gone from `origin`, and their local branches and worktrees
+  are removed. The spec branches and `codex/new-approach` are not on `origin` and no longer exist locally; their tips
+  are in `main`'s history.
 - **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; on `main`, not accepted):**
   plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10, F1–F4, C1, final review, one fix
   wave, re-review clean. The room evaluation (80 goals, frozen profile) ended with the exit `open`,

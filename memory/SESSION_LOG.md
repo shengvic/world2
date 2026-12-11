@@ -2222,3 +2222,28 @@ in this tree (ADR-036).]
   owner's bench); `trace.npz` holds no start/goal/yaw positions, so the S2 decide binds goal ids and the stage's
   pairing verdict only. The spec branches and `codex/new-approach` are not on `origin` and no longer exist locally;
   the local branch `fix/deferred-findings-2` and its worktree `.worktrees/fix-deferred-2` remain (merged in PR #9).
+
+## 2026-12-11 — PR #10 merged by the owner; tidy-up; handoff for a new session
+
+- Done: PR #10 (`eval/record-after-pr9`, head `3161bdb`: `8b30c35`, the record for `9ca062d` and the reports made
+  with it, and `3161bdb`, the one Minor of its review, a session-log wording fix) passed CI run 48728747854
+  (`viewer`; `check (3.11)` `1411 passed, 6 skipped, 1 deselected in 1474.53s`; `check (3.13)` the same counts in
+  1423.18s) and was merged by the owner on 2026-12-11 at 07:17:19 UTC; merge commit `10ed541`, its tree identical
+  to that of `3161bdb`. It accepts no spec and no ADR; no verdict changed.
+- Tidy-up, on the owner's go-ahead: GitHub deleted `origin/eval/record-after-pr9` on merge. The worktree's
+  git-ignored `out/` was copied to `out/worktree-archive/2026-12-11/record-after-pr9/` in the main checkout (the
+  copy compared equal), then the worktree `.worktrees/record-after-pr9` and the local branch were removed. The
+  worktree `.worktrees/fix-deferred-2` (no `out/`; only caches and `.venv` ignored) and the local branch
+  `fix/deferred-findings-2` (in `main` since PR #9) were removed. The main checkout's `main` was fast-forwarded from
+  `9b66c11` to `10ed541`.
+- By hand: the branch sentence of "Current phase" in `CLAUDE.md` (PR #10 merged, `main` = `10ed541`, the record
+  does not count at `10ed541`, the merged branches removed). Nothing else changed; no check was run beyond
+  `git diff --check`, since this branch changes only `CLAUDE.md` and this log.
+- `M0.check_green`: the record in `out/validation/check-record.json` is for `9ca062d`; it does not count at
+  `10ed541` or later. A new acceptance report needs `make check-record` on the then-current `main`, after its CI is
+  green.
+- Handoff: a prompt for a new session is kept outside git in `.superpowers/sdd/NEXT-SESSION-PROMPT.md`.
+- Next: the owner's choice between building ADR-046's check (once accepted) and writing up ADR-044 part C for a
+  ruling; the push of `chore/session-log-2026-12-11` and its pull request on the owner's go-ahead.
+- Open: as in the entry above, less the local branch `fix/deferred-findings-2` and its worktree (removed). The old
+  remote branch `origin/claude/vigilant-volta-4s1wgb` (2026-11-03, not in `main`) awaits the owner.
