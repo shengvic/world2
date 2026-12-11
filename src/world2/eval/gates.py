@@ -649,13 +649,16 @@ def evaluate_gate(
         exception_block = {
             "adr": exception.adr,
             "protocol": exception.protocol,
-            # an exception changes the protocol, never the completeness condition: same `missing_key` (ADR-045)
+            # an exception changes the protocol, never the conditions on its value: the same `count_key` and
+            # `min_count` (ADR-043) and the same `missing_key` (ADR-045)
             **_block(
                 exception.comparator,
                 exception.threshold,
                 exception.threshold_key,
                 exception_measurement,
-                missing_key=gate.missing_key,
+                gate.count_key,
+                gate.min_count,
+                gate.missing_key,
             ),
         }
         if exception.profile is not None:

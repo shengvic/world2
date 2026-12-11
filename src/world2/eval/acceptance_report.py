@@ -523,15 +523,16 @@ def _evaluate(
     if exception is not None:
         if exception.profile is None:
             exception_measurement = measure(
-                exception.evidence, exception.threshold_key, emap, ctx, missing_key=gate.missing_key
-            )
+                exception.evidence, exception.threshold_key, emap, ctx, count_key=gate.count_key,
+                missing_key=gate.missing_key,
+            )  # fmt: skip
         else:
             profile_file = Path(ctx.repo_root) / exception.profile
             if profile_file.is_file():
                 profile_sha256 = sha256_file(profile_file)
                 exception_measurement = measure(
                     exception.evidence, exception.threshold_key, emap, ctx, profile_sha256=profile_sha256,
-                    n_views=_profile_views(profile_file), missing_key=gate.missing_key,
+                    n_views=_profile_views(profile_file), count_key=gate.count_key, missing_key=gate.missing_key,
                 )  # fmt: skip
             else:
                 exception_measurement = Measurement.missing(f"profile file missing: {exception.profile}")

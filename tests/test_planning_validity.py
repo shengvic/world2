@@ -19,6 +19,7 @@ from world2.eval import report as rp
 from world2.eval.gates import (
     EvidenceRef,
     Gate,
+    GateException,
     GateRegisterError,
     Measurement,
     evaluate_gate,
@@ -401,6 +402,107 @@ def test_a_gate_without_the_pair_has_no_count_block() -> None:
     assert result["status"] == "fail" and "count" not in result["default"]
     missing = evaluate_gate(_gate(), Measurement.missing("evidence file missing: p"))
     assert missing["status"] == "pending" and missing["default"]["reason"] == "evidence file missing: p"
+
+
+# --- an exception: the same count condition (as ADR-045 gives it the same `missing_key`) ------------------------
+
+EXCEPTION = GateException(
+    gate="M4.planning",
+    adr="ADR-999",
+    protocol="another way to plan",
+    evidence=EvidenceRef("other_plan_eval", "success_rate"),
+    comparator=">=",
+    threshold=0.5,
+)
+FAILED = _m(0.45, 20)  # the default protocol has its 20 goals and fails, so the exception decides
+COUNT_20 = {"key": "planning.n_goals", "value": 20, "required": 20}
+
+
+@pytest.mark.parametrize("rate", [1.0, 0.5, 0.0])
+def test_an_exception_on_fewer_than_min_count_is_pending_whatever_the_rate(rate: float) -> None:
+    """An exception changes the protocol, never the count condition: its rate needs 20 completed goals as well.
+
+    No exception is registered for the gate today; this keeps a later one from reading `exception` on 10 goals.
+    """
+    result = evaluate_gate(_gate(), FAILED, EXCEPTION, _m(rate, 10))
+    block = result["exception"]
+    assert result["status"] == "pending"
+    assert block["value"] == rate and block["passes"] is None
+    assert block["reason"] == "insufficient measurement: 10 of the 20 required goals completed (planning.n_goals)"
+    assert block["count"] == {"key": "planning.n_goals", "value": 10, "required": 20}
+
+
+def test_an_exception_with_zero_completed_is_not_measurable() -> None:
+    note = "no episode completed: 20 requested, 0 sampled"
+    result = evaluate_gate(_gate(), FAILED, EXCEPTION, _m(1.0, 0, not_measurable_reason=note))
+    block = result["exception"]
+    assert result["status"] == "pending"
+    assert block["value"] is None and block["passes"] is None
+    assert block["reason"] == f"not measurable: 0 of the 20 required goals completed (planning.n_goals); {note}"
+    assert block["count"] == {"key": "planning.n_goals", "value": 0, "required": 20}
+
+
+@pytest.mark.parametrize(("rate", "status"), [(0.5, "exception"), (1.0, "exception"), (0.45, "fail")])
+def test_an_exception_on_enough_goals_is_judged_on_the_rate(rate: float, status: str) -> None:
+    result = evaluate_gate(_gate(), FAILED, EXCEPTION, _m(rate, 20))
+    assert result["status"] == status and result["exception"]["value"] == rate
+    assert "reason" not in result["exception"] and result["exception"]["count"] == COUNT_20
+
+
+def test_an_exception_does_not_lift_a_default_with_too_few_goals() -> None:
+    result = evaluate_gate(_gate(), _m(0.45, 10), EXCEPTION, _m(1.0, 20))
+    assert result["status"] == "pending" and result["default"]["passes"] is None
+
+
+DEN_PLAN = "jepa_plan_eval/den/metrics.json"
+OTHER_PLAN = "other/den/metrics.json"
+
+
+def _planning_with_exception(tmp_path: Path, default: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    evidence = tmp_path / "out"
+    for rel, data in ((DEN_PLAN, default), (OTHER_PLAN, other)):
+        (evidence / rel).parent.mkdir(parents=True, exist_ok=True)
+        (evidence / rel).write_text(json.dumps(data))
+    emap_file = tmp_path / "den.yaml"
+    emap_file.write_text(yaml.safe_dump({
+        "scene": "den", "kind": "real", "stages": ["capture", "jepa_plan_eval", "eval"], "synthetic": "simroom",
+        "sources": {
+            "jepa_plan_eval": {"path": DEN_PLAN, "base": "evidence"},
+            "other_plan_eval": {"path": OTHER_PLAN, "base": "evidence"},
+        },
+    }, sort_keys=False))  # fmt: skip
+    gates = [g for g in load_register(ROOT / "configs" / "gates.yaml") if g.id == "M4.planning"]
+    context = ar.Context(evidence_root=evidence, repo_root=tmp_path, attestations=[], attestations_path="a.yaml")
+    return ar.build_report(gates, [EXCEPTION], ar.load_evidence_map(emap_file), context, generated=CLEAN)
+
+
+def _plan_metrics(rate: float | None, n_goals: int | None, **planning: Any) -> dict[str, Any]:
+    counted = {} if n_goals is None else {"n_goals": n_goals}
+    return {"success_rate": rate, "held_out": {"trained_split": "rollout"}, "planning": {**counted, **planning}}
+
+
+def test_the_acceptance_step_reads_the_count_of_the_exception_evidence(tmp_path: Path) -> None:
+    """The exception's own file must show 20 completed goals: the count is read from it, not from the default's."""
+    failed = _plan_metrics(0.45, 20)
+    (enough,) = _planning_with_exception(tmp_path / "a", failed, _plan_metrics(0.9, 20))["gates"]
+    assert enough["status"] == "exception" and enough["exception"]["value"] == 0.9
+    assert enough["exception"]["count"] == COUNT_20 and "reason" not in enough["exception"]
+
+    (few,) = _planning_with_exception(tmp_path / "b", failed, _plan_metrics(0.9, 10))["gates"]
+    assert few["status"] == "pending" and few["exception"]["passes"] is None
+    assert few["exception"]["reason"] == (
+        "insufficient measurement: 10 of the 20 required goals completed (planning.n_goals)"
+    )
+
+    reason = "no episode completed: 20 requested, 0 sampled"
+    nothing = _plan_metrics(None, 0, not_measurable_reason=reason)
+    (none,) = _planning_with_exception(tmp_path / "c", failed, nothing)["gates"]
+    assert none["status"] == "pending" and none["exception"]["value"] is None
+    assert none["exception"]["reason"].startswith("not measurable: 0 of the 20 required goals completed")
+    assert none["exception"]["reason"].endswith(f"; {reason}")
+
+    (unread,) = _planning_with_exception(tmp_path / "d", failed, _plan_metrics(0.9, None))["gates"]
+    assert unread["status"] == "pending" and "planning.n_goals" in unread["exception"]["reason"]
 
 
 # --- the acceptance report on committed maps ---------------------------------------------------------------------
