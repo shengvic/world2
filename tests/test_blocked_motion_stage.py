@@ -257,9 +257,22 @@ def frozen(main_run: tuple[dict[str, Any], Path], tmp_path_factory: pytest.TempP
     return root
 
 
+# The time limit of every test that requests ``eval_run`` (pytest-timeout counts a test's fixture set-up against the
+# test's own limit). The fixture's work is fixed by what the tests check: eval mode runs 20 goals for each arm of the
+# frozen profile, three arms when the tuning run picks ``posterior`` (it does on macOS and on the CI runners; on macOS
+# by 57 mm of mean drift over two goals), and each goal re-localises once on the stage's default grid, about 55 of
+# the goal's 76 CPU renders. That is 160 to 200 s on a loaded developer machine and, read from the CI log of PR #14
+# (run 48858122108), about 610 to 720 s on a GitHub runner, past the 600 s of ``addopts``. A cheaper
+# re-localisation in TINY turns the tuning run's pick to ``nohead`` (no posterior arm in eval mode) or keeps it by
+# 0.6 mm, so this module would check less or depend on platform floats. 2400 s keeps the set-up under a third of
+# its limit at four times the local time.
+EVAL_RUN_TIMEOUT_S = 2400
+
+
 @pytest.fixture(scope="module")
 def eval_run(upstream: Path, frozen: Path, tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Path]:
-    """The one eval-mode run: launched with ``-o mode=eval`` only, from the frozen profile."""
+    """The one eval-mode run: launched with ``-o mode=eval`` only, from the frozen profile. A test that requests it
+    carries ``pytest.mark.timeout(EVAL_RUN_TIMEOUT_S)``."""
     import world2.common.paths as paths
 
     with pytest.MonkeyPatch.context() as mp:
@@ -1275,6 +1288,7 @@ def test_freeze_refusals(
 
 
 @pytest.mark.slow
+@pytest.mark.timeout(EVAL_RUN_TIMEOUT_S)
 def test_freeze_refuses_short_budget_and_eval_pulls(
     main_run: tuple[dict[str, Any], Path],
     eval_run: tuple[dict[str, Any], Path],
@@ -1412,6 +1426,7 @@ def test_print_push_args(frozen: Path, tmp_path: Path, capsys: pytest.CaptureFix
 
 
 @pytest.mark.slow
+@pytest.mark.timeout(EVAL_RUN_TIMEOUT_S)
 def test_eval_mode_runs_from_the_profile(eval_run: tuple[dict[str, Any], Path], frozen: Path) -> None:
     from world2.eval.blocked_motion import load_blocked_profile
 
