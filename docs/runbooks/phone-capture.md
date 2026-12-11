@@ -1,7 +1,7 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-12-12 (§10: a coverage setting for `living_room`, ADR-048 C3 B, built and not run: the setting, why 0.005, its price and its rollback, and how to read the run with the drive breakdown; after review: what the breakdown's `verified` and `caveats` say); 2026-12-07 (§10: the re-localisation reading after ADR-041: the control's miss keeps the error from being put on the photos alone); 2026-12-05 (§6: COLMAP starts from an empty result, the folders moved by hand on 2026-12-03; §7: the exit codes of an unknown id and a missing clip, what a promotion leaves out and refuses; §10: each number with its source, the re-localisation search's start and end distances, the carried-over camera height, the claims worded as measured); 2026-12-04 (§10: the chain on Kaggle, the results of `living_room`, the camera height as measured, whether the pre-flight warnings were right); 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
+- **Last updated:** 2026-12-12 (§10: a coverage setting for `living_room`, ADR-048 C3 B, built and not run: the setting, why 0.005, its price and its rollback, and how to read the run with the drive breakdown; after review: the render check's hole result restated, and what the breakdown's `verified` and `caveats` say); 2026-12-07 (§10: the re-localisation reading after ADR-041: the control's miss keeps the error from being put on the photos alone); 2026-12-05 (§6: COLMAP starts from an empty result, the folders moved by hand on 2026-12-03; §7: the exit codes of an unknown id and a missing clip, what a promotion leaves out and refuses; §10: each number with its source, the re-localisation search's start and end distances, the carried-over camera height, the claims worded as measured); 2026-12-04 (§10: the chain on Kaggle, the results of `living_room`, the camera height as measured, whether the pre-flight warnings were right); 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 This is the guide for the person holding the phone (S4 §5, carried over unchanged), then the steps to
@@ -627,10 +627,12 @@ output: 0.006 and under samples 20 of 20 goals on the stage's seed; 0.005 blocks
 63.6 %, leaves 20.52 m² of free floor (the largest piece 7.36 m²), samples 20, 18 and 20 goals on seeds 0, 1
 and 2, and executed A* reaches 20 of 20 on seed 0. What it costs, measured: at every setting that samples 20,
 76 to 85 % of the free floor is floor the default cut blocks (at 0.005, 15.81 of 20.52 m²), and that floor holds
-62 Gaussians per m² below 0.3 m against 1377 on open floor above the cut. A CPU render check from still poses on
-the added floor found no more holes than from kept floor on its denser 68 %, see-through frames on its
-thinnest 32 % (15 % of those frames over 5 %, none from kept floor), and on the middle band (C2, density 0.02
-to 0.1 of the cut's reference, 48 % of the added cells) frames far less sharp than from kept floor. Those
+62 Gaussians per m² below 0.3 m against 1377 on open floor above the cut. A CPU render check from still poses
+split the 1,980 cells that 0.005 adds by their own density against the cut's reference: B, 0.1 and above (399
+cells, 20 %); C2, 0.02 to 0.1 (951, 48 %); C1, under 0.02 (630, 32 %). The median hole share is zero in every
+band; 6 % of C2's frames and 15 % of C1's are over 5 % see-through, against none from kept floor and none from
+B; over all frames the comparison of B and of C2 with kept floor is inconclusive (each interval spans zero), and
+C2's frames are far less sharp than from kept floor. Those
 renders use SH0 colour on the CPU renderer, not the stage's gsplat with full SH, and still poses, not driven
 rollouts, so they are not gate evidence (`docs/03` §4.8). Rollback: delete the two keys from the scene file.
 
