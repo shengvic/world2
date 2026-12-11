@@ -343,7 +343,8 @@ def _stage_names(value: Any, key: str) -> tuple[str, ...]:
 
 
 def _at(data: Any, key: str) -> tuple[bool, Any]:
-    """(present, value) at a dotted key without a wildcard; unlike `select_values`, a null value is present."""
+    """(present, value) at a dotted key without a wildcard, its segments read as `select_values` reads them (a
+    numeric segment indexes a list); unlike `select_values`, a null value is present."""
     parent, _, leaf = key.rpartition(".")
     try:
         node = select_values(data, parent)[0] if parent else data
@@ -351,6 +352,8 @@ def _at(data: Any, key: str) -> tuple[bool, Any]:
         return False, None
     if isinstance(node, dict) and leaf in node:
         return True, node[leaf]
+    if isinstance(node, list) and leaf.isdigit() and int(leaf) < len(node):
+        return True, node[int(leaf)]
     return False, None
 
 

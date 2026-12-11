@@ -427,3 +427,23 @@ def test_stored_acceptance_reports_render_without_the_control_text() -> None:
         assert all("control" not in g["default"] for g in report["gates"]), name
         assert CONTROL not in docs_sync.gate_block(report) and CONTROL not in ar.to_markdown(report), name
         assert MISSES not in docs_sync.gate_block(report), name
+
+
+def test_the_score_cell_shows_the_control_reason_beside_the_count() -> None:
+    """A gate with both a count and a control, held back by the control: the cell gives the count and the reason."""
+    gate = _gate(count_key="n_frames", min_count=20)
+    cell = docs_sync._score_cell(evaluate_gate(gate, _m(0.05, 0.3, count=20)))
+    reason = f"{MISSES}: {CONTROL} is 0.3, not <= 0.1"
+    assert cell == f"0.05 · pending · 20 of 20 `n_frames` · {reason} · logged"
+
+
+def test_the_score_cell_takes_the_reason_from_the_exception_that_decides() -> None:
+    """The default is judged and fails, so the exception decides: the cell gives the exception's reason, once."""
+    held = evaluate_gate(_gate(), _m(0.2, 0.05), EXCEPTION, _m(0.05, 0.3))
+    assert held["status"] == "pending"
+    reason = f"{MISSES}: {CONTROL} is 0.3, not <= 0.1"
+    cell = docs_sync._score_cell(held)
+    assert cell == f"0.05 (ADR-999 another frame set; default 0.2) · pending · {reason} · logged"
+    # the default holds the verdict back on its own control: its reason, not the exception's
+    default_held = docs_sync._score_cell(evaluate_gate(_gate(), _m(0.2, 0.3), EXCEPTION, _m(0.05, 0.4)))
+    assert default_held.count(MISSES) == 1 and f"{CONTROL} is 0.3," in default_held

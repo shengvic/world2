@@ -28,7 +28,8 @@
 #   missing_key           optional dotted key of a list of what the value left out; a non-empty list is pending
 #                         ("incomplete sum"), a null list is pending ("no declared chain") (ADR-045)
 #   chain_key             optional, with missing_key: a dotted key of the declared chain the value was made for;
-#                         a chain that differs from the evidence map's `stages` is pending (ADR-046)
+#                         a chain that differs from the evidence map's `stages` is pending (ADR-046); both keys
+#                         read a numeric segment into a list as `evidence.key` does
 #   control_key           optional (numeric comparators): a dotted key of a control measured beside the value;
 #                         the value is judged only when the control meets the same comparator and threshold,
 #                         else pending; an absent, null or non-numeric control is pending too (ADR-048)

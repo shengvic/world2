@@ -617,3 +617,44 @@ def test_the_pages_show_why_a_changed_chain_is_held_back(tmp_path: Path) -> None
     assert CHANGED in docs_sync._score_cell(gate) and "pending" in docs_sync._score_cell(gate)
     assert CHANGED in docs_sync._gate_row(gate)[6]
     assert CHANGED in ar.to_markdown(report)
+
+
+# --- keys that index a list ------------------------------------------------------------------------------------
+
+
+def _build_indexed(tmp_path: Path, data: Any, **keys: str) -> dict[str, Any]:
+    """A gate whose `missing_key` or `chain_key` takes a numeric segment into a list, judged with map stages
+    `[recon, proxy]`."""
+    entry = {k: v for k, v in ENTRY.items() if k != "requires_stage"}
+    entry.update({"evidence": {"source": "eval_report", "key": "total"}, "missing_key": "missing", **keys})
+    ev = tmp_path / "ev"
+    (ev / REPORT).parent.mkdir(parents=True, exist_ok=True)
+    (ev / REPORT).write_text(json.dumps(data))
+    emap_file = tmp_path / f"{SCENE}.yaml"
+    emap_file.write_text(yaml.safe_dump({
+        "scene": SCENE, "kind": "real", "stages": ["recon", "proxy"], "synthetic": "simroom",
+        "sources": {"eval_report": {"path": REPORT, "base": "evidence"}},
+    }, sort_keys=False))  # fmt: skip
+    context = ar.Context(evidence_root=ev, repo_root=tmp_path, attestations=[], attestations_path="a.yaml")
+    return ar.build_report(_register(tmp_path, entry), [], ar.load_evidence_map(emap_file), context, generated=CLEAN)
+
+
+def test_a_chain_key_into_a_list_is_compared(tmp_path: Path) -> None:
+    behind = {"total": 2, "missing": [], "chains": [["recon"]]}
+    short = _only(_build_indexed(tmp_path / "a", behind, chain_key="chains.0"))
+    assert short["status"] == "pending" and short["default"]["passes"] is None
+    assert short["default"]["reason"] == f"{CHANGED}: in the map only: proxy; in the report only: none (chains.0)"
+    bad = _only(_build_indexed(tmp_path / "b", {"total": 2, "missing": [], "chains": ["bad"]}, chain_key="chains.0"))
+    assert bad["status"] == "pending"
+    assert bad["default"]["reason"] == f"{REPORT}: chains.0: expected a list of stage names, got 'bad'"
+    equal = {"total": 2, "missing": [], "chains": [["proxy", "recon"]]}
+    assert _only(_build_indexed(tmp_path / "c", equal, chain_key="chains.0"))["status"] == "pass"
+
+
+def test_a_missing_key_into_a_list_is_read(tmp_path: Path) -> None:
+    listed = _only(_build_indexed(tmp_path / "a", {"total": 2, "lists": [["proxy"]]}, missing_key="lists.0"))
+    assert listed["status"] == "pending" and listed["default"]["reason"] == f"{SHORT} proxy (lists.0)"
+    empty = _only(_build_indexed(tmp_path / "b", {"total": 2, "lists": [[]]}, missing_key="lists.0"))
+    assert empty["status"] == "pass" and "reason" not in empty["default"]
+    null = _only(_build_indexed(tmp_path / "c", {"total": 2, "lists": [None]}, missing_key="lists.0"))
+    assert null["status"] == "pending" and null["default"]["reason"] == "no declared chain (lists.0 is null)"
