@@ -267,6 +267,46 @@ def test_stage_with_a_skipped_ablation_is_partial(
     assert metrics["complete"] is False and manifest["status"] == "partial"
 
 
+@pytest.mark.slow
+def test_replay_inputs_are_what_planning_success_was_handed(
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stage's `replay_inputs` (what the drive breakdown replays with) equal the fps and tubelet every
+    `planning_success` call ran with, the headline and an ablation alike, and the sha256 of the proxy files it read."""
+    import functools
+    import inspect
+
+    from world2.common.io import sha256_file
+    from world2.common.paths import Workspace
+    from world2.eval import planning_eval
+
+    seen: list[tuple[int, int]] = []
+    real = planning_eval.planning_success
+
+    @functools.wraps(real)
+    def spy(*a: Any, **k: Any) -> Any:
+        bound = inspect.signature(real).bind(*a, **k)
+        bound.apply_defaults()
+        seen.append((int(bound.arguments["fps"]), int(bound.arguments["encoder"].tubelet)))
+        return real(*a, **k)
+
+    monkeypatch.setattr(planning_eval, "planning_success", spy)
+    root = Path(shutil.copytree(upstream, tmp_path / "ws"))
+    metrics, _ = _run_plan_eval(root, monkeypatch, episodes=[None], ablations={"gt": {"localization": "gt"}})
+    rec = metrics["replay_inputs"]
+    assert len(seen) == 2 and set(seen) == {(rec["fps"], rec["tubelet"])}
+    prox = Workspace(root).stage_dir("proxy", SCENE, create=False)
+    assert rec == {
+        "schema": "world2.replay-inputs/1",
+        "fps": rec["fps"],
+        "tubelet": rec["tubelet"],
+        "proxy": {
+            "scene_program_sha256": sha256_file(prox / "scene_program.json"),
+            "splats_sha256": sha256_file(prox / "splats.pt"),
+        },
+    }
+
+
 # --- the gate ---------------------------------------------------------------------------------------------------
 
 ENTRY: dict[str, Any] = {

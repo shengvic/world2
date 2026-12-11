@@ -1508,6 +1508,23 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             program, splats.means.cpu().numpy(), min_frac=float(ctx.cfg.get("coverage_min_frac", 0.1))
         )
     renderer, encoder = ctx.renderer(), _encoder(ctx)
+    # what the drive breakdown replays the run with (world2.replay-inputs/1, docs/01): the executor's fps is
+    # planning_success's default, since plan_protocol passes none; its tubelet is this encoder's; the proxy files are
+    # the ones this run read. A protocol ablation changes neither number.
+    import inspect
+
+    from world2.common.io import sha256_file
+    from world2.eval.planning_eval import planning_success
+
+    out["replay_inputs"] = {
+        "schema": "world2.replay-inputs/1",
+        "fps": int(inspect.signature(planning_success).parameters["fps"].default),
+        "tubelet": int(encoder.tubelet),
+        "proxy": {
+            "scene_program_sha256": sha256_file(prox / "scene_program.json"),
+            "splats_sha256": sha256_file(prox / "splats.pt"),
+        },
+    }
     # the protocol: every planning_success argument a protocol ablation may override (ADR-014)
     protocol = headline_protocol(ctx.cfg)
 

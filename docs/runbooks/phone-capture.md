@@ -647,9 +647,9 @@ episodes wholly on default floor (`default_floor`) beside that of episodes with 
 completed episode reads `measurable: false` with null rates, never 0.0 (ADR-043). Then read `verified`. A run
 that records `replay_inputs` (the executor's fps and tubelet and the proxy files' sha256) is replayed with them,
 a proxy whose files differ or a `--tubelet` that differs is refused, and `verified` reads true for `timing` and
-`proxy_content`. No stage writes that record yet, so every run today, the stored one included, reads `verified`
-false with `caveats`: the replay assumes fps 12 and tubelet 2, and the proxy is matched by commit and scene only,
-so a different proxy output of the same commit is not caught. It reads the run and the proxy output and writes
+`proxy_content`. `jepa_plan_eval` writes that record, so the coming run has it; a run from before it, the stored
+one included, reads `verified` false with `caveats`: the replay assumes fps 12 and tubelet 2, and the proxy is
+matched by commit and scene only, so a different proxy output of the same commit is not caught. It reads the run and the proxy output and writes
 only the file named by `--out`; it is a reading aid, not gate evidence (`docs/03` §4.8).
 
 **Re-localisation on real photos.** 40 of the 71 held-out frames, each started from its COLMAP pose moved

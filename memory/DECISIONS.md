@@ -2854,8 +2854,8 @@ stay with its unit tests or be reverted with them. No stored report needs a migr
 > (ADR-043). A run whose metrics hold `replay_inputs` (`world2.replay-inputs/1`: the executor's fps and tubelet and
 > the sha256 of the proxy's program and splats) is replayed with those and refused on a differing tubelet or proxy
 > file, and reads `verified` true; a run without it is read at fps 12 and tubelet 2 with the proxy matched by commit
-> and scene only, and reads `verified` false with `caveats` that say so. No stage writes that record yet. The
-> stage's code and every stored output are unchanged; on the stored `living_room` run all four planning blocks read
+> and scene only, and reads `verified` false with `caveats` that say so. `jepa_plan_eval` writes that record, its
+> only change; every stored output is unchanged; on the stored `living_room` run all four planning blocks read
 > not measurable (20 of 20 skipped), with `verified` false, and the split there is trivial because that run
 > predates the key. No GPU run was made and nothing is accepted. Two things stay the owner's: the word for the GPU run
 > (rollouts through `jepa_plan_eval`, about 2.1 h on the free T4 `[estimate]`), and whether a key in a scene file is
