@@ -819,25 +819,41 @@ def _is_number(node: ast.expr | None) -> bool:
     return isinstance(node, ast.Constant) and type(node.value) in (int, float)
 
 
-def _yaw_noise_numbers(src: Path) -> list[tuple[str, int, str]]:
-    """Every numeric literal bound to ``yaw_noise`` in the package, as ``(path, line, kind)``: a keyword argument
-    (``f(yaw_noise=0.8)``), a parameter default, a ``"yaw_noise"`` dict key, an assignment or class field, or the
-    default of ``.get("yaw_noise", 0.8)`` / ``.pop`` / ``.setdefault``. The dict assigned to
-    ``STAGE_POLICY_DEFAULTS`` is reported with that kind; it is the one allowed copy."""
-    found: list[tuple[str, int, str]] = []
+# the policy keys of ``stages.STAGE_POLICY_DEFAULTS`` and the literal each takes (a bool is not a number)
+POLICY_KEYS = {"yaw_noise": "number", "backoff_speed": "number", "blocked_correction": "string"}
+
+
+def _is_policy_literal(node: ast.expr | None, key: str) -> bool:
+    if POLICY_KEYS[key] == "string":
+        return isinstance(node, ast.Constant) and isinstance(node.value, str)
+    return _is_number(node)
+
+
+def _policy_literals(src: Path) -> list[tuple[str, int, str, str]]:
+    """Every literal bound to a policy key in the package (a number for ``yaw_noise`` and ``backoff_speed``, a
+    string for ``blocked_correction``), as ``(path, line, key, kind)``: a keyword argument (``f(yaw_noise=0.8)``), a
+    parameter default, a dict key, an assignment or class field, or the default of ``.get("yaw_noise", 0.8)`` /
+    ``.pop`` / ``.setdefault``. Only the name of the key counts, so ``yaw_source="head"`` or a comparison with
+    ``"posterior"`` is not one. The dict assigned to ``STAGE_POLICY_DEFAULTS`` is reported with that kind, the one
+    allowed copy; the dicts inside the value assigned to ``ARMS`` with kind ``ARMS`` (each arm's own setting of
+    ``blocked_correction``, which no default stands in for)."""
+    found: list[tuple[str, int, str, str]] = []
     for f in sorted(src.rglob("*.py")):
         path = f.relative_to(src).as_posix()
         tree = ast.parse(f.read_text(encoding="utf-8"), filename=str(f))
-        allowed: set[int] = set()
+        allowed: dict[int, str] = {}
         for node in ast.walk(tree):
-            if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Dict):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                if any(isinstance(t, ast.Name) and t.id == "STAGE_POLICY_DEFAULTS" for t in targets):
-                    allowed.add(id(node.value))
+                names = {t.id for t in targets if isinstance(t, ast.Name)}
+                if "STAGE_POLICY_DEFAULTS" in names and isinstance(node.value, ast.Dict):
+                    allowed[id(node.value)] = "STAGE_POLICY_DEFAULTS"
+                if "ARMS" in names and isinstance(node.value, ast.Dict):
+                    allowed.update((id(d), "ARMS") for d in node.value.values if isinstance(d, ast.Dict))
         for node in ast.walk(tree):
-            hits: list[tuple[int, str]] = []
-            if isinstance(node, ast.keyword) and node.arg == "yaw_noise" and _is_number(node.value):
-                hits.append((node.value.lineno, "keyword"))
+            hits: list[tuple[int, str, str]] = []
+            if isinstance(node, ast.keyword) and node.arg in POLICY_KEYS and _is_policy_literal(node.value, node.arg):
+                hits.append((node.value.lineno, node.arg, "keyword"))
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                 a = node.args
                 positional = [*a.posonlyargs, *a.args]
@@ -845,24 +861,74 @@ def _yaw_noise_numbers(src: Path) -> list[tuple[str, int, str]]:
                     *zip(positional[len(positional) - len(a.defaults) :], a.defaults, strict=True),
                     *zip(a.kwonlyargs, a.kw_defaults, strict=True),
                 ]
-                hits += [(d.lineno, "parameter") for arg, d in pairs if arg.arg == "yaw_noise" and d and _is_number(d)]
+                hits += [
+                    (d.lineno, arg.arg, "parameter")
+                    for arg, d in pairs
+                    if arg.arg in POLICY_KEYS and d and _is_policy_literal(d, arg.arg)
+                ]
             elif isinstance(node, ast.Dict):
-                kind = "STAGE_POLICY_DEFAULTS" if id(node) in allowed else "dict"
+                kind = allowed.get(id(node), "dict")
                 for k, v in zip(node.keys, node.values, strict=True):
-                    if isinstance(k, ast.Constant) and k.value == "yaw_noise" and _is_number(v):
-                        hits.append((v.lineno, kind))
-            elif isinstance(node, (ast.Assign, ast.AnnAssign)) and _is_number(node.value):
+                    if isinstance(k, ast.Constant) and k.value in POLICY_KEYS and _is_policy_literal(v, k.value):
+                        hits.append((v.lineno, k.value, kind))
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 names = [t.id if isinstance(t, ast.Name) else getattr(t, "attr", None) for t in targets]
-                if "yaw_noise" in names:
-                    hits.append((node.lineno, "assignment"))
+                hits += [
+                    (node.lineno, n, "assignment")
+                    for n in names
+                    if n in POLICY_KEYS and _is_policy_literal(node.value, n)
+                ]
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and len(node.args) >= 2:
-                key, default = node.args[0], node.args[1]
-                is_key = isinstance(key, ast.Constant) and key.value == "yaw_noise"
-                if node.func.attr in ("get", "pop", "setdefault") and is_key and _is_number(default):
-                    hits.append((default.lineno, f".{node.func.attr} default"))
-            found += [(path, line, kind) for line, kind in hits]
+                first, default = node.args[0], node.args[1]
+                name = first.value if isinstance(first, ast.Constant) else None
+                is_key = name in POLICY_KEYS and _is_policy_literal(default, name)
+                if node.func.attr in ("get", "pop", "setdefault") and is_key:
+                    hits.append((default.lineno, name, f".{node.func.attr} default"))
+            found += [(path, line, key, kind) for line, key, kind in hits]
     return sorted(found)
+
+
+def test_the_policy_literal_scan_finds_each_copy_and_no_other_parameter(tmp_path: Path) -> None:
+    """The scan behind the one-source test: every way of binding a literal to a policy key is found, while
+    ``yaw_source="head"``, comparisons, non-literal values, ``None`` and the other keys of a dict are not."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "m.py").write_text(
+        """STAGE_POLICY_DEFAULTS = {"blocked_correction": "head", "backoff_speed": -0.5, "yaw_noise": 0.8}
+ARMS = {"head": {"blocked_weight": 2.0, "blocked_correction": "head"}}
+
+
+def f(blocked_correction="head", yaw_source="head", backoff_speed=-0.5, *, yaw_noise=0.8, image=(64, 48)):
+    if blocked_correction == "posterior" or yaw_source == "head":
+        return {"blocked_correction": "none", "localization": "gt", "yaw_noise": True}
+    g(blocked_correction="posterior", yaw_source="command", backoff_speed=STAGE_POLICY_DEFAULTS["backoff_speed"])
+    cfg.get("backoff_speed", -0.5)
+    cfg.get("yaw_source", "head")
+    cfg.setdefault("blocked_correction", "head")
+    cfg.get("yaw_noise", None)
+    self.yaw_noise = 0.8
+    yaw_source = "head"
+    backoff_speed: float = -0.25
+    blocked_correction = cfg["blocked_correction"]
+""",
+        encoding="utf-8",
+    )
+    m = "sub/m.py"
+    assert _policy_literals(tmp_path) == [
+        (m, 1, "backoff_speed", "STAGE_POLICY_DEFAULTS"),
+        (m, 1, "blocked_correction", "STAGE_POLICY_DEFAULTS"),
+        (m, 1, "yaw_noise", "STAGE_POLICY_DEFAULTS"),
+        (m, 2, "blocked_correction", "ARMS"),
+        (m, 5, "backoff_speed", "parameter"),
+        (m, 5, "blocked_correction", "parameter"),
+        (m, 5, "yaw_noise", "parameter"),
+        (m, 7, "blocked_correction", "dict"),
+        (m, 8, "blocked_correction", "keyword"),
+        (m, 9, "backoff_speed", ".get default"),
+        (m, 11, "blocked_correction", ".setdefault default"),
+        (m, 13, "yaw_noise", "assignment"),
+        (m, 15, "backoff_speed", "assignment"),
+    ]
 
 
 def test_stage_policy_is_the_one_source_of_the_policy_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -898,10 +964,14 @@ def test_stage_policy_is_the_one_source_of_the_policy_defaults(monkeypatch: pyte
     for f in (src / "stages.py", src / "eval" / "blocked_motion.py"):
         assert not literal.findall(f.read_text()), f
     assert "yaw_noise" not in bm.DEFAULTS
-    # [337] (a): no other copy of the yaw-noise default anywhere in the package; only STAGE_POLICY_DEFAULTS holds it
-    copies = _yaw_noise_numbers(src)
-    assert [c for c in copies if c[2] != "STAGE_POLICY_DEFAULTS"] == [], copies
-    assert [(path, kind) for path, _, kind in copies] == [("stages.py", "STAGE_POLICY_DEFAULTS")], copies
+    # [337] (a): no other copy of a policy default anywhere in the package; only STAGE_POLICY_DEFAULTS holds them,
+    # beside the arms' own settings of blocked_correction in blocked_motion.ARMS
+    copies = _policy_literals(src)
+    assert [c for c in copies if c[3] not in ("STAGE_POLICY_DEFAULTS", "ARMS")] == [], copies
+    defaults = [(path, key) for path, _, key, kind in copies if kind == "STAGE_POLICY_DEFAULTS"]
+    assert defaults == [("stages.py", key) for key in sorted(stages.STAGE_POLICY_DEFAULTS)], copies
+    arms = [(path, key) for path, _, key, kind in copies if kind == "ARMS"]
+    assert arms == [("eval/blocked_motion.py", "blocked_correction")] * len(bm.ARMS), copies
 
 
 def test_planning_success_draws_with_the_stage_yaw_noise_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -928,6 +998,87 @@ def test_planning_success_draws_with_the_stage_yaw_noise_default(monkeypatch: py
     with pytest.raises(DrawnError):
         pe.planning_success(room.program, assets, CpuSplatRenderer(), enc, model, None, n_goals=1, yaw_noise=0.5)
     assert seen == [0.25, 0.5]
+
+
+def test_planning_success_takes_the_stage_blocked_correction_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[337] (a): ``planning_success`` without ``blocked_correction`` uses
+    ``STAGE_POLICY_DEFAULTS["blocked_correction"]``, not a second copy; a value passed in is used as given."""
+    from world2 import stages
+    from world2.eval import planning_eval as pe
+    from world2.render.backend import CpuSplatRenderer
+
+    class DrawnError(Exception):
+        pass
+
+    def no_draw(*args: Any, **kwargs: Any) -> Any:
+        raise DrawnError
+
+    room, assets, enc, model = _tiny_world()
+    with monkeypatch.context() as mp:
+        mp.setitem(stages.STAGE_POLICY_DEFAULTS, "blocked_correction", "maybe")
+        with pytest.raises(ValueError, match="got 'maybe'"):
+            pe.planning_success(room.program, assets, CpuSplatRenderer(), enc, model, None, n_goals=1)
+        mp.setattr(pe, "sample_episodes", no_draw)
+        with pytest.raises(DrawnError):  # passed in, the value is checked and used, and the episodes are drawn
+            pe.planning_success(
+                room.program, assets, CpuSplatRenderer(), enc, model, None, n_goals=1, blocked_correction="head"
+            )
+
+
+def test_planning_success_backs_off_at_the_stage_backoff_speed_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[337] (a): ``planning_success`` without ``backoff_speed`` reverses at ``STAGE_POLICY_DEFAULTS["backoff_speed"]``,
+    not at a second copy; a value passed in is used as given. The back-off scenario of ``test_jepa``: full speed
+    into the table, reversing after 3 blocked steps; the first back-off step's override holds the speed."""
+    from world2 import stages
+    from world2.capture.synthetic import SimRoomSpec, make_simroom
+    from world2.eval import planning_eval as pe
+    from world2.jepa.encoder import TinyEncoder
+    from world2.jepa.planner import CemConfig
+    from world2.jepa.predictor import ActionConditionedPredictor, PredictorConfig
+    from world2.render.backend import CpuSplatRenderer
+    from world2.render.compositor import SceneAssets
+
+    class BackedOffError(Exception):
+        pass
+
+    speeds: list[float] = []
+
+    def spy(model: Any, z_ctx: Any, override: Any, *args: Any, **kwargs: Any) -> Any:
+        speeds.append(float(override[0, 0]))
+        raise BackedOffError
+
+    monkeypatch.setattr(pe, "evaluate_sequence", spy)
+    table = make_simroom(SimRoomSpec(spacing=0.25, image_w=32, image_h=24, n_ring=4, n_corner=0, objects=["table"]))
+    t_assets = SceneAssets.from_program(table.program, table.gaussians, spacing=0.25)
+    t_enc = TinyEncoder(latent_dim=8, size=16, tubelet=2, grid=(2, 2))
+    t_model = ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=4, d_model=32, n_layers=1, n_heads=4))
+    full_speed = CemConfig(
+        horizon=2,
+        n_samples=4,
+        n_elite=2,
+        n_iter=1,
+        action_low=[1.0, 0.0],
+        action_high=[1.0, 0.0],
+        pose_anchor="current",
+    )
+    common: dict[str, Any] = {
+        "cem": full_speed,
+        "max_steps": 12,
+        "fps": 4,
+        "image": (32, 24),
+        "context": 2,
+        "clip_len": 4,
+        "yaw_noise": 0.0,
+        "waypoints": False,
+        "localization": "gt",
+        "goals": [(np.array([-1.6, -0.4]), np.array([1.6, -0.4]))],  # straight through the table at the origin
+        "backoff_after": 3,
+    }
+    monkeypatch.setitem(stages.STAGE_POLICY_DEFAULTS, "backoff_speed", -0.3)
+    for given in ({}, {"backoff_speed": -0.7}):
+        with pytest.raises(BackedOffError):
+            pe.planning_success(table.program, t_assets, CpuSplatRenderer(), t_enc, t_model, None, **common, **given)
+    assert speeds == pytest.approx([-0.3, -0.7])
 
 
 def test_unfrozen_profile_raises_before_any_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

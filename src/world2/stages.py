@@ -1252,8 +1252,9 @@ def headline_protocol(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 # the stage's policy defaults where its config sets no value (S2 final review [111], [199]): one copy, read by
-# ``plan_protocol``, ``stage_jepa_plan_eval``, ``stage_blocked_motion`` and ``blocked_motion`` (``build_arm``,
-# ``default_policy_arm``, ``freeze``, ``replay-check``)
+# ``plan_protocol``, ``stage_jepa_plan_eval``, ``stage_blocked_motion``, ``blocked_motion`` (``build_arm``,
+# ``default_policy_arm``, ``freeze``, ``replay-check``, ``backoff_coverage``) and ``planning_success`` (a policy
+# value not passed in, [337] a)
 STAGE_POLICY_DEFAULTS: dict[str, Any] = {"blocked_correction": "head", "backoff_speed": -0.5, "yaw_noise": 0.8}
 
 
@@ -1760,7 +1761,7 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
             p_in["posterior_margin"] = float(fix_b["margin"])
         p, cem = bm.build_arm(p_in, dict(cfg.get("cem", {}) or {}), arm)
         if p["blocked_correction"] == "posterior" and "posterior_margin" not in p:
-            policy = {"blocked_weight": float(cem.blocked_weight), "blocked_correction": "posterior"}
+            policy = {"blocked_weight": float(cem.blocked_weight), "blocked_correction": p["blocked_correction"]}
             policy.update(posterior_margin=None, backoff_speed=float(p["backoff_speed"]))
         else:
             w, corr, margin, arm_speed = bm._policy(p, cem)

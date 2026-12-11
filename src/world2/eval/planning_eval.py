@@ -453,10 +453,10 @@ def planning_success(
     goals: Sequence[tuple[np.ndarray, np.ndarray]] | None = None,
     backoff_after: int = 0,
     backoff_steps: int = 2,
-    backoff_speed: float = -0.5,
+    backoff_speed: float | None = None,
     reloc: RelocConfig | None = None,
     probe: dict[str, Any] | None = None,
-    blocked_correction: str = "head",
+    blocked_correction: str | None = None,
     *,
     posterior_margin: float | None = None,
     should_stop: Callable[[], bool] | None = None,
@@ -501,14 +501,15 @@ def planning_success(
     Per goal the eval records the head's probability for every executed step next to the truth
     (``blocked_pred_trace`` / ``blocked_true_trace``) and scores it (``blocked_head``).
     ``blocked_correction`` (S2, one of ``BLOCKED_CORRECTIONS``) says what corrects the dead-reckoning
-    step: ``"head"`` (the default; the rotation-only rule above), ``"none"`` (the head's prediction is
+    step: ``"head"`` (the rotation-only rule above), ``"none"`` (the head's prediction is
     recorded but never holds the estimate; ``cem.blocked_weight`` is independent of it) or ``"posterior"``
     (fix B, S2 §6.4 B: after every executed step the post-step context is encoded, and ``posterior_check``
     compares its last latent with the predictor's first-step predictions under the commanded action and under its
     rotation only; when ``d_cmd - d_rot > posterior_margin`` the robot is taken to have stayed and the
     dead-reckoning step is rotation-only, the head's probability playing no part; ``posterior_margin`` is
     required, a ``None`` margin raises ``ValueError``; without a pose head the check runs and is recorded but
-    never corrects, the dead-reckoning step then being the commanded kinematics). Only under ``posterior`` the
+    never corrects, the dead-reckoning step then being the commanded kinematics); ``None``, the default, takes
+    ``stages.STAGE_POLICY_DEFAULTS["blocked_correction"]`` (``"head"``), the one copy. Only under ``posterior`` the
     per-goal row carries
     ``posterior_trace``: one record per executed step, ``{"posterior_stayed", "d_cmd", "d_rot"}`` (floats
     unrounded, as ``blocked_pred_trace``). Encoder calls per episode: 1 + S under ``head`` / ``none`` (goal
@@ -522,7 +523,8 @@ def planning_success(
 
     **Back-off** (``backoff_after`` > 0): after ``backoff_after`` consecutive planner steps that each
     had a blocked move, the robot reverses for ``backoff_steps`` steps at ``backoff_speed`` (a
-    normalised speed, no rotation) instead of planning, then the carrot path is re-planned from the
+    normalised speed, no rotation; ``None``, the default, takes ``stages.STAGE_POLICY_DEFAULTS["backoff_speed"]``,
+    the one copy) instead of planning, then the carrot path is re-planned from the
     estimate; the head still predicts the executed motion for dead reckoning (``evaluate_sequence``).
     The wedged misses (room v8 goal 10: 67 blocked moves of 80) press into the band for the whole
     episode because the carrot keeps pulling through it.
@@ -558,10 +560,16 @@ def planning_success(
     why, and every rate and mean is ``None`` (never 0.0 or NaN); with one or more every other key is as before."""
     if max_steps <= 0 or fps <= 0 or goal_radius <= 0:
         raise ValueError("max_steps, fps and goal_radius must be positive")
-    if yaw_noise is None:  # the stage's default, one copy (S2 [337] a); imported lazily like every `world2.stages` use
-        from world2.stages import STAGE_POLICY_DEFAULTS
+    # a policy value not passed in is the stage's default, one copy (S2 [337] a); imported lazily like every
+    # `world2.stages` use
+    from world2.stages import STAGE_POLICY_DEFAULTS
 
+    if yaw_noise is None:
         yaw_noise = float(STAGE_POLICY_DEFAULTS["yaw_noise"])
+    if backoff_speed is None:
+        backoff_speed = float(STAGE_POLICY_DEFAULTS["backoff_speed"])
+    if blocked_correction is None:
+        blocked_correction = str(STAGE_POLICY_DEFAULTS["blocked_correction"])
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
     if localization not in LOCALIZATIONS:
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")

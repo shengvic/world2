@@ -905,6 +905,20 @@ def test_backoff_coverage_fires_with_the_p90_replacement(d_rollouts: Path) -> No
     assert r3["p90_abs_v"] == pytest.approx(0.56) and r3["replacement_speed"] == -0.56
 
 
+def test_backoff_coverage_takes_the_back_off_speed_from_the_stage_defaults(
+    d_rollouts: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[337] (a): without ``backoff_speed`` the coverage is measured at ``STAGE_POLICY_DEFAULTS["backoff_speed"]``,
+    not at a second copy of the number."""
+    from world2 import stages
+
+    names = ["r0", "r1", "r2"]
+    monkeypatch.setitem(stages.STAGE_POLICY_DEFAULTS, "backoff_speed", -0.9)
+    r = bm.backoff_coverage(d_rollouts, names)
+    assert r == bm.backoff_coverage(d_rollouts, names, backoff_speed=-0.9) and r["fires"] is True
+    assert bm.backoff_coverage(d_rollouts, names, backoff_speed=-0.5)["fires"] is False
+
+
 def test_backoff_coverage_one_percent_and_near_edges(d_rollouts: Path) -> None:
     names = ["r0", "r1", "r2"]
     # near_frac 5/7 and min_frac 5/7: not below it, so no fire; just above it, fires
