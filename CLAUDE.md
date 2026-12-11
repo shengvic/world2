@@ -148,7 +148,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033,
   ADR-035, ADR-036 and ADR-037; ADR-038 (accepted with corrections by ADR-040) and ADR-039 (split: its text is
   history); then ADR-040, ADR-041 and ADR-043 (accepted 2026-12-07), ADR-042 (superseded by ADR-044; its text is history),
-  ADR-044 (B1 to B4 accepted by ADR-045, part C open) and ADR-045 (accepted 2026-12-09); ADR-034 is unused).
+  ADR-044 (B1 to B4 accepted by ADR-045, part C open), ADR-045 (accepted 2026-12-09) and ADR-046 (proposed
+  2026-12-11: check the report's `gpu_hours.chain` against the evidence map); ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |
