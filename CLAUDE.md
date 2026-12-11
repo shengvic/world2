@@ -12,7 +12,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **Audited baseline (S1 built, 2026-11-16; not accepted):** the gate register `configs/gates.yaml` and
   `world2 acceptance` give one report per scene, `docs/results/<scene>.acceptance.json`; the README scoreboard and the
   results-page gate blocks are generated from them (`make docs-check`). Since the S1 closure (2026-11-17; reports
-  regenerated 2026-12-10 UTC at `9b66c11` (`main`, the merge of PR #7, CI green), with the S2, S3 and S4 gates, from a
+  regenerated 2026-12-11 UTC at `9ca062d` (`main`, the merge of PR #9, CI green), with the S2, S3 and S4 gates, from a
   clean tree; every verdict as on 2026-11-23 at `8f177d4`) all three scenes read `pending`: room 23 pass · 0 fail · 2
   pending · 2 exception · 5 not in scope (the S4 gates; its page is built from the clean eval kernel
   `shengruan/world2-eval-mipnerf360-room-clean` v3, which mounts `refiner_probe`; `M6.report_regenerated` passes; 6
@@ -22,20 +22,22 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   (ADR-023, shared-prefix, 0.0746 dB vs default 0.1535 dB) and `M3.depth_alignment` (ADR-024, dense-profile run v1,
   20/20 views, 1.745 cm vs default 2.362 cm). Open: `M1.ply_opens` (owner attestation), `M3.silhouette_alignment`
   (owner decision), garden `M1.resume_*` and `M3.throughput` (no garden run). `M0.check_green` passes on room and
-  garden: `make check-record` wrote the record for `9b66c11` from CI run 48583409484 (the push to `main`; the records
-  for `91d6b75` and `8f177d4` are kept as `out/validation/check-record.91d6b75.json` and `check-record.8f177d4.json`);
-  it counts only while that commit is HEAD at report time, so a later commit needs a new record, and the commit that
-  carries these reports is already later. Room blocked motion fails closed-loop (AUROC 0.237, recall 0/5;
+  garden: `make check-record` wrote the record for `9ca062d` from CI run 48714510282 (the push to `main`; the records
+  for `9b66c11`, `91d6b75` and `8f177d4` are kept as `out/validation/check-record.9b66c11.json`,
+  `check-record.91d6b75.json` and `check-record.8f177d4.json`); it counts only while that commit is HEAD at report
+  time, so a later commit needs a new record, and the commit that carries these reports is already later. Room
+  blocked motion fails closed-loop (AUROC 0.237, recall 0/5;
   outside the register; logged, not binding, ADR-013; measured again by S2, below), while the register's logged gate
-  `M4.blocked_auroc` reads offline 0.9614 pass; garden M4 gates are split `legacy`. Latest checks on `9b66c11`
-  (2026-12-10): `make check-record` passes 1399 CPU tests (1 deselected; 455.08 s of pytest) and full CPU e2e passes;
-  CI run 48583409484 on `main` is green (`viewer`, `check (3.11)` and `check (3.13)` succeed, 1393 passed, 6 skipped,
+  `M4.blocked_auroc` reads offline 0.9614 pass; garden M4 gates are split `legacy`. Latest checks on `9ca062d`
+  (2026-12-11): `make check-record` passes 1417 CPU tests (1 deselected; 502.55 s of pytest) and full CPU e2e passes;
+  CI run 48714510282 on `main` is green (`viewer`, `check (3.11)` and `check (3.13)` succeed, 1411 passed, 6 skipped,
   1 deselected on each Python). INT-1 measured `make check` at a median 745 s wall; its pytest time (median 425 s,
   376 s at best) is 3 to 4 times the 2-minute limit of NFR-2. `make check-fast` is the edit loop and carries NFR-2's
-  limit (ADR-038, accepted with corrections by ADR-040 on 2026-12-07): on `main` at `9b66c11` (2026-12-10) 40 to 41 s
-  wall for 1171 of 1400 tests; at `91d6b75` (2026-12-10) 37 to 39 s for 1151 of 1380 and 38 s with no Node on `PATH`,
-  so S5-A11 is met; earlier 42 to 46 s on `d85f87e` (2026-11-23) and 40 to 72 s on the integration branch
-  (2026-12-07). `make check`, `make test`, `make check-record` and CI stay the full suite.
+  limit (ADR-038, accepted with corrections by ADR-040 on 2026-12-07): on `main` at `9ca062d` (2026-12-11) 45 to 46 s
+  wall for 1189 of 1418 tests; at `9b66c11` (2026-12-10) 40 to 41 s for 1171 of 1400; at `91d6b75` (2026-12-10) 37
+  to 39 s for 1151 of 1380 and 38 s with no Node on `PATH`, so S5-A11 is met; earlier 42 to 46 s on `d85f87e`
+  (2026-11-23) and 40 to 72 s on the integration branch (2026-12-07). `make check`, `make test`, `make check-record`
+  and CI stay the full suite.
   Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3, S4 and S5 are on `main` (below). The
   owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` = `173bfb5`); that accepts ADR-036 (ADR-037) and no spec. The
   first CI run of `173bfb5` failed in two test defects; the fix (`c5a27c5`, tests only) was merged by the owner as
@@ -44,8 +46,13 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   and 045) on 2026-12-10 (`main` = `91d6b75`, tree identical to `192d73f`'s); it accepts no spec. On 2026-12-10 the
   owner merged PR #6 (`eval/record-after-pr5`: the record for `91d6b75` and the reports made with it; `main` =
   `0f03d71`) and PR #7 (`fix/deferred-findings`: five findings deferred from the reviews of PR #5 and PR #6; `main` =
-  `9b66c11`, tree identical to `4a9093a`'s); PR #7 accepts no spec and no ADR. The branch `eval/record-after-pr7` (the
-  record for `9b66c11` and the reports made with it) is not pushed. The spec branches and `codex/new-approach` are
+  `9b66c11`, tree identical to `4a9093a`'s); PR #7 accepts no spec and no ADR. On 2026-12-11 the owner merged PR #8
+  (`eval/record-after-pr7`: the record for `9b66c11` and the reports made with it; `main` = `4c0b7da`, tree identical
+  to `daec90d`'s) and PR #9 (`fix/deferred-findings-2`: the report page's own `.json`, the exception count condition,
+  the policy defaults, ADR-046 proposed; `main` = `9ca062d`, tree identical to `b906ff2`'s); PR #9 accepts no spec and
+  no ADR. GitHub deletes a branch when its PR is merged (`delete_branch_on_merge`, since 2026-12-10), so
+  `eval/record-after-pr7` and `fix/deferred-findings-2` are gone from `origin`. The branch `eval/record-after-pr9` (the
+  record for `9ca062d` and the reports made with it) is not pushed. The spec branches and `codex/new-approach` are
   not on `origin` and no longer exist locally; their tips are in `main`'s history.
 - **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; on `main`, not accepted):**
   plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10, F1–F4, C1, final review, one fix

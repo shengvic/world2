@@ -2129,3 +2129,95 @@ in this tree (ADR-036).]
   marks; S5-A10 (the owner's bench); `trace.npz` holds no start/goal/yaw positions, so the S2 decide binds goal ids
   and the stage's pairing verdict only. The spec branches and `codex/new-approach` are not on `origin` and no longer
   exist locally; `eval/record-after-pr7` is local.
+
+## 2026-12-11 — PR #8 and PR #9 merged by the owner; `M0.check_green` recorded at `9ca062d`
+
+- Done: PR #8 (`eval/record-after-pr7`, head `daec90d`; the record for `9b66c11` and the reports made with it; one
+  review, approve, 4 Minor, all applied) was merged by the owner on 2026-12-11 at 03:01:12 UTC, merge commit
+  `4c0b7da`, its tree identical to that of `daec90d`; CI run 48702631898 (push to `main`, `4c0b7da`) succeeded
+  (`viewer`, `check (3.11)`, `check (3.13)`). No record was made at `4c0b7da`. Tidy-up, on the owner's go-ahead: since
+  2026-12-10 the repository deletes a branch on GitHub when its PR is merged (`delete_branch_on_merge`), and
+  `origin/eval/record-after-pr7` and `origin/fix/deferred-findings-2` went that way; on 2026-12-11 the local branch
+  `eval/record-after-pr7` and its worktree were removed, the worktree's git-ignored `out/` first copied to
+  `out/worktree-archive/2026-12-11/record-after-pr7/` in the main checkout.
+- PR #9 (`fix/deferred-findings-2`, head `b906ff2`, 5 commits over `daec90d`; "Fix: deferred findings 2 (report
+  page's own .json, exception count condition, policy defaults; ADR-046 proposed)") fixes the three code items the
+  last entry named as next and proposes ADR-046:
+  - `world2 report` takes as the page's own `.json` the evidence file that is the `.json` written beside `--out`, or
+    else `--json`, so the copy route of runbook §4 lists no gate of the page itself (it listed nine on the room); a
+    map's `repo` path is found under the repository, not under the working directory (`2785f8d`).
+  - A gate exception is held to the gate's count condition (`count_key`, `min_count`) as to its `missing_key`: too
+    few items read `pending`, zero items not measurable; no registered exception names a gate with a count, so no
+    stored verdict moves (`c5576e1`; `docs/03` §2, `docs/01`).
+  - ADR-046 (proposed): a register field `chain_key` on `S4.gpu_hours`, with which the acceptance step would compare the
+    report's `gpu_hours.chain` with the evidence map's stages and read `pending` on a mismatch (ADR-045 limit (a)); no
+    code built (`672b623`).
+  - `planning_success` and `blocked_motion.backoff_coverage` take `backoff_speed` and `blocked_correction` from
+    `STAGE_POLICY_DEFAULTS` instead of literal copies; the AST scan covers all three policy keys; S2 goldens unchanged
+    (`9578f0e`; S2 §6.3).
+  - Review fixes (`b906ff2`): an exception whose condition is not shown keeps A5's reason, a short count follows it
+    (S1 §5.2); the policy scan also reads subscript assignments and `default=`; runbook §4 says to run
+    `make acceptance SCENE=<scene>` and then `make docs-sync` after a page's `.json` changes, and dates the copy
+    route's listing of the page's own gates (2026-12-10 to 2026-12-11); ADR-046's `chain_key` compares stage names
+    only.
+- PR #9 had one independent review (0 Critical, 0 Important, 5 Minor) and one fix round (`b906ff2`). CI run
+  48711159088 (pull request) succeeded: `viewer` success; `check (3.11)` `1411 passed, 6 skipped, 1 deselected`
+  (1096.08 s) and `check (3.13)` the same (1243.96 s). The owner merged PR #9 on 2026-12-11 at 04:36:29 UTC: merge
+  `9ca062d`, parents `4c0b7da` and `b906ff2`, its tree identical to that of `b906ff2` (`git diff --quiet b906ff2
+  9ca062d`, exit 0). No measurement, gate, threshold, evidence map, exception, attestation or stored report changed;
+  the merge accepts no spec and no ADR, and ADR-046 stays proposed (the owner decides it). CI run 48714510282 (push
+  to `main`, `9ca062d`) concluded success: `viewer` (04:36:34 to 04:36:51 UTC), `check (3.13)` (to 05:04:24 UTC,
+  `1411 passed, 6 skipped, 1 deselected`, 1437.49 s) and `check (3.11)` (to 05:05:20 UTC, the same counts,
+  1492.80 s), "CPU end-to-end" success in both.
+- The record: on the clean tree at `9ca062d` (branch `eval/record-after-pr9`) `make check-record` ran `make check`
+  (`1417 passed, 1 deselected in 502.55s`, ruff and mypy clean, generated blocks current; exit 0, 529 s wall) and
+  wrote `out/validation/check-record.json`: commit `9ca062dc01f8bc3c1171c129b3e36a8704f384ec`, `dirty: false`, local
+  green, CI run 48714510282 with `check (3.11)`, `check (3.13)` and `viewer` success, `all_green: true` (sha256
+  `6283b8776e2b…`). `make e2e-cpu` exited 0 on the same tree (80 s wall; acceptance simroom pass, 1 pass, 37 not in
+  scope). In the evidence root, the main checkout's `out/validation/`, the record for `9b66c11` (sha256
+  `3b3114c6cebc…`, checked before the copy) was kept as `check-record.9b66c11.json` and `check-record.json` was
+  replaced by the new record (sha256 `6283b8776e2b…` in both places); `check-record.91d6b75.json` and
+  `check-record.8f177d4.json` stay. These were the only writes to the main checkout.
+- The reports (regenerated with `--require-clean` on the clean tree at `9ca062d`, `generated.when` 2026-12-11 UTC,
+  each `pending`, exit 2; pass · fail · pending · exception, not in scope in brackets):
+  room 23 · 0 · 2 · 2 (5) → 23 · 0 · 2 · 2 (5); garden 18 · 0 · 5 · 1 (13) → 18 · 0 · 5 · 1 (13);
+  simroom 3 · 0 · 1 · 1 (33) → 3 · 0 · 1 · 1 (33). No verdict changed (compared gate by gate, and the not-in-scope
+  lists); only `generated.commit`, `generated.when` and, on room and garden, the evidence hash of `M0.check_green`
+  differ. `M0.check_green` reads `pass` on room and garden for `9ca062d` and is not in scope on simroom. Pending: room
+  `M1.ply_opens` and `M3.silhouette_alignment` (logged: `M4.blocked_motion`); garden `M1.ply_opens`,
+  `M1.resume_steps`, `M1.resume_psnr`, `M3.silhouette_alignment` and `M3.throughput` (logged: `M4.blocked_auroc`);
+  simroom `M3.silhouette_alignment`. The record counts only while `9ca062d` is HEAD at report time. The commit that
+  carries these reports moves HEAD, so a report made at it or any later commit reads `M0.check_green` `pending` until
+  a new record is made there.
+- The room page: `docs-sync` rewrote the three acceptance blocks. The room page was rendered as on 2026-12-10, with
+  `--json docs/results/mipnerf360_room.json`, `--acceptance …` and evidence root `out` (relative) into a scratch
+  directory, and copied in; only its header line changed (2026-12-11, acceptance report at `9ca062dc01f8`). The
+  `.json` written beside it equals `docs/results/mipnerf360_room.json` byte for byte, and that file is unchanged
+  (sha256 `3d110a346825…`).
+- Fast tier: `make check-fast` twice on the clean tree at `9ca062d`, after the record and before the reports
+  (2026-12-11, 12:17:10 to 12:18:41 local): 46 s and 45 s wall, each exit 0 with `1189 passed, 229 deselected`
+  (pytest 42.73 s and 42.97 s), generated blocks current; the 1-minute load average went from 7.05 to 6.64 and 6.37.
+  No run failed or passed 120 s, so S5-A11 stays met; S5 keeps its `91d6b75` figures (the run without Node was not
+  repeated).
+- By hand: the README paragraph above "Quick start" (the `M0.check_green` sentence and the HEAD-only limit, now for
+  `9ca062d`); the Status line and date of `docs/03`; in `docs/05` the acceptance-reports, Repository and CPU-checks
+  rows, the row of step 1 and the date; §7.1 of S1 (S1-A10 stays met, its evidence moved to `9ca062d` with the
+  HEAD-only limit and `9b66c11` added as earlier evidence; S1-A11 stays open, same pending gates) and the date;
+  "Current phase" of `CLAUDE.md` (report commit and date, the `M0.check_green` sentence with the kept records, latest
+  checks, fast tier, PR #8 and PR #9, the branches). Not changed: S4 and S5, the rows of steps 4 and 5 and the
+  owner-dependencies paragraph of `docs/05` (still true), the ADR list of `CLAUDE.md` (it names ADR-046). S1 stays
+  built, not accepted.
+- Checks: `make check` on the edited tree (2026-12-11, 05:25:52 to 05:33:34 UTC): ruff and `ruff format --check`
+  clean (239 files), mypy clean (126 source files), `1417 passed, 1 deselected in 458.75s`, generated blocks
+  current; exit 0, 462 s wall. `world2 acceptance --verify` exits 0 for room, garden and simroom (every evidence
+  file unchanged), and `docs-sync --check` reads every generated block current.
+- `living_room`: its report was not made again. The stored report (`fail`, made at `3f2153a`) is kept; replacing that
+  reading is the owner's act.
+- Next: the push of `eval/record-after-pr9` and its pull request, on the owner's go-ahead.
+- Open: the owner's `M1.ply_opens` attestation and a decision on `M3.silhouette_alignment`; the garden runs (resume,
+  throughput) are unmade; ADR-044 part C (the four measured thresholds, the form of `S4.real_reloc_position`, drivable
+  floor, a displacement criterion for `M2.mjcf_settles`); an all-skipped planning run `done` or `partial`; the 68
+  near-limit tests; ADR-046 (proposed; ADR-045 limit (a)) awaits the owner; ADR-044's `[verify]` marks; S5-A10 (the
+  owner's bench); `trace.npz` holds no start/goal/yaw positions, so the S2 decide binds goal ids and the stage's
+  pairing verdict only. The spec branches and `codex/new-approach` are not on `origin` and no longer exist locally;
+  the local branch `fix/deferred-findings-2` and its worktree `.worktrees/fix-deferred-2` remain (merged in PR #9).
