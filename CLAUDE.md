@@ -94,10 +94,12 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   proxy contract changes, the floor-fit behaviour, GPU accounting and the overlap rule, each with its reach,
   failure mode, rollback and a recommendation (`docs/runbooks/phone-capture.md` §10, `docs/03` §4.8). The owner
   accepted its B1 to B4 on 2026-12-09 (ADR-045): the capture and report rulings, the GPU accounting definition,
-  the thin-floor path with its stop, and the overlap rule for every scene. Its part C is open (the four measured
-  thresholds, the form of `S4.real_reloc_position`, drivable floor, a displacement criterion for
-  `M2.mjcf_settles`). That accepts neither S4 nor a threshold, and every S4 gate stays logged. ADR-047 (proposed
-  2026-12-11) writes part C up for the owner's ruling. Since ADR-045
+  the thin-floor path with its stop, and the overlap rule for every scene. ADR-047 (proposed 2026-12-11) wrote its
+  part C up, and on 2026-12-11 the owner ruled as recommended and accepted ADR-046 (ADR-048, accepted): the four
+  measured thresholds stay logged `[estimate]` (C1 A); `S4.real_reloc_position` is judged only when the rendered
+  control meets the limit (C2 B); drivable floor waits on a CPU check of the downloaded proxy v3 output (C3 E); a new
+  logged gate `M2.settle_displacement` reads the largest settle displacement (C4 B). None of it accepts S4 or a
+  threshold, and every S4 gate stays logged. Since ADR-045
   `S4.gpu_hours` is judged only on a complete sum (`missing_key: gpu_hours.missing`): `pending` when a declared
   GPU stage has no manifest or the report names no declared chain; the stored `living_room` evidence still reads
   pass at 2.254 under it, and the stored `living_room` report is unchanged.
@@ -158,9 +160,10 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033,
   ADR-035, ADR-036 and ADR-037; ADR-038 (accepted with corrections by ADR-040) and ADR-039 (split: its text is
   history); then ADR-040, ADR-041 and ADR-043 (accepted 2026-12-07), ADR-042 (superseded by ADR-044; its text is history),
-  ADR-044 (B1 to B4 accepted by ADR-045, part C open), ADR-045 (accepted 2026-12-09), ADR-046 (proposed
-  2026-12-11: check the report's `gpu_hours.chain` against the evidence map) and ADR-047 (proposed 2026-12-11:
-  ADR-044 part C written up for the owner's ruling); ADR-034 is unused).
+  ADR-044 (B1 to B4 accepted by ADR-045, part C ruled by ADR-048), ADR-045 (accepted 2026-12-09), ADR-046 (proposed
+  2026-12-11, accepted by ADR-048: check the report's `gpu_hours.chain` against the evidence map), ADR-047 (proposed
+  2026-12-11: ADR-044 part C written up for the owner's ruling) and ADR-048 (accepted 2026-12-11: the owner's rulings
+  on ADR-046 and ADR-047); ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |
