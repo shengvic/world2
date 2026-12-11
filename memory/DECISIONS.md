@@ -2841,3 +2841,20 @@ stay with its unit tests or be reverted with them. No stored report needs a migr
 > `jepa_plan_eval`, kept equal), their docs and the GPU run (about 2.1 h `[estimate]`, on the owner's word) come as
 > their own change, and whether a scene-file key is "the default configuration" of PRD §8 rule 1 is the owner's
 > to say. Until one is built, A holds. The text above is unchanged; "runs on it now" was true when written.
+
+> Note 2026-12-12 (decision 4, C3 B built): B is built on the CPU and not run. `configs/scene/living_room.yaml` sets
+> `coverage_min_frac: 0.005` under `rollouts` and under `jepa_plan_eval`; `tests/test_living_room_coverage.py`
+> holds, through `load_stage_config`, the two equal and every other committed scene, and `blocked_motion` on every
+> scene, on the stage default 0.1. With the committed scene file read through `load_stage_config` and no patch, the
+> stage's seed 0 samples 20 of 20 goals on the downloaded proxy v3 output and the planning grid keeps 20.52 m² free,
+> twice with equal output (measured). `src/world2/eval/drive_breakdown.py` reads a pulled `jepa_plan_eval` run by
+> where the robot drove: it drives each episode's stored actions again with the executor's rule, refuses unless that
+> replay gives the run's stored values, and puts every position in floor the default cut keeps (A) or added floor
+> (B, C2 and C1, the render check's bands); a block with no completed episode reads not measurable with null rates
+> (ADR-043). The stage's code and every stored output are unchanged; on the stored `living_room` run all four
+> planning blocks read not measurable (20 of 20 skipped), and the split there is trivial because that run predates
+> the key. No GPU run was made and nothing is accepted. Two things stay the owner's: the word for the GPU run
+> (rollouts through `jepa_plan_eval`, about 2.1 h on the free T4 `[estimate]`), and whether a key in a scene file is
+> "the default configuration" of PRD §8 rule 1, or an opt-in setting under which a passing criterion is an exception
+> with an accepted ADR (rule 3). Rollback: delete the two keys, and the breakdown's module and test with them. The
+> text above is unchanged.

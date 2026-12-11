@@ -1,7 +1,7 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-12-12 (§10: a coverage setting for `living_room`, ADR-048 C3 B, built and not run: the setting, why 0.005, its price and its rollback); 2026-12-07 (§10: the re-localisation reading after ADR-041: the control's miss keeps the error from being put on the photos alone); 2026-12-05 (§6: COLMAP starts from an empty result, the folders moved by hand on 2026-12-03; §7: the exit codes of an unknown id and a missing clip, what a promotion leaves out and refuses; §10: each number with its source, the re-localisation search's start and end distances, the carried-over camera height, the claims worded as measured); 2026-12-04 (§10: the chain on Kaggle, the results of `living_room`, the camera height as measured, whether the pre-flight warnings were right); 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
+- **Last updated:** 2026-12-12 (§10: a coverage setting for `living_room`, ADR-048 C3 B, built and not run: the setting, why 0.005, its price and its rollback, and how to read the run with the drive breakdown); 2026-12-07 (§10: the re-localisation reading after ADR-041: the control's miss keeps the error from being put on the photos alone); 2026-12-05 (§6: COLMAP starts from an empty result, the folders moved by hand on 2026-12-03; §7: the exit codes of an unknown id and a missing clip, what a promotion leaves out and refuses; §10: each number with its source, the re-localisation search's start and end distances, the carried-over camera height, the claims worded as measured); 2026-12-04 (§10: the chain on Kaggle, the results of `living_room`, the camera height as measured, whether the pre-flight warnings were right); 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 This is the guide for the person holding the phone (S4 §5, carried over unchanged), then the steps to
@@ -633,6 +633,17 @@ thinnest 32 % (15 % of those frames over 5 %, none from kept floor), and on the 
 to 0.1 of the cut's reference, 48 % of the added cells) frames far less sharp than from kept floor. Those
 renders use SH0 colour on the CPU renderer, not the stage's gsplat with full SH, and still poses, not driven
 rollouts, so they are not gate evidence (`docs/03` §4.8). Rollback: delete the two keys from the scene file.
+
+**Reading that run by where the robot drove.** After the run is pulled, `uv run python -m
+world2.eval.drive_breakdown --run <pulled artifacts/jepa_plan_eval/living_room> --proxy <its proxy folder> --out
+<a file outside the repo>` drives each episode's stored actions again on the CPU, refuses unless that replay gives
+the run's own steps, success, blocked moves, distances and final pose (or when the proxy folder's commit is not
+the run's), and puts every position the robot passed in a band: A, floor the default cut keeps; B, C2 or C1,
+added floor from denser to thinner, the bands of the render check. Read, per planning block, the success rate of
+episodes wholly on default floor (`default_floor`) beside that of episodes with any position on added floor
+(`added_floor`), and each episode's `default_free_step_frac` (its share of positions in A). A block with no
+completed episode reads `measurable: false` with null rates, never 0.0 (ADR-043). It reads the run and the proxy
+output and writes only the file named by `--out`; it is a reading aid, not gate evidence (`docs/03` §4.8).
 
 **Re-localisation on real photos.** 40 of the 71 held-out frames, each started from its COLMAP pose moved
 0.10 to 0.25 m and 5 to 12° in the plane (median start offset 0.1917 m and 10.07°), with a fine pass at
