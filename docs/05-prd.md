@@ -418,8 +418,9 @@ They hold in every release unless a release is named.
 5. `README.md`, the results pages and `docs/03` agree with each other and with the reports.
 
 *State against the acceptance reports (2026-12-12; annotation only, nothing here is ticked):*
-item 1 is not met: the team-captured scene `living_room` ran from capture to report with no code
-change, and its report reads `fail` (`M4.planning` 0.0 from zero episodes). Item 2 is not met: room
+item 1 is not met: the report of the team-captured scene `living_room` reads `fail` (`M4.planning` 0.0
+from zero episodes), and its run was not free of code changes (two proxy sessions failed and were fixed
+by the thin-floor path, a bounded-memory `main_cluster` and the overlap rule; ADR-041, ADR-044). Item 2 is not met: room
 (2 pending gates), garden (5) and simroom (1) read `pending`, and `living_room` reads `fail` (1 fail,
 6 pending). Item 3 holds by labels: the M4 gates read split `rollout` on room and `living_room` and
 `legacy` on garden; room's `M5.lpips` reads split `unknown`. Item 4 cannot be judged yet: the edit
