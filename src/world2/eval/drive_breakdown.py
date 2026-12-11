@@ -11,6 +11,15 @@ run's own config, the scene program and the splats. Every replayed episode must 
 and ``travelled_m``, ``final_dist`` and ``closest`` within ``TOL_M``; otherwise the breakdown refuses (wrong
 inputs, wrong ``tubelet`` or ``fps``, or an executor that changed).
 
+What the replay cannot check is read from the run's ``replay_inputs`` record (``world2.replay-inputs/1``: the
+``fps`` and encoder ``tubelet`` the executor used and the sha256 of the proxy's ``scene_program.json`` and
+``splats.pt`` the stage loaded). With it, the replay runs at the recorded ``fps`` and ``tubelet`` (a different
+``tubelet`` asked for is refused) and a proxy file whose hash differs is refused: ``verified`` reads ``timing``
+and ``proxy_content`` true. A run without it (every run stored before the record) is read as before, at ``FPS``
+and ``TUBELET`` (or the ``tubelet`` asked for) with the proxy matched by commit and scene, and says so:
+``verified`` reads false and ``caveats`` names what was assumed. Two proxies of one commit can differ in content,
+which changes the bands and not the replay, and an episode that never moves replays alike at any tubelet.
+
 Positions are the start and the position after every sub-step of every executed step (``1 + tubelet * n_steps``,
 where the camera stood for each frame). Each lies on a cell free on the run's grid and falls in one band:
 
@@ -28,7 +37,7 @@ its rates and shares are null, never 0.0 (ADR-043).
 
 Reads, never writes: the run's ``metrics.json`` and ``manifest.json`` and the proxy's ``scene_program.json``,
 ``splats.pt`` (``weights_only=True``) and ``manifest.json``. Run:
-``python -m world2.eval.drive_breakdown --run <jepa_plan_eval dir> --proxy <proxy dir> [--out FILE]``.
+``python -m world2.eval.drive_breakdown --run <jepa_plan_eval dir> --proxy <proxy dir> [--tubelet N] [--out FILE]``.
 """
 
 from __future__ import annotations
@@ -52,8 +61,10 @@ from world2.sim.robots import DiffDriveController
 SCHEMA = "world2.drive-breakdown/1"
 BANDS = ("A", "B", "C2", "C1")
 BAND_EDGE = 0.02  # the C2 / C1 edge, a fraction of the coverage reference (the render check of 2026-12-12)
-FPS = 12  # planning_success's default; plan_protocol passes none
-TUBELET = 2  # TinyEncoder's and V-JEPA 2's; the run does not store it, and the self-check refuses a wrong one
+REPLAY_INPUTS = "world2.replay-inputs/1"  # the run's record of what the replay needs and cannot check
+PROXY_FILES = {"scene_program_sha256": "scene_program.json", "splats_sha256": "splats.pt"}
+FPS = 12  # assumed for a run with no record: planning_success's default; plan_protocol passes none
+TUBELET = 2  # assumed likewise: TinyEncoder's and V-JEPA 2's
 TOL_M = 1e-6  # replayed distances against stored ones (the replay matched to 1e-15 on 160 room episodes)
 TOL_POSE = 1e-4  # pose_final is stored rounded to 4 decimals
 
@@ -271,6 +282,31 @@ def planning_blocks(metrics: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     return dict(sorted(blocks.items()))
 
 
+def recorded_inputs(metrics: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The run's ``replay_inputs`` record, or ``None`` for a run that stores none; a malformed record is refused."""
+    rec = metrics.get("replay_inputs")
+    if rec is None:
+        return None
+    proxy = rec.get("proxy") if isinstance(rec, Mapping) else None
+    if not (
+        isinstance(rec, Mapping)
+        and rec.get("schema") == REPLAY_INPUTS
+        and all(_positive_int(rec.get(k)) for k in ("fps", "tubelet"))
+        and isinstance(proxy, Mapping)
+        and all(_sha256_hex(proxy.get(k)) for k in PROXY_FILES)
+    ):
+        raise BreakdownRefusedError(f"the run's replay_inputs is not a {REPLAY_INPUTS} record: {rec!r}")
+    return {"fps": rec["fps"], "tubelet": rec["tubelet"], "proxy": {k: proxy[k] for k in PROXY_FILES}}
+
+
+def _positive_int(x: Any) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool) and x > 0
+
+
+def _sha256_hex(x: Any) -> bool:
+    return isinstance(x, str) and len(x) == 64 and all(c in "0123456789abcdef" for c in x)
+
+
 def breakdown(
     metrics: Mapping[str, Any],
     run_cfg: Mapping[str, Any],
@@ -278,17 +314,48 @@ def breakdown(
     means: np.ndarray,
     *,
     default_cfg: Mapping[str, Any] | None = None,
-    fps: int = FPS,
-    tubelet: int = TUBELET,
+    fps: int | None = None,
+    tubelet: int | None = None,
+    proxy_sha256: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The drive breakdown of one planning run: its ``metrics``, the config it ran with and its proxy's program and
-    splat centres. ``default_cfg`` defaults to the stage file's own settings."""
+    splat centres. ``default_cfg`` defaults to the stage file's own settings. ``fps`` and ``tubelet`` are the
+    replay's timing for a run with no ``replay_inputs`` (default ``FPS`` and ``TUBELET``) and must equal the
+    record's otherwise. ``proxy_sha256`` (keys of ``PROXY_FILES``) are the hashes of the files ``program`` and
+    ``means`` came from, checked against the record; the caller matches the proxy by commit and scene."""
+    rec = recorded_inputs(metrics)
+    timing_verified = rec is not None
+    if rec is None:
+        fps, tubelet = FPS if fps is None else fps, TUBELET if tubelet is None else tubelet
+    else:
+        for name, given in (("fps", fps), ("tubelet", tubelet)):
+            if given is not None and given != rec[name]:
+                raise BreakdownRefusedError(f"{name} {given} was asked for; the run recorded {name} {rec[name]}")
+        fps, tubelet = rec["fps"], rec["tubelet"]
+    proxy_verified = rec is not None and proxy_sha256 is not None
+    if proxy_verified:
+        assert rec is not None and proxy_sha256 is not None
+        bad = [name for key, name in PROXY_FILES.items() if proxy_sha256.get(key) != rec["proxy"][key]]
+        if bad:
+            raise BreakdownRefusedError(
+                f"the proxy's {' and '.join(bad)} is not what the run loaded (its sha256 differs from replay_inputs)"
+            )
+    caveats = []
+    if rec is None:
+        caveats.append("the run records no proxy hashes, so the proxy is matched by commit and scene only")
+    elif not proxy_verified:
+        caveats.append("no proxy file hashes were given, so the proxy content is not checked against the run")
+    if not timing_verified:
+        caveats.append(f"the run records no fps or tubelet, so the replay assumes fps {fps} and tubelet {tubelet}")
+        caveats.append("the replay check cannot tell tubelets apart on an episode that never moves")
     default_cfg = stage_file_config() if default_cfg is None else default_cfg
     blocks = planning_blocks(metrics)
     bands = Bands(program, means, run_cfg, default_cfg)
     goal_radius, max_steps = float(run_cfg.get("goal_radius", 0.5)), int(run_cfg.get("max_steps", 40))
     return {
         "schema": SCHEMA,
+        "verified": {"timing": timing_verified, "proxy_content": proxy_verified},
+        "caveats": caveats,
         "coverage_mask": {
             "run": bool(run_cfg.get("coverage_mask", DEFAULTS["coverage_mask"])),
             "default": bool(default_cfg.get("coverage_mask", DEFAULTS["coverage_mask"])),
@@ -324,8 +391,11 @@ def _proxy_commit(run_manifest: Mapping[str, Any]) -> str | None:
     return None
 
 
-def breakdown_dirs(run_dir: Path, proxy_dir: Path, *, fps: int = FPS, tubelet: int = TUBELET) -> dict[str, Any]:
-    """``breakdown`` over a pulled ``jepa_plan_eval`` artifact folder and the proxy folder it read."""
+def breakdown_dirs(
+    run_dir: Path, proxy_dir: Path, *, fps: int | None = None, tubelet: int | None = None
+) -> dict[str, Any]:
+    """``breakdown`` over a pulled ``jepa_plan_eval`` artifact folder and the proxy folder it read: the proxy must
+    be of the run's scene and of the commit the run's manifest names, and its files are hashed for ``breakdown``."""
     import torch
 
     from world2.common.io import sha256_file
@@ -345,6 +415,7 @@ def breakdown_dirs(run_dir: Path, proxy_dir: Path, *, fps: int = FPS, tubelet: i
         raise BreakdownRefusedError(
             f"the run read a proxy of commit {wanted!r}; this one is {proxy_manifest.get('commit')!r}"
         )
+    hashes = {key: sha256_file(proxy_dir / name) for key, name in PROXY_FILES.items()}
     splats = torch.load(proxy_dir / "splats.pt", map_location="cpu", weights_only=True)
     means = np.asarray(splats["tensors"]["means"].detach().cpu().numpy(), np.float64)
     out = breakdown(
@@ -354,6 +425,7 @@ def breakdown_dirs(run_dir: Path, proxy_dir: Path, *, fps: int = FPS, tubelet: i
         means,
         fps=fps,
         tubelet=tubelet,
+        proxy_sha256=hashes,
     )
     return {
         "scene": run_manifest.get("scene"),
@@ -362,8 +434,7 @@ def breakdown_dirs(run_dir: Path, proxy_dir: Path, *, fps: int = FPS, tubelet: i
             "run_commit": run_manifest.get("commit"),
             "proxy_commit": proxy_manifest.get("commit"),
             "run_metrics_sha256": sha256_file(run_dir / "metrics.json"),
-            "scene_program_sha256": sha256_file(proxy_dir / "scene_program.json"),
-            "splats_sha256": sha256_file(proxy_dir / "splats.pt"),
+            **hashes,
         },
     }
 
@@ -372,7 +443,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Where the robot drove in a planning run (ADR-048, C3 B).")
     parser.add_argument("--run", type=Path, required=True, help="pulled artifacts/jepa_plan_eval/<scene> folder")
     parser.add_argument("--proxy", type=Path, required=True, help="the artifacts/proxy/<scene> folder it read")
-    parser.add_argument("--tubelet", type=int, default=TUBELET, help="the encoder's tubelet (checked by the replay)")
+    parser.add_argument(
+        "--tubelet",
+        type=int,
+        help=f"the encoder's tubelet for a run that records none (default {TUBELET}); refused if it records another",
+    )
     parser.add_argument("--out", type=Path, help="write the JSON here (default: print it)")
     args = parser.parse_args(argv)
     from world2.common.io import finite_report, save_json_strict
