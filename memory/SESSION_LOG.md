@@ -2370,16 +2370,19 @@ in this tree (ADR-036).]
   shrink every cost of the stage but re-localisation (about 55 CPU renders per goal, 20 goals for each of three
   arms; rendering is 86 % of the set-up). The fixture was not made cheaper: three of four cheaper settings measured
   turn the tuning run's pick from `posterior` to `nohead`, so the module would check less, and the fourth keeps it
-  by 0.6 mm of drift. The set-up's time on a runner (about 610 to 720 s) is inferred.
-- ADR-044's `[verify]` marks (read-only check, nothing applied yet): the room floor path is settled as
-  `candidate` (a replay of the floor fit of `48c3ef8` on the stored room proxy gives 124576 inliers and the
-  recorded normal); the garden census row holds; the fourth recording under COLMAP's default mapper options and the
-  garden floor path cannot be settled from what is stored. A dated note for `memory/DECISIONS.md` follows on its
-  own branch.
+  by 0.6 mm of drift. PR #15's CI run 48876165434 is green on all three jobs: the set-up took 850.87 s on Python
+  3.11 and 889.33 s on 3.13 (measured, from the run's own durations list), so both would have failed under 600 s;
+  1411 passed, 6 skipped, 1 deselected on each (2360.05 s and 2402.64 s of pytest).
+- ADR-044's `[verify]` marks (CPU checks on stored evidence; a dated note under ADR-044 records them): three of four
+  are settled. The room floor path is `candidate` (a replay of the floor fit of `48c3ef8` on the stored room proxy
+  gives 124576 inliers and the recorded normal); the garden census row holds (a control on the room, not a direct
+  check); the fourth recording registers under COLMAP's default mapper options (the mapper alone on the archived
+  database, two unseeded runs: one model of 565 of 610 frames each, the same 565 frames as the capture of record).
+  The garden floor path stays `[verify]`: no garden proxy output is stored.
 - Not claimed: no GPU or Kaggle run; no stored report or evidence changed; nothing is accepted; no threshold, gate
   or binding flag changed; the stored `living_room` report still reads `fail`.
 - Next (owner): merge PR #15, then PR #13, PR #14 and this branch's pull request in that order; the word for the GPU
   run (`rollouts` through `jepa_plan_eval` on `living_room`, about 2.1 h on the free T4 `[estimate]`); and whether a
   key in a scene file is "the default configuration" of PRD §8 rule 1 or a rule 3 exception with its own ADR
   (recommended: rule 3, an ADR that names the key, its reach and its rollback).
-- Open: as in the entry above, plus PR #15's CI result and the note on ADR-044's `[verify]` marks.
+- Open: as in the entry above; of ADR-044's `[verify]` marks only the garden floor path.

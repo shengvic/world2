@@ -2077,6 +2077,38 @@ room's next proxy run is a new program, and its evidence of record does not move
 > Note 2026-12-11: ADR-047 (proposed) writes up part C for the owner's ruling: one row per question (C1a to C1d,
 > C2, C3, C4) with the evidence, the options and a recommendation. Part C stays open until the owner answers.
 
+> Note 2026-12-12 (ADR-044's `[verify]` marks): three of the four are settled and one stays open. Checked on the CPU
+> against stored evidence, on the tree of `e415524`; no GPU run, nothing built or changed. The text above is
+> unchanged.
+>
+> **The room's floor path is `candidate`.** The stored room proxy log records the fit (`floor plane 124576 inliers,
+> tilt 3.9 deg`), and the capture-frame means are not missing: the stored splats are the 600,000 recon means moved by
+> the program's `world_T_recon`, whose inverse gives them back. `fit_floor` of the proxy's commit `48c3ef8`, replayed
+> on them without cameras and with the hint on a 3.9° cone around the recorded normal, gives 124,576 inliers and the
+> recorded normal at each of four azimuths; the lowest-tenth fallback gives 18 to 25 inliers and a normal 3.9° off;
+> today's `fit_floor` gives `path` `candidate` and the same plane. Two runs, equal output. So B3 does not reach the
+> room, and "It cannot be closed from what is stored locally" above was wrong for the room. The camera filter was not
+> replayed (no cameras are stored); it can only remove candidates, and the logged run kept one.
+>
+> **The garden's census row holds.** `name_objects` at its run's build writes only the naming fields (and mass and
+> friction under `apply_priors`, which was off); on the room, from the same build, its output equals its proxy input
+> in every other field of all 67 objects. The garden's own proxy program is not stored, so this is a control, not a
+> direct check.
+>
+> **The fourth recording registers under COLMAP's defaults.** Measured: the mapper alone on the archived database of
+> the fourth recording (its sha256 equals the archive's), with COLMAP's default options (overlap 20, 50 models;
+> pycolmap 4.2.1, the version locked at `171881d`; colours off; unseeded), made one model of 565 of 610 frames in each
+> of two runs, the same 565 frames by name as the capture of record, with 61,429 and 61,481 points against 61,405 (371
+> and 375 s on the CPU). No later model reached 10 frames. So a rollback of 42 does not stop the `living_room` capture
+> of record from being made again, and the condition in "if it does not" above does not arise. Not checked: feature
+> extraction and matching were not run again, poses were not compared, and no seeded run was made. That the kept run
+> used pycolmap 4.2.1 is read from the lock file, not from a run record.
+>
+> **The garden's floor path stays `[verify]`.** No garden proxy output or log is stored; a pull of its proxy output
+> with the same 2 s replay, or a garden proxy re-run, settles it. ADR-045's two restatements of these marks (its
+> decision 3 and its list of open marks) follow this note: of the three it lists, none is open, and the garden's floor
+> path is the one that remains.
+
 ## ADR-045 — ADR-044 B1 to B4 accepted; `S4.gpu_hours` is judged only on a complete sum (accepted, 2026-12-09)
 
 **Context.** ADR-044 (proposed, 2026-12-07) holds four decisions on what S4 changed (B1 to B4), a rule for
