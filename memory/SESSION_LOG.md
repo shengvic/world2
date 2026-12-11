@@ -2152,9 +2152,10 @@ in this tree (ADR-036).]
   - ADR-046 (proposed): a register field `chain_key` on `S4.gpu_hours`, with which the acceptance step would compare the
     report's `gpu_hours.chain` with the evidence map's stages and read `pending` on a mismatch (ADR-045 limit (a)); no
     code built (`672b623`).
-  - `planning_success` and `blocked_motion.backoff_coverage` take `backoff_speed` and `blocked_correction` from
-    `STAGE_POLICY_DEFAULTS` instead of literal copies; the AST scan covers all three policy keys; S2 goldens unchanged
-    (`9578f0e`; S2 §6.3).
+  - `planning_success` takes `backoff_speed` and `blocked_correction`, and `blocked_motion.backoff_coverage` takes
+    `backoff_speed`, from `STAGE_POLICY_DEFAULTS` instead of literal copies; the stage's posterior branch reads the
+    arm's own `blocked_correction`; the AST scan covers all three policy keys; S2 goldens unchanged (`9578f0e`;
+    S2 §6.3).
   - Review fixes (`b906ff2`): an exception whose condition is not shown keeps A5's reason, a short count follows it
     (S1 §5.2); the policy scan also reads subscript assignments and `default=`; runbook §4 says to run
     `make acceptance SCENE=<scene>` and then `make docs-sync` after a page's `.json` changes, and dates the copy
