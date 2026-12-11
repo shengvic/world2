@@ -94,6 +94,9 @@ class Gate:
     # the chain (at this key of the same source) the list at `missing_key` was made against: when the file holds one,
     # it must name the evidence map's `stages` as a set, else `pending` (ADR-046); only beside `missing_key`
     chain_key: str | None = None
+    # a control measured beside the value (at this key of the same source): it must meet the gate's comparator and
+    # limit before the value is judged, else `pending` (ADR-048, C2 B); numeric comparators only
+    control_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -147,6 +150,8 @@ class Measurement:
     gaps_reason: str | None = None
     gaps_from: str | None = None
     chain: tuple[str, ...] | None = None  # the chain at the gate's `chain_key`, when the file holds a list of names
+    control: Any = None  # the value at the gate's `control_key` (None: not read, `control_reason` says why)
+    control_reason: str | None = None
 
     @classmethod
     def missing(cls, reason: str, path: str | None = None, key: str | None = None) -> Measurement:
@@ -332,6 +337,11 @@ def _parse_gate(entry: Any, index: int) -> Gate:
         chain_key = parse_key(chain_key, name, "chain_key", wildcard=False)
         if missing_key is None:
             raise GateRegisterError(f"{name}: chain_key needs missing_key")
+    control_key = entry.get("control_key")
+    if control_key is not None:
+        control_key = parse_key(control_key, name, "control_key", wildcard=False)
+        if comparator in ("==", "subset"):
+            raise GateRegisterError(f"{name}: control_key needs a numeric comparator, not {comparator!r}")
     return Gate(
         id=gate_id,
         milestone=milestone,
@@ -351,6 +361,7 @@ def _parse_gate(entry: Any, index: int) -> Gate:
         min_count=min_count,
         missing_key=missing_key,
         chain_key=chain_key,
+        control_key=control_key,
     )
 
 
@@ -526,6 +537,25 @@ def _count_problem(count_key: str, min_count: int, measurement: Measurement) -> 
     return None, False
 
 
+def _control_problem(
+    control_key: str, comparator: str, limit: Threshold | None, measurement: Measurement
+) -> str | None:
+    """Why the control at `control_key` holds the verdict back, or None when it meets the gate's own limit.
+
+    The control is the method measured where the answer is known (for `S4.real_reloc_position`, the rendered views):
+    when it misses the limit, the value cannot tell the capture from the method, so it is neither pass nor fail.
+    """
+    control = measurement.control
+    if control is None:
+        return measurement.control_reason or f"control {control_key} not read"
+    if not _is_number(control):
+        return f"control {control_key}: expected a finite number, got {control!r}"
+    assert isinstance(limit, int | float)  # a numeric comparator's limit, already checked by `_judge`
+    if not COMPARATORS[comparator](control, limit):
+        return f"control misses the limit: {control_key} is {control:.4g}, not {comparator} {limit:.4g}"
+    return None
+
+
 def _gaps_problem(missing_key: str, measurement: Measurement) -> str | None:
     """Why the list at `missing_key` holds the verdict back, or None when it is an empty list.
 
@@ -551,7 +581,8 @@ def _block(
     measurement: Measurement | None,
     gate: Gate,
 ) -> dict[str, Any]:
-    """One verdict block: the comparison, then the gate's conditions on the value (`count_key`, `missing_key`)."""
+    """One verdict block: the comparison, then the gate's conditions on the value, in ADR-048's order: the count
+    (`count_key`), the control (`control_key`), then the chain and the list (`chain_key`, `missing_key`)."""
     count_key, min_count, missing_key = gate.count_key, gate.min_count, gate.missing_key
     passes, reason = _judge(comparator, threshold, measurement)
     value = measurement.value if measurement is not None else None
@@ -567,6 +598,16 @@ def _block(
                 passes, reason = None, problem
                 if not_measurable:
                     value = None
+    control: dict[str, Any] | None = None
+    if gate.control_key is not None:
+        read = measurement.control if measurement is not None else None
+        control = {"key": gate.control_key, "value": read if _is_number(read) else None}
+        # judged only when the method meets the limit on its own control; a value not judged keeps its own reason
+        if measurement is not None and passes is not None:
+            limit = measurement.threshold if threshold_key is not None else threshold
+            problem = _control_problem(gate.control_key, comparator, limit, measurement)
+            if problem is not None:
+                passes, reason = None, problem
     missing: dict[str, Any] | None = None
     if missing_key is not None:
         gaps = measurement.gaps if measurement is not None else None
@@ -593,6 +634,8 @@ def _block(
         block["threshold_key"] = threshold_key
     if count is not None:
         block["count"] = count
+    if control is not None:
+        block["control"] = control
     if missing is not None:
         block["missing"] = missing
     if reason is not None:
@@ -662,7 +705,7 @@ def evaluate_gate(
             "adr": exception.adr,
             "protocol": exception.protocol,
             # an exception changes the protocol, never the conditions on its value: the same `count_key` and
-            # `min_count` (ADR-043), the same `missing_key` (ADR-045) and `chain_key` (ADR-046)
+            # `min_count` (ADR-043), the same `missing_key` (ADR-045), `chain_key` (ADR-046) and `control_key` (ADR-048)
             **_block(exception.comparator, exception.threshold, exception.threshold_key, exception_measurement, gate),
         }
         if exception.profile is not None:

@@ -438,7 +438,10 @@ def _gate_report(tmp_path: Path, value: dict[str, Any]) -> dict[str, Any]:
 def test_real_reloc_gates_read_the_file(
     tmp_path: Path, position: float | None, rotation: float | None, status: str
 ) -> None:
-    report = _gate_report(tmp_path, {"median_position_m": position, "median_rotation_deg": rotation})
+    # a complete record carries its arms; the rendered control meets the limit, so the position value is judged
+    control = {"median_position_m": 0.02, "median_rotation_deg": 1.0}
+    value = {"median_position_m": position, "median_rotation_deg": rotation, "arms": {"control_rendered": control}}
+    report = _gate_report(tmp_path, value)
     got = {g["id"]: g["status"] for g in report["gates"]}
     assert got == {"S4.real_reloc_position": status, "S4.real_reloc_rotation": status}
 

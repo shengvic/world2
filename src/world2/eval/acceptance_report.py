@@ -328,6 +328,14 @@ def _read_count(data: Any, count_key: str, path: str) -> dict[str, Any]:
     return {"count": count, "not_measurable_reason": note if isinstance(note, str) else None}
 
 
+def _read_control(data: Any, control_key: str, path: str) -> dict[str, Any]:
+    """The control at `control_key`, or why it is missing (ADR-048); `gates._control_problem` judges it."""
+    try:
+        return {"control": select_values(data, control_key)[0]}
+    except LookupError as exc:
+        return {"control_reason": f"{path}: control {exc.args[0]}"}
+
+
 def _stage_names(value: Any, key: str) -> tuple[str, ...]:
     if isinstance(value, list) and all(isinstance(s, str) for s in value):
         return tuple(value)
@@ -428,6 +436,7 @@ def measure(
     count_key: str | None = None,
     missing_key: str | None = None,
     chain_key: str | None = None,
+    control_key: str | None = None,
 ) -> Measurement:
     """Read one evidence reference (and the threshold key, if any) from the map's source file.
 
@@ -441,6 +450,7 @@ def measure(
     With `missing_key` the list of what the value leaves out is read from the same file, or made for an older
     file from its `not_found` list and the map's stages (`_read_gaps`); the gate is judged only when it is empty.
     With `chain_key` the chain that list was made against is compared with the map's stages (`_read_chain`).
+    With `control_key` the control measured beside the value is read from the same file (`_read_control`).
     """
     source, file = _load_source(emap, ref.source, ctx)
     selected: dict[str, Any] = {"key": ref.key, "keys": ref.keys, "reduce": ref.reduce}
@@ -474,6 +484,8 @@ def measure(
         found.update(_read_count(data, count_key, source.path))
     if missing_key is not None:
         found.update(_read_gaps(data, missing_key, emap.stages, source.path, chain_key))
+    if control_key is not None:
+        found.update(_read_control(data, control_key, source.path))
     try:
         value = read_value(data, ref)
     except LookupError as exc:
@@ -606,8 +618,13 @@ def _evaluate(
 
 def _value_conditions(gate: Gate) -> dict[str, Any]:
     """The keys of the gate's conditions on its value, read from the same file as the value: under an exception, from
-    the exception's own file (ADR-043, ADR-045, ADR-046)."""
-    return {"count_key": gate.count_key, "missing_key": gate.missing_key, "chain_key": gate.chain_key}
+    the exception's own file (ADR-043, ADR-045, ADR-046, ADR-048)."""
+    return {
+        "count_key": gate.count_key,
+        "missing_key": gate.missing_key,
+        "chain_key": gate.chain_key,
+        "control_key": gate.control_key,
+    }
 
 
 def _profile_views(profile_file: Path) -> int | None:
@@ -756,6 +773,10 @@ def to_markdown(report: dict[str, Any]) -> str:
         if block.get("count"):  # a gate judged only on enough items: what it needs and what the file gives
             count = block["count"]
             condition += f" on {count['key']} >= {count['required']} ({_fmt(count['value'])})"
+        if block.get("control"):  # a gate judged only when its control meets the same limit
+            control = block["control"]
+            condition += f" control {control['key']} {block['comparator']} {_fmt(block['threshold'])} "
+            condition += f"({_fmt(control['value'])})"
         if block.get("missing"):  # a gate judged only on a complete value: the list of what it leaves out
             condition += f" on {block['missing']['key']} empty ({_fmt(block['missing']['value'])})"
         notes = [block.get("reason") or ""]

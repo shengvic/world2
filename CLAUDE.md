@@ -85,7 +85,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   1 fail, 6 pending, 1 exception, 9 not in scope; page `docs/results/living_room.md`, numbers only). The binding
   `M4.planning` reads 0.0 from zero episodes: no episode ran (20 of 20 requested goals skipped), because under
   1 m² of free floor is left at the stage's clearance. The logged `S4.real_reloc_position` fails (0.2242 m
-  against 0.1 m `[estimate]`; the rendered control misses too, 0.2316 m). The passing M4 gates were measured on
+  against 0.1 m `[estimate]`; the rendered control misses too, 0.2316 m); since ADR-048 (C2 B) a report made again
+  from the same evidence reads it `pending` ("control misses the limit"), and the stored report keeps `fail`. The
+  passing M4 gates were measured on
   rollouts confined to small pieces of floor; `M2.mjcf_settles` passes while object 51 moves 1.489 m and object 25
   0.114 m during the settle. GPU: `S4.gpu_hours` 2.254 of 6; beside it, two failed proxy sessions took 0.2872 h,
   fixed by the thin-floor path, a bounded-memory `main_cluster` and the overlap rule. ADR-039 (proposed) was split

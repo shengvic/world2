@@ -29,6 +29,9 @@
 #                         ("incomplete sum"), a null list is pending ("no declared chain") (ADR-045)
 #   chain_key             optional, with missing_key: a dotted key of the declared chain the value was made for;
 #                         a chain that differs from the evidence map's `stages` is pending (ADR-046)
+#   control_key           optional (numeric comparators): a dotted key of a control measured beside the value;
+#                         the value is judged only when the control meets the same comparator and threshold,
+#                         else pending; an absent, null or non-numeric control is pending too (ADR-048)
 #   evidence              source = a symbolic name resolved by the evidence map configs/evidence/<scene>.yaml;
 #                         key = the dotted key read (it may hold one `*` segment, which then needs `reduce`;
 #                         a numeric segment such as `attempts.0` indexes a list, out of range = missing),
@@ -446,7 +449,10 @@
 # threshold and the sum are unchanged. `chain_key` (ADR-046, accepted by ADR-048) compares the chain the report
 # declares (`gpu_hours.chain`) with the stages of the evidence map the report is judged with: a stage in only one
 # of the two is pending ("declared chain changed since the report"), and a report without the chain is judged
-# as before.
+# as before. `S4.real_reloc_position` carries `control_key` (ADR-048, C2 B): the same method's median on the
+# rendered views of the photos' poses (`arms.control_rendered`), where the answer is known. When that control
+# misses the 0.10 m limit, the real median cannot tell the capture from the method, so the gate is pending
+# ("control misses the limit"). `S4.real_reloc_rotation` carries none (ADR-048 decision 6).
 - id: S4.registered_frac
   milestone: S4
   text: "share of ingested frames registered in the largest model >= 0.9 [estimate] (logged until an ADR)"
@@ -468,6 +474,7 @@
   binding: false
   learned_model: false
   evidence: {source: real_reloc, key: median_position_m}
+  control_key: arms.control_rendered.median_position_m
 
 - id: S4.real_reloc_rotation
   milestone: S4
