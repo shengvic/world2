@@ -2284,28 +2284,44 @@ in this tree (ADR-036).]
 - Review: an independent Codex review of the four build commits read 0 Critical, 1 Important (a list-index
   `chain_key` compared nothing, so the gate passed) and 1 Minor (the score cell hid the control's reason in some
   combinations). Both were confirmed against the code and fixed in `5d37175`; the six affected test files pass and
-  `docs-sync --check` reads every block current.
+  `docs-sync --check` reads every block current. A second Codex review, of `5d37175` and `a250825`, read 0 Critical,
+  0 Important and 0 Minor and approves; it did not assess the accuracy of the measurements, and it read the tests
+  that write files without running them.
 - C3 (ADR-048's note of 2026-12-12; CPU only, on the downloaded proxy v3 output at `6e60200`): C's order samples 2 of
   20 goals on the stage's seed 0 (seeds 1 and 2: 7 and 5; no seed of 0 to 99 reaches 20, largest 9, mean 4.08), so
   E is not built and B is next. B's sweep: `coverage_min_frac` at or under 0.006 samples 20 of 20 on seed 0; at
   0.005 the planning grid keeps 20.52 m² (largest piece 7.36 m²), seeds 0, 1 and 2 sample 20, 18 and 20, 59 of 100
   seeds reach 20, and executed A* reaches 20 of 20 on seed 0; at every setting that samples 20, 76 to 85 % of the
   free floor lies under the default cut. Nothing is built for C3, and A holds.
+- C3 B render check (CPU only, the SH0 CPU renderer on the same proxy output at `6e60200`, still poses, 96 frames a
+  group at 256x192 and 128x96, two runs equal; not in ADR-048's note): of the 1,980 cells that 0.005 adds, the 68 %
+  with at least 0.02 of the p90 count show no more see-through pixels than the 72 cells kept at 0.1 (Cliff's delta
+  within 0.04, every interval spans 0). From the other 32 %, 15 % of frames have over 5 % of pixels see-through,
+  against none from kept floor, mostly above the floor and in two of four headings. From the cells between 0.02 and
+  0.1 (48 % of the added floor) the frames are much less sharp (median 0.2 against 41.7, delta -0.58). Inferred:
+  rendering gives no reason against the GPU run at 0.005, and its planning result should be read by where the robot
+  drove. Not measured: gsplat with full SH, driven rollouts, the encoder on these frames.
 - Shipped: `feat/adr-048-rulings` pushed; PR #13 open against `main`, not merged (`origin/main` still `6e60200`).
-  On 2026-12-12 its CI read `viewer` green, `check (3.11)` and `check (3.13)` not finished.
-- Docs, on `docs/state-refresh-2026-12-12` (stacked on `a250825`, not pushed): the hand-written state brought up to
+  Its CI run 48845206337 (2026-12-11 UTC) read `viewer` and `check (3.13)` green on the first attempt. `check (3.11)`
+  failed there: `1495 passed, 6 skipped, 1 deselected, 2 errors in 1936.02s`, both errors the 600 s per-test timeout
+  at the setup of the `eval_run` fixture of `tests/test_blocked_motion_stage.py` (S2, a file this branch does not
+  touch; the fixture sets up in 101 s locally, where the module reads 53 passed in 160.12 s). The failed job was run
+  again with no code change and passed: `1497 passed, 6 skipped, 1 deselected in 1770.06s`. So the run is green at
+  `a250825`, and the near-limit tests (open since PR #5) have now cost one CI rerun.
+- Docs, on `docs/state-refresh-2026-12-12` (stacked on `a250825`; pushed with this entry as a pull request on top
+  of PR #13): the hand-written state brought up to
   the reports and the build (definition of done item 5): `docs/05` §5 (heading, intro, rows for edit, own capture,
   viewer and the repository), §6 step 5, the §7 State columns and the §8 annotation; the S3 Status line;
   "Current phase" of `CLAUDE.md` (PR #11 and PR #12, PR #13 open, the merge history shortened, the viewer job).
 - Checks: `make check-fast` at `a250825`: 1275 passed, generated blocks current. On the docs branch:
-  `make check-fast` exits 0, 1275 passed, 229 deselected (94.23 s of pytest), every generated block current.
+  `make check-fast` exits 0, 1275 passed, 229 deselected (42.95 s of pytest at the last run), every generated block
+  current.
 - Not claimed: nothing is accepted beyond ADR-048's text; no spec, threshold or binding flag changed; S4 is not
   accepted; no stored report changed; no GPU or Kaggle run.
-- Next: the owner's merge of PR #13 once its CI is green; the CPU render check for C3 B (the frames from the floor B
-  frees), whose result is not yet in this log; then a C3 B branch (B's two keys in `configs/scene/living_room.yaml`,
-  their docs, and the GPU run of about 2.1 h `[estimate]` on the owner's word), with the owner's call on whether a
-  scene-file key is "the default configuration" of PRD §8 rule 1; a new `make check-record` on the then-current
-  `main` before any new report.
+- Next: the owner's merge of PR #13; then a C3 B branch (B's two keys in `configs/scene/living_room.yaml`, their
+  docs, a per-episode breakdown of the floor the robot drove on, and the GPU run of about 2.1 h `[estimate]` on the
+  owner's word), with the owner's call on whether a scene-file key is "the default configuration" of PRD §8 rule 1;
+  a new `make check-record` on the then-current `main` before any new report.
 - Open: as in the entry of 2026-12-11 (PR #9), less ADR-044 part C and ADR-046 (ruled and accepted by ADR-048). For
   the owner: the `M1.ply_opens` attestation, the `M3.silhouette_alignment` decision, S5-A10 (the bench), whether an
   all-skipped planning run is `done` or `partial`, the 68 near-limit tests, ADR-044's `[verify]` marks, the old
