@@ -345,3 +345,45 @@ def test_the_replay_gives_what_planning_success_stored() -> None:
         assert episode["n_positions"] == 1 + 2 * len(rec["action_trace"])
     assert block["episodes"][0]["start_band"] == "A" and block["episodes"][0]["goal_band"] == "C2"
     assert block["episodes"][1]["on_default_floor"] and block["default_floor"]["n_success"] == 0
+
+
+SUB_STEP_M = 0.8 / 12  # one sub-step at full speed: DiffDriveController's max_v over the executor's fps
+
+
+@pytest.mark.parametrize(
+    ("d0", "max_steps", "steps", "n_actions"),
+    [
+        # 13 sub-steps leave 0.533 m, 14 leave 0.467 m: the goal is reached as action 7 ends, and the check at
+        # step 8 stops the episode
+        (1.40, 12, 8, 7),
+        # 14 sub-steps leave 0.517 m, 15 leave 0.450 m: reached on the first sub-step of action 8, whose second
+        # sub-step still runs; the check at step 9 stops it
+        (1.45, 12, 9, 8),
+        # the same goal with 8 steps allowed: reached on the final allowed action, and no check step follows
+        (1.45, 8, 8, 8),
+    ],
+    ids=["end_of_tubelet", "mid_tubelet", "final_allowed_action"],
+)
+def test_a_successful_stop_replays_as_the_executor_counted_it(
+    d0: float, max_steps: int, steps: int, n_actions: int
+) -> None:
+    """Full speed straight at a goal ``d0`` ahead (goal radius 0.5 m, tubelet 2): the executor's ``steps`` and the
+    distances against numbers worked out by hand, then the breakdown's replay of that record."""
+    from world2.jepa.planner import CemConfig
+
+    forward = CemConfig(horizon=1, n_samples=2, n_elite=2, n_iter=1, action_low=[1, 0], action_high=[1, 0])
+    start = np.array([-2.4, 0.0])
+    stored = _plan([(start, start + [d0, 0.0])], forward, max_steps=max_steps, yaw_noise=0.0)["per_goal"]
+    (rec,) = stored
+    assert rec["success"] and rec["steps"] == steps and len(rec["action_trace"]) == n_actions
+    assert rec["travelled_m"] == pytest.approx(2 * n_actions * SUB_STEP_M, abs=1e-9)
+    assert rec["final_dist"] == pytest.approx(d0 - 2 * n_actions * SUB_STEP_M, abs=1e-9)
+    block = breakdown(
+        {"planning": {"per_goal": stored, "n_goals": 1}},
+        {**RUN, "max_steps": max_steps},
+        PROGRAM,
+        MEANS,
+        default_cfg=DEFAULT,
+    )["blocks"]["planning"]
+    assert block["default_floor"] == {"n_episodes": 1, "n_success": 1, "success_rate": 1.0}
+    assert block["episodes"][0]["n_positions"] == 1 + 2 * n_actions
