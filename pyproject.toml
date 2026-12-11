@@ -70,7 +70,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q -m 'not gpu' --timeout=600"
+addopts = "-q -m 'not gpu' --timeout=600 --durations=20"
 markers = [
   "gpu: needs a CUDA GPU (run inside the Kaggle smoke kernel)",
   "slow: slow CPU test",
