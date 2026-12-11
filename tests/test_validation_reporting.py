@@ -1,5 +1,11 @@
 """Prevent historical/incomplete evidence from reading as verified execution."""
 
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
 from world2.eval.report import to_markdown
 
 
@@ -126,6 +132,80 @@ def test_report_cli_names_the_kernel_and_reads_the_evidence_map(tmp_path) -> Non
     text = out.read_text()
     assert "`owner/world2-eval-kitchen-clean` v2" in text
     assert "out/validation/remaining-gpu-audit.json" in text
+
+
+def _committed_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
+    """A repository at `tmp_path/repo` (the map's `repo` base) whose committed page `docs/results/kitchen.json` is
+    the evidence of `M1.psnr`; `M4.critic_auroc` reads another file. The working directory is elsewhere."""
+    from world2.common import paths
+
+    repo = tmp_path / "repo"
+    (repo / "docs" / "results").mkdir(parents=True)
+    page_json = repo / "docs" / "results" / "kitchen.json"
+    page_json.write_text(json.dumps(_eval_report()))
+    acc = tmp_path / "kitchen.acceptance.json"
+    acc.write_text(json.dumps(_acceptance()))
+    emap = tmp_path / "kitchen.yaml"
+    emap.write_text(
+        "scene: kitchen\nkind: real\nstages: [recon]\nsynthetic: simroom\nsources:\n"
+        "  recon_metrics: {path: docs/results/kitchen.json, base: repo}\n"
+        "  critic_holdout: {path: validation/remaining-gpu-audit.json, base: evidence}\n"
+    )
+    monkeypatch.setattr(paths, "repo_root", lambda: repo)
+    monkeypatch.chdir(tmp_path)  # repo paths resolve under the repository, not under the working directory
+    return page_json, acc, emap
+
+
+def _outside_section(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, json_input: str, out: str) -> str:
+    """The page's "outside evidence" section after `world2 report --json <json_input> --out <out>` on the committed
+    page of `_committed_page` (`json_input`: `copy`, `committed` or `pulled`; `out`: `committed` or `scratch`)."""
+    from typer.testing import CliRunner
+
+    from world2.cli import app
+
+    page_json, acc, emap = _committed_page(tmp_path, monkeypatch)
+    src = {"committed": page_json, "copy": tmp_path / "copy" / "kitchen.json", "pulled": tmp_path / "pulled.json"}
+    if json_input == "copy":
+        src["copy"].parent.mkdir()
+        shutil.copyfile(page_json, src["copy"])
+    elif json_input == "pulled":
+        src["pulled"].write_text(json.dumps(_eval_report()))
+    page = page_json.with_suffix(".md") if out == "committed" else tmp_path / "scratch" / "kitchen.md"
+    args = ["report", "--json", str(src[json_input]), "--scene", "kitchen", "--out", str(page),
+            "--acceptance", str(acc), "--evidence-map", str(emap)]  # fmt: skip
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    return page.read_text().split("## Gate evidence outside this page", 1)[1].split("\n## ", 1)[0]
+
+
+def test_report_cli_copy_route_keeps_the_page_own_gates_off_the_outside_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the runbook's route since the in-place form is refused (`docs/runbooks/kaggle-run.md` §4): copy the committed
+    # .json elsewhere, pass the copy as --json and write the page where it lives; the .json written beside the page
+    # is the evidence file, so a gate that reads it is read from this page
+    section = _outside_section(tmp_path, monkeypatch, json_input="copy", out="committed")
+    assert "`M4.critic_auroc`" in section and "validation/remaining-gpu-audit.json" in section  # another file
+    assert "M1.psnr" not in section
+
+
+def test_report_cli_page_rendered_elsewhere_from_the_committed_json_keeps_its_gates_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the other route (render from the committed .json into a scratch directory, then copy the page in): the page
+    # shows that file's figures, so a gate that reads it is still read from this page
+    section = _outside_section(tmp_path, monkeypatch, json_input="committed", out="scratch")
+    assert "`M4.critic_auroc`" in section
+    assert "M1.psnr" not in section
+
+
+def test_report_cli_lists_a_gate_whose_file_is_neither_the_page_input_nor_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a page built from a pulled report.json into a scratch directory is not the committed page: every gate is outside
+    section = _outside_section(tmp_path, monkeypatch, json_input="pulled", out="scratch")
+    assert "`M1.psnr`" in section and "`docs/results/kitchen.json`" in section
+    assert "`M4.critic_auroc`" in section
 
 
 # --- the Edits section and `world2 report --add-artifacts` (S3-R11, Task 9) ----------------------------------------
