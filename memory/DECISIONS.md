@@ -2318,10 +2318,10 @@ cluttered real room, and a displacement criterion for `M2.mjcf_settles`. This AD
 can answer it in one line. It decides nothing. Every S4 gate stays logged, no threshold changes, and no file in
 `configs/`, `src/`, `tests/`, `viewer/` or `docs/results/` changes with it. Every number was read again on the CPU on
 2026-12-11 from `docs/results/` and from the git-ignored evidence root `out/`. A number marked *measured* is read from
-a stored file. A number marked *inferred* is worked out from stored numbers and was not run. One local run that
-stored nothing is named as such where it is used.
+a stored file. A number marked *inferred* is worked out from stored numbers and was not run. Local runs that
+stored nothing are named as such where they are used.
 
-**Ruling table.** One row per ruling. An answer such as "C1a A, C1b A, C1c A, C1d A, C2 B, C3 C, C4 B" is enough.
+**Ruling table.** One row per ruling. An answer such as "C1a A, C1b A, C1c A, C1d A, C2 B, C3 E, C4 B" is enough.
 Each answer is then carried out under its own ADR.
 
 | Row | Question | Options | Recommended |
@@ -2331,7 +2331,7 @@ Each answer is then carried out under its own ADR.
 | C1c | `S4.real_reloc_rotation`: ≤ 5° `[estimate]`, measured 3.2992°, pass | A keep logged and `[estimate]`. B confirm 5° and make it binding. C change the limit, still logged. | A |
 | C1d | `S4.gpu_hours`: ≤ 6 h `[estimate]`, measured 2.2538 h, pass | A keep logged and `[estimate]`. B confirm 6 h and make it binding. C change the limit, still logged. | A |
 | C2 | What `S4.real_reloc_position` reads | A the real arm alone, as now. B the real arm, judged only when the rendered control meets the limit, else `pending`. C the real arm, with the rendered control's median as the limit. D a better search in `reloc_real`, then A. | B now; D when this place next gets GPU time |
-| C3 | Drivable floor in a cluttered real room | A leave it open. B a coverage setting for this place in `configs/scene/living_room.yaml`. C apply the coverage mask after inflation, for every scene. D record the place again. | C, checked on the CPU first; B if C still samples fewer than 20 goals; A until one is built |
+| C3 | Drivable floor in a cluttered real room | A leave it open. B a coverage setting for this place in `configs/scene/living_room.yaml`. C apply the coverage mask after inflation, for every scene; S2's frozen room profile and `replay-check` then fail on their stored inputs. D record the place again. E C's order behind a stage setting that the three stage configs turn on, so stored runs keep today's order. | E, after a CPU check of C's order on this place; B if that check samples fewer than 20 goals; A until one is built |
 | C4 | A displacement criterion for `M2.mjcf_settles` | A none. B a new logged gate `M2.settle_displacement`: the largest `sim_sanity.moved` ≤ 0.05 m `[estimate]`. C the same gate, binding. D the limit inside `sim_sanity.ok`. | B at 0.05 m |
 
 `S4.scale_error` is not a ruling here. It waits for v1.1: it needs the stage `scale_check` (S4 §6.6), which no scene
@@ -2347,7 +2347,7 @@ declares, so it reads `not in scope` everywhere.
 | `S4.registered_frac` | ≥ 0.9 | 0.9262 (565 of 610 frames; 0.9362 and 0.9132 by clip) | `out/capture/living_room/manifest.json`, `metrics.registered_frac` and `diagnostics.registration.per_clip` | measured |
 | `S4.real_reloc_position` | ≤ 0.10 m | 0.2242 m | `out/kaggle/living_room/reloc_real/artifacts/reloc_real/living_room/real-reloc.json`, `median_position_m` | measured |
 | `S4.real_reloc_rotation` | ≤ 5° | 3.2992° | the same file, `median_rotation_deg` | measured |
-| `S4.gpu_hours` | ≤ 6 h | 2.2538 h | `docs/results/living_room.json`, `gpu_hours.total` | measured |
+| `S4.gpu_hours` | ≤ 6 h | 2.2538 h | `out/kaggle/living_room/eval/artifacts/eval/living_room/report.json`, `gpu_hours.total` (the gate's `eval_report` evidence) | measured |
 
 **What each number measures, and what it does not.**
 - `S4.registered_frac` repeats the capture stage's own stop at the same value. `min_registered_frac` is 0.9 in
@@ -2414,7 +2414,9 @@ committed (inferred).
 | `control_no_offset` (the photo, started at the reference) | 0.0 | 0.0 | 0.1374 / 0.0 | 38 of 40 | 40 of 40 | 38 of 40 (`within_one_step_share` 0.95) | not applicable |
 
 - Both offset arms start from the same 40 poses (the rows' `start_position_m` and `start_rotation_deg` are equal).
-- Real minus control, frame by frame: median 0.0 m, mean −0.0007 m, largest gap 0.3674 m (inferred).
+- Real minus control, frame by frame: median 0.0 m, mean −0.0007 m, largest gap 0.3674 m (inferred). The median is
+  0.0 because 21 of the 40 frames end with the same position error in both arms (to within 10⁻¹⁵ m), 20 of them
+  with the same rotation error too (inferred).
 - The real arm meets 0.1 m on 6 of the 9 frames where the control does (real median 0.0515 m there), and on 2 of
   the 31 where the control does not (inferred).
 - 31 of the 71 held-out frames were not read (`max_frames: 40`, evenly spaced, `configs/reloc_real.yaml`).
@@ -2508,8 +2510,8 @@ reads the real arm against 0.10 m as written.
 - `coverage_grid` blocks a floor cell when the smoothed count of Gaussians in its column (0.2 m cells, heights from
   −0.2 to 3.0 m) is below 0.1 of the 90th percentile. A hypothesis, `[verify]`: in a cluttered room the densest
   columns are on the furniture, so open floor falls under the cut. No splat of this place is on the development
-  machine and the diagnosis saved no density array, so neither this nor the effect of B or C on the free floor was
-  measured.
+  machine and the diagnosis saved no density array, so neither this nor the effect of B, C or E on the free floor
+  was measured.
 
 **Options.**
 - **A. Leave it open.** Files: none. Verdicts: the stored `living_room` report keeps `fail`; a report made again
@@ -2520,8 +2522,9 @@ reads the real arm against 0.10 m as written.
   `configs/scene/living_room.yaml`, set a lower `coverage_min_frac`, or `coverage_mask: false`. `load_stage_config`
   in `src/world2/stages.py` merges the scene file over `configs/<stage>.yaml`. The two stages must stay equal: the
   planning evaluation uses the same mask as the rollouts (`configs/jepa_plan_eval.yaml`). Files: the scene file,
-  `docs/03` §4.8, `docs/runbooks/phone-capture.md` §10. No code. First step on the CPU: download the recon output of
-  this place (no GPU) and sweep `coverage_min_frac` until 20 of 20 episodes sample. Verdicts: unknown until run;
+  `docs/03` §4.8, `docs/runbooks/phone-capture.md` §10. No code. First step on the CPU: download the proxy v3 output
+  of this place (no GPU; its `splats.pt`, recon's splats moved into the world frame, is what the coverage mask reads)
+  and sweep `coverage_min_frac` until 20 of 20 episodes sample. Verdicts: unknown until run;
   other scenes unchanged. Cost: GPU, rollouts through `jepa_train` again (1.4673 h on this place) and
   `jepa_plan_eval` (about 0.62 h, the room's 20 goals), about 2.1 h `[estimate]`; an owner act, since it tunes and
   runs this place again, which the ruling of 2026-12-04 ("nothing tuned, nothing run again") excluded; no second
@@ -2532,27 +2535,66 @@ reads the real arm against 0.10 m as written.
   the scene file; the stored run stays the record.
 - **C. Apply the coverage mask after inflation, for every scene.** In `occupancy_from_program`, inflate the boxes and
   walls first and then join the coverage mask, so a coverage hole blocks its own cells and is not grown by the
-  clearance. Files: `src/world2/sim/occupancy.py`, `tests/test_open_layout.py` and `tests/test_sim_rollout_render.py`
-  (both build the grid with `blocked=`), `docs/01` §6.3, `docs/03` §4.8. Verdicts: the stored reports of every scene
-  are unchanged; the next room and garden runs of rollouts and planning use a new grid, as ADR-044 B4 made the
-  room's next proxy a new program. On `living_room` the free floor would lie between 0.72 and 33.15 m² (inferred,
-  not measured). Cost: a CPU build with its review; a CPU check on the downloaded recon output of this place that 20
-  goals sample; then GPU, about 2.1 h `[estimate]` for rollouts through `jepa_plan_eval`, and an owner act to run
-  this place again (the same 2026-12-04 ruling); no second place. Failure modes: the robot's body can reach up to
-  its clearance, 0.35 m, into space the capture did not see, where the splat renders poorly; and the evidence of
-  record of room and garden no longer matches what the tree would make. Rollback: restore the order in one function
-  and the two tests.
+  clearance. Files: `src/world2/sim/occupancy.py`, one new test that the clearance does not grow a coverage hole,
+  `docs/01` §6.4, `docs/03` §4.8 and §4.5.1. `tests/test_open_layout.py` and `tests/test_sim_rollout_render.py` pass
+  unchanged under C's order (19 tests; a local run, below). Verdicts: the stored reports of every scene are
+  unchanged; the next room and garden runs of rollouts and planning use a new grid, as ADR-044 B4 made the room's
+  next proxy a new program. On `living_room` the free floor would lie between 0.72 and 33.15 m² (inferred, not
+  measured). C also moves the grid that S2's room record stands on. Local runs that stored nothing, 2026-12-11, with
+  C's order applied by a scratch patch:
+  - On the room's stored S2 inputs, the planning grid changes in 47 cells (free floor 1.66 m² stored and today, 2.13 m² under C). The tuning
+    episodes drawn on it share 0 of 20 (start, goal) pairs with the stored ones (20 of 20 today). So `blocked_motion`
+    in `mode: eval` no longer runs on the frozen profile `configs/validation/blocked-motion-eval.yaml`: it stops at
+    its check of `tuning_episodes_sha256` (inferred from the pairs, since the hash is bound to the platform, S2 spec
+    §6.2).
+  - `replay-check` on the clean room evaluation's `jepa_plan_eval` run matches 0 of 20 goals under C (20 of 20
+    today).
+  - No CPU test sees either: under C's order the fast tier (1189 tests) and the seven test files that build a grid
+    with `blocked=` (183 tests) pass.
+
+  Cost: a CPU build with its review; a download of this place's proxy v3 output (no GPU) and a CPU check on it that
+  20 goals sample; then GPU, about 2.1 h `[estimate]` for rollouts through `jepa_plan_eval`, and an owner act to run
+  this place again (the same 2026-12-04 ruling); no second place. Measuring S2 on the room again would then need a
+  new tuning run (0.8217 session wall hours, 1.6433 allocated hours on two T4s), a new `freeze` and frozen profile,
+  and an evaluation (1.4228 h, 2.8456 allocated; `docs/03` §4.5.1). ADR-035 makes no further S2 run, and each path
+  out of `open` is a new plan and the owner's choice. Failure modes: the robot's body can reach up to its clearance,
+  0.35 m, into space the capture did not see, where the splat renders poorly; the rollout cameras can stand up to
+  their 0.15 m clearance inside it, since `camera_grid` joins the same mask; the evidence of record of room and
+  garden no longer matches what the tree would make; and S2's room record can no longer be evaluated or replayed on
+  its pinned inputs. Rollback: restore the order in one function and remove the new test.
 - **D. Record the place again.** Files: none; a new capture to the guide (S4 §5). Cost: an owner act (the recording
   and a statement that nothing sensitive is in view, ADR-025), and GPU for the chain on the free T4, about 2.81 h
   `[estimate]` (the sum under C1 with a planning evaluation that runs its episodes); no second place. Verdict:
   likely the same grid, because the furniture stays and the same masks apply (inferred). Failure mode: a recording
   and GPU time spent on a cause that lies in the grid, not in the capture. Rollback: keep the old capture as the
   record.
+- **E. C's order behind a stage setting.** A stage key, for example `coverage_after_inflation`, chooses the order in
+  `occupancy_from_program`, and its absence keeps today's order. `configs/rollouts.yaml`, `configs/jepa_plan_eval.yaml`
+  and `configs/blocked_motion.yaml` turn it on, so every scene's next runs use C's order with no setting per place.
+  Stored runs keep today's order (read from the code, inferred, not built):
+  - In `mode: eval`, `blocked_motion` takes its whole config from the frozen profile (`src/world2/stages.py`), which
+    has no such key, so the room evaluation still draws today's episodes. `check_profile_overrides` passes, since
+    the committed and the launched config both carry the key.
+  - `replay-check` reads the grid keys from the run's manifest and falls back to `DEFAULTS` in
+    `src/world2/eval/blocked_motion.py`. With the key added there at today's order, stored runs replay as they ran.
 
-**Recommendation.** C, checked on the CPU first. The diagnosis points at how the two masks combine, not at either
-mask: each alone leaves about 33 m² and samples every episode. C changes that for every scene without a setting per
-place, so it stays inside FR-F1 and PRD §8 rule 1. If the CPU check shows C still samples fewer than 20 goals, B is
-next. Until either is built, A.
+  Files: the code that builds or passes the grid (`src/world2/sim/occupancy.py`, `src/world2/sim/rollout.py`,
+  `src/world2/eval/planning_eval.py`, `src/world2/eval/blocked_motion.py` and the stage call sites in
+  `src/world2/stages.py`), the three stage configs, tests of both orders and of the frozen profile's draw, `docs/01`
+  §6.4, `docs/03` §4.8. Verdicts: new runs as under C; the stored reports and S2's room record unchanged. Cost: a
+  larger CPU build than C's, with its review; the same download, CPU check, GPU (about 2.1 h `[estimate]`) and owner
+  act to run this place again; no S2 run; no second place. Failure modes: the robot's body and the rollout cameras
+  can reach into unseen space, as under C; two orders stay in the code, one kept only for the stored record; a call
+  site that misses the key builds today's grid without a word. Rollback: remove the key from the three configs, and
+  every run builds today's grid again.
+
+**Recommendation.** E, after a CPU check of C's order on this place. The diagnosis points at how the two masks
+combine, not at either mask: each alone leaves about 33 m² and samples every episode. C and E change that for every
+scene without a setting per place, so both stay inside FR-F1 and PRD §8 rule 1. E rather than C: E gives this place
+the same grid at the same GPU cost and keeps S2's frozen room profile and `replay-check` working on the stored room
+runs, while under C the room's S2 measurement could be made again only by a new S2 plan with its own tuning run. The
+check comes first because it needs no build: download the proxy v3 output and draw the 20 goals under C's order with
+a scratch patch. If 20 sample, build E; if fewer, B is next. Until one is built, A.
 
 ### C4. A displacement criterion for `M2.mjcf_settles`
 
@@ -2638,9 +2680,10 @@ object 25. 0.5 m would pass the room and fail only object 51.
     made again.
   - C2 B: a CPU build with its own review. C2 C: one register line, a test and a spec amendment. C2 D: an ADR for
     the run on this place, then the GPU run.
-  - C3 C: a CPU build, then the CPU check on the downloaded recon output; if 20 goals sample, the owner's word on
-    running rollouts through `jepa_plan_eval` on this place again. C3 B: the CPU sweep, then the same word. C3 D: a
-    new recording.
+  - C3 E: a download of the proxy v3 output and the CPU check of C's order on it; if 20 goals sample, a CPU build
+    with its review, then the owner's word on running rollouts through `jepa_plan_eval` on this place again. C3 C:
+    the same download, check, build and word; S2 on the room is then measured again only by a new S2 plan with its
+    own tuning run. C3 B: the same download and the CPU sweep, then the same word. C3 D: a new recording.
   - C4 B or C: one register entry, two evidence-map lines, a test line and the reports made again. C4 D: a code
     change with its review.
 - Every GPU option runs on the free T4 (ADR-028).
