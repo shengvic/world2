@@ -2096,8 +2096,9 @@ in this tree (ADR-036).]
   and evidence root `out` (relative) into a scratch directory and copied in; only its header line changed (acceptance
   report at `9b66c1146f8d`). The `.json` written beside it equals `docs/results/mipnerf360_room.json` byte for byte,
   and that file is unchanged (sha256 `3d110a346825…`). The runbook's route, a copy of the `.json` passed as `--json`,
-  was tried in scratch and not used: it adds ten rows to the page's "outside evidence" table, the gates whose evidence
-  file is the page's own `.json`.
+  was tried in scratch and not used: it adds nine rows to the page's "outside evidence" table, the gates whose evidence
+  file is the page's own `.json` (`M1.psnr`, `M1.ssim`, `M2.named_objects`, `M2.mask_iou`, `M2.mjcf_settles`,
+  `M3.determinism`, `M3.penetration`, `M5.lpips`, `M6.report_regenerated`).
 - Fast tier: `make check-fast` twice on the clean tree at `9b66c11`, after the record and before the reports
   (2026-12-10, 23:16:00 to 23:17:21 local): 41 s and 40 s wall, each exit 0 with `1171 passed, 229 deselected` (pytest
   38.16 s and 37.24 s), generated blocks current; the 1-minute load average fell from 6.71 to 4.98 and 4.15. No run
@@ -2109,7 +2110,8 @@ in this tree (ADR-036).]
   of `CLAUDE.md` (report commit, the `M0.check_green` sentence, latest checks, fast tier, PR #6 and PR #7, the
   branches). Not changed: S4 and S5, the rows of steps 4 and 5 and the owner-dependencies paragraph of `docs/05`
   (still true), the ADR list of `CLAUDE.md` (correct). S1 stays built, not accepted.
-- Checks: `make check` on the edited tree (2026-12-10 UTC): ruff and `ruff format --check` clean (239 files), mypy
+- Checks: a first `make check` was stopped at about a tenth of pytest to fix two over-long lines, then run again. The
+  second `make check` on the edited tree (2026-12-10 UTC): ruff and `ruff format --check` clean (239 files), mypy
   clean (126 source files), `1399 passed, 1 deselected in 406.48s`, generated blocks current; exit 0, 410 s wall.
   `world2 acceptance --verify` exits 0 for room, garden and simroom (every evidence file unchanged), and
   `docs-sync --check` reads every generated block current.
@@ -2117,7 +2119,9 @@ in this tree (ADR-036).]
   reading is the owner's act.
 - Next: the push of `eval/record-after-pr7` and its pull request, on the owner's go-ahead; a second fix PR for the
   remaining code items (the `count_key` exception-path gap of ADR-043, limit (a) of ADR-045, the literal
-  `backoff_speed` / `blocked_correction` defaults).
+  `backoff_speed` / `blocked_correction` defaults, and the page's own `.json` in `world2 report`: it is found by
+  matching the evidence map against `--json` (`src/world2/cli.py`), so the copy route of `docs/runbooks/kaggle-run.md`
+  §4 lists those nine gates as outside evidence; match the `.json` beside `--out` instead, or change the runbook).
 - Open: the owner's `M1.ply_opens` attestation and a decision on `M3.silhouette_alignment`; the garden runs (resume,
   throughput) are unmade; ADR-044 part C (the four measured thresholds, the form of `S4.real_reloc_position`, drivable
   floor, a displacement criterion for `M2.mjcf_settles`); an all-skipped planning run `done` or `partial`; the 68

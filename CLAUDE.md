@@ -69,7 +69,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 and ADR-033 are proposed.
   S5-A10 awaits the owner's bench on the reference device; the CI viewer job in `.github/` awaits owner review.
 - **S4 own-place capture (built and reviewed 2026-12-04, final review and one fix wave 2026-12-05, branch `s4/phone-capture` in
-  `.worktrees/s4-phone-capture`; on `main` since PR #5 (2026-12-10), not accepted):** plan
+  `.worktrees/s4-phone-capture`, removed 2026-12-10; on `main` since PR #5 (2026-12-10), not accepted):** plan
   `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`, Tasks 1–12. Scene `living_room`: the fourth recording of
   the owner's living room (two landscape clips at chest
   height, 2026-12-03; owner's privacy statement of that day), run on the free T4; acceptance `fail` (16 pass,
@@ -100,14 +100,14 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   stored `living_room` reports are history and still read `fail` with 0.0 and 20 bare `NaN`; a report made again
   from the same evidence would read `M4.planning` `pending` (not measurable), and only the owner's explicit
   `make acceptance SCENE=living_room` writes that. No new measurement, no GPU run, S4 not accepted.
-- **Integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`; PR #3 against `main`, merged by the owner
-  2026-11-23; no spec accepted):** S2, S3 and S5 are merged on top of S1. The merge re-recorded S2's three
-  value goldens after S3's stable tie order in the CPU renderer (428 floats moved, no discrete value) and
-  regenerated the viewer's edit schema from S3's final `EditFile` model. S4 (phone capture) is not in the merge:
-  at the time its Tasks 5–6 waited on the owner's drive and clip (S4 bullet above). A whole-branch review
-  (0 Critical, 3 Important, 7 Minor) and one fix wave followed; the re-review reads every finding addressed. On 2026-11-23 `main` was merged in with the
-  v1.0 tree kept: Part H of `main` is not carried (ADR-036, accepted by the merge, ADR-037). Record: the entries
-  of 2026-11-18 (`int/v1.0`) to 2026-11-23 (PR #4) in `memory/SESSION_LOG.md`.
+- **Integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`, removed 2026-12-10; PR #3 against `main`,
+  merged by the owner 2026-11-23; no spec accepted):** S2, S3 and S5 are merged on top of S1. The merge re-recorded
+  S2's three value goldens after S3's stable tie order in the CPU renderer (428 floats moved, no discrete value) and
+  regenerated the viewer's edit schema from S3's final `EditFile` model. S4 (phone capture) is not in the merge: at
+  the time its Tasks 5–6 waited on the owner's drive and clip (S4 bullet above). A whole-branch review (0 Critical, 3
+  Important, 7 Minor) and one fix wave followed; the re-review reads every finding addressed. On 2026-11-23 `main` was
+  merged in with the v1.0 tree kept: Part H of `main` is not carried (ADR-036, accepted by the merge, ADR-037).
+  Record: the entries of 2026-11-18 (`int/v1.0`) to 2026-11-23 (PR #4) in `memory/SESSION_LOG.md`.
 - **Earlier milestones (historical, 2026-11-09 … 11-13):** M0–M6 runs on room and M1–M4 on garden
   (≈ 21 T4 GPU-h; `docs/04`), then the clean rollout-split room retraining (predictor 35.01 %, pose
   6.52 cm, planning 20/20 vs executed A* 16/20, critic 0.8578 on 30 unseen rollouts), the throughput
