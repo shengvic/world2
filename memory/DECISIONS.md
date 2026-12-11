@@ -1144,6 +1144,51 @@ disables `updateProjectionMatrix` on the camera, so the off-centre OpenCV projec
 > the bundle's plain 3DGS `.ply` pieces; Spark and PlayCanvas loaded both bundles, and GaussianSplats3D failed
 > on the room (`RangeError`). This note adds no decision; the ADR stays proposed.
 
+> Note 2026-12-12 (the runner-up's two `[verify]` claims): both are measured, and neither holds as written.
+> Measured on SimRoom only (the viewer's test workspace: 9 pieces, 4118 splats), with PlayCanvas 2.23.3 (the
+> bake-off's pin) in headless Chrome for Testing 153 on two WebGL2 paths, ANGLE on Metal (an Apple M1 Pro GPU) and
+> SwiftShader (software), on the tree of `2b3de20`; no Kaggle run, nothing under `viewer/` changed. The harness
+> (`harness/run.mjs`), the raw counts and `results/summary.json`, made from them by `harness/summarize.py`, are in the
+> git-ignored ledger folder `.superpowers/sdd/2026-12-11-adr-048-rulings/a9-viewer-bench/`. The text above is
+> unchanged.
+>
+> **PlayCanvas renders every frame by default; on demand is opt-in.** `app.autoRender` reads `true` after
+> construction, as its docs say. Over 5 s windows (5 reps per condition, the order rotated), on Metal: with the
+> default, 300 to 301 renders per window idle and the same while orbiting, one per page frame and one draw call
+> each; with `autoRender = false`, 0 renders idle and 0 while the camera moved 300 times; with `autoRender = false`
+> and the documented `renderNextFrame` set on each move, 299 to 301. SwiftShader gives the same pattern (one render
+> per page frame, or none) at 65 to 90 page frames per window when it renders every frame, against 296 to 301 when it
+> does not; these are counts, not a performance result. The engine ticks on every page frame in each mode. So "renders
+> only on demand" describes a mode an app chooses, and the bake-off's own harness chose it: it sets
+> `autoRender = false` and drives the internal `app.tick` (inferred, from reading its source).
+>
+> **The camera needs an adapter, and the adapter needs no private field.** The viewer's three.js camera, posed by its
+> own contract (`fitCameraToView`, `applyOpenCvCamera`), was copied to a PlayCanvas camera entity on each frame: the
+> pose from `matrixWorld` (position and rotation, no axis change), the projection either whole through the public
+> `CameraComponent.calculateProjection` or as the public `fov`, `aspectRatio` (manual mode), `projectionOffset`,
+> `nearClip` and `farClip`. PlayCanvas rendered a one-Gaussian marker at each box corner, and the marker's centroid
+> was compared with the contract's projection under the viewer's corner rule (every corner within 2 px on five
+> frames; the `offset-5cm` fault must exceed 2 px). On the 156 corners of SimRoom rollout `r00000` (frames 0, 1, 3, 5
+> and 7), centred and with the principal point moved by 20 and −12 canvas px, all three bridges pass with the same
+> centroids: largest error 0.0085 px on Metal and 0.0153 px on SwiftShader. The bake-off's bridge, the callback plus
+> `_projMatDirty`, gives the same pixels as the callback alone. The `offset-5cm` fault fails at 7.896 px on Metal and
+> 7.895 px on SwiftShader (the contract's own projection: 7.895 px; S5-A9 recorded 7.89 px). Dropping the offset
+> fails on every corner at 9.33 px on average, the moved 20 and −12 px divided by the fit's scale of 2.5. Apart from
+> the first corner of each pass, whose first render drew nothing, the first render after each move was already in
+> place, so no frame lags. The adapter file holds four bridges (two of them the faults' controls) in 40 lines of code;
+> the callback bridge is 8 statements. Inferred, from the 2.23.3 source: the renderer and the frustum update call
+> `calculateProjection` on the camera's own projection matrix at every render, so the private flag only makes the
+> engine rebuild a matrix that the callback then overwrites.
+>
+> Not checked: a full PlayCanvas `RenderBackend` with moving pieces; the viewer's three.js overlays (boxes, names,
+> grid), which PlayCanvas does not draw and from which the viewer's e2e corner check reads, so a PlayCanvas viewer
+> would need another path for them; the room bundle, WebGPU, a headed browser and the reference device; a canvas
+> resize under the callback; Spark's own behaviour on either point. The bake-off ran headed Chromium 156; this check
+> ran Chrome 153, because the browser build that Playwright 1.64.1 expects is not installed and none was downloaded.
+> The S5 plan names PlayCanvas 2.24.1, the bake-off and this check 2.23.3. The two `[verify]` marks of the note of
+> 2026-11-17 are settled by this one. This note adds no decision; the choice of Spark is not touched, and the ADR
+> stays proposed.
+
 ## ADR-036 — `main` merged into `int/v1.0` with the v1.0 tree kept; Part H is not carried (proposed, 2026-11-23)
 
 **Context.** Two lines grew from the same base, `9b7b603` (the session log's Part G commit, 2026-11-09):
