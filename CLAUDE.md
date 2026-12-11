@@ -68,6 +68,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   `world2 viewer export` writes a viewer bundle `world2.viewer-bundle/1`, the web app under `viewer/` shows the
   splat, object boxes and names, replays rollout tracks, previews and exports an edit file `world2.edits/1`, and
   `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 and ADR-033 are proposed.
+  ADR-033's two unmeasured claims about the runner-up PlayCanvas were measured on SimRoom on 2026-12-12 and neither
+  holds as written (it renders every frame by default; its camera takes an adapter from public properties); the
+  choice of Spark is not touched (ADR-033's note of that date).
   S5-A10 awaits the owner's bench on the reference device. The CI viewer job (`.github/workflows/ci.yml`) is on
   `main` and green (run 48714510282); no owner review of it is recorded.
 - **S4 own-place capture (built and reviewed 2026-12-04, final review and one fix wave 2026-12-05, branch `s4/phone-capture` in
