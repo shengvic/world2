@@ -1,7 +1,7 @@
 # 05 — Product requirements (PRD)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release plan v1.0 / v1.1 / v2.0 proposed 2026-11-14 (ADR-022). Gates quoted from `docs/03-eval-plan.md` are accepted and unchanged. Every number tagged `[estimate]` is a first proposal the owner has not confirmed (§11). The owner's answers of 2026-11-14 to §11 Q3, Q4, Q5 and Q9 are accepted decisions (ADR-023 … ADR-026), and so are the answers of 2026-11-16 on the paid GPU and on who records the step-4 clip (ADR-027, ADR-028; Q16 and the rest of Q4)
-- **Last updated:** 2026-12-11 (§6 step 4 and §10: ADR-044 part C ruled by the owner, ADR-048, accepted; after PR #9: §6 step 1, the acceptance-reports and Repository rows and the CPU-checks row of §9: `M0.check_green` recorded at `9ca062d`; §6 step 4 and §10: ADR-044 part C written up as ADR-047, proposed); 2026-12-10 (after PR #7: §6 step 1, the acceptance-reports and Repository rows and the CPU-checks row of §9: `M0.check_green` recorded at `9b66c11`; after PR #5: §6 steps 1, 3, 4 and 5, the acceptance-reports and Repository rows, the CPU-checks row of §9 and the owner dependencies: PR #5 merged, `M0.check_green` recorded at `91d6b75`, S5-A11 met); 2026-12-09 (§6 step 4: ADR-044 B1 to B4 accepted by ADR-045, part C open); 2026-12-07 (§6 step 4, FR-F3 and the re-localisation row of §9: ADR-041 in place of ADR-039; NFR-2 and the CPU-checks row: ADR-040; §6 step 4: ADR-044 in place of ADR-042); 2026-12-04 (S4 state: §6 step 4, FR-F1 to FR-F3, the re-localisation row of §9)
+- **Last updated:** 2026-12-12 (§10: the CPU check for ADR-048 C3 E sampled 2 of 20 goals, so option B is next); 2026-12-11 (§6 step 4 and §10: ADR-044 part C ruled by the owner, ADR-048, accepted; after PR #9: §6 step 1, the acceptance-reports and Repository rows and the CPU-checks row of §9: `M0.check_green` recorded at `9ca062d`; §6 step 4 and §10: ADR-044 part C written up as ADR-047, proposed); 2026-12-10 (after PR #7: §6 step 1, the acceptance-reports and Repository rows and the CPU-checks row of §9: `M0.check_green` recorded at `9b66c11`; after PR #5: §6 steps 1, 3, 4 and 5, the acceptance-reports and Repository rows, the CPU-checks row of §9 and the owner dependencies: PR #5 merged, `M0.check_green` recorded at `91d6b75`, S5-A11 met); 2026-12-09 (§6 step 4: ADR-044 B1 to B4 accepted by ADR-045, part C open); 2026-12-07 (§6 step 4, FR-F3 and the re-localisation row of §9: ADR-041 in place of ADR-039; NFR-2 and the CPU-checks row: ADR-040; §6 step 4: ADR-044 in place of ADR-042); 2026-12-04 (S4 state: §6 step 4, FR-F1 to FR-F3, the re-localisation row of §9)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`, `docs/03-eval-plan.md` (gates, audited numbers), `docs/04-roadmap-and-risks.md` (milestones, risks), `docs/specs/S1-audited-baseline.md` … `S8-single-image-worlds.md`, `memory/DECISIONS.md` (ADR-016, ADR-021, ADR-022, ADR-023 … ADR-028)
 
 ## How to read this
@@ -530,7 +530,8 @@ rule and the stance on model licences (steps 7–8). A public demo of any scene 
 ADR that supersedes ADR-026. A paid GPU needs its own ADR and the owner's approval of the spend
 each time (ADR-027); no release waits for one. The step-4 clip was recorded on 2026-12-03, and S4 is on `main` since
 PR #5 (merged by the owner on 2026-12-10); its acceptance waits on the owner. The owner ruled on ADR-044 part C on
-2026-12-11 (ADR-048); its drivable-floor ruling (C3 E) waits on a CPU check, and a GPU run for it on the owner's word.
+2026-12-11 (ADR-048); for its drivable-floor ruling (C3 E) the CPU check sampled 2 of 20 goals,
+so E is not built and option B (a coverage setting for this place) is next (ADR-048's note of 2026-12-12); a GPU run for it waits on the owner's word.
 
 ## 11. Open questions
 

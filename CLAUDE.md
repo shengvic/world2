@@ -99,7 +99,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   the thin-floor path with its stop, and the overlap rule for every scene. ADR-047 (proposed 2026-12-11) wrote its
   part C up, and on 2026-12-11 the owner ruled as recommended and accepted ADR-046 (ADR-048, accepted): the four
   measured thresholds stay logged `[estimate]` (C1 A); `S4.real_reloc_position` is judged only when the rendered
-  control meets the limit (C2 B); drivable floor waits on a CPU check of the downloaded proxy v3 output (C3 E); a new
+  control meets the limit (C2 B); for drivable floor the CPU check of C's order sampled 2 of 20 goals on the stage's seed, so E is not built and
+  option B (a coverage setting for this place) is next, not built yet (C3; ADR-048's note of 2026-12-12); a new
   logged gate `M2.settle_displacement` reads the largest settle displacement (C4 B). Built: a report made again
   reads it `fail` on `living_room` (1.4886 m, object 51) and on the room page (0.3844 m), `pass` on garden; no stored
   report has its row. None of it accepts S4 or a threshold, and every S4 gate stays logged. Since ADR-045

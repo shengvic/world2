@@ -2822,3 +2822,22 @@ stay with its unit tests or be reverted with them. No stored report needs a migr
   `tests/test_settle_displacement.py`, in one commit. Remove its sentences from `docs/03` §4.8, S4-A8's state note
   and `memory/GLOSSARY.md`.
 - C1 A and C3 E as ruled build nothing here, so there is nothing to undo.
+
+> Note 2026-12-12 (decision 4, C3): the CPU check of C's order ran on the downloaded proxy v3 output, on `main` at
+> `6e60200`, twice with equal output. With the coverage mask joined after inflation, the stage's seed 0 samples 2
+> of 20 goals; seeds 1 and 2 sample 7 and 5; no seed of 0 to 99 reaches 20 (largest 9, mean 4.08). The same harness
+> under today's order gives the stored diagnosis of ADR-041 (0.72 m² of free floor; seeds 0, 1 and 2 sample 0, 0
+> and 1). Fewer than 20 sample, so E is not built and, by the ruling, B is next.
+> A CPU sweep of B's setting followed on the unpatched code, two runs with equal output. `coverage_min_frac` at or
+> under 0.006 samples 20 of 20 on seed 0. At 0.005 the planning grid keeps 20.52 m² (largest piece 7.36 m²), seeds
+> 0, 1 and 2 sample 20, 18 and 20, 59 of 100 seeds reach 20, and executed A* reaches 20 of 20 on seed 0;
+> `coverage_mask: false` keeps 33.16 m² and samples 20, 20 and 20. The price is measured too: at every setting that
+> samples 20, 76 to 85 % of the free floor lies under the default cut of 0.1 (at 0.005, 15.81 of 20.52 m²). That
+> open floor holds 62 Gaussians per m² below 0.3 m, against 1377 on open floor above the cut, so the mask is right
+> that the capture saw it thinly; ADR-047's `[verify]` guess that furniture columns set the cut too high is not
+> the cause on this place (a p90 over open floor only still blocks 61.2 % of it, against 64.2 %). Not measured:
+> anything on the GPU, the frames the robot's camera gives from that floor, B together with C's order. Nothing is
+> built for C3 by this note. B's two keys in `configs/scene/living_room.yaml` (under `rollouts` and
+> `jepa_plan_eval`, kept equal), their docs and the GPU run (about 2.1 h `[estimate]`, on the owner's word) come as
+> their own change, and whether a scene-file key is "the default configuration" of PRD §8 rule 1 is the owner's
+> to say. Until one is built, A holds. The text above is unchanged; "runs on it now" was true when written.
