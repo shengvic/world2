@@ -446,7 +446,7 @@ def calibrate_posterior_cached(
 def backoff_coverage(
     rollouts_dir: Path | str,
     names: Sequence[str],
-    backoff_speed: float = -0.5,
+    backoff_speed: float | None = None,
     near: float = 0.05,
     min_frac: float = 0.01,
     replacement: str = "p90",
@@ -456,7 +456,8 @@ def backoff_coverage(
     Over the action frames of ``<rollouts_dir>/<name>/rollout.npz`` for ``names``: ``v`` is column 0 of its
     ``action`` array, the normalised (v, ω) the executor was commanded each frame, the space the planner's
     ``backoff_speed`` is in (the predictor's per-step actions are tubelet means of these frames). A reverse frame
-    has ``v < 0``; it is *near* the back-off speed when ``|v - backoff_speed| <= near``. Returns ``n_frames``,
+    has ``v < 0``; it is *near* the back-off speed when ``|v - backoff_speed| <= near`` (``backoff_speed`` ``None``,
+    the default, takes ``stages.STAGE_POLICY_DEFAULTS["backoff_speed"]``, the one copy). Returns ``n_frames``,
     ``n_reverse``, ``reverse_frac``, ``n_near``, ``near_frac`` (of the reverse frames), ``n_reverse_blocked`` (reverse
     frames with the ``blocked`` flag; a rollout without it counts 0), ``p90_abs_v`` (90th percentile of ``|v|`` over
     reverse frames), ``fires`` (``near_frac < min_frac``) and ``replacement_speed``: ``-round(p90_abs_v, 2)`` when
@@ -467,7 +468,10 @@ def backoff_coverage(
     import numpy as np
 
     from world2.common.io import load_npz
+    from world2.stages import STAGE_POLICY_DEFAULTS
 
+    if backoff_speed is None:  # the stage's default, one copy (S2 [337] a)
+        backoff_speed = float(STAGE_POLICY_DEFAULTS["backoff_speed"])
     if replacement != "p90":
         raise ValueError(f"replacement must be 'p90', got {replacement!r}")
     if near < 0:

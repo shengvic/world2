@@ -413,6 +413,7 @@ def report(
         files: dict[str, str] | None = None
         page_file: str | None = None
         if evidence_map is not None:
+            from world2.common.paths import repo_root
             from world2.eval.acceptance_report import load_evidence_map
 
             emap = load_evidence_map(evidence_map)
@@ -420,8 +421,23 @@ def report(
                 name: src.path if src.base == "repo" else (evidence_root / src.path).as_posix()
                 for name, src in emap.sources.items()
             }
-            if from_json is not None:
-                page_file = next((f for f in files.values() if Path(f).resolve() == from_json.resolve()), None)
+            # where each shown file is, as the acceptance step finds it (a `repo` path is under the repository)
+            located = {
+                files[name]: repo_root() / src.path if src.base == "repo" else evidence_root / src.path
+                for name, src in emap.sources.items()
+            }
+            # this page's own JSON: the .json written beside the page (the runbook's copy route), else the --json it
+            # is rendered from (a page built elsewhere from the committed .json shows that file's figures)
+            page_file = next(
+                (
+                    shown
+                    for own in (out.with_suffix(".json"), from_json)
+                    if own is not None
+                    for shown, where in located.items()
+                    if _same_file(where, own)
+                ),
+                None,
+            )
         page = to_markdown(
             rep,
             title=title,

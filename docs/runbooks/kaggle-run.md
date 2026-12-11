@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -178,10 +178,15 @@ uv run world2 docs-sync                                                  # refre
 `--acceptance` writes the marked gate block into the page; without it the regenerated page has no markers and
 `make docs-check` fails. `--eval-kernel <owner/slug> --eval-version N` name the eval kernel in the page's status line,
 and `--evidence-map configs/evidence/<scene>.yaml` (paths resolved under `--evidence-root`, default `out`) adds the
-section "Gate evidence outside this page": every gate whose evidence file is not this `report.json`, with its file,
-kernel and key, so a figure in the page is never mistaken for the one a gate reads. The room page today:
+section "Gate evidence outside this page": every gate whose evidence file is not this page's own `.json`, with its
+file, kernel and key, so a figure in the page is never mistaken for the one a gate reads. The page's own `.json` is
+the evidence file that is the `.json` written beside the page or, when none is, the `--json` input (a page rendered
+elsewhere from the committed `.json` shows that file's figures); files are compared as the overwrite guard below
+compares them, and a map's `repo` path is found under the repository, wherever the command runs. The room page today:
 `--eval-kernel shengruan/world2-eval-mipnerf360-room-clean --eval-version 3 --evidence-map
-configs/evidence/mipnerf360_room.yaml`.
+configs/evidence/mipnerf360_room.yaml`. When the `.json` beside a page changes (a pulled report written with
+`--out docs/results/<scene>.md`), run `make acceptance SCENE=<scene>` and then `make docs-sync`: until then the
+page's gate block shows the verdicts and evidence hash of the old file, and `make docs-check` does not notice.
 
 A stage the eval kernel did not mount is added to a committed page with `--add-artifacts <root>` (the pulled
 output of that stage's own kernel), `--add-kernel <stage>=<owner/slug>` and `--add-version <stage>=<N>`
@@ -201,7 +206,10 @@ name on a case-insensitive file system such as APFS: `--json Page.json --out pag
 in-place form `--json docs/results/<scene>.json --out docs/results/<scene>.md` once wrote over its own input on
 `living_room` (`docs/results/living_room.json`; NaN became null) and is now refused, on every scene: the room
 command above with `--out docs/results/mipnerf360_room.md` is refused too. To rebuild a page from its committed
-`.json`, copy that file elsewhere first and pass the copy.
+`.json`, copy that file elsewhere first and pass the copy; the `.json` written beside the page is then the committed
+one, so the gates that read it stay off the outside list (on this route from 2026-12-10 to 2026-12-11 they were
+listed, nine on the room; before 2026-12-10 the in-place form wrote the page beside its own `--json`, which kept
+them off the list).
 
 The kernel log lists `eval: <stage> ← <kernel> (<status>, commit …)` per stage; `n_stages` in its metrics must equal the
 number of upstream kernels, otherwise a mount is missing (check `kernel_sources` in the rendered `kernel-metadata.json`).

@@ -2183,3 +2183,126 @@ measurement; only the owner's explicit `make acceptance SCENE=living_room` write
   `src/world2/eval/gates.py`, `_read_gaps` in `acceptance_report.py` and the two rendering branches in
   `docs_sync.py` do nothing for a gate without the key; they may stay, with the unit tests that build their
   own gate, or be reverted with them. No stored report needs a migration: none carries a `missing` block.
+
+## ADR-046 — `S4.gpu_hours`: the report's declared chain is checked against the evidence map (proposed, 2026-12-11)
+
+**Context.** ADR-045 judges `S4.gpu_hours` only on an empty `gpu_hours.missing`, the list the eval stage made
+beside the sum: the stages of `gpu_hours.not_found` that the `stages:` of `configs/evidence/<scene>.yaml` declares,
+as that map stood where the report was made (inside the Kaggle kernel, from the mounted `world2-src` version).
+Its limit (a): when the map's `stages` change after the report was written, the acceptance step still reads the
+old list, so the gate can be judged on a sum that leaves out a stage the scene now declares, with nothing on the
+page to say so. The review of ADR-045's build found it (finding 5, not built; `memory/SESSION_LOG.md`, entry of
+2026-12-09). ADR-045 rejected one cure, its third alternative: make the split at acceptance time from the map and
+ignore the report's list, at the cost of two sources for one fact. The report already records the chain it split
+by, so no report key has to be added first: since ADR-043 (decision 5) `gpu_hours()` in
+`src/world2/eval/report.py` writes `gpu_hours.chain` (the map's `stages:`, in the map's order; null when the scene
+has no map that loads) and `gpu_hours.chain_source` (`configs/evidence/<scene>.yaml`, null likewise), beside
+`outside_chain` and `missing`, and `chain` and `missing` are null together. The stored `docs/results/living_room.json`
+(eval kernel of 2026-12-04, before the key) carries neither: its `gpu_hours` holds `per_stage`, `total` 2.2538,
+`not_found` (`refiner_probe`, `refiner_train`, `refiner_eval`, `edit`, `blocked_motion`) and `rule`. This ADR
+proposes a check for limit (a) and builds nothing.
+
+**Decision (proposed).**
+1. **Register.** A gate that carries `missing_key` may also carry `chain_key`: the key, in the same evidence source
+   as the value, of the chain the list at `missing_key` was made against. `S4.gpu_hours` would carry
+   `chain_key: gpu_hours.chain`; no other gate carries one. The register is rejected when `chain_key` comes
+   without `missing_key` or holds a wildcard.
+2. **Check.** When the report's file holds a list at `chain_key`, the acceptance step compares it with the `stages`
+   of the evidence map it judges with, as sets of stage names (order and repeats are not compared).
+   - Equal: the gate is judged by ADR-045's rule on the report's own `gpu_hours.missing`, as today.
+   - Not equal: the gate reads `pending` with "declared chain changed since the report: in the map only:
+     <stages>; in the report only: <stages> (gpu_hours.chain, from <chain_source>)", an empty side written
+     "none", whatever the list at `missing_key` says. The partial sum stays in the report beside the reason.
+     `pending` is never pass and never fail.
+   - Null at `chain_key`: nothing is compared; the null list at `missing_key` reads "no declared chain" as
+     ADR-045 rules.
+   - Present and not a list of stage names: `pending` with the reason, as ADR-045 does for a list at
+     `missing_key` that cannot be read.
+   - Key absent (a report from before ADR-043): nothing is compared; the acceptance step splits
+     `gpu_hours.not_found` by the map's `stages`, as ADR-045 rules.
+3. **Exceptions and order.** As ADR-045 decision 5: a value read under a gate exception is checked on the
+   exception's own evidence file, and a value not judged for another reason (no report, no value, a count that is
+   short) keeps that reason. A changed chain goes before the list's own reason: a list made against another chain
+   says nothing about this one.
+4. **Where it would be built.** The field beside `missing_key` in `src/world2/eval/gates.py`, and the comparison in
+   `_read_gaps` of `src/world2/eval/acceptance_report.py`, whose `gaps_reason` already carries a held-back reason
+   to the verdict and to the score cell of the pages ADR-045 built; the gate's `missing` block would gain the key
+   that was compared. `gpu_hours()` in `report.py`, the comparator `<=`, the threshold 6.0 `[estimate]`,
+   `binding: false` and the gate's scope stay as they are.
+
+**Why this is not ADR-045's rejected third alternative.** That alternative makes the list of missing stages from
+the map at acceptance time and drops the report's list, so the list would come from a second source with no word
+that the two disagree. Here the list stays one fact from one source, the report's `gpu_hours.missing`, made beside
+the sum by the same code; the map never makes a list and never replaces one. The map is used only as a check that
+the chain the report split by is the chain the scene declares now, and on a mismatch no verdict is given at all,
+so no verdict ever rests on a list made from the map. The only fact read from both places is the chain, and the
+report's copy is a record of its own input, not a second answer to the same question.
+
+**What stored evidence would read under it.**
+- `living_room` (worked out from the files, not regenerated): the stored report has no `gpu_hours.chain`, so
+  nothing is compared. The acceptance step splits `not_found` by the ten `stages` of
+  `configs/evidence/living_room.yaml` (`capture`, `recon`, `name_objects`, `proxy`, `rollouts`, `jepa_features`,
+  `jepa_train`, `jepa_plan_eval`, `reloc_real`, `eval`) as it does now. The five stages under `not_found` all lie
+  outside that chain, the split is empty, and `S4.gpu_hours` reads `pass` at 2.2538, as
+  `docs/results/living_room.acceptance.json` stores it. A report made again by the eval stage from this tree would
+  carry `chain` equal to those ten stages and be judged as under ADR-045.
+- A report older than the key: read exactly as under ADR-045, split by the map as it stands at acceptance time.
+  No mismatch can be found, because the report does not say what it split by; the split is made against the
+  current map, so for such a report limit (a) does not arise.
+- `S4.gpu_hours` is in scope on `living_room` only (`requires_stage: capture`); room, garden and simroom carry no
+  value for it.
+
+**Alternatives.**
+- Make the split again from the map and ignore the report's list (ADR-045's third alternative): rejected there,
+  and above.
+- Leave limit (a) as it is. A scene's `stages` change rarely and the gate is logged; the cost is a silent verdict
+  on a stale list when they do.
+- Read the chain from the sibling `chain` of `missing_key`'s parent instead of a register field. Shorter, but it
+  hides a key the verdict reads; today every such key is named in the register (`key`, `count_key`,
+  `missing_key`).
+- Compare in order. The order of `stages` has no bearing on the sum; a reordered map would read `pending` for
+  nothing.
+- Compare only the stages whose `configs/kaggle/<stage>.yaml` names an accelerator. A change to `capture` or
+  `eval` cannot change the split, but this needs the stage configs at acceptance time, which may differ from the
+  kernel's: a third source. Kept as a cost below.
+- Hash the map into the report and compare hashes. Any edit to the map (a path, a key) would read `pending`; the
+  split depends on `stages` alone.
+- Fail on a mismatch. A mismatch says the report was made against another chain, not that the sum is over the
+  limit, so it is neither verdict (ADR-043, ADR-045).
+
+**Consequences.**
+- No stored report, page or verdict changes: the stored `living_room` report has no chain and reads `pass` at
+  2.2538 as before. S4 is not accepted, no threshold is confirmed, and `S4.gpu_hours` stays logged.
+- Once built, a change to a scene's `stages` turns `S4.gpu_hours` `pending` for every report made before the
+  change, until the eval stage writes the report again against the new map. A change to a stage without an
+  accelerator does so too: the cost of comparing the whole chain with no second source.
+- ADR-045's limit (a) would close for reports that carry `gpu_hours.chain`; limits (b) to (d) are unchanged.
+- A limit it keeps: `chain_key` compares stage names only. Which stages count as GPU stages is read from
+  `configs/kaggle/<stage>.yaml` (`accelerator_stages()` in `report.py`, an `accelerator` named) inside the kernel
+  when the report is made, and is not checked: when a stage of the chain gains or loses an accelerator after the
+  report, the sum and the list at `missing_key` cover the old set, the chains still compare equal, and the change
+  goes undetected. Checking it would need the stage configs at acceptance time, the third source the alternative
+  above declines.
+- Building it changes `configs/gates.yaml` (one line on `S4.gpu_hours` and its comment), so it needs the owner's
+  acceptance of this ADR first.
+
+**Tests it would need.**
+- Register parsing: `chain_key` taken beside `missing_key`; rejected alone and with a wildcard; on the committed
+  register `S4.gpu_hours` carries `chain_key: gpu_hours.chain` and no other gate does.
+- The acceptance step: an equal chain and an empty list reads `pass` on the value; an equal chain with a named
+  stage reads the incomplete-sum reason; a stage only in the map and a stage only in the report each read
+  `pending` naming it; a reordered chain is judged; a null chain reads "no declared chain"; a chain that is not a
+  list of names reads `pending` with the reason; an absent key is split by the map as now; a changed chain with a
+  non-empty list reads the changed-chain reason.
+- The exception path: the chain is read and compared on the exception's own evidence file.
+- Stored evidence: `test_the_stored_living_room_report_is_still_judged_and_passes`
+  (`tests/test_gpu_hours_complete.py`) still passes under the committed register with the field.
+- Page rendering: the reason in the score cell; a block without the key renders byte for byte as before.
+
+**To undo.** While proposed, nothing is built: rejecting it leaves this text as history. Once built, by a
+superseding ADR: remove `chain_key` from `S4.gpu_hours` in `configs/gates.yaml` with its comment lines and, in the
+same commit, the tests that assert it on the committed register, or `make check` fails; remove the sentences that
+state the check from the documents that would carry it (`docs/03` §2 row and §4.8, `docs/01` §6.5,
+`docs/specs/S4-phone-capture.md` §6.5, `memory/GLOSSARY.md`). The field in `gates.py` and the comparison in
+`_read_gaps` do nothing for a gate without the key; they may stay with their unit tests or be reverted with them.
+No stored report needs a migration: the check writes no key a stored report carries.

@@ -201,6 +201,27 @@ def test_an_exception_does_not_lift_an_incomplete_default() -> None:
     assert result["status"] == "pending" and result["default"]["passes"] is None
 
 
+def test_an_exception_carries_the_count_condition_beside_the_list() -> None:
+    """Every condition of the gate reaches the exception: the list (ADR-045) and the count (ADR-043); either one
+    holds its value back. No gate has both today; the count's own cases are in test_planning_validity.py."""
+    gate = _gate(count_key="gpu_hours.n_stages", min_count=6)
+    over = _m(9.5, (), count=6)
+    complete = evaluate_gate(gate, over, EXCEPTION, _m(2.0, (), count=6))
+    assert complete["status"] == "exception" and "reason" not in complete["exception"]
+    assert complete["exception"]["count"] == {"key": "gpu_hours.n_stages", "value": 6, "required": 6}
+    assert complete["exception"]["missing"] == {"key": KEY, "value": [], "read_from": KEY}
+
+    few = evaluate_gate(gate, over, EXCEPTION, _m(2.0, (), count=3))
+    assert few["status"] == "pending" and few["exception"]["passes"] is None
+    assert few["exception"]["reason"] == "insufficient measurement: 3 of the 6 required stages completed " + (
+        "(gpu_hours.n_stages)"
+    )
+    none = evaluate_gate(gate, over, EXCEPTION, _m(2.0, (), count=0))
+    assert none["status"] == "pending" and none["exception"]["value"] is None
+    partial = evaluate_gate(gate, over, EXCEPTION, _m(2.0, ("proxy",), count=6))
+    assert partial["status"] == "pending" and partial["exception"]["reason"] == f"{SHORT} proxy ({KEY})"
+
+
 # --- the acceptance step: the list is read from the report, or made for an older one -------------------------------
 
 STAGES = ["capture", "recon", "proxy", "rollouts", "reloc_real", "eval"]

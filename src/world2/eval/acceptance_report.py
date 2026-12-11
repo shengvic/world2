@@ -520,33 +520,37 @@ def _evaluate(
     exception_measurement = None
     profile_sha256: str | None = None
     conditions: list[dict[str, Any]] = []
+    withheld: str | None = None  # A5's reason, when an unshown condition held the exception's value back
     if exception is not None:
         if exception.profile is None:
             exception_measurement = measure(
-                exception.evidence, exception.threshold_key, emap, ctx, missing_key=gate.missing_key
-            )
+                exception.evidence, exception.threshold_key, emap, ctx, count_key=gate.count_key,
+                missing_key=gate.missing_key,
+            )  # fmt: skip
         else:
             profile_file = Path(ctx.repo_root) / exception.profile
             if profile_file.is_file():
                 profile_sha256 = sha256_file(profile_file)
                 exception_measurement = measure(
                     exception.evidence, exception.threshold_key, emap, ctx, profile_sha256=profile_sha256,
-                    n_views=_profile_views(profile_file), missing_key=gate.missing_key,
+                    n_views=_profile_views(profile_file), count_key=gate.count_key, missing_key=gate.missing_key,
                 )  # fmt: skip
             else:
                 exception_measurement = Measurement.missing(f"profile file missing: {exception.profile}")
         conditions = [_condition(c, emap, ctx) for c in exception.conditions]
         unshown = next((c for c in conditions if c["passes"] is not True), None)
         if unshown is not None and exception_measurement.value is not None:  # A5: never an exception on trust
-            exception_measurement = replace(
-                exception_measurement, value=None, reason=f"condition not shown: {unshown['text']}"
-            )
+            withheld = f"condition not shown: {unshown['text']}"
+            exception_measurement = replace(exception_measurement, value=None, reason=withheld)
     split, declared = _split(gate, ref, emap, ctx) if gate.learned_model else (None, False)
     result = evaluate_gate(gate, default, exception, exception_measurement, split=split)
     if exception is not None and exception.profile is not None:
         result["exception"]["profile_sha256"] = profile_sha256
     if conditions:
         result["exception"]["conditions"] = conditions
+    if withheld is not None:  # A5's reason leads; a problem found after it (a short count) follows, never replaces it
+        later = result["exception"].get("reason")
+        result["exception"]["reason"] = withheld if later in (None, withheld) else f"{withheld}; {later}"
     if declared:
         result["split_declared"] = True
     return result

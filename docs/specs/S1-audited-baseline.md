@@ -1,7 +1,7 @@
 # S1 — Audited baseline (roadmap step 1)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0 (ADR-022); built on `codex/new-approach` (build tasks 1–6, §7.1), not accepted: acceptance is the owner's. The two gate decisions in §6 were accepted by the owner on 2026-11-14 (ADR-023, ADR-024). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-12-10 (§7.1 S1-A10, S1-A11: records for `9b66c11` (PR #7) and `91d6b75` (PR #5)); 2026-11-23
+- **Last updated:** 2026-12-11 (§5.2 exception conditions: the reason names the unshown condition first, a short count follows it); 2026-12-10 (§7.1 S1-A10, S1-A11: records for `9b66c11` (PR #7) and `91d6b75` (PR #5)); 2026-11-23
 - **Related:** `docs/05-prd.md` (FR-A3, FR-B2, FR-D1 … FR-D4), `docs/03-eval-plan.md` §2 (gates), `docs/runbooks/validation-first.md` (evidence), `memory/DECISIONS.md` (ADR-016, ADR-019, ADR-023, ADR-024), `src/world2/eval/acceptance.py`, `src/world2/eval/report.py`
 
 ## 1. Intent
@@ -143,7 +143,9 @@ Proposed IDs (the builder completes the list from `docs/03` §2):
 - An exception may list `conditions`: each a key of the evidence, a comparator and a threshold. The
   shared-prefix entry states every condition of ADR-023 (shared-prefix hash verified, both restarts
   restored exactly, the same final step count past the step-2,000 prefix, the same evaluation cameras
-  and configs). A condition the evidence does not show leaves the gate `pending`, never `exception`.
+  and configs). A condition the evidence does not show leaves the gate `pending`, never `exception`, and the
+  exception's reason names that condition first; a later problem with the value, such as too few items for the gate's
+  `count_key`, follows it and never replaces it.
 - `world2 acceptance --verify` re-hashes every file the report names (evidence, the attested file, the
   exception's profile and condition evidence). A file that is not a `world2.acceptance/1` report is a
   configuration error (exit 3); a judged verdict whose evidence names no path (the path-free docs copy)
