@@ -2247,3 +2247,24 @@ in this tree (ADR-036).]
   ruling; the push of `chore/session-log-2026-12-11` and its pull request on the owner's go-ahead.
 - Open: as in the entry above, less the local branch `fix/deferred-findings-2` and its worktree (removed). The old
   remote branch `origin/claude/vigilant-volta-4s1wgb` (2026-11-03, not in `main`) awaits the owner.
+
+## 2026-12-11 — PR #11 merged; ADR-047 (proposed): ADR-044 part C written up for the owner's ruling
+
+- Done: PR #11 (`chore/session-log-2026-12-11`, `ec86d94`) passed CI run 48737261821 (`viewer` 168 passed;
+  `check (3.11)` and `check (3.13)` 1411 passed, 6 skipped, 1 deselected) and was merged by the owner (`main` =
+  `a3dd6ca`); its worktree and local branch were removed (no `out/`), and the main checkout fast-forwarded.
+- Done (owner chose (b)): ADR-047 (proposed) on `docs/adr-044-part-c`: a ruling table with one row per question of
+  ADR-044 part C (C1a to C1d, the four measured S4 thresholds; C2, the form of `S4.real_reloc_position`; C3, drivable
+  floor; C4, a settle-displacement criterion for `M2.mjcf_settles`), each with stored evidence, options with their
+  files, verdicts, cost, failure mode and rollback, and a recommendation. Recommended: C1a to C1d keep logged and
+  `[estimate]`; C2 the real arm judged only when the rendered control meets the limit, a better search later; C3 a
+  stage setting for the coverage-after-inflation order (E), after a CPU check on the downloaded proxy v3 output;
+  C4 a new logged gate `M2.settle_displacement` at 0.05 m `[estimate]`. Pointers to ADR-047 in `CLAUDE.md`,
+  `README.md`, `docs/03`, `docs/05` and the S4 spec. Writer, independent review (changes needed: 0 Critical,
+  1 Important, 3 Minor: option C broke S2's frozen room profile and `replay-check` without saying so), one fix
+  round (option E added and recommended; the review's three slips corrected). `make docs-check` and
+  `make check-fast` pass (1189 passed, 229 deselected).
+- Nothing decided: no gate, threshold, config, code or stored report changed; no GPU or Kaggle work.
+- Next: the owner's rulings on ADR-047's table; the push of `docs/adr-044-part-c` and its PR on the owner's
+  go-ahead. Then the follow-up work each ruling starts (listed in ADR-047).
+- Open: as in the entry above; ADR-046 awaits acceptance before its check is built.
