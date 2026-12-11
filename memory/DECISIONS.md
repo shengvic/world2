@@ -2074,6 +2074,9 @@ room's next proxy run is a new program, and its evidence of record does not move
 > reads `gpu_hours.missing`" describe the tree up to `14478e2`. "Nothing is accepted by this ADR" held until
 > this date.
 
+> Note 2026-12-11: ADR-047 (proposed) writes up part C for the owner's ruling: one row per question (C1a to C1d,
+> C2, C3, C4) with the evidence, the options and a recommendation. Part C stays open until the owner answers.
+
 ## ADR-045 — ADR-044 B1 to B4 accepted; `S4.gpu_hours` is judged only on a complete sum (accepted, 2026-12-09)
 
 **Context.** ADR-044 (proposed, 2026-12-07) holds four decisions on what S4 changed (B1 to B4), a rule for
@@ -2306,3 +2309,343 @@ state the check from the documents that would carry it (`docs/03` §2 row and §
 `docs/specs/S4-phone-capture.md` §6.5, `memory/GLOSSARY.md`). The field in `gates.py` and the comparison in
 `_read_gaps` do nothing for a gate without the key; they may stay with their unit tests or be reverted with them.
 No stored report needs a migration: the check writes no key a stored report carries.
+
+## ADR-047 — ADR-044 part C written up for the owner's ruling (proposed, 2026-12-11)
+
+**Context.** ADR-045 accepted ADR-044's B1 to B4 and left its part C open. Part C holds four questions on the
+own-place gates of S4: the four measured thresholds, the form of `S4.real_reloc_position`, drivable floor in a
+cluttered real room, and a displacement criterion for `M2.mjcf_settles`. This ADR writes each question so the owner
+can answer it in one line. It decides nothing. Every S4 gate stays logged, no threshold changes, and no file in
+`configs/`, `src/`, `tests/`, `viewer/` or `docs/results/` changes with it. Every number was read again on the CPU on
+2026-12-11 from `docs/results/` and from the git-ignored evidence root `out/`. A number marked *measured* is read from
+a stored file. A number marked *inferred* is worked out from stored numbers and was not run. One local run that
+stored nothing is named as such where it is used.
+
+**Ruling table.** One row per ruling. An answer such as "C1a A, C1b A, C1c A, C1d A, C2 B, C3 C, C4 B" is enough.
+Each answer is then carried out under its own ADR.
+
+| Row | Question | Options | Recommended |
+|---|---|---|---|
+| C1a | `S4.registered_frac`: ≥ 0.9 `[estimate]`, measured 0.9262, pass | A keep logged and `[estimate]`. B confirm 0.9 and make it binding. C change the limit, still logged. | A |
+| C1b | `S4.real_reloc_position`: ≤ 0.10 m `[estimate]`, measured 0.2242 m, fail | A keep logged and `[estimate]`. B confirm 0.10 m and make it binding. C change the limit, still logged. | A (what the gate reads is C2) |
+| C1c | `S4.real_reloc_rotation`: ≤ 5° `[estimate]`, measured 3.2992°, pass | A keep logged and `[estimate]`. B confirm 5° and make it binding. C change the limit, still logged. | A |
+| C1d | `S4.gpu_hours`: ≤ 6 h `[estimate]`, measured 2.2538 h, pass | A keep logged and `[estimate]`. B confirm 6 h and make it binding. C change the limit, still logged. | A |
+| C2 | What `S4.real_reloc_position` reads | A the real arm alone, as now. B the real arm, judged only when the rendered control meets the limit, else `pending`. C the real arm, with the rendered control's median as the limit. D a better search in `reloc_real`, then A. | B now; D when this place next gets GPU time |
+| C3 | Drivable floor in a cluttered real room | A leave it open. B a coverage setting for this place in `configs/scene/living_room.yaml`. C apply the coverage mask after inflation, for every scene. D record the place again. | C, checked on the CPU first; B if C still samples fewer than 20 goals; A until one is built |
+| C4 | A displacement criterion for `M2.mjcf_settles` | A none. B a new logged gate `M2.settle_displacement`: the largest `sim_sanity.moved` ≤ 0.05 m `[estimate]`. C the same gate, binding. D the limit inside `sim_sanity.ok`. | B at 0.05 m |
+
+`S4.scale_error` is not a ruling here. It waits for v1.1: it needs the stage `scale_check` (S4 §6.6), which no scene
+declares, so it reads `not in scope` everywhere.
+
+### C1. The four measured thresholds
+
+**Evidence.** Only `living_room` carries a value. The four gates are `not in scope` on room, garden and simroom
+(`requires_stage: capture` or `reloc_real`).
+
+| Gate | Limit | Value | Source and key | Kind |
+|---|---|---|---|---|
+| `S4.registered_frac` | ≥ 0.9 | 0.9262 (565 of 610 frames; 0.9362 and 0.9132 by clip) | `out/capture/living_room/manifest.json`, `metrics.registered_frac` and `diagnostics.registration.per_clip` | measured |
+| `S4.real_reloc_position` | ≤ 0.10 m | 0.2242 m | `out/kaggle/living_room/reloc_real/artifacts/reloc_real/living_room/real-reloc.json`, `median_position_m` | measured |
+| `S4.real_reloc_rotation` | ≤ 5° | 3.2992° | the same file, `median_rotation_deg` | measured |
+| `S4.gpu_hours` | ≤ 6 h | 2.2538 h | `docs/results/living_room.json`, `gpu_hours.total` | measured |
+
+**What each number measures, and what it does not.**
+- `S4.registered_frac` repeats the capture stage's own stop at the same value. `min_registered_frac` is 0.9 in
+  `configs/capture.yaml` and in `configs/scene/living_room.yaml`, and the stage rejects a capture below it
+  (`_reject_capture` in `src/world2/stages.py`). A chain that gets past the capture stage on that setting has met
+  the gate already. The three earlier recordings of the place read 0.648, 0.501 and 0.48
+  (`docs/runbooks/phone-capture.md` §10, measured). Any limit above 0.648 and at most 0.9262 sorts the four
+  recordings the same way (inferred). The number counts registered frames. It does not measure sharpness or how
+  much of the room the clips saw.
+- `S4.real_reloc_position` and `S4.real_reloc_rotation` are medians over 40 of the 71 held-out frames. Each search
+  starts 0.10 to 0.25 m and 5 to 12° from the reference pose (the frame's COLMAP camera in the world frame, not
+  ground truth). The median start is 0.1917 m and 10.069° (per-frame `start_position_m` and `start_rotation_deg`,
+  measured). So the search cuts the rotation error from 10.069° to 3.2992°, while the median position ends farther
+  from the reference than it started. The rendered control misses the position limit too (C2), so the position
+  limit as written mostly reads the search.
+- `S4.gpu_hours` sums each stage's time inside the kernel in its last session, over the scene's stages whose
+  kernel config names an accelerator (ADR-045). It leaves out kernel start-up, earlier sessions of a resumed stage
+  and failed sessions, so it is not the spend: the two failed proxy sessions (0.2872 h) are beside it, not in it.
+  `jepa_train` is 1.1919 h of it (52.9 %, inferred). `jepa_plan_eval` adds only 0.0584 h because no episode ran.
+  On the room, the clean evaluation's `jepa_plan_eval` took 2220.23 s (0.6167 h) for 20 goals
+  (`out/validation/clean-room-evaluation/artifacts/jepa_plan_eval/mipnerf360_room/manifest.json`, `metrics.seconds`,
+  measured). With that in place of 0.0584 h the sum would be near 2.81 h `[estimate]` (inferred), still under 6.
+
+**Options.** Each applies to one gate, and the owner may answer the four gates differently.
+- **A. Keep logged and `[estimate]`.** Files: none. Verdicts: unchanged on every scene; the stored `living_room`
+  report reads `fail` and its logged position gate fails. Cost: none; no GPU, no second place, no owner act. Failure
+  mode: the limits stay unconfirmed until a second own place, which is in v1.1 (ADR-022). Rollback: nothing to undo.
+- **B. Confirm the limit and make the gate binding.** Files: `configs/gates.yaml` (`binding: true`, and the text
+  loses "[estimate]" and "logged until an ADR"); `tests/test_s4_report.py` (`test_s4_gates_in_register` pins both);
+  `tests/test_gates.py` (`test_committed_register_and_exceptions_load` asserts that no S4 gate binds); `docs/03` §2
+  and §4.8; S4 §6.5 and the matching criterion (S4-A7, S4-A9 or S4-A10). Verdicts: C1a, C1c and C1d pass, so no
+  status changes. Under C1b the position gate fails as a binding gate. A report made again reads `M4.planning`
+  `pending` (ADR-043), so this gate would be the only binding fail on `living_room` (inferred). Room, garden and
+  simroom: `not in scope`, unchanged. Cost: an owner act (the ruling, then `make acceptance SCENE=living_room` and
+  `make docs-sync`); no GPU, no second place. Failure mode: a limit set on one place binds every later place, and
+  v1.0's definition of done (PRD §8, item 2: no fail and no pending) then needs the gate to pass. Under C1b neither
+  the photos nor the rendered control pass it today. Rollback: a superseding ADR sets `binding: false` again and
+  restores the text and the two tests in one commit, then the report is made again.
+- **C. Change the limit, still logged.** Files: as B, less the binding. Under C1a, if the stage's stop is to follow
+  the gate, also `configs/capture.yaml`, `configs/scene/living_room.yaml` and the tests that pin 0.9
+  (`tests/test_capture_registration.py`, `tests/test_lens.py`). Verdicts on the stored evidence (inferred): C1a fails
+  above 0.9262. C1b passes only at 0.2242 m or more, which is above the median start of 0.1917 m, so it would pass a
+  search that ends farther from the reference than it began. C1c fails below 3.2992°. C1d fails below 2.2538 h. No
+  scene's status changes, since the gate stays logged. Cost: an owner act to choose the number; no GPU, no second
+  place. Failure mode: a new number from the same one place has no more support than the `[estimate]` it replaces.
+  Rollback: restore the old number in the same files.
+
+**Recommendation.** A for all four. One place does not set a limit (ADR-039), and ADR-041 accepted this run as a
+record only. S4-A9 already takes the position miss as a recorded finding, and the other three gates pass, so binding
+them now adds nothing to S4's acceptance. Revisit with the second own place in v1.1. For C1b, the open question is
+what the gate reads (C2) more than its number.
+
+### C2. What `S4.real_reloc_position` reads
+
+**Evidence.** From `real-reloc.json` (path under C1), `arms.<arm>` with the keys `median_position_m`,
+`median_rotation_deg`, `worst_position_m`, `worst_rotation_deg` and the 40 rows under `per_frame`. The medians and
+worst values are stored (measured). The counts are worked out from the rows with a scratch script that is not
+committed (inferred).
+
+| Arm | Median position (m) | Median rotation (°) | Worst (m / °) | Within 0.1 m | Within 5° | Within both | Ends closer than it started |
+|---|---|---|---|---|---|---|---|
+| `real` (the photos; the gates read it) | 0.2242 | 3.2992 | 0.5666 / 10.889 | 8 of 40 | 35 of 40 | 7 of 40 | 15 of 40 |
+| `control_rendered` (the splat's render at the reference, in place of the photo) | 0.2316 | 3.2456 | 0.5878 / 7.097 | 9 of 40 | 34 of 40 | 9 of 40 | 13 of 40 |
+| `control_no_offset` (the photo, started at the reference) | 0.0 | 0.0 | 0.1374 / 0.0 | 38 of 40 | 40 of 40 | 38 of 40 (`within_one_step_share` 0.95) | not applicable |
+
+- Both offset arms start from the same 40 poses (the rows' `start_position_m` and `start_rotation_deg` are equal).
+- Real minus control, frame by frame: median 0.0 m, mean −0.0007 m, largest gap 0.3674 m (inferred).
+- The real arm meets 0.1 m on 6 of the 9 frames where the control does (real median 0.0515 m there), and on 2 of
+  the 31 where the control does not (inferred).
+- 31 of the 71 held-out frames were not read (`max_frames: 40`, evenly spaced, `configs/reloc_real.yaml`).
+
+| Start offset | Frames | Within 0.1 m, real / control | Median position (m), real / control |
+|---|---|---|---|
+| 0.10–0.15 m | 11 | 2 / 2 | 0.2567 / 0.2361 |
+| 0.15–0.20 m | 13 | 2 / 3 | 0.2417 / 0.2106 |
+| 0.20–0.25 m | 16 | 4 / 4 | 0.2039 / 0.2445 |
+
+**What it measures, and what it does not.**
+- The rendered control misses the limit by about as much as the photos do, so most of the position error comes
+  from the search from an offset start, not from the photos. This does not show that the capture has no effect:
+  the splat, the cameras and the proxy behind the control come from the same capture, and a photo effect smaller
+  than the search error cannot be seen in this test (ADR-041).
+- The no-offset control stays at the reference, so the search does not drift away from a correct start.
+- The error does not grow with the start offset in the bins above. A hypothesis, `[verify]`: the coarse pass
+  (`RelocConfig` in `src/world2/eval/relocalize.py`, the run's `config.reloc`: candidates 0.3 m and 15° apart,
+  three per axis, then a pass at a third of the step) moves in steps larger than the offsets it has to undo, and
+  the fine pass (0.1 m and 5°, which "resolves ≈ 0.033 m / 1.7°" by `configs/reloc_real.yaml`) starts from
+  wherever the coarse pass ended. Nothing here tested it.
+
+**Options.**
+- **A. The real arm alone, as now.** Files: none. Verdicts: `living_room` fails the logged gate; other scenes are
+  `not in scope`. Cost: none. Failure mode: the gate keeps failing for a cause in the search, so a later own place
+  fails it however good its capture is, and the reading says little about the capture. Rollback: nothing to undo.
+- **B. The real arm, judged only when the rendered control meets the limit.** The register gains a field, for
+  example `control_key`: a dotted key in the same evidence source whose value must meet the gate's comparator and
+  limit before the gate's own value is judged. `S4.real_reloc_position` would carry
+  `control_key: arms.control_rendered.median_position_m`. When the control misses, the gate reads `pending` with a
+  reason such as "the search misses on its own render: control 0.2316 m". `S4.real_reloc_rotation` could carry the
+  same on `arms.control_rendered.median_rotation_deg`; its control passes (3.2456°), so it would read as now. Files:
+  `src/world2/eval/gates.py` (the field and its checks), `src/world2/eval/acceptance_report.py` (the check, beside
+  `_read_gaps`), `configs/gates.yaml` and its header, tests for both, `docs/01` §6.5.2, `docs/03` §2 and §4.8,
+  S4 §6.5 and §6.7, `memory/GLOSSARY.md`. Verdicts: in a report made again the `living_room` position gate reads
+  `pending` (0.2316 > 0.10, inferred); the stored report keeps `fail`. No status changes, since the gate is logged.
+  Cost: a CPU build with its review, then an owner act (`make acceptance SCENE=living_room`, `make docs-sync`); no
+  GPU, no second place. Failure mode: a capture fault can hide behind a failing search, and every own place reads
+  `pending` on this gate until the search is fixed (D). `pending` is not a pass, so B cannot let a bad capture
+  through. Rollback: drop the key from the gate with its tests in one commit; the field can stay unused.
+- **C. The rendered control's median as the limit.** `threshold_key: arms.control_rendered.median_position_m` in
+  place of `threshold: 0.10`. The register already supports `threshold_key`. An evidence-map override can move a key
+  but cannot replace a fixed threshold (`src/world2/eval/acceptance_report.py`), so the change is in
+  `configs/gates.yaml` itself. No code. Files: `configs/gates.yaml`, `tests/test_s4_report.py` (it pins 0.10),
+  `docs/03` §2 and §4.8, S4 §6.7, and S4-A9's "≤ 10 cm" (a spec amendment). Verdict: `living_room` passes,
+  0.2242 ≤ 0.2316, by 7.4 mm (inferred). Cost: an owner act and the amendment; no GPU, no second place. Failure
+  modes: no absolute limit is left unless 0.10 m stays as a second gate; the 7.4 mm margin is small beside a gap of
+  up to 0.3674 m between the arms on one frame, so another seed could flip it; and a worse search makes the gate
+  easier to pass. Rollback: restore `threshold: 0.10` and the test.
+- **D. A better search in `reloc_real`, then A.** Change `RealRelocConfig` and `record_config` in
+  `src/world2/eval/relocalize_real.py` and `configs/reloc_real.yaml`, not the shared `RelocConfig`: the planning
+  evaluation's re-localisation in `src/world2/stages.py` uses `RelocConfig` too, and changing it would change room
+  and garden. Tune on the rendered control and judge on the 31 unread frames, so no frame the limit is judged on was
+  used to tune. Files: those two with their tests, `docs/01` §6.5.2, S4 §6.7, `docs/03` §4.8. Verdicts: unknown
+  until it runs. Cost: GPU, one `reloc_real` session per setting tried (0.3835 h last time); an owner act, since it
+  runs a stage again on this place (the ruling of 2026-12-04 excluded a re-run with `gain_offset`); no second place.
+  Failure mode: a search tuned on one place fits that place, and the 31 unread frames are still the same place.
+  Rollback: restore the old settings; the stored run stays the record of the old search.
+
+**Recommendation.** B now, D when this place next gets GPU time. The present numbers cannot tell the search from the
+capture (ADR-041), and B makes the gate say so: `pending`, not fail and not pass. C turns a 7.4 mm margin into a pass
+and gives up the limit. D is the real fix, but it costs GPU and an owner act. Once the control meets the limit, B
+reads the real arm against 0.10 m as written.
+
+### C3. Drivable floor in a cluttered real room
+
+**Evidence.**
+- `out/kaggle/living_room/jepa_plan_eval/artifacts/jepa_plan_eval/living_room/metrics.json`, `planning`:
+  `n_requested_goals` 20, `n_skipped_goals` 20, `n_goals` 0, `collision_margin_m` 0.1 (measured).
+- The local diagnosis of 2026-12-04 on the proxy v3 program, stored as text in
+  `out/diagnosis/living_room/plan-eval-free-floor/diag.txt` and `sweep.txt` (measured; not a stage output): robot
+  radius 0.3 m, the stage's inflation 0.35 m, 0.1 m cells, a grid of 94 by 165 cells, 69 objects (10 of them
+  dynamic), a floor polygon of 129.36 m². The coverage mask (`coverage_min_frac` 0.1) blocks 63.6 % of the grid; the
+  cells it keeps cover 56.52 m², of which boxes, walls and cells outside the floor polygon take 23.37 m².
+
+| Grid | Free floor (m²) | Pieces | Largest piece | Episodes sampled, seeds 0, 1, 2 |
+|---|---|---|---|---|
+| boxes and walls, no inflation, no coverage mask | 92.50 | 3 | 92.45 m², 15.1 × 8.1 m | 20, 20, 20 |
+| coverage mask, no inflation | 33.15 | 13 | 19.33 m², 8.4 × 6.8 m | 20, 20, 20 |
+| inflation 0.35 m, no coverage mask | 33.16 | 13 | 12.88 m², 7.5 × 4.6 m | 20, 20, 20 |
+| the stage: inflation 0.35 m and coverage mask | 0.72 | 6 | 0.43 m², 0.9 × 1.0 m | 0, 0, 1 |
+
+- The rollouts of this place are stopped in 46 % of frames and blocked in 11.5 %, at a mean speed of 0.137 m/s
+  (`docs/03` §4.8).
+
+**What it measures, and what it does not.**
+- Either mask alone leaves about 33 m² and samples 20 of 20 episodes on every seed. Together they leave 0.72 m².
+  The cause is in `occupancy_from_program` (`src/world2/sim/occupancy.py`): the coverage mask is joined to the
+  occupied cells before the grid is inflated, so every hole in the coverage grows by the robot's clearance, as a box
+  does. That keeps the robot's whole body inside the space the capture saw, at the cost of most of the floor.
+- `coverage_grid` blocks a floor cell when the smoothed count of Gaussians in its column (0.2 m cells, heights from
+  −0.2 to 3.0 m) is below 0.1 of the 90th percentile. A hypothesis, `[verify]`: in a cluttered room the densest
+  columns are on the furniture, so open floor falls under the cut. No splat of this place is on the development
+  machine and the diagnosis saved no density array, so neither this nor the effect of B or C on the free floor was
+  measured.
+
+**Options.**
+- **A. Leave it open.** Files: none. Verdicts: the stored `living_room` report keeps `fail`; a report made again
+  reads `M4.planning` `pending` (ADR-043). Cost: none. Failure mode: S4's own place cannot be planned in, so v1.0's
+  item 1 (PRD §8: a team-captured scene passes M1–M4) is out of reach on it, and the M4 gates that pass here were
+  measured on confined motion. Rollback: nothing to undo.
+- **B. A coverage setting for this place.** Under `rollouts:` and `jepa_plan_eval:` in
+  `configs/scene/living_room.yaml`, set a lower `coverage_min_frac`, or `coverage_mask: false`. `load_stage_config`
+  in `src/world2/stages.py` merges the scene file over `configs/<stage>.yaml`. The two stages must stay equal: the
+  planning evaluation uses the same mask as the rollouts (`configs/jepa_plan_eval.yaml`). Files: the scene file,
+  `docs/03` §4.8, `docs/runbooks/phone-capture.md` §10. No code. First step on the CPU: download the recon output of
+  this place (no GPU) and sweep `coverage_min_frac` until 20 of 20 episodes sample. Verdicts: unknown until run;
+  other scenes unchanged. Cost: GPU, rollouts through `jepa_train` again (1.4673 h on this place) and
+  `jepa_plan_eval` (about 0.62 h, the room's 20 goals), about 2.1 h `[estimate]`; an owner act, since it tunes and
+  runs this place again, which the ruling of 2026-12-04 ("nothing tuned, nothing run again") excluded; no second
+  place. It also raises a question for the owner: whether a setting in a scene file is "the default configuration"
+  of PRD §8 rule 1, or an opt-in setting that rule 3 lists as an exception with an ADR (FR-F1 lets a new place need
+  "only a new scene YAML"). Failure modes: the robot drives where the capture saw little, so its frames there are
+  blurred and the predictor learns from them; and the setting is tuned to one place. Rollback: delete the keys from
+  the scene file; the stored run stays the record.
+- **C. Apply the coverage mask after inflation, for every scene.** In `occupancy_from_program`, inflate the boxes and
+  walls first and then join the coverage mask, so a coverage hole blocks its own cells and is not grown by the
+  clearance. Files: `src/world2/sim/occupancy.py`, `tests/test_open_layout.py` and `tests/test_sim_rollout_render.py`
+  (both build the grid with `blocked=`), `docs/01` §6.3, `docs/03` §4.8. Verdicts: the stored reports of every scene
+  are unchanged; the next room and garden runs of rollouts and planning use a new grid, as ADR-044 B4 made the
+  room's next proxy a new program. On `living_room` the free floor would lie between 0.72 and 33.15 m² (inferred,
+  not measured). Cost: a CPU build with its review; a CPU check on the downloaded recon output of this place that 20
+  goals sample; then GPU, about 2.1 h `[estimate]` for rollouts through `jepa_plan_eval`, and an owner act to run
+  this place again (the same 2026-12-04 ruling); no second place. Failure modes: the robot's body can reach up to
+  its clearance, 0.35 m, into space the capture did not see, where the splat renders poorly; and the evidence of
+  record of room and garden no longer matches what the tree would make. Rollback: restore the order in one function
+  and the two tests.
+- **D. Record the place again.** Files: none; a new capture to the guide (S4 §5). Cost: an owner act (the recording
+  and a statement that nothing sensitive is in view, ADR-025), and GPU for the chain on the free T4, about 2.81 h
+  `[estimate]` (the sum under C1 with a planning evaluation that runs its episodes); no second place. Verdict:
+  likely the same grid, because the furniture stays and the same masks apply (inferred). Failure mode: a recording
+  and GPU time spent on a cause that lies in the grid, not in the capture. Rollback: keep the old capture as the
+  record.
+
+**Recommendation.** C, checked on the CPU first. The diagnosis points at how the two masks combine, not at either
+mask: each alone leaves about 33 m² and samples every episode. C changes that for every scene without a setting per
+place, so it stays inside FR-F1 and PRD §8 rule 1. If the CPU check shows C still samples fewer than 20 goals, B is
+next. Until either is built, A.
+
+### C4. A displacement criterion for `M2.mjcf_settles`
+
+**Evidence.** The `sim_sanity` block of each scene's proxy metrics (measured). `moved` maps each dynamic object to
+the distance its centre moved during the 2 s settle.
+
+| Scene | Source and key | `ok` | Dynamic objects | Largest moves (m), by object id |
+|---|---|---|---|---|
+| `living_room` | `out/kaggle/living_room/proxy-v3/artifacts/proxy/living_room/metrics.json`, `sim_sanity` | true | 10 | 51: 1.4886; 25: 0.1136; 39: 0.0059; 48: 0.0005; six others about 1.3e-05 |
+| room | `docs/results/mipnerf360_room.json`, `stages.proxy.sim_sanity` | true | 9 | 11: 0.3844; 52: 0.1980; 12: 0.0187; 60: 0.0010; the others at most 1.3e-05 |
+| garden | `docs/results/mipnerf360_garden.json`, `stages.proxy.sim_sanity` | true | 5 | all at most 1.3e-05 |
+
+A local run that stored nothing (2026-12-11: `World.settle(2.0)` on
+`out/kaggle/living_room/proxy-v3/artifacts/proxy/living_room/scene_program.json` and
+`out/s5/room-inputs/proxy-v2/artifacts/proxy/mipnerf360_room/scene_program.json`; it reproduces the stored moves)
+splits them. `living_room` 51 moved 0.6695 m across and 1.3296 m down, and 25 moved 0.0989 m across and 0.0560 m
+down. Room 11 moved 0.2500 m across and 0.2921 m down, and 52 moved 0.0649 m across and 0.1871 m down. Objects 39,
+48, 12 and 60 moved across only.
+
+**What it measures, and what it does not.**
+- `M2.mjcf_settles` reads `sim_sanity.ok`: at the end of the settle the largest speed is at most 0.05 m/s, the
+  deepest penetration at most 0.02 m, and two runs end in the same state. A box that falls 1.3 m and comes to rest
+  passes. The gate's text in `docs/03` §2 asks that the settle end "with all dynamic objects at rest", which these
+  worlds meet; it says nothing about where they come to rest. `moved` is stored, and no gate reads it.
+- Under the overlap rule (ADR-044 B4), the local check recorded there made room object 11 static, and object 52
+  still moved 0.198 m. The room's next proxy run is therefore expected to show 52 and not 11.
+- No stored move lies between 0.0187 m and 0.1136 m. Each move above 0.1 m includes a drop of more than 5 cm.
+  Objects 39, 48, 12 and 60, which moved 0.0187 m or less, moved across only (local run).
+
+**Options.**
+- **A. No criterion.** Files: none. Verdicts: unchanged. Failure mode: a proxy whose boxes fall or slide passes M2,
+  and the rollouts then run in a world that differs from the splat by up to 1.49 m for one object, with nothing on the
+  page but the note in `docs/03` §4.8. Rollback: nothing to undo.
+- **B. A new logged gate `M2.settle_displacement`.** Register entry: milestone M2, `scope: scene`,
+  `requires_stage: proxy`, `evidence: {source: proxy_metrics, key: sim_sanity.moved.*}`, `reduce: max`,
+  comparator `<=`, threshold 0.05 `[estimate]`, `binding: false`. The room and garden evidence maps override the key
+  to `stages.proxy.sim_sanity.moved.*`, as they do for `M2.mjcf_settles`. Files: `configs/gates.yaml`,
+  `configs/evidence/mipnerf360_room.yaml`, `configs/evidence/mipnerf360_garden.yaml`, `docs/03` §2 (a new row; a test
+  keeps §2 and the register equal), `tests/test_gates.py` (it pins the set of logged M gates), `memory/GLOSSARY.md`,
+  and the state note of S4-A8. No code. Verdicts in reports made again (inferred): room fails (0.3844), garden passes,
+  `living_room` fails (1.4886), simroom `not in scope`. No scene's status changes, since the gate is logged. Cost: an
+  owner act (`make acceptance` for the three scenes, then `make docs-sync`); no GPU, no second place. Failure modes: a
+  scene with no dynamic object selects no value and reads `pending`; rotation is not read (`moved` is the centre's
+  distance), so a box that tips over in place passes; and a short normal drop onto the floor counts the same as a
+  slide. Rollback: remove the entry, the docs row, the two overrides and the test line in one commit.
+- **C. The same gate, binding.** As B with `binding: true`; the logged set in `tests/test_gates.py` stays as it is.
+  Verdicts in reports made again (inferred): the room and `living_room` read `fail` where they would otherwise read
+  `pending` (`living_room` because `M4.planning` then reads `pending`, ADR-043), and garden passes. The room's next
+  proxy run, under the overlap rule, still fails on object 52 (0.198 m). Cost: as B. Failure mode: it blocks v1.0's
+  item 2 (PRD §8) on the room until the proxy stops boxes from falling, on a limit drawn from three scenes.
+  Rollback: as B.
+- **D. The limit inside `sim_sanity.ok`.** Add a largest move to `sim_sanity` in `src/world2/eval/sim_sanity.py`,
+  so `ok` also needs every move at or below the limit. Files: `sim_sanity.py`, its callers in `src/world2/stages.py`
+  and their tests, the `M2.mjcf_settles` row of `docs/03` §2, `docs/01` §6.3. Verdicts: the stored reports are
+  unchanged (they store `ok`); the next proxy run of room and `living_room` writes `ok` false, and the binding
+  `M2.mjcf_settles` fails. Cost: a CPU build with its review; GPU only when a proxy runs again; no second place.
+  Failure modes: one key carries two meanings, so a stored `ok` and a new `ok` disagree for the same program; and it
+  binds at once, as C does. Rollback: remove the limit and its tests.
+
+**Recommendation.** B at 0.05 m. It puts the number on the page for every scene without changing a verdict that
+counts. The stored moves leave a clean gap: none lies between 0.0187 and 0.1136 m, and 0.05 m sits 2.67 times above
+the first and 2.27 times below the second (inferred). 0.1 m also separates them but sits 14 mm below `living_room`'s
+object 25. 0.5 m would pass the room and fail only object 51.
+
+**Alternatives not offered.**
+- One rule for all four C1 gates. They measure different things on different evidence.
+- C2 with a margin: the real arm at most the control plus a tolerance. The register has no arithmetic on a key, so it
+  needs code beyond B's.
+- The coverage mask off in the planning evaluation only. Goals would then lie where the rollouts never went, and the
+  evaluation would test the predictor away from its own data.
+- A smaller robot. At an inflation of 0.25 m the stage's grid keeps 3.06 m² in 18 pieces, the largest 0.92 m²
+  (`sweep.txt`), and the robot is not a property of the place.
+- Tighter boxes. Boxes and walls alone leave 92.50 m², so the boxes are not what closes the floor.
+- A limit on horizontal moves only. `moved` stores only the distance, so it needs a change in `World.settle`, and
+  each move above 0.1 m includes a drop.
+
+**Consequences.**
+- Nothing is accepted by this ADR. Every S4 gate stays logged, no threshold changes, and part C stays open until
+  the owner answers. No file in `configs/`, `src/`, `tests/`, `viewer/` or `docs/results/` changes, and no stored
+  report.
+- What each answer starts:
+  - C1 A: nothing. C1 B or C: an ADR that names the gate and the number, the files under B or C, and the report
+    made again.
+  - C2 B: a CPU build with its own review. C2 C: one register line, a test and a spec amendment. C2 D: an ADR for
+    the run on this place, then the GPU run.
+  - C3 C: a CPU build, then the CPU check on the downloaded recon output; if 20 goals sample, the owner's word on
+    running rollouts through `jepa_plan_eval` on this place again. C3 B: the CPU sweep, then the same word. C3 D: a
+    new recording.
+  - C4 B or C: one register entry, two evidence-map lines, a test line and the reports made again. C4 D: a code
+    change with its review.
+- Every GPU option runs on the free T4 (ADR-028).
+- A report made again at a later commit reads `M0.check_green` `pending` on room and garden until
+  `make check-record` runs at that commit, since a check record counts only while its commit is HEAD.
+
+**To undo.** Rejecting this ADR changes nothing: only `memory/DECISIONS.md` and the documents that point here
+changed with it. Each option names its own rollback.
