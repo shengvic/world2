@@ -208,6 +208,20 @@
   # sim_sanity.ok: settled with max speed <= 0.05 m/s, and also penetration <= 2 cm and deterministic
   evidence: {source: proxy_metrics, key: sim_sanity.ok}
 
+- id: M2.settle_displacement
+  milestone: M2
+  text: "settle(): the largest distance a dynamic object's centre moves <= 0.05 m [estimate] (logged until an ADR)"
+  scope: scene
+  requires_stage: proxy
+  comparator: "<="
+  threshold: 0.05
+  binding: false
+  learned_model: false
+  # ADR-048 (C4 B): sim_sanity.moved maps each dynamic object id to the distance its centre moved during the
+  # settle; the gate reads the largest. Rotation is not read, so a box that tips over in place passes. A scene
+  # with no dynamic object selects no value and is pending. Room and garden nest it under stages.proxy (overrides).
+  evidence: {source: proxy_metrics, key: sim_sanity.moved.*, reduce: max}
+
 # --- M3 ---------------------------------------------------------------------------------------------
 - id: M3.determinism
   milestone: M3

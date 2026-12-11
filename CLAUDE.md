@@ -100,8 +100,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   part C up, and on 2026-12-11 the owner ruled as recommended and accepted ADR-046 (ADR-048, accepted): the four
   measured thresholds stay logged `[estimate]` (C1 A); `S4.real_reloc_position` is judged only when the rendered
   control meets the limit (C2 B); drivable floor waits on a CPU check of the downloaded proxy v3 output (C3 E); a new
-  logged gate `M2.settle_displacement` reads the largest settle displacement (C4 B). None of it accepts S4 or a
-  threshold, and every S4 gate stays logged. Since ADR-045
+  logged gate `M2.settle_displacement` reads the largest settle displacement (C4 B). Built: a report made again
+  reads it `fail` on `living_room` (1.4886 m, object 51) and on the room page (0.3844 m), `pass` on garden; no stored
+  report has its row. None of it accepts S4 or a threshold, and every S4 gate stays logged. Since ADR-045
   `S4.gpu_hours` is judged only on a complete sum (`missing_key: gpu_hours.missing`): `pending` when a declared
   GPU stage has no manifest or the report names no declared chain; since ADR-048 also when the report's
   `gpu_hours.chain` differs from the evidence map's `stages` (`chain_key`, ADR-046); the stored `living_room`

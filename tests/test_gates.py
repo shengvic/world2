@@ -681,7 +681,9 @@ def test_committed_register_and_exceptions_load() -> None:
     by_id = {g.id: g for g in register}
     assert by_id["M4.blocked_auroc"].binding is False
     milestone_gates = [g for g in register if g.id.startswith("M")]
-    assert {g.id for g in milestone_gates if not g.binding} == {"M4.blocked_auroc", "M4.blocked_motion"}
+    assert {g.id for g in milestone_gates if not g.binding} == {
+        "M2.settle_displacement", "M4.blocked_auroc", "M4.blocked_motion",
+    }  # fmt: skip
     s3_gates = [g for g in register if g.id.startswith("S3.")]
     assert sorted(g.id for g in s3_gates) == [
         "S3.determinism", "S3.locality_psnr", "S3.settle_penetration", "S3.source_unchanged",
