@@ -91,6 +91,9 @@ class Gate:
     # the list (at this key of the same source) of what the value leaves out: the gate is judged only when the list
     # is empty; a name in it, or no list, is `pending`, never pass or fail (ADR-045); numeric comparators only
     missing_key: str | None = None
+    # the chain (at this key of the same source) the list at `missing_key` was made against: when the file holds one,
+    # it must name the evidence map's `stages` as a set, else `pending` (ADR-046); only beside `missing_key`
+    chain_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +146,7 @@ class Measurement:
     gaps: tuple[str, ...] | None = None
     gaps_reason: str | None = None
     gaps_from: str | None = None
+    chain: tuple[str, ...] | None = None  # the chain at the gate's `chain_key`, when the file holds a list of names
 
     @classmethod
     def missing(cls, reason: str, path: str | None = None, key: str | None = None) -> Measurement:
@@ -323,6 +327,11 @@ def _parse_gate(entry: Any, index: int) -> Gate:
         missing_key = parse_key(missing_key, name, "missing_key", wildcard=False)
         if comparator in ("==", "subset"):
             raise GateRegisterError(f"{name}: missing_key needs a numeric comparator, not {comparator!r}")
+    chain_key = entry.get("chain_key")
+    if chain_key is not None:
+        chain_key = parse_key(chain_key, name, "chain_key", wildcard=False)
+        if missing_key is None:
+            raise GateRegisterError(f"{name}: chain_key needs missing_key")
     return Gate(
         id=gate_id,
         milestone=milestone,
@@ -341,6 +350,7 @@ def _parse_gate(entry: Any, index: int) -> Gate:
         count_key=count_key,
         min_count=min_count,
         missing_key=missing_key,
+        chain_key=chain_key,
     )
 
 
@@ -523,9 +533,11 @@ def _gaps_problem(missing_key: str, measurement: Measurement) -> str | None:
     the threshold nor a fail over it is known ("incomplete sum"). No list at all holds the verdict back too. A stage
     is in the list when it has no manifest or a manifest without numeric `metrics.seconds`, hence the wording.
     """
+    if measurement.gaps_reason is not None:  # no list, a list that cannot be read, or a chain that changed (ADR-046)
+        return measurement.gaps_reason
     gaps = measurement.gaps
     if gaps is None:
-        return measurement.gaps_reason or f"{missing_key} not read"
+        return f"{missing_key} not read"
     if gaps:
         where = measurement.gaps_from or missing_key
         return f"incomplete sum: no manifest with metrics.seconds for {', '.join(gaps)} ({where})"
@@ -537,10 +549,10 @@ def _block(
     threshold: Threshold | None,
     threshold_key: str | None,
     measurement: Measurement | None,
-    count_key: str | None = None,
-    min_count: int | None = None,
-    missing_key: str | None = None,
+    gate: Gate,
 ) -> dict[str, Any]:
+    """One verdict block: the comparison, then the gate's conditions on the value (`count_key`, `missing_key`)."""
+    count_key, min_count, missing_key = gate.count_key, gate.min_count, gate.missing_key
     passes, reason = _judge(comparator, threshold, measurement)
     value = measurement.value if measurement is not None else None
     count: dict[str, Any] | None = None
@@ -561,6 +573,8 @@ def _block(
         missing = {"key": missing_key, "value": None if gaps is None else list(gaps)}
         if measurement is not None and gaps is not None and measurement.gaps_from is not None:
             missing["read_from"] = measurement.gaps_from
+        if gate.chain_key is not None and measurement is not None and measurement.chain is not None:
+            missing["chain"] = {"key": gate.chain_key, "value": list(measurement.chain)}
         # judged only on a complete value; a value that was not judged keeps its own reason, and it stays shown
         if measurement is not None and passes is not None:
             problem = _gaps_problem(missing_key, measurement)
@@ -641,25 +655,15 @@ def evaluate_gate(
     """One entry of the report's `gates` list (spec §5.3). Missing evidence is `pending`, never `pass`."""
     if exception is not None and exception.gate != gate.id:
         raise ValueError(f"exception for {exception.gate} given to gate {gate.id}")
-    default_block = _block(
-        gate.comparator, gate.threshold, gate.threshold_key, default, gate.count_key, gate.min_count, gate.missing_key
-    )
+    default_block = _block(gate.comparator, gate.threshold, gate.threshold_key, default, gate)
     exception_block: dict[str, Any] | None = None
     if exception is not None:
         exception_block = {
             "adr": exception.adr,
             "protocol": exception.protocol,
             # an exception changes the protocol, never the conditions on its value: the same `count_key` and
-            # `min_count` (ADR-043) and the same `missing_key` (ADR-045)
-            **_block(
-                exception.comparator,
-                exception.threshold,
-                exception.threshold_key,
-                exception_measurement,
-                gate.count_key,
-                gate.min_count,
-                gate.missing_key,
-            ),
+            # `min_count` (ADR-043), the same `missing_key` (ADR-045) and `chain_key` (ADR-046)
+            **_block(exception.comparator, exception.threshold, exception.threshold_key, exception_measurement, gate),
         }
         if exception.profile is not None:
             exception_block["profile"] = exception.profile

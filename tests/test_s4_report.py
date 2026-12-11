@@ -413,7 +413,19 @@ def test_gpu_hours_gate_reads_the_eval_report(tmp_path: Path) -> None:
     assert written["missing"] == [] and written["outside_chain"] == ["rollouts"]
     complete = gate()
     assert complete["status"] == "pass" and complete["default"]["value"] == 1.5
-    assert complete["default"]["missing"] == {"key": "gpu_hours.missing", "value": [], "read_from": "gpu_hours.missing"}
+    assert complete["default"]["missing"] == {
+        "key": "gpu_hours.missing", "value": [], "read_from": "gpu_hours.missing",
+        "chain": {"key": "gpu_hours.chain", "value": chain},
+    }  # fmt: skip
+
+    # the map judged with declares a stage the report's chain does not (ADR-046): the list was made against another
+    # chain, so the same complete sum is held back
+    (moved,) = [g for g in _build(tmp_path, "S4.gpu_hours", [*chain, "jepa_train"])["gates"]]
+    assert moved["status"] == "pending" and moved["default"]["value"] == 1.5
+    assert moved["default"]["reason"].startswith(
+        "declared chain changed since the report: in the map only: jepa_train; in the report only: none "
+        "(gpu_hours.chain"
+    )
 
     # a declared accelerator stage without a manifest: the total is a lower bound, the gate is pending
     shutil.rmtree(art / "reloc_real")
