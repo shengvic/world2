@@ -2277,6 +2277,12 @@ report's copy is a record of its own input, not a second answer to the same ques
   change, until the eval stage writes the report again against the new map. A change to a stage without an
   accelerator does so too: the cost of comparing the whole chain with no second source.
 - ADR-045's limit (a) would close for reports that carry `gpu_hours.chain`; limits (b) to (d) are unchanged.
+- A limit it keeps: `chain_key` compares stage names only. Which stages count as GPU stages is read from
+  `configs/kaggle/<stage>.yaml` (`accelerator_stages()` in `report.py`, an `accelerator` named) inside the kernel
+  when the report is made, and is not checked: when a stage of the chain gains or loses an accelerator after the
+  report, the sum and the list at `missing_key` cover the old set, the chains still compare equal, and the change
+  goes undetected. Checking it would need the stage configs at acceptance time, the third source the alternative
+  above declines.
 - Building it changes `configs/gates.yaml` (one line on `S4.gpu_hours` and its comment), so it needs the owner's
   acceptance of this ADR first.
 

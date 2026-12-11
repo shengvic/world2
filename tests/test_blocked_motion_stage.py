@@ -829,11 +829,24 @@ def _is_policy_literal(node: ast.expr | None, key: str) -> bool:
     return _is_number(node)
 
 
+def _target_name(target: ast.expr) -> str | None:
+    """The name an assignment binds: ``x``, ``obj.x`` or ``d["x"]`` (a constant key); else None."""
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute):
+        return target.attr
+    if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
+        key = target.slice.value
+        return key if isinstance(key, str) else None
+    return None
+
+
 def _policy_literals(src: Path) -> list[tuple[str, int, str, str]]:
     """Every literal bound to a policy key in the package (a number for ``yaw_noise`` and ``backoff_speed``, a
     string for ``blocked_correction``), as ``(path, line, key, kind)``: a keyword argument (``f(yaw_noise=0.8)``), a
-    parameter default, a dict key, an assignment or class field, or the default of ``.get("yaw_noise", 0.8)`` /
-    ``.pop`` / ``.setdefault``. Only the name of the key counts, so ``yaw_source="head"`` or a comparison with
+    parameter default, a dict key, an assignment to a name, attribute or constant subscript (``p["yaw_noise"] =
+    0.8``), or the default of ``.get("yaw_noise", 0.8)`` / ``.pop`` / ``.setdefault``, positional or ``default=``.
+    Only the name of the key counts, so ``yaw_source="head"`` or a comparison with
     ``"posterior"`` is not one. The dict assigned to ``STAGE_POLICY_DEFAULTS`` is reported with that kind, the one
     allowed copy; the dicts inside the value assigned to ``ARMS`` with kind ``ARMS`` (each arm's own setting of
     ``blocked_correction``, which no default stands in for)."""
@@ -845,10 +858,10 @@ def _policy_literals(src: Path) -> list[tuple[str, int, str, str]]:
         for node in ast.walk(tree):
             if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                names = {t.id for t in targets if isinstance(t, ast.Name)}
-                if "STAGE_POLICY_DEFAULTS" in names and isinstance(node.value, ast.Dict):
+                bound = {t.id for t in targets if isinstance(t, ast.Name)}
+                if "STAGE_POLICY_DEFAULTS" in bound and isinstance(node.value, ast.Dict):
                     allowed[id(node.value)] = "STAGE_POLICY_DEFAULTS"
-                if "ARMS" in names and isinstance(node.value, ast.Dict):
+                if "ARMS" in bound and isinstance(node.value, ast.Dict):
                     allowed.update((id(d), "ARMS") for d in node.value.values if isinstance(d, ast.Dict))
         for node in ast.walk(tree):
             hits: list[tuple[int, str, str]] = []
@@ -873,17 +886,19 @@ def _policy_literals(src: Path) -> list[tuple[str, int, str, str]]:
                         hits.append((v.lineno, k.value, kind))
             elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                names = [t.id if isinstance(t, ast.Name) else getattr(t, "attr", None) for t in targets]
+                names = [_target_name(t) for t in targets]
                 hits += [
                     (node.lineno, n, "assignment")
                     for n in names
                     if n in POLICY_KEYS and _is_policy_literal(node.value, n)
                 ]
-            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and len(node.args) >= 2:
-                first, default = node.args[0], node.args[1]
-                name = first.value if isinstance(first, ast.Constant) else None
-                is_key = name in POLICY_KEYS and _is_policy_literal(default, name)
-                if node.func.attr in ("get", "pop", "setdefault") and is_key:
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
+                first = node.args[0]
+                given = [k.value for k in node.keywords if k.arg == "default"]
+                default = node.args[1] if len(node.args) >= 2 else (given[0] if given else None)
+                name = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
+                is_key = name in POLICY_KEYS and _is_policy_literal(default, str(name))
+                if node.func.attr in ("get", "pop", "setdefault") and default is not None and name and is_key:
                     hits.append((default.lineno, name, f".{node.func.attr} default"))
             found += [(path, line, key, kind) for line, key, kind in hits]
     return sorted(found)
@@ -910,6 +925,14 @@ def f(blocked_correction="head", yaw_source="head", backoff_speed=-0.5, *, yaw_n
     yaw_source = "head"
     backoff_speed: float = -0.25
     blocked_correction = cfg["blocked_correction"]
+    p["backoff_speed"] = -0.5
+    p["blocked_correction"] = "head"
+    p["yaw_source"] = "head"
+    p[key] = -0.5
+    cfg.get("blocked_correction", default="head")
+    cfg.pop("yaw_noise", default=0.8)
+    cfg.get("yaw_source", default="head")
+    cfg.get("backoff_speed", default=None)
 """,
         encoding="utf-8",
     )
@@ -928,6 +951,10 @@ def f(blocked_correction="head", yaw_source="head", backoff_speed=-0.5, *, yaw_n
         (m, 11, "blocked_correction", ".setdefault default"),
         (m, 13, "yaw_noise", "assignment"),
         (m, 15, "backoff_speed", "assignment"),
+        (m, 17, "backoff_speed", "assignment"),
+        (m, 18, "blocked_correction", "assignment"),
+        (m, 21, "blocked_correction", ".get default"),
+        (m, 22, "yaw_noise", ".pop default"),
     ]
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import math
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from world2.eval import acceptance_report as ar
 from world2.eval import docs_sync
 from world2.eval import report as rp
 from world2.eval.gates import (
+    Condition,
     EvidenceRef,
     Gate,
     GateException,
@@ -458,7 +460,9 @@ DEN_PLAN = "jepa_plan_eval/den/metrics.json"
 OTHER_PLAN = "other/den/metrics.json"
 
 
-def _planning_with_exception(tmp_path: Path, default: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+def _planning_with_exception(
+    tmp_path: Path, default: dict[str, Any], other: dict[str, Any], exception: GateException = EXCEPTION
+) -> dict[str, Any]:
     evidence = tmp_path / "out"
     for rel, data in ((DEN_PLAN, default), (OTHER_PLAN, other)):
         (evidence / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -473,7 +477,7 @@ def _planning_with_exception(tmp_path: Path, default: dict[str, Any], other: dic
     }, sort_keys=False))  # fmt: skip
     gates = [g for g in load_register(ROOT / "configs" / "gates.yaml") if g.id == "M4.planning"]
     context = ar.Context(evidence_root=evidence, repo_root=tmp_path, attestations=[], attestations_path="a.yaml")
-    return ar.build_report(gates, [EXCEPTION], ar.load_evidence_map(emap_file), context, generated=CLEAN)
+    return ar.build_report(gates, [exception], ar.load_evidence_map(emap_file), context, generated=CLEAN)
 
 
 def _plan_metrics(rate: float | None, n_goals: int | None, **planning: Any) -> dict[str, Any]:
@@ -503,6 +507,36 @@ def test_the_acceptance_step_reads_the_count_of_the_exception_evidence(tmp_path:
 
     (unread,) = _planning_with_exception(tmp_path / "d", failed, _plan_metrics(0.9, None))["gates"]
     assert unread["status"] == "pending" and "planning.n_goals" in unread["exception"]["reason"]
+
+
+def test_an_exception_with_an_unshown_condition_and_too_few_goals_names_the_condition(tmp_path: Path) -> None:
+    """A5 holds the exception's value back when a condition of its ADR is not shown; a short count found after it
+    keeps the gate pending and does not hide that reason: the condition comes first, the count follows it."""
+    same_goals = Condition(
+        text="the other run planned the same 20 goals",
+        evidence=EvidenceRef("other_plan_eval", "same_goals"),
+        comparator="==",
+        threshold=True,
+    )
+    exception = replace(EXCEPTION, conditions=(same_goals,))
+    failed = _plan_metrics(0.45, 20)
+    unshown = "condition not shown: the other run planned the same 20 goals"
+
+    few = {**_plan_metrics(0.9, 10), "same_goals": False}
+    (gate,) = _planning_with_exception(tmp_path / "a", failed, few, exception)["gates"]
+    assert gate["status"] == "pending" and gate["exception"]["passes"] is None
+    assert gate["exception"]["value"] is None and gate["exception"]["count"]["value"] == 10
+    assert gate["exception"]["reason"] == (
+        f"{unshown}; insufficient measurement: 10 of the 20 required goals completed (planning.n_goals)"
+    )
+
+    enough = {**_plan_metrics(0.9, 20), "same_goals": False}
+    (alone,) = _planning_with_exception(tmp_path / "b", failed, enough, exception)["gates"]
+    assert alone["status"] == "pending" and alone["exception"]["reason"] == unshown
+
+    shown = {**_plan_metrics(0.9, 20), "same_goals": True}
+    (judged,) = _planning_with_exception(tmp_path / "c", failed, shown, exception)["gates"]
+    assert judged["status"] == "exception" and "reason" not in judged["exception"]
 
 
 # --- the acceptance report on committed maps ---------------------------------------------------------------------
