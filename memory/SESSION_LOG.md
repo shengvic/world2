@@ -2268,3 +2268,46 @@ in this tree (ADR-036).]
 - Next: the owner's rulings on ADR-047's table; the push of `docs/adr-044-part-c` and its PR on the owner's
   go-ahead. Then the follow-up work each ruling starts (listed in ADR-047).
 - Open: as in the entry above; ADR-046 awaits acceptance before its check is built.
+
+## 2026-12-12 — PR #12 merged; ADR-048 (accepted) built, PR #13 open, not merged; hand-written state refreshed
+
+- Done: PR #12 (`docs/adr-044-part-c`, head `3bb5e4f`: ADR-047, proposed) was merged by the owner on 2026-12-11
+  (`main` = `6e60200`, its tree identical to that of `3bb5e4f`). It accepts no spec.
+- Done (the owner's rulings of 2026-12-11): ADR-048 (accepted) accepts ADR-046 and rules ADR-047 as recommended
+  (C1a to C1d A, C2 B, C3 E, C4 B). On the branch `feat/adr-048-rulings`, from `6e60200`: `77b89ad` ADR-048's text;
+  `dc12f53` the `chain_key` check on `S4.gpu_hours` (ADR-046); `f423543` `control_key` on `S4.real_reloc_position`
+  (C2 B); `346aa9a` the logged gate `M2.settle_displacement`, `<=` 0.05 m `[estimate]` (C4 B); `5d37175` one review
+  fix round; `a250825` ADR-048's note of 2026-12-12 and three doc sentences. Inferred verdicts of reports made again
+  (ADR-048 decision 5): `M2.settle_displacement` fails on room (0.3844, object 11) and `living_room` (1.4886, object
+  51) and passes on garden (1.3e-05); `S4.real_reloc_position` on `living_room` reads `pending` (control 0.2316, not
+  `<=` 0.1). No stored report was made again.
+- Review: an independent Codex review of the four build commits read 0 Critical, 1 Important (a list-index
+  `chain_key` compared nothing, so the gate passed) and 1 Minor (the score cell hid the control's reason in some
+  combinations). Both were confirmed against the code and fixed in `5d37175`; the six affected test files pass and
+  `docs-sync --check` reads every block current.
+- C3 (ADR-048's note of 2026-12-12; CPU only, on the downloaded proxy v3 output at `6e60200`): C's order samples 2 of
+  20 goals on the stage's seed 0 (seeds 1 and 2: 7 and 5; no seed of 0 to 99 reaches 20, largest 9, mean 4.08), so
+  E is not built and B is next. B's sweep: `coverage_min_frac` at or under 0.006 samples 20 of 20 on seed 0; at
+  0.005 the planning grid keeps 20.52 m² (largest piece 7.36 m²), seeds 0, 1 and 2 sample 20, 18 and 20, 59 of 100
+  seeds reach 20, and executed A* reaches 20 of 20 on seed 0; at every setting that samples 20, 76 to 85 % of the
+  free floor lies under the default cut. Nothing is built for C3, and A holds.
+- Shipped: `feat/adr-048-rulings` pushed; PR #13 open against `main`, not merged (`origin/main` still `6e60200`).
+  On 2026-12-12 its CI read `viewer` green, `check (3.11)` and `check (3.13)` not finished.
+- Docs, on `docs/state-refresh-2026-12-12` (stacked on `a250825`, not pushed): the hand-written state brought up to
+  the reports and the build (definition of done item 5): `docs/05` §5 (heading, intro, rows for edit, own capture,
+  viewer and the repository), §6 step 5, the §7 State columns and the §8 annotation; the S3 Status line;
+  "Current phase" of `CLAUDE.md` (PR #11 and PR #12, PR #13 open, the merge history shortened, the viewer job).
+- Checks: `make check-fast` at `a250825`: 1275 passed, generated blocks current. On the docs branch:
+  `make check-fast` exits 0, 1275 passed, 229 deselected (94.23 s of pytest), every generated block current.
+- Not claimed: nothing is accepted beyond ADR-048's text; no spec, threshold or binding flag changed; S4 is not
+  accepted; no stored report changed; no GPU or Kaggle run.
+- Next: the owner's merge of PR #13 once its CI is green; the CPU render check for C3 B (the frames from the floor B
+  frees), whose result is not yet in this log; then a C3 B branch (B's two keys in `configs/scene/living_room.yaml`,
+  their docs, and the GPU run of about 2.1 h `[estimate]` on the owner's word), with the owner's call on whether a
+  scene-file key is "the default configuration" of PRD §8 rule 1; a new `make check-record` on the then-current
+  `main` before any new report.
+- Open: as in the entry of 2026-12-11 (PR #9), less ADR-044 part C and ADR-046 (ruled and accepted by ADR-048). For
+  the owner: the `M1.ply_opens` attestation, the `M3.silhouette_alignment` decision, S5-A10 (the bench), whether an
+  all-skipped planning run is `done` or `partial`, the 68 near-limit tests, ADR-044's `[verify]` marks, the old
+  remote branch `origin/claude/vigilant-volta-4s1wgb`. Deferred: start, goal and yaw in `trace.npz` (it would change
+  S2's frozen trace format). Unmade GPU runs: garden resume and throughput.
