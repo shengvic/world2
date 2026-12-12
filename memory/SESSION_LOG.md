@@ -2386,3 +2386,29 @@ in this tree (ADR-036).]
   key in a scene file is "the default configuration" of PRD §8 rule 1 or a rule 3 exception with its own ADR
   (recommended: rule 3, an ADR that names the key, its reach and its rollback).
 - Open: as in the entry above; of ADR-044's `[verify]` marks only the garden floor path.
+
+## 2026-12-12 — ADR-033's two runner-up claims measured (PlayCanvas, SimRoom); PRs #13 to #16 green, not merged
+
+- Why: ADR-033 (browser splat library: Spark, proposed) waits for the owner's ruling, and two of its statements
+  about the runner-up PlayCanvas carried `[verify]` since the note of 2026-11-17 (S5-A12). This is item A9 of the
+  v1.0 gap audit. Docs and a throwaway harness only; no tracked code changed.
+- Result (a dated note under ADR-033 holds the numbers; `docs/specs/S5-browser-viewer.md` row S5-A12 and the S5
+  bullet of `CLAUDE.md` follow it): neither claim holds as written. Measured on SimRoom (9 pieces, 4118 splats) with
+  PlayCanvas 2.23.3 in headless Chrome 153, on ANGLE Metal and on SwiftShader. (1) PlayCanvas redraws every page
+  frame by default (`autoRender` reads `true`; 300 to 301 renders per 5 s window idle on Metal); rendering on demand
+  is a mode the app turns on, and the bake-off's harness had turned it on. (2) Its camera needs an adapter, but one
+  built from public properties passes the viewer's corner rule on 156 corners (largest error 0.0085 px on Metal,
+  0.0153 px on SwiftShader; the 5 cm fault fails at 7.896 px, as it must), and the private field `_projMatDirty`
+  changes no pixel.
+- Not claimed: the choice of Spark is not touched and ADR-033 stays proposed. Not checked: a full PlayCanvas backend
+  with moving pieces, the three.js overlays (which PlayCanvas does not draw), the room bundle, WebGPU, a headed
+  browser, the reference device. The corner check ran once per graphics path.
+- Review: the orchestrator re-read the raw counts and the bake-off's source; an independent Codex review of the
+  commit approves with no finding (it recomputed the stored evidence and did not run the browser again).
+- Checks: `make check-fast` exits 0, 1310 passed, 230 deselected; every generated block current.
+- CI since the entry above: PR #14 (run 48884008579, with PR #15's fix merged in) and PR #16 (run 48885231053, the
+  C3 B branch) are green; with PR #13 and PR #15 all four open pull requests are green and none is merged. Over six
+  `check` jobs the `eval_run` set-up took 328 s to 889 s (measured), so the old 600 s limit failed on slow runners
+  only.
+- Next (owner): as in the entry above, and the ruling on ADR-033 with this note in hand.
+- Open: as in the entry above.
