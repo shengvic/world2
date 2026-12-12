@@ -2412,3 +2412,59 @@ in this tree (ADR-036).]
   only.
 - Next (owner): as in the entry above, and the ruling on ADR-033 with this note in hand.
 - Open: as in the entry above.
+
+## 2026-12-12 — PRs #13 to #17 merged; the record for `f977b87`; room, garden and simroom reports made again
+
+- Done: on the owner's word of 2026-12-12 ("yes, handle the merges too, in that order") the orchestrator merged
+  PR #15, #13, #14, #16 and #17, in that order, with merge commits `53a8756`, `e09b1b5`, `ced457a`, `e32df9b` and
+  `f977b87` (merged 08:08:48 to 08:09:48 UTC); `main` = `f977b87`, its tree identical to that of `3c0b25b`
+  (PR #17's head). The push runs of the four intermediate merge commits were cancelled. The merges accept no spec.
+  PR #15 adds `--durations=20` to pytest's options and gives the two tests of `tests/test_blocked_motion_stage.py`
+  that use the `eval_run` fixture a 2400 s limit; every other test keeps 600 s. The five worktrees of the merged PRs
+  and their local branches were removed; no PR is open.
+- CI run 48950746406 (push to `main`, `f977b87`) concluded success: `viewer` (08:09:53 to 08:10:12 UTC),
+  `check (3.13)` (to 08:36:43 UTC, `1533 passed, 6 skipped, 1 deselected`, 1384.50 s) and `check (3.11)` (to
+  08:44:37 UTC, the same counts, 1791.82 s), "CPU end-to-end" success in both.
+- The record (commit `5e96bbe` on `eval/record-after-pr17`): on the clean tree at `f977b87` `make check-record` ran
+  `make check` (`1539 passed, 1 deselected in 511.17s`, ruff clean on 244 files, mypy clean on 127 source
+  files, generated blocks current; exit 0, 522 s wall) and wrote `out/validation/check-record.json`: commit
+  `f977b87c0f7f…`, `dirty: false`, local green, CI run 48950746406 with `check (3.11)`, `check (3.13)` and `viewer`
+  success, `all_green: true` (sha256 `382fc9c39820…`). The record for `9ca062d` (sha256 `6283b8776e2b…`) is kept
+  as `check-record.9ca062d.json`; the records for `9b66c11`, `91d6b75` and `8f177d4` stay.
+- The reports (made again on the clean tree at `f977b87`, `generated.when` 2026-12-12 UTC, each `pending`, exit 2;
+  pass · fail · pending · exception, not in scope in brackets): room 23 · 0 · 2 · 2 (5), logged rows 6 → 7; garden
+  18 · 0 · 5 · 1 (13), logged rows 1 → 2; simroom 3 · 0 · 1 · 1, not in scope 33 → 34. The one new row is the
+  logged `M2.settle_displacement` (ADR-048 C4 B, 0.05 m `[estimate]`): room `fail` at 0.3844 m (object 11), garden
+  `pass` at 1.33e-05 m, simroom not in scope. Every other verdict is unchanged; beside the row only
+  `generated.commit`, `generated.when` and, on room and garden, the evidence hash of `M0.check_green` differ.
+  `docs-sync` rewrote the README scoreboard (one new row) and the results-page blocks; the room page's header names
+  the report at `f977b87c0f7f`. The `living_room` report was not made again; it is kept as stored (`fail`, made at
+  `3f2153a`) and has no row.
+- The pinned test: `make check-fast` on the first form of the commit (`3da959c`) failed 1 of 1310 tests:
+  `tests/test_settle_displacement.py::test_stored_acceptance_reports_have_no_row_and_render_as_before` asserted that
+  no stored report has the row, true only until the reports were made again. The orchestrator replaced it in that
+  commit (now `5e96bbe`) with two tests: the stored `living_room` report has no row and its blocks do not name it;
+  the room, garden and simroom reports carry it (room `fail`, logged, 0.3844 m, room status still `pending`;
+  garden `pass`; simroom not in scope only).
+- By hand (this commit): the README paragraph above "Quick start" (the logged row, and the `M0.check_green`
+  sentence now for `f977b87`); the Status line, §4.8's sentence on the stored reports and the date of `docs/03`; in
+  `docs/05` the §5 heading, the acceptance-reports, own-capture and Repository rows, the rows of steps 1 and 5
+  (step 5: the CI run only), FR-D4, the §8 annotation and the date; §7.1 of S1 (S1-A10 stays met, its evidence
+  moved to `f977b87` with `9ca062d` added as earlier evidence; S1-A11 stays open, same pending gates) and the date;
+  "Current phase" of `CLAUDE.md` (report commit and date, the logged row, the `M0.check_green` sentence, latest
+  checks, the merges, the CI run of the viewer job, the stored rows in the S4 bullet). Kept as history: the
+  fast-tier timings at `9ca062d` and `91d6b75`, the record for `9ca062d` as earlier evidence.
+- Checks: `make docs-check` passes (every generated block current); `git diff --check` is clean; `make check-fast`
+  passes at the tip (ruff clean, 244 files formatted, mypy clean on 127 source files, `1311 passed, 230 deselected
+  in 52.97s`, 57.08 s wall).
+- Not claimed: no GPU or Kaggle run; no evidence, gate, threshold, binding flag, exception or attestation changed;
+  nothing is accepted; `make e2e-cpu` was not run locally at `f977b87` (CI ran it on both Pythons).
+- Next (owner): the word for the GPU run (`rollouts` through `jepa_plan_eval` on `living_room`, about 2.1 h on the
+  free T4 `[estimate]`); whether a key in a scene file is "the default configuration" of PRD §8 rule 1 or a rule 3
+  exception with its own ADR (recommended: rule 3, an ADR that names the key, its reach and its rollback). Then:
+  the push of `eval/record-after-pr17` and its pull request; a new `make check-record` on the then-current `main`
+  before any new report.
+- Open: for the owner, the `M1.ply_opens` attestation, the `M3.silhouette_alignment` decision, S5-A10 (the bench),
+  whether an all-skipped planning run is `done` or `partial`, the 68 near-limit tests, of ADR-044's `[verify]`
+  marks the garden floor path, the old remote branch `origin/claude/vigilant-volta-4s1wgb`. Deferred: start, goal
+  and yaw in `trace.npz` (it would change S2's frozen trace format). Unmade GPU runs: garden resume and throughput.

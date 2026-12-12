@@ -37,10 +37,12 @@ read that gate `pending` (not measurable: 0 of 20 goals completed), not `fail`. 
 under protocols the owner accepted, with the default result kept beside them: `M1.resume_psnr` (shared-prefix,
 ADR-023) and `M3.depth_alignment` (dense profile, ADR-024; `docs/03-eval-plan.md` §2). What is still pending waits on
 the owner (the `M1.ply_opens` attestation, a decision on `M3.silhouette_alignment`) or, on garden, on runs not yet
-made (resume, throughput). `M0.check_green` passes on room and garden for the commit `9ca062d` (the merge of PR #9;
-CI run 48714510282 of that commit on `main` is green, recorded with `make check-record`); it counts only while that
-commit is HEAD at report time, so a report made at a later commit reads it `pending` until a new record is made.
-The commit that carries these reports is itself later than `9ca062d`, so the next report needs a new record.
+made (resume, throughput). The logged gate `M2.settle_displacement` (ADR-048) reads `fail` on room (0.3844 m) and
+`pass` on garden; being logged, it changes no status. `M0.check_green` passes on room and garden for the commit
+`f977b87` (the merge of PR #17; CI run 48950746406 of that commit on `main` is green, recorded with
+`make check-record`); it counts only while that commit is HEAD at report time, so a report made at a later commit
+reads it `pending` until a new record is made. The commit that carries these reports is itself later than
+`f977b87`, so the next report needs a new record.
 The milestone run of 2026-11-09 is kept below as history. See `memory/SESSION_LOG.md` for the day-by-day log and
 `docs/04-roadmap-and-risks.md` for what comes next.
 
