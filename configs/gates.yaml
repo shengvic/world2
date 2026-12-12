@@ -23,6 +23,16 @@
 #   stages_key            optional (with subset): a dotted key of the evidence file whose children must name
 #                         every stage the scene's evidence map declares and src/world2/eval/report.py STAGES
 #                         knows; a missing stage adds `missing` to the value, so the gate fails
+#   count_key, min_count  optional pair: a dotted key holding how many items the value was measured on, and the
+#                         least number; a short or unread count is pending with a reason (ADR-043)
+#   missing_key           optional dotted key of a list of what the value left out; a non-empty list is pending
+#                         ("incomplete sum"), a null list is pending ("no declared chain") (ADR-045)
+#   chain_key             optional, with missing_key: a dotted key of the declared chain the value was made for;
+#                         a chain that differs from the evidence map's `stages` is pending (ADR-046); both keys
+#                         read a numeric segment into a list as `evidence.key` does
+#   control_key           optional (numeric comparators): a dotted key of a control measured beside the value;
+#                         the value is judged only when the control meets the same comparator and threshold,
+#                         else pending; an absent, null or non-numeric control is pending too (ADR-048)
 #   evidence              source = a symbolic name resolved by the evidence map configs/evidence/<scene>.yaml;
 #                         key = the dotted key read (it may hold one `*` segment, which then needs `reduce`;
 #                         a numeric segment such as `attempts.0` indexes a list, out of range = missing),
@@ -198,6 +208,20 @@
   binding: true
   # sim_sanity.ok: settled with max speed <= 0.05 m/s, and also penetration <= 2 cm and deterministic
   evidence: {source: proxy_metrics, key: sim_sanity.ok}
+
+- id: M2.settle_displacement
+  milestone: M2
+  text: "settle(): the largest distance a dynamic object's centre moves <= 0.05 m [estimate] (logged until an ADR)"
+  scope: scene
+  requires_stage: proxy
+  comparator: "<="
+  threshold: 0.05
+  binding: false
+  learned_model: false
+  # ADR-048 (C4 B): sim_sanity.moved maps each dynamic object id to the distance its centre moved during the
+  # settle; the gate reads the largest. Rotation is not read, so a box that tips over in place passes. A scene
+  # with no dynamic object selects no value and is pending. Room and garden nest it under stages.proxy (overrides).
+  evidence: {source: proxy_metrics, key: sim_sanity.moved.*, reduce: max}
 
 # --- M3 ---------------------------------------------------------------------------------------------
 - id: M3.determinism
@@ -437,7 +461,13 @@
 # of declared stages without a manifest that holds `metrics.seconds`. A stage named there is pending
 # ("incomplete sum": the total is a lower bound), a null list is pending ("no declared chain"). A report from
 # before the key is split by the acceptance step from `gpu_hours.not_found` and the map's `stages`. The
-# threshold and the sum are unchanged.
+# threshold and the sum are unchanged. `chain_key` (ADR-046, accepted by ADR-048) compares the chain the report
+# declares (`gpu_hours.chain`) with the stages of the evidence map the report is judged with: a stage in only one
+# of the two is pending ("declared chain changed since the report"), and a report without the chain is judged
+# as before. `S4.real_reloc_position` carries `control_key` (ADR-048, C2 B): the same method's median on the
+# rendered views of the photos' poses (`arms.control_rendered`), where the answer is known. When that control
+# misses the 0.10 m limit, the real median cannot tell the capture from the method, so the gate is pending
+# ("control misses the limit"). `S4.real_reloc_rotation` carries none (ADR-048 decision 6).
 - id: S4.registered_frac
   milestone: S4
   text: "share of ingested frames registered in the largest model >= 0.9 [estimate] (logged until an ADR)"
@@ -459,6 +489,7 @@
   binding: false
   learned_model: false
   evidence: {source: real_reloc, key: median_position_m}
+  control_key: arms.control_rendered.median_position_m
 
 - id: S4.real_reloc_rotation
   milestone: S4
@@ -493,3 +524,4 @@
   learned_model: false
   evidence: {source: eval_report, key: gpu_hours.total}
   missing_key: gpu_hours.missing
+  chain_key: gpu_hours.chain

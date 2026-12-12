@@ -69,6 +69,7 @@ overrides:
   M2.named_objects: {source: name_objects_metrics, key: stages.name_objects.n_named}
   M2.mask_iou: {source: proxy_metrics, key: stages.proxy.mask_agreement_median}
   M2.mjcf_settles: {source: proxy_metrics, key: stages.proxy.sim_sanity.ok}
+  M2.settle_displacement: {source: proxy_metrics, key: stages.proxy.sim_sanity.moved.*, reduce: max}
   M3.determinism: {source: rollouts_metrics, key: stages.rollouts.sim_sanity.deterministic}
   M3.penetration: {source: proxy_metrics, key: stages.proxy.sim_sanity.max_penetration}
   M4.latent_gain: {source: jepa_metrics, key: stages.jepa_train.improvement_at_h4}

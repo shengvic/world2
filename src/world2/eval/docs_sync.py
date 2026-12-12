@@ -112,6 +112,9 @@ def _condition(block: Mapping[str, Any]) -> str:
     count = block.get("count")
     if isinstance(count, Mapping):  # judged only on enough items (`count_key` + `min_count`)
         text += f", on `{count.get('key')}` >= {_fmt(count.get('required'))} ({_fmt(count.get('value'))})"
+    control = block.get("control")
+    if isinstance(control, Mapping):  # judged only when its control meets the same limit (`control_key`)
+        text += f", control `{control.get('key')}` {comparator} {threshold} ({_fmt(control.get('value'))})"
     missing = block.get("missing")
     if isinstance(missing, Mapping):  # judged only on a complete value (`missing_key`): what it leaves out
         text += f", on `{missing.get('key')}` empty ({_fmt(missing.get('value'))})"
@@ -231,13 +234,15 @@ def _score_cell(gate: Mapping[str, Any]) -> str:
     count = default.get("count")
     if isinstance(count, Mapping):
         parts.append(f"{_fmt(count.get('value'))} of {_fmt(count.get('required'))} `{count.get('key')}`")
-    elif (
-        isinstance(default.get("missing"), Mapping)
-        and default.get("value") is not None
-        and default.get("passes") is None
-        and default.get("reason")
-    ):  # a value that was read and not judged (`missing_key`): say why, or the cell reads as a figure without a verdict
-        parts.append(str(default["reason"]))
+    # the block the status follows (`gates.evaluate_gate`): the exception's once the default is judged and fails
+    decides = exc if exc and default.get("passes") is False else default
+    if (
+        (isinstance(decides.get("missing"), Mapping) or isinstance(decides.get("control"), Mapping))
+        and decides.get("value") is not None
+        and decides.get("passes") is None
+        and decides.get("reason")
+    ):  # a value read and not judged (`missing_key`, `control_key`): say why, or the cell reads as a bare figure
+        parts.append(str(decides["reason"]))
     if gate.get("split") == "legacy":
         parts.append("legacy")
     if not gate.get("binding", True):

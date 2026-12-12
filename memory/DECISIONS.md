@@ -2310,6 +2310,9 @@ state the check from the documents that would carry it (`docs/03` §2 row and §
 `_read_gaps` do nothing for a gate without the key; they may stay with their unit tests or be reverted with them.
 No stored report needs a migration: the check writes no key a stored report carries.
 
+> Note 2026-12-11: the owner accepted this ADR as written on 2026-12-11, and it is built (ADR-048). The text above
+> is unchanged and its heading stays `proposed` as written. "While proposed, nothing is built" held until this date.
+
 ## ADR-047 — ADR-044 part C written up for the owner's ruling (proposed, 2026-12-11)
 
 **Context.** ADR-045 accepted ADR-044's B1 to B4 and left its part C open. Part C holds four questions on the
@@ -2692,3 +2695,149 @@ object 25. 0.5 m would pass the room and fail only object 51.
 
 **To undo.** Rejecting this ADR changes nothing: only `memory/DECISIONS.md` and the documents that point here
 changed with it. Each option names its own rollback.
+
+> Note 2026-12-11: the owner ruled on this ADR on 2026-12-11, as recommended: C1a A, C1b A, C1c A, C1d A, C2 B,
+> C3 E, C4 B (ADR-048). The text above is unchanged and its heading stays `proposed` as written. C2 B and C4 B are
+> built with ADR-048; C1 A builds nothing; C3 E waits on the CPU check of the downloaded proxy v3 output.
+
+## ADR-048 — The owner's rulings on ADR-046 and on ADR-044 part C (ADR-047) (accepted, 2026-12-11)
+
+**Context.** ADR-046 (proposed, 2026-12-11) proposed a check of the report's declared chain for `S4.gpu_hours`
+and built nothing. ADR-047 (proposed, 2026-12-11) wrote ADR-044 part C up as one row per question, each with
+options and a recommendation. On 2026-12-11 the owner accepted ADR-046 and ruled on ADR-047 as recommended:
+"C1a A, C1b A, C1c A, C1d A, C2 B, C3 E, C4 B". ADRs are append-only, so both texts stay as written, each with a
+dated note. This ADR records the rulings, what each starts, what is built with it and what still waits. It
+accepts no spec and confirms no threshold.
+
+**Decision.**
+1. **ADR-046 accepted as written, and built.** `chain_key` sits beside `missing_key` in the register.
+   `S4.gpu_hours` carries `chain_key: gpu_hours.chain`, and no other gate carries one. The register is rejected
+   when `chain_key` comes without `missing_key` or holds a wildcard. The acceptance step compares the report's
+   chain with the `stages` of the evidence map as sets (`_read_gaps` in `src/world2/eval/acceptance_report.py`),
+   with ADR-046's reasons: a changed chain reads `pending` with "declared chain changed since the report: in the
+   map only: <stages>; in the report only: <stages> (gpu_hours.chain, from <chain_source>)", an empty side
+   written "none" and ", from <chain_source>" left out when the report names no source. A null chain and an
+   absent key compare nothing. A chain that is not a list of stage names reads `pending` with the reason. When a
+   chain was compared, the gate's `missing` block gains `chain` (`key` and the report's list); a block whose
+   report holds no chain is as before.
+2. **C1a, C1b, C1c and C1d: A.** `S4.registered_frac` (≥ 0.9), `S4.real_reloc_position` (≤ 0.10 m),
+   `S4.real_reloc_rotation` (≤ 5°) and `S4.gpu_hours` (≤ 6 h) stay logged, with their limits marked
+   `[estimate]`. Nothing is built. The limits wait for a second own place, which is in v1.1 (ADR-022).
+3. **C2: B, built.** A gate may carry `control_key`: a dotted key, without a wildcard, in the same evidence
+   source as the value. Its value must meet the gate's comparator and limit before the gate's own value is
+   judged. It needs a numeric comparator. `S4.real_reloc_position` carries
+   `control_key: arms.control_rendered.median_position_m`, the rendered control's median, and no other gate
+   carries one.
+   - The control meets the limit: the gate is judged on its own value, as before.
+   - The control misses: `pending` with "control misses the limit: <key> is <value>, not <comparator>
+     <limit>". For the stored `living_room` evidence that reads "control misses the limit:
+     arms.control_rendered.median_position_m is 0.2316, not <= 0.1". The code knows no unit, so the reason
+     carries none; the gate's text gives it.
+   - The control is absent, null or not a number: `pending` with the reason, which names the key.
+   - The gate's block gains `control` (`key`, and the value read when it is a number). The pages show the
+     condition and, when the control holds the value back, the reason in the score cell.
+   - The stored `living_room` acceptance report keeps `fail` at 0.2242. A report made again from the same
+     evidence reads `pending` (0.2316 > 0.10).
+   - D (a better search in `reloc_real`) waits until this place next gets GPU time. It needs its own ADR.
+4. **C3: E, waiting.** The owner approved the Kaggle download of the `living_room` proxy v3 output on 2026-12-11,
+   and it was made into the git-ignored evidence root (`out/kaggle/living_room/proxy-v3-full/`). The CPU check of
+   C's order, whether 20 goals sample on this place, runs on it now. Its result will be recorded in a dated note
+   under this ADR. If 20 goals sample, E is built (a stage setting such as `coverage_after_inflation`, which
+   `configs/rollouts.yaml`, `configs/jepa_plan_eval.yaml` and `configs/blocked_motion.yaml` turn on). If fewer,
+   B is next. Running rollouts through `jepa_plan_eval` on this place again (about 2.1 h on the free T4
+   `[estimate]`) waits for the owner's word. Until one is built, A holds. Nothing is built for C3 here.
+5. **C4: B, built.** A new logged gate `M2.settle_displacement`: milestone M2, `scope: scene`,
+   `requires_stage: proxy`, evidence `{source: proxy_metrics, key: sim_sanity.moved.*, reduce: max}`, `<=` 0.05
+   `[estimate]`, `binding: false`. The room and garden evidence maps override it to
+   `{source: proxy_metrics, key: stages.proxy.sim_sanity.moved.*, reduce: max}`; an override replaces the whole
+   reference, so it carries `reduce` too. `living_room` reads the top-level key, so its map needs no override.
+   simroom is synthetic and reads `not in scope` ("scope scene: measured in real-scene reports"). A scene with
+   no dynamic object selects no value and reads `pending`. No code changes. Inferred verdicts in reports made
+   again: room fails (0.3844, object 11), garden passes (1.3e-05), `living_room` fails (1.4886, object 51).
+6. **`S4.real_reloc_rotation` carries no `control_key`.** C2 rules on what the position gate reads. ADR-047
+   names the rotation key as a possibility only. Its control passes (3.2456° ≤ 5°), so the gate would read as
+   now. Adding it would be a second ruling the owner did not make.
+7. **Order of the reasons that hold a value back.** The first that applies gives the reason:
+   1. no evidence file, or a file that cannot be read;
+   2. a count that is short or not read (ADR-043), checked once the file is read;
+   3. no value, a value that is not a number, or no threshold;
+   4. the control (this ADR);
+   5. a changed chain, or a chain that cannot be read (ADR-046);
+   6. the list at `missing_key` (ADR-045).
+
+   The control goes before the chain and the list because, like the count, it says whether the method could
+   measure at all. The chain and the list say whether the value is complete. No gate carries both today.
+8. **Exceptions.** A gate exception changes the protocol, not these conditions. A value read under an exception
+   has its control and its chain read from the exception's own evidence file. The control is compared with the
+   exception's comparator and limit, which the register keeps equal to the gate's. No exception is registered for
+   `S4.real_reloc_position` or `S4.gpu_hours`.
+9. **Not decided here.** S4 is not accepted. Every S4 gate stays logged and no threshold changes. No binding
+   flag changes. No stored report is made again on this branch: `make acceptance SCENE=living_room` is the
+   owner's act, and room and garden are made again in a later evaluation task with a check record. A report made
+   again at a later commit reads `M0.check_green` `pending` on room and garden until `make check-record` runs at
+   that commit. ADR-021 and ADR-022 stay proposed.
+
+**Stored evidence, read on the CPU on 2026-12-11.**
+- `S4.real_reloc_position`: the stage's `real-reloc.json` under the evidence root holds a top-level
+  `median_position_m` (0.2242) equal to `arms.real.median_position_m`, and
+  `arms.control_rendered.median_position_m` 0.2316. `docs/results/living_room.json` holds the same two medians
+  under `real_reloc.arms`. `docs/results/living_room.acceptance.json` stores the gate as `fail` at 0.2242, with no
+  `control` block.
+- `S4.gpu_hours`: the stored `docs/results/living_room.json` has no `gpu_hours.chain`, so nothing is compared. It
+  reads `pass` at 2.2538, as stored.
+- `M2.settle_displacement`: `docs/results/mipnerf360_room.json` and `docs/results/mipnerf360_garden.json` hold
+  `stages.proxy.sim_sanity.moved`; the `living_room` proxy v3 metrics hold `sim_sanity.moved` (ADR-047 C4).
+
+**Alternatives.**
+- A control on `S4.real_reloc_rotation` too (decision 6).
+- A unit in the control's reason. The register has no unit field, and the gate's text already names one.
+- The control after the chain and the list. A value whose method misses on its own render says nothing about
+  the capture, whatever the list says; the reason that comes first should say so.
+- A `chain` entry in every `missing` block of a gate with `chain_key`. It would change the block of a stored
+  report that has no chain, with nothing compared.
+
+**Consequences.**
+- No stored report, page or verdict changes on this branch. The stored acceptance reports carry no `control` or
+  `chain` entry and no `M2.settle_displacement` row, and their generated blocks render as before.
+- In reports made again: `living_room` reads `S4.real_reloc_position` `pending` and `M2.settle_displacement`
+  `fail`; room reads `M2.settle_displacement` `fail` and garden `pass`. Both gates are logged, so no scene's
+  status changes.
+- ADR-045's limit (a) closes for reports that carry `gpu_hours.chain`. The limit ADR-046 keeps stands: a stage
+  that gains or loses an accelerator after the report goes undetected.
+- The limits of C4 B stand: rotation is not read (`moved` is the centre's distance), so a box that tips over in
+  place passes, and a short drop onto the floor counts the same as a slide.
+- Tests: `tests/test_gpu_hours_complete.py` (the chain), `tests/test_reloc_control.py` (the control) and
+  `tests/test_settle_displacement.py` (the new gate), with the committed-register lines in
+  `tests/test_gates.py` and `tests/test_s4_report.py`.
+
+**To undo.** By a superseding ADR, part by part. Each part's field in `src/world2/eval/gates.py` and its reading
+in `src/world2/eval/acceptance_report.py` and `docs_sync.py` do nothing for a gate without the key, so it may
+stay with its unit tests or be reverted with them. No stored report needs a migration.
+- ADR-046's check: as ADR-046's "To undo" states.
+- C2 B: drop `control_key` from `S4.real_reloc_position` in `configs/gates.yaml` with its comment and, in the same
+  commit, the tests that assert it on the committed register or on the stored evidence. Remove the sentences
+  that state it from `docs/01` §6.5.2, `docs/03` §2 and §4.8, `docs/specs/S4-phone-capture.md` §6.5 and §6.7 and
+  `memory/GLOSSARY.md`.
+- C4 B: remove the entry, its `docs/03` §2 row, the two overrides and the test line in `tests/test_gates.py`, with
+  `tests/test_settle_displacement.py`, in one commit. Remove its sentences from `docs/03` §4.8, S4-A8's state note
+  and `memory/GLOSSARY.md`.
+- C1 A and C3 E as ruled build nothing here, so there is nothing to undo.
+
+> Note 2026-12-12 (decision 4, C3): the CPU check of C's order ran on the downloaded proxy v3 output, on `main` at
+> `6e60200`, twice with equal output. With the coverage mask joined after inflation, the stage's seed 0 samples 2
+> of 20 goals; seeds 1 and 2 sample 7 and 5; no seed of 0 to 99 reaches 20 (largest 9, mean 4.08). The same harness
+> under today's order gives the stored diagnosis of ADR-041 (0.72 m² of free floor; seeds 0, 1 and 2 sample 0, 0
+> and 1). Fewer than 20 sample, so E is not built and, by the ruling, B is next.
+> A CPU sweep of B's setting followed on the unpatched code, two runs with equal output. `coverage_min_frac` at or
+> under 0.006 samples 20 of 20 on seed 0. At 0.005 the planning grid keeps 20.52 m² (largest piece 7.36 m²), seeds
+> 0, 1 and 2 sample 20, 18 and 20, 59 of 100 seeds reach 20, and executed A* reaches 20 of 20 on seed 0;
+> `coverage_mask: false` keeps 33.16 m² and samples 20, 20 and 20. The price is measured too: at every setting that
+> samples 20, 76 to 85 % of the free floor lies under the default cut of 0.1 (at 0.005, 15.81 of 20.52 m²). That
+> open floor holds 62 Gaussians per m² below 0.3 m, against 1377 on open floor above the cut, so the mask is right
+> that the capture saw it thinly; ADR-047's `[verify]` guess that furniture columns set the cut too high is not
+> the cause on this place (a p90 over open floor only still blocks 61.2 % of it, against 64.2 %). Not measured:
+> anything on the GPU, the frames the robot's camera gives from that floor, B together with C's order. Nothing is
+> built for C3 by this note. B's two keys in `configs/scene/living_room.yaml` (under `rollouts` and
+> `jepa_plan_eval`, kept equal), their docs and the GPU run (about 2.1 h `[estimate]`, on the owner's word) come as
+> their own change, and whether a scene-file key is "the default configuration" of PRD §8 rule 1 is the owner's
+> to say. Until one is built, A holds. The text above is unchanged; "runs on it now" was true when written.

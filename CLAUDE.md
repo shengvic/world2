@@ -85,7 +85,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   1 fail, 6 pending, 1 exception, 9 not in scope; page `docs/results/living_room.md`, numbers only). The binding
   `M4.planning` reads 0.0 from zero episodes: no episode ran (20 of 20 requested goals skipped), because under
   1 m² of free floor is left at the stage's clearance. The logged `S4.real_reloc_position` fails (0.2242 m
-  against 0.1 m `[estimate]`; the rendered control misses too, 0.2316 m). The passing M4 gates were measured on
+  against 0.1 m `[estimate]`; the rendered control misses too, 0.2316 m); since ADR-048 (C2 B) a report made again
+  from the same evidence reads it `pending` ("control misses the limit"), and the stored report keeps `fail`. The
+  passing M4 gates were measured on
   rollouts confined to small pieces of floor; `M2.mjcf_settles` passes while object 51 moves 1.489 m and object 25
   0.114 m during the settle. GPU: `S4.gpu_hours` 2.254 of 6; beside it, two failed proxy sessions took 0.2872 h,
   fixed by the thin-floor path, a bounded-memory `main_cluster` and the overlap rule. ADR-039 (proposed) was split
@@ -94,13 +96,18 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   proxy contract changes, the floor-fit behaviour, GPU accounting and the overlap rule, each with its reach,
   failure mode, rollback and a recommendation (`docs/runbooks/phone-capture.md` §10, `docs/03` §4.8). The owner
   accepted its B1 to B4 on 2026-12-09 (ADR-045): the capture and report rulings, the GPU accounting definition,
-  the thin-floor path with its stop, and the overlap rule for every scene. Its part C is open (the four measured
-  thresholds, the form of `S4.real_reloc_position`, drivable floor, a displacement criterion for
-  `M2.mjcf_settles`). That accepts neither S4 nor a threshold, and every S4 gate stays logged. ADR-047 (proposed
-  2026-12-11) writes part C up for the owner's ruling. Since ADR-045
+  the thin-floor path with its stop, and the overlap rule for every scene. ADR-047 (proposed 2026-12-11) wrote its
+  part C up, and on 2026-12-11 the owner ruled as recommended and accepted ADR-046 (ADR-048, accepted): the four
+  measured thresholds stay logged `[estimate]` (C1 A); `S4.real_reloc_position` is judged only when the rendered
+  control meets the limit (C2 B); for drivable floor the CPU check of C's order sampled 2 of 20 goals on the stage's seed, so E is not built and
+  option B (a coverage setting for this place) is next, not built yet (C3; ADR-048's note of 2026-12-12); a new
+  logged gate `M2.settle_displacement` reads the largest settle displacement (C4 B). Built: a report made again
+  reads it `fail` on `living_room` (1.4886 m, object 51) and on the room page (0.3844 m), `pass` on garden; no stored
+  report has its row. None of it accepts S4 or a threshold, and every S4 gate stays logged. Since ADR-045
   `S4.gpu_hours` is judged only on a complete sum (`missing_key: gpu_hours.missing`): `pending` when a declared
-  GPU stage has no manifest or the report names no declared chain; the stored `living_room` evidence still reads
-  pass at 2.254 under it, and the stored `living_room` report is unchanged.
+  GPU stage has no manifest or the report names no declared chain; since ADR-048 also when the report's
+  `gpu_hours.chain` differs from the evidence map's `stages` (`chain_key`, ADR-046); the stored `living_room`
+  evidence (no chain) still reads pass at 2.254 under both, and the stored `living_room` report is unchanged.
 - **Evaluation validity (2026-12-07, built on the branch `int/s4-adr-038-039`: `chore/check-fast-tier` with
   `s4/phone-capture` merged in; on `main` since PR #5, 2026-12-10):** ADR-043 (accepted): `M4.planning` is
   judged only on 20 completed goals (`count_key: planning.n_goals`, `min_count: 20`), otherwise `pending` with a
@@ -158,9 +165,10 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - Before starting work, read `memory/SESSION_LOG.md` (latest entry) and `memory/DECISIONS.md` (ADR-001 … ADR-033,
   ADR-035, ADR-036 and ADR-037; ADR-038 (accepted with corrections by ADR-040) and ADR-039 (split: its text is
   history); then ADR-040, ADR-041 and ADR-043 (accepted 2026-12-07), ADR-042 (superseded by ADR-044; its text is history),
-  ADR-044 (B1 to B4 accepted by ADR-045, part C open), ADR-045 (accepted 2026-12-09), ADR-046 (proposed
-  2026-12-11: check the report's `gpu_hours.chain` against the evidence map) and ADR-047 (proposed 2026-12-11:
-  ADR-044 part C written up for the owner's ruling); ADR-034 is unused).
+  ADR-044 (B1 to B4 accepted by ADR-045, part C ruled by ADR-048), ADR-045 (accepted 2026-12-09), ADR-046 (proposed
+  2026-12-11, accepted by ADR-048: check the report's `gpu_hours.chain` against the evidence map), ADR-047 (proposed
+  2026-12-11: ADR-044 part C written up for the owner's ruling) and ADR-048 (accepted 2026-12-11: the owner's rulings
+  on ADR-046 and ADR-047); ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |

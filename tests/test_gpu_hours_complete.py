@@ -5,11 +5,17 @@ found (`gpu_hours.missing`). The gate is judged against its threshold only when 
 is `pending` ("incomplete sum"), a null list is `pending` ("no declared chain"). A report written before the
 list existed is split by the acceptance step from `gpu_hours.not_found` and the evidence map's stages, so its age
 alone does not turn it `pending`. The threshold (6.0) and the definition of the sum are unchanged.
+
+The field `chain_key` (ADR-046, accepted and built by ADR-048) names the chain the list was made against
+(`gpu_hours.chain`). When the report holds one, it is compared with the stages of the evidence map the report is
+judged with, as sets: a stage in only one of the two is `pending` ("declared chain changed since the report"), before
+the list's own reason. A null or an absent chain compares nothing.
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +39,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CLEAN = {"commit": "abc123", "when": "2026-12-09T00:00:00+00:00", "dirty": False}
 SCENE = "den"
 KEY = "gpu_hours.missing"
+CHAIN = "gpu_hours.chain"
+CHANGED = "declared chain changed since the report"
 OLD = "gpu_hours.not_found, split by the declared stages"
 SHORT = "incomplete sum: no manifest with metrics.seconds for"  # no manifest, or one without numeric seconds
 REPORT = f"eval/{SCENE}/report.json"
@@ -92,6 +100,8 @@ def test_the_committed_register_judges_gpu_hours_on_a_complete_sum() -> None:
     assert (gate.evidence.source, gate.evidence.key) == ("eval_report", "gpu_hours.total")
     assert gate.requires_stage == "capture"
     assert [g.id for g in register if g.missing_key is not None] == ["S4.gpu_hours"]
+    assert gate.chain_key == CHAIN  # ADR-046
+    assert [g.id for g in register if g.chain_key is not None] == ["S4.gpu_hours"]
 
 
 # --- the verdict ------------------------------------------------------------------------------------------------
@@ -255,7 +265,9 @@ def test_a_report_with_an_empty_list_is_judged(tmp_path: Path) -> None:
     data = _hours(not_found=OUTSIDE, chain=STAGES, outside_chain=OUTSIDE, missing=[])
     gate = _only(_build(tmp_path, data))
     assert gate["status"] == "pass" and gate["default"]["value"] == 2.2538
-    assert gate["default"]["missing"] == {"key": KEY, "value": [], "read_from": KEY}
+    assert gate["default"]["missing"] == {
+        "key": KEY, "value": [], "read_from": KEY, "chain": {"key": CHAIN, "value": STAGES}
+    }  # fmt: skip
     assert "reason" not in gate["default"]
     over = _only(_build(tmp_path, _hours(6.5, not_found=[], chain=STAGES, outside_chain=[], missing=[])))
     assert over["status"] == "fail" and over["default"]["value"] == 6.5
@@ -415,6 +427,7 @@ def test_stored_acceptance_reports_render_without_the_missing_text() -> None:
         report = json.loads((ROOT / "docs" / "results" / f"{name}.acceptance.json").read_text())
         assert KEY not in docs_sync.gate_block(report), name
         assert KEY not in ar.to_markdown(report), name
+        assert CHAIN not in docs_sync.gate_block(report) and CHAIN not in ar.to_markdown(report), name  # ADR-046
 
 
 # --- what the pages show -----------------------------------------------------------------------------------------
@@ -434,3 +447,214 @@ def test_the_pages_show_the_list_the_gate_was_judged_on(tmp_path: Path) -> None:
     unchained = _build(tmp_path / "c", _hours(not_found=[], missing=None))
     assert f"on `{KEY}` empty (—)" in docs_sync._gate_row(_only(unchained))[2]
     assert "no declared chain" in docs_sync._score_cell(_only(unchained))
+
+
+# --- the declared chain (ADR-046, accepted and built by ADR-048) ------------------------------------------------
+
+
+def test_the_chain_key_parses_beside_the_missing_key(tmp_path: Path) -> None:
+    (gate,) = _register(tmp_path, {**ENTRY, "chain_key": CHAIN})
+    assert (gate.missing_key, gate.chain_key) == (KEY, CHAIN)
+    (gate,) = _register(tmp_path, ENTRY)
+    assert gate.chain_key is None
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"missing_key": None, "chain_key": CHAIN}, "chain_key needs missing_key"),
+        ({"chain_key": "gpu_hours.*"}, "chain_key"),
+        ({"chain_key": ""}, "chain_key"),
+        ({"chain_key": ["gpu_hours.chain"]}, "chain_key"),
+    ],
+)
+def test_a_malformed_chain_key_raises(tmp_path: Path, change: dict[str, Any], match: str) -> None:
+    entry = {k: v for k, v in {**ENTRY, **change}.items() if v is not None}
+    with pytest.raises(GateRegisterError, match=match):
+        _register(tmp_path, entry)
+
+
+def _chained(chain: Any, missing: Any = (), total: float = 2.2538, **gh: Any) -> dict[str, Any]:
+    """A report written against `chain`, as `gpu_hours()` writes one since ADR-043."""
+    listed = list(missing) if isinstance(missing, tuple) else missing
+    return _hours(total, not_found=[], chain=chain, chain_source=f"configs/evidence/{SCENE}.yaml", missing=listed, **gh)
+
+
+def test_an_equal_chain_is_judged_on_the_list(tmp_path: Path) -> None:
+    passed = _only(_build(tmp_path / "a", _chained(STAGES)))
+    assert passed["status"] == "pass" and "reason" not in passed["default"]
+    over = _only(_build(tmp_path / "b", _chained(STAGES, total=6.5)))
+    assert over["status"] == "fail" and over["default"]["passes"] is False
+    short = _only(_build(tmp_path / "c", _chained(STAGES, ("proxy",))))
+    assert short["status"] == "pending" and short["default"]["reason"] == f"{SHORT} proxy ({KEY})"
+
+
+def test_a_reordered_chain_with_repeats_is_judged(tmp_path: Path) -> None:
+    """The chain is compared as a set: the order of `stages` has no bearing on the sum."""
+    gate = _only(_build(tmp_path, _chained([*reversed(STAGES), "recon"])))
+    assert gate["status"] == "pass" and "reason" not in gate["default"]
+
+
+@pytest.mark.parametrize(
+    ("chain", "map_only", "report_only"),
+    [
+        ([s for s in STAGES if s != "reloc_real"], "reloc_real", "none"),  # the map gained a stage after the report
+        ([*STAGES, "jepa_train"], "none", "jepa_train"),  # the map lost one
+        (["capture", "recon", "proxy", "jepa_train", "jepa_train", "eval"], "rollouts, reloc_real", "jepa_train"),
+    ],
+)
+@pytest.mark.parametrize("total", [2.2538, 6.5])
+def test_a_changed_chain_is_pending_naming_the_stages(
+    tmp_path: Path, chain: list[str], map_only: str, report_only: str, total: float
+) -> None:
+    """A list made against another chain says nothing about this one: neither pass under the limit nor fail over."""
+    report = _build(tmp_path, _chained(chain, total=total))
+    gate = _only(report)
+    assert gate["status"] == "pending" and gate["default"]["passes"] is None
+    assert gate["default"]["value"] == total  # the partial sum stays visible beside the reason
+    assert gate["default"]["reason"] == (
+        f"{CHANGED}: in the map only: {map_only}; in the report only: {report_only} "
+        f"({CHAIN}, from configs/evidence/{SCENE}.yaml)"
+    )
+    assert gate["default"]["missing"] == {"key": KEY, "value": [], "read_from": KEY,
+                                          "chain": {"key": CHAIN, "value": chain}}  # fmt: skip
+    assert overall_status(report["gates"])[0] == "pending"
+
+
+def test_a_changed_chain_goes_before_the_lists_own_reason(tmp_path: Path) -> None:
+    named = _only(_build(tmp_path / "a", _chained([*STAGES, "jepa_train"], ("proxy",))))
+    assert named["status"] == "pending" and named["default"]["reason"].startswith(f"{CHANGED}: in the map only: none")
+    unread = _only(_build(tmp_path / "b", _chained([*STAGES, "jepa_train"], "proxy")))
+    assert unread["status"] == "pending" and unread["default"]["reason"].startswith(CHANGED)
+
+
+def test_a_chain_without_its_source_is_named_by_its_key(tmp_path: Path) -> None:
+    data = _hours(not_found=[], chain=["capture"], missing=[])
+    gate = _only(_build(tmp_path, data))
+    assert gate["default"]["reason"].endswith(f"in the report only: none ({CHAIN})")
+
+
+@pytest.mark.parametrize("chain", ["proxy", ["proxy", 3], {"proxy": True}, [["proxy"]]])
+def test_a_chain_that_is_not_a_list_of_names_is_pending(tmp_path: Path, chain: Any) -> None:
+    gate = _only(_build(tmp_path, _chained(chain)))
+    assert gate["status"] == "pending" and gate["default"]["passes"] is None
+    assert gate["default"]["reason"].startswith(f"{REPORT}: {CHAIN}: expected a list of stage names")
+    assert "chain" not in gate["default"]["missing"]
+
+
+def test_a_null_chain_compares_nothing(tmp_path: Path) -> None:
+    """`chain` and `missing` are null together when the scene had no map: "no declared chain", as ADR-045 rules."""
+    gate = _only(_build(tmp_path, _hours(not_found=[], chain=None, chain_source=None, missing=None)))
+    assert gate["status"] == "pending" and gate["default"]["reason"] == f"no declared chain ({KEY} is null)"
+    assert gate["default"]["missing"] == {"key": KEY, "value": None}
+    listed = _only(_build(tmp_path / "b", _hours(not_found=[], chain=None, missing=[])))
+    assert listed["status"] == "pass" and "chain" not in listed["default"]["missing"]
+
+
+def test_an_absent_chain_is_judged_and_rendered_as_before(tmp_path: Path) -> None:
+    """A report from before ADR-043 has no chain: its `not_found` is split by the map, as ADR-045 rules. The report
+    and both pages are those of a gate without `chain_key`, byte for byte (D6 of ADR-048's build)."""
+    gates = [g for g in load_register(ROOT / "configs" / "gates.yaml") if g.id == "S4.gpu_hours"]
+    plain = [replace(g, chain_key=None) for g in gates]
+    cases = (_hours(not_found=OUTSIDE), _hours(not_found=["proxy", *OUTSIDE]), _hours(missing=[]), _hours(missing=None))
+    for i, data in enumerate(cases):
+        with_key = _build(tmp_path / f"r{i}", data)
+        emap = ar.load_evidence_map(tmp_path / f"r{i}" / f"{SCENE}.yaml")
+        context = ar.Context(evidence_root=tmp_path / f"r{i}" / "ev", repo_root=tmp_path, attestations=[],
+                             attestations_path="a.yaml")  # fmt: skip
+        without = ar.build_report(plain, [], emap, context, generated=CLEAN)
+        assert with_key["gates"] == without["gates"], data
+        assert "chain" not in _only(with_key)["default"]["missing"]
+        assert docs_sync.gate_block(with_key) == docs_sync.gate_block(without)
+        assert ar.to_markdown(with_key) == ar.to_markdown(without)
+
+
+def test_the_chain_of_the_exception_evidence_is_compared(tmp_path: Path) -> None:
+    """The exception's own file must show the chain the scene declares: its value is held back on its own chain."""
+    over = _chained(STAGES, total=6.5)  # the default is judged and fails, so the exception decides
+    equal = _only(_build_with_exception(tmp_path / "a", over, _chained(STAGES, total=2.0)))
+    assert equal["status"] == "exception" and "reason" not in equal["exception"]
+    assert equal["exception"]["missing"]["chain"] == {"key": CHAIN, "value": STAGES}
+
+    changed = _only(_build_with_exception(tmp_path / "b", over, _chained([*STAGES, "jepa_train"], total=2.0)))
+    assert changed["status"] == "pending" and changed["exception"]["passes"] is None
+    why = changed["exception"]["reason"]
+    assert why.startswith(f"{CHANGED}: in the map only: none; in the report only: jepa_train")
+    assert "reason" not in changed["default"] and changed["default"]["passes"] is False  # the default's own chain
+
+    # the default's chain changed and the exception's did not: the default is held back on its own file
+    moved = _only(_build_with_exception(tmp_path / "c", _chained(["capture"], total=6.5), _chained(STAGES, total=2.0)))
+    assert moved["default"]["reason"].startswith(CHANGED) and "reason" not in moved["exception"]
+    assert moved["status"] == "pending"
+
+
+def test_another_reason_keeps_its_place_before_the_chain() -> None:
+    """A value not judged for another reason (no file, no value, a short count) keeps that reason (ADR-046 §3)."""
+    changed = f"{CHANGED}: in the map only: none; in the report only: jepa_train ({CHAIN})"
+    gate = _gate(chain_key=CHAIN, count_key="gpu_hours.n_stages", min_count=6)
+    short = evaluate_gate(gate, _m(2.0, (), count=3, gaps_reason=changed, chain=("jepa_train",)))
+    assert short["status"] == "pending"
+    assert short["default"]["reason"].startswith("insufficient measurement: 3 of the 6")
+    no_value = evaluate_gate(gate, _m(None, (), count=6, gaps_reason=changed, reason="gpu_hours.total absent"))
+    assert no_value["default"]["reason"] == "gpu_hours.total absent"
+    judged = evaluate_gate(gate, _m(2.0, (), count=6, gaps_reason=changed, chain=("jepa_train",)))
+    assert judged["status"] == "pending" and judged["default"]["reason"] == changed
+
+
+def test_a_chain_key_at_the_top_of_the_file() -> None:
+    assert ar._read_gaps({"missing": [], "chain": ["a"]}, "missing", ["a"], "r.json", "chain") == {
+        "gaps": (), "gaps_from": "missing", "chain": ("a",)
+    }  # fmt: skip
+    assert ar._read_gaps({"missing": [], "chain": ["a"]}, "missing", ["a", "b"], "r.json", "chain") == {
+        "gaps": (), "gaps_from": "missing", "chain": ("a",),
+        "gaps_reason": f"{CHANGED}: in the map only: b; in the report only: none (chain)",
+    }  # fmt: skip
+
+
+def test_the_pages_show_why_a_changed_chain_is_held_back(tmp_path: Path) -> None:
+    report = _build(tmp_path, _chained([*STAGES, "jepa_train"]))
+    gate = _only(report)
+    assert CHANGED in docs_sync._score_cell(gate) and "pending" in docs_sync._score_cell(gate)
+    assert CHANGED in docs_sync._gate_row(gate)[6]
+    assert CHANGED in ar.to_markdown(report)
+
+
+# --- keys that index a list ------------------------------------------------------------------------------------
+
+
+def _build_indexed(tmp_path: Path, data: Any, **keys: str) -> dict[str, Any]:
+    """A gate whose `missing_key` or `chain_key` takes a numeric segment into a list, judged with map stages
+    `[recon, proxy]`."""
+    entry = {k: v for k, v in ENTRY.items() if k != "requires_stage"}
+    entry.update({"evidence": {"source": "eval_report", "key": "total"}, "missing_key": "missing", **keys})
+    ev = tmp_path / "ev"
+    (ev / REPORT).parent.mkdir(parents=True, exist_ok=True)
+    (ev / REPORT).write_text(json.dumps(data))
+    emap_file = tmp_path / f"{SCENE}.yaml"
+    emap_file.write_text(yaml.safe_dump({
+        "scene": SCENE, "kind": "real", "stages": ["recon", "proxy"], "synthetic": "simroom",
+        "sources": {"eval_report": {"path": REPORT, "base": "evidence"}},
+    }, sort_keys=False))  # fmt: skip
+    context = ar.Context(evidence_root=ev, repo_root=tmp_path, attestations=[], attestations_path="a.yaml")
+    return ar.build_report(_register(tmp_path, entry), [], ar.load_evidence_map(emap_file), context, generated=CLEAN)
+
+
+def test_a_chain_key_into_a_list_is_compared(tmp_path: Path) -> None:
+    behind = {"total": 2, "missing": [], "chains": [["recon"]]}
+    short = _only(_build_indexed(tmp_path / "a", behind, chain_key="chains.0"))
+    assert short["status"] == "pending" and short["default"]["passes"] is None
+    assert short["default"]["reason"] == f"{CHANGED}: in the map only: proxy; in the report only: none (chains.0)"
+    bad = _only(_build_indexed(tmp_path / "b", {"total": 2, "missing": [], "chains": ["bad"]}, chain_key="chains.0"))
+    assert bad["status"] == "pending"
+    assert bad["default"]["reason"] == f"{REPORT}: chains.0: expected a list of stage names, got 'bad'"
+    equal = {"total": 2, "missing": [], "chains": [["proxy", "recon"]]}
+    assert _only(_build_indexed(tmp_path / "c", equal, chain_key="chains.0"))["status"] == "pass"
+
+
+def test_a_missing_key_into_a_list_is_read(tmp_path: Path) -> None:
+    listed = _only(_build_indexed(tmp_path / "a", {"total": 2, "lists": [["proxy"]]}, missing_key="lists.0"))
+    assert listed["status"] == "pending" and listed["default"]["reason"] == f"{SHORT} proxy (lists.0)"
+    empty = _only(_build_indexed(tmp_path / "b", {"total": 2, "lists": [[]]}, missing_key="lists.0"))
+    assert empty["status"] == "pass" and "reason" not in empty["default"]
+    null = _only(_build_indexed(tmp_path / "c", {"total": 2, "lists": [None]}, missing_key="lists.0"))
+    assert null["status"] == "pending" and null["default"]["reason"] == "no declared chain (lists.0 is null)"

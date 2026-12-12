@@ -328,31 +328,44 @@ def _read_count(data: Any, count_key: str, path: str) -> dict[str, Any]:
     return {"count": count, "not_measurable_reason": note if isinstance(note, str) else None}
 
 
+def _read_control(data: Any, control_key: str, path: str) -> dict[str, Any]:
+    """The control at `control_key`, or why it is missing (ADR-048); `gates._control_problem` judges it."""
+    try:
+        return {"control": select_values(data, control_key)[0]}
+    except LookupError as exc:
+        return {"control_reason": f"{path}: control {exc.args[0]}"}
+
+
 def _stage_names(value: Any, key: str) -> tuple[str, ...]:
     if isinstance(value, list) and all(isinstance(s, str) for s in value):
         return tuple(value)
     raise LookupError(f"{key}: expected a list of stage names, got {value!r}")
 
 
-def _read_gaps(data: Any, missing_key: str, stages: Sequence[str], path: str) -> dict[str, Any]:
-    """The list at `missing_key` of what the value leaves out (`gaps`, `gaps_from`), or why there is none
-    (`gaps_reason`); ADR-045.
-
-    The key holds the declared stages whose manifest the sum did not find. A null there is the file's own statement
-    that the scene had no declared chain when it was written. A file from before the key existed has only the
-    sibling `not_found` list (every stage without a manifest); the declared ones among it are taken with the
-    evidence map's `stages`, the same split the report makes now, so the file's age alone holds nothing back.
-    """
-    parent, _, leaf = missing_key.rpartition(".")
+def _at(data: Any, key: str) -> tuple[bool, Any]:
+    """(present, value) at a dotted key without a wildcard, its segments read as `select_values` reads them (a
+    numeric segment indexes a list); unlike `select_values`, a null value is present."""
+    parent, _, leaf = key.rpartition(".")
     try:
         node = select_values(data, parent)[0] if parent else data
     except LookupError:
-        node = None
+        return False, None
     if isinstance(node, dict) and leaf in node:
-        if node[leaf] is None:
+        return True, node[leaf]
+    if isinstance(node, list) and leaf.isdigit() and int(leaf) < len(node):
+        return True, node[int(leaf)]
+    return False, None
+
+
+def _read_list(data: Any, missing_key: str, stages: Sequence[str], path: str) -> dict[str, Any]:
+    """The list at `missing_key`, or for an older file its `not_found` split by `stages`, as `_read_gaps` says."""
+    parent = missing_key.rpartition(".")[0]
+    present, value = _at(data, missing_key)
+    if present:
+        if value is None:
             return {"gaps_reason": f"no declared chain ({missing_key} is null)"}
         try:
-            return {"gaps": _stage_names(node[leaf], missing_key), "gaps_from": missing_key}
+            return {"gaps": _stage_names(value, missing_key), "gaps_from": missing_key}
         except LookupError as exc:
             return {"gaps_reason": f"{path}: {exc.args[0]}"}
     older = f"{parent}.not_found" if parent else "not_found"
@@ -369,6 +382,51 @@ def _read_gaps(data: Any, missing_key: str, stages: Sequence[str], path: str) ->
     }
 
 
+def _read_chain(data: Any, chain_key: str, stages: Sequence[str], path: str) -> dict[str, Any]:
+    """The chain at `chain_key` compared with the map's `stages` as sets; a mismatch or a chain that cannot be read
+    gives `gaps_reason`, which holds the verdict back before the list's own reason (ADR-046).
+
+    A null or an absent chain compares nothing: the list is then read as ADR-045 rules. The reason names the file's
+    own source of the chain, read beside it at `<chain_key>_source`, when it is a string.
+    """
+    present, value = _at(data, chain_key)
+    if not present or value is None:
+        return {}
+    try:
+        chain = _stage_names(value, chain_key)
+    except LookupError as exc:
+        return {"gaps_reason": f"{path}: {exc.args[0]}"}
+    found: dict[str, Any] = {"chain": chain}
+    in_chain, in_map = set(chain), set(stages)
+    in_map_only = list(dict.fromkeys(s for s in stages if s not in in_chain))
+    in_report_only = list(dict.fromkeys(s for s in chain if s not in in_map))
+    if in_map_only or in_report_only:
+        source = _at(data, f"{chain_key}_source")[1]
+        where = f"{chain_key}, from {source}" if isinstance(source, str) else chain_key
+        found["gaps_reason"] = (
+            f"declared chain changed since the report: in the map only: {', '.join(in_map_only) or 'none'}; "
+            f"in the report only: {', '.join(in_report_only) or 'none'} ({where})"
+        )
+    return found
+
+
+def _read_gaps(
+    data: Any, missing_key: str, stages: Sequence[str], path: str, chain_key: str | None = None
+) -> dict[str, Any]:
+    """The list at `missing_key` of what the value leaves out (`gaps`, `gaps_from`), or why there is none
+    (`gaps_reason`); ADR-045. With `chain_key`, also the chain the list was made against (ADR-046).
+
+    The key holds the declared stages whose manifest the sum did not find. A null there is the file's own statement
+    that the scene had no declared chain when it was written. A file from before the key existed has only the
+    sibling `not_found` list (every stage without a manifest); the declared ones among it are taken with the
+    evidence map's `stages`, the same split the report makes now, so the file's age alone holds nothing back.
+    """
+    found = _read_list(data, missing_key, stages, path)
+    if chain_key is not None:
+        found.update(_read_chain(data, chain_key, stages, path))
+    return found
+
+
 def measure(
     ref: EvidenceRef,
     threshold_key: str | None,
@@ -380,6 +438,8 @@ def measure(
     stages_key: str | None = None,
     count_key: str | None = None,
     missing_key: str | None = None,
+    chain_key: str | None = None,
+    control_key: str | None = None,
 ) -> Measurement:
     """Read one evidence reference (and the threshold key, if any) from the map's source file.
 
@@ -392,6 +452,8 @@ def measure(
     same file, also when the value is missing, so the gate can say why (`gates._count_problem`).
     With `missing_key` the list of what the value leaves out is read from the same file, or made for an older
     file from its `not_found` list and the map's stages (`_read_gaps`); the gate is judged only when it is empty.
+    With `chain_key` the chain that list was made against is compared with the map's stages (`_read_chain`).
+    With `control_key` the control measured beside the value is read from the same file (`_read_control`).
     """
     source, file = _load_source(emap, ref.source, ctx)
     selected: dict[str, Any] = {"key": ref.key, "keys": ref.keys, "reduce": ref.reduce}
@@ -424,7 +486,9 @@ def measure(
     if count_key is not None:
         found.update(_read_count(data, count_key, source.path))
     if missing_key is not None:
-        found.update(_read_gaps(data, missing_key, emap.stages, source.path))
+        found.update(_read_gaps(data, missing_key, emap.stages, source.path, chain_key))
+    if control_key is not None:
+        found.update(_read_control(data, control_key, source.path))
     try:
         value = read_value(data, ref)
     except LookupError as exc:
@@ -515,7 +579,7 @@ def _evaluate(
     else:
         default = measure(
             ref, gate.threshold_key, emap, ctx, commit_key=gate.commit_key, stages_key=gate.stages_key,
-            count_key=gate.count_key, missing_key=gate.missing_key,
+            **_value_conditions(gate),
         )  # fmt: skip
     exception_measurement = None
     profile_sha256: str | None = None
@@ -524,8 +588,7 @@ def _evaluate(
     if exception is not None:
         if exception.profile is None:
             exception_measurement = measure(
-                exception.evidence, exception.threshold_key, emap, ctx, count_key=gate.count_key,
-                missing_key=gate.missing_key,
+                exception.evidence, exception.threshold_key, emap, ctx, **_value_conditions(gate)
             )  # fmt: skip
         else:
             profile_file = Path(ctx.repo_root) / exception.profile
@@ -533,7 +596,7 @@ def _evaluate(
                 profile_sha256 = sha256_file(profile_file)
                 exception_measurement = measure(
                     exception.evidence, exception.threshold_key, emap, ctx, profile_sha256=profile_sha256,
-                    n_views=_profile_views(profile_file), count_key=gate.count_key, missing_key=gate.missing_key,
+                    n_views=_profile_views(profile_file), **_value_conditions(gate),
                 )  # fmt: skip
             else:
                 exception_measurement = Measurement.missing(f"profile file missing: {exception.profile}")
@@ -554,6 +617,17 @@ def _evaluate(
     if declared:
         result["split_declared"] = True
     return result
+
+
+def _value_conditions(gate: Gate) -> dict[str, Any]:
+    """The keys of the gate's conditions on its value, read from the same file as the value: under an exception, from
+    the exception's own file (ADR-043, ADR-045, ADR-046, ADR-048)."""
+    return {
+        "count_key": gate.count_key,
+        "missing_key": gate.missing_key,
+        "chain_key": gate.chain_key,
+        "control_key": gate.control_key,
+    }
 
 
 def _profile_views(profile_file: Path) -> int | None:
@@ -702,6 +776,10 @@ def to_markdown(report: dict[str, Any]) -> str:
         if block.get("count"):  # a gate judged only on enough items: what it needs and what the file gives
             count = block["count"]
             condition += f" on {count['key']} >= {count['required']} ({_fmt(count['value'])})"
+        if block.get("control"):  # a gate judged only when its control meets the same limit
+            control = block["control"]
+            condition += f" control {control['key']} {block['comparator']} {_fmt(block['threshold'])} "
+            condition += f"({_fmt(control['value'])})"
         if block.get("missing"):  # a gate judged only on a complete value: the list of what it leaves out
             condition += f" on {block['missing']['key']} empty ({_fmt(block['missing']['value'])})"
         notes = [block.get("reason") or ""]

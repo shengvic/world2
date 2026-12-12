@@ -1,7 +1,7 @@
 # S4 — Own-place capture (roadmap step 4)
 
-- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022). Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Built and reviewed 2026-12-04 on the branch `s4/phone-capture`; on `main` since PR #5 (`91d6b75`, merged by the owner on 2026-12-10, which accepts no spec); not accepted, and every S4 gate stays logged: the owner's fourth recording (two landscape clips, 2026-12-03) ran capture to eval as `living_room`, and its acceptance report reads `fail` (16 pass, 1 fail, 6 pending, 1 exception, 9 not in scope). The binding `M4.planning` reads 0.0 from zero episodes (the evaluation skipped 20 of 20 requested goals; no episode ran), and the logged `S4.real_reloc_position` fails at 0.2242 m, with the rendered control missing it too (§7). ADR-039 was split on 2026-12-07: ADR-041 (accepted) records the S4 thresholds as measured and accepts neither S4 nor a threshold, ADR-044 (it supersedes ADR-042 of the same day) holds the contract changes, and the owner accepted its B1 to B4 on 2026-12-09 (ADR-045: the capture and report rulings, the GPU accounting definition, the thin-floor path with its stop, the overlap rule for every scene), while its part C (the four measured thresholds, the form of `S4.real_reloc_position`, drivable floor, a displacement criterion for `M2.mjcf_settles`) is open and written up for the owner's ruling as ADR-047 (proposed 2026-12-11); since ADR-045 `S4.gpu_hours` is judged only on a complete sum (§6.5); ADR-043 (accepted) makes a zero-episode `M4.planning` `pending` (not measurable) for reports made from then on, and the stored report keeps its `fail`. Acceptance of S4 is the owner's. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-12-11 (Status: ADR-047 writes up ADR-044 part C for the owner's ruling); 2026-12-10 (Status: on `main` via PR #5); 2026-12-09 (Status: ADR-044 B1 to B4 accepted by ADR-045, part C open; §6.5 and S4-A10: `S4.gpu_hours` is judged only on a complete sum); 2026-12-07 (Status; §6.7: the resume key bound to its inputs; §7: S4-A8, A9, A12; §9: the rows ADR-043 closes; ADR-039 split into ADR-041, accepted record, and ADR-042, proposed; ADR-042 superseded by ADR-044, proposed); 2026-12-05 (§9: the promotion's exclusions and refusals as the fix wave left them; one row for each item the fix wave left for later, with its trigger); 2026-12-04 (Status; §7: each criterion's state; §6.7 and §10: the `[verify]` marks this run settled); 2026-12-02 (§6.4: the mapper runs with the stop at 20 shared frames lifted and at most 6 models); 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022). Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Built and reviewed 2026-12-04 on the branch `s4/phone-capture`; on `main` since PR #5 (`91d6b75`, merged by the owner on 2026-12-10, which accepts no spec); not accepted, and every S4 gate stays logged: the owner's fourth recording (two landscape clips, 2026-12-03) ran capture to eval as `living_room`, and its acceptance report reads `fail` (16 pass, 1 fail, 6 pending, 1 exception, 9 not in scope). The binding `M4.planning` reads 0.0 from zero episodes (the evaluation skipped 20 of 20 requested goals; no episode ran), and the logged `S4.real_reloc_position` fails at 0.2242 m, with the rendered control missing it too (§7). ADR-039 was split on 2026-12-07: ADR-041 (accepted) records the S4 thresholds as measured and accepts neither S4 nor a threshold, ADR-044 (it supersedes ADR-042 of the same day) holds the contract changes, and the owner accepted its B1 to B4 on 2026-12-09 (ADR-045: the capture and report rulings, the GPU accounting definition, the thin-floor path with its stop, the overlap rule for every scene), while its part C (the four measured thresholds, the form of `S4.real_reloc_position`, drivable floor, a displacement criterion for `M2.mjcf_settles`) was written up as ADR-047 (proposed 2026-12-11) and ruled by the owner on 2026-12-11 (ADR-048, accepted: C1a to C1d A, C2 B, C3 E, C4 B; every S4 gate stays logged); since ADR-045 `S4.gpu_hours` is judged only on a complete sum (§6.5); ADR-043 (accepted) makes a zero-episode `M4.planning` `pending` (not measurable) for reports made from then on, and the stored report keeps its `fail`. Acceptance of S4 is the owner's. Thresholds tagged `[estimate]` await the owner
+- **Last updated:** 2026-12-11 (S4-A8: the logged gate `M2.settle_displacement` on the largest settle displacement, ADR-048 C4 B; §6.5 and §6.7: `S4.real_reloc_position` is judged only when its rendered control meets the limit, ADR-048 C2 B; §6.5 and S4-A10: `S4.gpu_hours` is pending when the report's declared chain differs from the evidence map's, ADR-046 built by ADR-048; Status: the owner's rulings on ADR-044 part C, ADR-048; before them, ADR-047 wrote part C up for the owner's ruling); 2026-12-10 (Status: on `main` via PR #5); 2026-12-09 (Status: ADR-044 B1 to B4 accepted by ADR-045, part C open; §6.5 and S4-A10: `S4.gpu_hours` is judged only on a complete sum); 2026-12-07 (Status; §6.7: the resume key bound to its inputs; §7: S4-A8, A9, A12; §9: the rows ADR-043 closes; ADR-039 split into ADR-041, accepted record, and ADR-042, proposed; ADR-042 superseded by ADR-044, proposed); 2026-12-05 (§9: the promotion's exclusions and refusals as the fix wave left them; one row for each item the fix wave left for later, with its trigger); 2026-12-04 (Status; §7: each criterion's state; §6.7 and §10: the `[verify]` marks this run settled); 2026-12-02 (§6.4: the mapper runs with the stop at 20 shared frames lifted and at most 6 models); 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
 - **Related:** `docs/05-prd.md` (FR-A1, FR-F1 … FR-F5, NFR-1, NFR-4, NFR-10), `docs/01-architecture.md` (capture), `docs/runbooks/kaggle-run.md`, `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/specs/S1-audited-baseline.md` (acceptance report), `docs/specs/S6-360-footage.md` (360 footage, v1.1), `src/world2/stages.py`, `src/world2/capture/`, `src/world2/eval/relocalize.py`
 
 ## 1. Intent
@@ -356,7 +356,9 @@ frame names. The `dataset` kind runs no lens step. Steps, limits and fields as b
   Gates that need ground truth stay with SimRoom.
 - New entries in the gate register for this step, `binding: false` until an ADR confirms them:
   `S4.registered_frac`, `S4.real_reloc_position`, `S4.real_reloc_rotation`, `S4.scale_error`,
-  `S4.gpu_hours`.
+  `S4.gpu_hours`. Since ADR-048 (2026-12-11, the owner's ruling C2 B) `S4.real_reloc_position` is
+  judged only when the rendered control of §6.7 meets the same limit; otherwise it is `pending`
+  (§6.7). The threshold and the logged status are unchanged.
 - GPU-hours are summed by the report (`gpu_hours` in `eval/report.json`, a "GPU-hours" section on
   the page): `total` is the sum of `metrics.seconds` ÷ 3600 from the manifest of each of this
   scene's stages whose `configs/kaggle/<stage>.yaml` names an accelerator (`smoke`, `fetch_data`,
@@ -367,7 +369,11 @@ frame names. The `dataset` kind runs no lens step. Steps, limits and fields as b
   `S4.gpu_hours` is judged only on a complete sum (ADR-045, 2026-12-09): when a stage the scene's
   evidence map declares is among the not-found ones (`gpu_hours.missing`), the total is a lower
   bound and the gate is `pending`, never pass or fail; a report without a declared chain is
-  `pending` too. The threshold and the sum are unchanged. Limits,
+  `pending` too. The threshold and the sum are unchanged. Since ADR-048 (2026-12-11, building
+  ADR-046) a report that holds the chain it split by (`gpu_hours.chain`) is also `pending` when
+  that chain and the evidence map's `stages` differ as sets ("declared chain changed since the
+  report"): its list was made against another chain. A report without the chain is judged as
+  before. Limits,
   stated on the page: it is stage time inside the kernel from the stage's last session (a resumed
   stage is under-counted), without kernel start-up or a kernel that was run again, counted as
   session time on one T4, not Kaggle's quota unit; the quota read before and after the chain is
@@ -444,6 +450,14 @@ find where it was taken?
   position and yaw; the top-level medians are the `real` arm's. Fewer held-out frames than
   `min_frames` (10) give `status: too_few_frames`, no arm and null medians; the stage still ends
   `done`. The gain and offset fit is off (`gain_offset: false`); when on, it applies to every arm.
+- The position gate reads the control (ADR-048, 2026-12-11, the owner's ruling C2 B). The rendered
+  control is the method's own limit, so a real median is read as a measurement of the capture only
+  when the control meets the limit: `S4.real_reloc_position` names
+  `control_key: arms.control_rendered.median_position_m` and is `pending` ("control misses the
+  limit") when that median is over 0.10 m, and `pending` with the reason when it is absent, null or
+  not a number. When the control meets the limit, the real median is judged against 0.10 m as
+  before. `S4.real_reloc_rotation` carries no control: on `living_room` the rendered control met
+  the rotation limit, and the rule was asked for the position gate only.
 - Resume (2026-12-07, ADR-043): a stopped run is resumed only from a checkpoint
   (`real-reloc.progress.json`, key schema `world2.real-reloc-progress/2`) made from the same inputs:
   the same held-out images and world-frame cameras, the same proxy `splats.pt` and
@@ -549,9 +563,11 @@ part).
       reads `fail`. The binding gate that fails is `M4.planning`: 0.0 from zero episodes (20 of 20
       requested goals skipped, every arm; `jepa_plan_eval` `success_rate`). Since 2026-12-07 (ADR-043)
       that reading is `pending`, not measurable, in a report made again; the stored report is kept. `M2.mjcf_settles` passes
-      while object 51 moves 1.489 m and object 25 moves 0.114 m during the settle (`sim_sanity.moved`);
-      the M4 gates that pass were measured on rollouts confined to small pieces of floor (`docs/03`
-      §4.8).
+      while object 51 moves 1.489 m and object 25 moves 0.114 m during the settle (`sim_sanity.moved`).
+      Since ADR-048 (C4 B) the logged gate `M2.settle_displacement` reads the largest of these distances
+      against 0.05 m `[estimate]`: a report made again from the same evidence reads it `fail` at 1.4886 m;
+      the stored report has no row for it. Being logged, it changes no report's status. The M4 gates that
+      pass were measured on rollouts confined to small pieces of floor (`docs/03` §4.8).
 - [ ] **S4-A9** Team capture: re-localisation on ≥ 10 held-out real frames is reported with both
       controls; median ≤ 10 cm and ≤ 5° `[estimate]`, or the miss is recorded as a finding.
       State: measured on 40 held-out real frames with both controls (`real-reloc.json`): real 0.2242 m
@@ -562,7 +578,8 @@ part).
       State: 2.254 GPU-hours (`report.json` `gpu_hours.total`), under 6. The two failed proxy sessions
       (0.2872 h together) are stated beside it, not inside it (`docs/03` §4.8). The sum is complete
       for the declared chain: the five stages the stored report lists as not found are outside it
-      (ADR-045).
+      (ADR-045). The stored report has no `gpu_hours.chain`, so the declared-chain check of ADR-046
+      (built by ADR-048) compares nothing and the reading is unchanged.
 - [ ] **S4-A11** No file from the capture is tracked by git, and no image of the place either
       (frame, splat, render or thumbnail); the results page carries numbers only; the Kaggle
       dataset is private; the session log records who looked through the clip before upload and
