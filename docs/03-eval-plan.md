@@ -456,8 +456,9 @@ Accepting the record accepts neither S4 nor a threshold and makes no logged gate
   their points in A or B. A high C1 and C2 share is exposure, not the planner's choice. `M4.planning` from this
   run is success on the grid the scene file sets, which is mostly thinly captured floor, for one proxy, one seed
   and one place. It does not show success on well-captured floor, and it is not comparable with room or garden,
-  which plan at the default cut. At 20 goals, 10 successes have a 95 % Wilson interval of 0.30 to 0.70. Over
-  1,000 seeds, 555 sample all 20 goals.
+  which plan at the default cut. At 20 goals, 10 successes have a 95 % Wilson interval of 0.30 to 0.70. Seed 0
+  samples all 20 goals, as 555 of seeds 0 to 999 do. On the other 445 fewer than 20 episodes run, so
+  `M4.planning` would read `pending` (ADR-043; inferred).
   The breakdown is a reading aid, not gate evidence; nothing in the register or the evidence map reads it.
   Rollback: delete the module and its test.
 
