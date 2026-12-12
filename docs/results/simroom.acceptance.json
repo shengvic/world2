@@ -115,9 +115,9 @@
     }
   ],
   "generated": {
-    "commit": "9ca062dc01f8bc3c1171c129b3e36a8704f384ec",
+    "commit": "f977b87c0f7fb63a914855fc2dbeed634538815b",
     "dirty": false,
-    "when": "2026-12-11T05:18:55+00:00"
+    "when": "2026-12-12T08:53:57+00:00"
   },
   "not_in_scope": [
     {
@@ -162,6 +162,10 @@
     },
     {
       "id": "M2.mjcf_settles",
+      "reason": "scope scene: measured in real-scene reports"
+    },
+    {
+      "id": "M2.settle_displacement",
       "reason": "scope scene: measured in real-scene reports"
     },
     {

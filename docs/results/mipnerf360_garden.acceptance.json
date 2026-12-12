@@ -50,7 +50,7 @@
         "comparator": "==",
         "evidence": {
           "key": "all_green",
-          "sha256": "6283b8776e2b64e0d34d47e916f18c0bbe4882b95ccf263ac14819b74b0c202b",
+          "sha256": "382fc9c39820a5dad71d11a8441c0e5cedaee43e659a4873e6c4f175c37572d1",
           "source": "check_record"
         },
         "passes": true,
@@ -368,6 +368,27 @@
       "status": "pass"
     },
     {
+      "binding": false,
+      "default": {
+        "comparator": "<=",
+        "evidence": {
+          "base": "repo",
+          "kernel": "shengruan/world2-proxy-mipnerf360-garden",
+          "key": "stages.proxy.sim_sanity.moved.*",
+          "reduce": "max",
+          "sha256": "57b11bad709f9c1bef233c99173a1f8fa79fc9cb11d0dee7392ceb3819ec2a31",
+          "source": "proxy_metrics"
+        },
+        "passes": true,
+        "threshold": 0.05,
+        "value": 1.3312719645848147e-05
+      },
+      "exception": null,
+      "id": "M2.settle_displacement",
+      "split": null,
+      "status": "pass"
+    },
+    {
       "binding": true,
       "default": {
         "comparator": "==",
@@ -615,9 +636,9 @@
     }
   ],
   "generated": {
-    "commit": "9ca062dc01f8bc3c1171c129b3e36a8704f384ec",
+    "commit": "f977b87c0f7fb63a914855fc2dbeed634538815b",
     "dirty": false,
-    "when": "2026-12-11T05:18:55+00:00"
+    "when": "2026-12-12T08:53:57+00:00"
   },
   "not_in_scope": [
     {

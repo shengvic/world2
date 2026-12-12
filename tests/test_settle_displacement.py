@@ -183,9 +183,26 @@ def test_the_stored_living_room_evidence_fails_and_its_stored_report_is_unchange
     assert proxy["sim_sanity"]["ok"] is True  # M2.mjcf_settles passes on the same settle
 
 
-def test_stored_acceptance_reports_have_no_row_and_render_as_before() -> None:
-    """The committed reports predate the gate: no row, and their generated blocks do not name it (docs-check)."""
-    for name in ("living_room", "mipnerf360_room", "mipnerf360_garden", "simroom"):
-        report = json.loads((ROOT / "docs" / "results" / f"{name}.acceptance.json").read_text())
-        assert GATE not in {g["id"] for g in report["gates"]} | {g["id"] for g in report["not_in_scope"]}, name
-        assert GATE not in docs_sync.gate_block(report) and GATE not in ar.to_markdown(report), name
+def _committed_report(name: str) -> dict[str, Any]:
+    report: dict[str, Any] = json.loads((ROOT / "docs" / "results" / f"{name}.acceptance.json").read_text())
+    return report
+
+
+def test_a_stored_report_that_predates_the_gate_has_no_row_and_renders_without_it() -> None:
+    """`living_room` is made again only on the owner's word, so its report has no row and its blocks do not name it."""
+    report = _committed_report("living_room")
+    assert GATE not in {g["id"] for g in report["gates"]} | {g["id"] for g in report["not_in_scope"]}
+    assert GATE not in docs_sync.gate_block(report) and GATE not in ar.to_markdown(report)
+
+
+def test_the_stored_reports_made_since_carry_the_row() -> None:
+    """Room, garden and simroom were made again on 2026-12-12 and read as ADR-048 inferred."""
+    room_report = _committed_report("mipnerf360_room")
+    room = {g["id"]: g for g in room_report["gates"]}[GATE]
+    garden = {g["id"]: g for g in _committed_report("mipnerf360_garden")["gates"]}[GATE]
+    assert (room["status"], room["binding"], round(room["default"]["value"], 4)) == ("fail", False, 0.3844)
+    assert (garden["status"], garden["binding"]) == ("pass", False) and garden["default"]["value"] < 1e-3
+    assert room_report["status"] == "pending"  # a logged fail does not move the scene's status
+    assert GATE in docs_sync.gate_block(room_report)
+    simroom = _committed_report("simroom")
+    assert GATE in {g["id"] for g in simroom["not_in_scope"]} and GATE not in {g["id"] for g in simroom["gates"]}
