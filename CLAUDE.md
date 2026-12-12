@@ -34,28 +34,20 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   1 deselected on each Python). INT-1 measured `make check` at a median 745 s wall; its pytest time (median 425 s,
   376 s at best) is 3 to 4 times the 2-minute limit of NFR-2. `make check-fast` is the edit loop and carries NFR-2's
   limit (ADR-038, accepted with corrections by ADR-040 on 2026-12-07): on `main` at `9ca062d` (2026-12-11) 45 to 46 s
-  wall for 1189 of 1418 tests; at `9b66c11` (2026-12-10) 40 to 41 s for 1171 of 1400; at `91d6b75` (2026-12-10) 37
-  to 39 s for 1151 of 1380 and 38 s with no Node on `PATH`, so S5-A11 is met; earlier 42 to 46 s on `d85f87e`
-  (2026-11-23) and 40 to 72 s on the integration branch (2026-12-07). `make check`, `make test`, `make check-record`
-  and CI stay the full suite.
-  Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3, S4 and S5 are on `main` (below). The
-  owner merged PR #3 (`int/v1.0`) on 2026-11-23 (`main` = `173bfb5`); that accepts ADR-036 (ADR-037) and no spec. The
-  first CI run of `173bfb5` failed in two test defects; the fix (`c5a27c5`, tests only) was merged by the owner as
-  PR #4 on 2026-11-23 (`main` = `8f177d4`, tree identical to the branch's). The owner merged PR #5
-  (`int/s4-adr-038-039`: S4, the check-fast tier, the M0 check record and the evaluation fixes of ADR-040, 041, 043
-  and 045) on 2026-12-10 (`main` = `91d6b75`, tree identical to `192d73f`'s); it accepts no spec. On 2026-12-10 the
-  owner merged PR #6 (`eval/record-after-pr5`: the record for `91d6b75` and the reports made with it; `main` =
-  `0f03d71`) and PR #7 (`fix/deferred-findings`: five findings deferred from the reviews of PR #5 and PR #6; `main` =
-  `9b66c11`, tree identical to `4a9093a`'s); PR #7 accepts no spec and no ADR. On 2026-12-11 the owner merged PR #8
-  (`eval/record-after-pr7`: the record for `9b66c11` and the reports made with it; `main` = `4c0b7da`, tree identical
-  to `daec90d`'s) and PR #9 (`fix/deferred-findings-2`: the report page's own `.json`, the exception count condition,
-  the policy defaults, ADR-046 proposed; `main` = `9ca062d`, tree identical to `b906ff2`'s); PR #9 accepts no spec and
-  no ADR. The owner merged PR #10 (`eval/record-after-pr9`: the record for `9ca062d` and the reports made with it) on
-  2026-12-11 (`main` = `10ed541`, tree identical to `3161bdb`'s); the record does not count at `10ed541`. GitHub
-  deletes a branch when its PR is merged (`delete_branch_on_merge`, since 2026-12-10), so `eval/record-after-pr7`,
-  `fix/deferred-findings-2` and `eval/record-after-pr9` are gone from `origin`, and their local branches and worktrees
-  are removed. The spec branches and `codex/new-approach` are not on `origin` and no longer exist locally; their tips
-  are in `main`'s history.
+  wall for 1189 of 1418 tests; at `91d6b75` (2026-12-10) 38 s with no Node on `PATH`, so S5-A11 is met (earlier
+  timings: `memory/SESSION_LOG.md`). `make check`, `make test`, `make check-record` and CI stay the full suite.
+  Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3, S4 and S5 are on `main` (below).
+  Merges by the owner, none of which accepts a spec: PR #3 (`int/v1.0`, 2026-11-23; accepts ADR-036, ADR-037) and
+  PR #4 (two test defects, `main` = `8f177d4`); PR #5 (`int/s4-adr-038-039`: S4, the check-fast tier, the M0 check
+  record and the evaluation fixes of ADR-040, 041, 043 and 045; 2026-12-10, `main` = `91d6b75`); PR #6 to PR #10
+  (2026-12-10 and 11: the check records for `91d6b75`, `9b66c11` and `9ca062d` with the reports made with them, and
+  two rounds of deferred review findings, the second proposing ADR-046; PR #9 = `9ca062d`, PR #10 = `10ed541`); PR #11
+  (`chore/session-log-2026-12-11`, `main` = `a3dd6ca`) and PR #12 (`docs/adr-044-part-c`: ADR-047, proposed; `main`
+  = `6e60200`, tree identical to `3bb5e4f`'s), both 2026-12-11. The record for `9ca062d` does not count at any later
+  commit. Open: the branch `feat/adr-048-rulings` (tip `a250825`: ADR-048, its build, one review fix round and
+  ADR-048's note of 2026-12-12) is PR #13, open, not merged; the merge is the owner's. GitHub deletes a branch when
+  its PR is merged (`delete_branch_on_merge`, since 2026-12-10); the spec branches and `codex/new-approach` are gone,
+  and their tips are in `main`'s history.
 - **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; on `main`, not accepted):**
   plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10, F1–F4, C1, final review, one fix
   wave, re-review clean. The room evaluation (80 goals, frozen profile) ended with the exit `open`,
@@ -76,7 +68,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   `world2 viewer export` writes a viewer bundle `world2.viewer-bundle/1`, the web app under `viewer/` shows the
   splat, object boxes and names, replays rollout tracks, previews and exports an edit file `world2.edits/1`, and
   `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 and ADR-033 are proposed.
-  S5-A10 awaits the owner's bench on the reference device; the CI viewer job in `.github/` awaits owner review.
+  S5-A10 awaits the owner's bench on the reference device. The CI viewer job (`.github/workflows/ci.yml`) is on
+  `main` and green (run 48714510282); no owner review of it is recorded.
 - **S4 own-place capture (built and reviewed 2026-12-04, final review and one fix wave 2026-12-05, branch `s4/phone-capture` in
   `.worktrees/s4-phone-capture`, removed 2026-12-10; on `main` since PR #5 (2026-12-10), not accepted):** plan
   `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`, Tasks 1–12. Scene `living_room`: the fourth recording of
