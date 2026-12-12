@@ -305,16 +305,20 @@ def wait_dataset_ready(
 
 
 def src_dataset(user: str | None = None, build: Path | None = None) -> Path:
-    """git archive HEAD → build/src/world2-src.tgz → dataset <user>/world2-src."""
+    """git archive HEAD → build/src/world2-src.tgz → dataset <user>/world2-src, with a COMMIT file naming the commit
+    archived. A kernel records that commit as the source it ran (`kaggle/templates/run.py.j2`), so it is the SHA
+    of HEAD itself, never ``WORLD2_COMMIT``."""
     root = repo_root()
     build = build or (root / "kaggle" / "build" / "src")
     if build.exists():
         shutil.rmtree(build)
     build.mkdir(parents=True)
-    commit = git_commit()
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], check=True, cwd=root, capture_output=True, text=True
+    ).stdout.strip()
     tgz = build / "world2-src.tgz"
     subprocess.run(
-        ["git", "archive", "--format=tar", "--prefix=world2/", "HEAD", "-o", str(build / "world2-src.tar")],
+        ["git", "archive", "--format=tar", "--prefix=world2/", commit, "-o", str(build / "world2-src.tar")],
         check=True,
         cwd=root,
     )
