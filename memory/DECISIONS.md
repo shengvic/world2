@@ -2077,6 +2077,40 @@ room's next proxy run is a new program, and its evidence of record does not move
 > Note 2026-12-11: ADR-047 (proposed) writes up part C for the owner's ruling: one row per question (C1a to C1d,
 > C2, C3, C4) with the evidence, the options and a recommendation. Part C stays open until the owner answers.
 
+> Note 2026-12-12 (ADR-044's `[verify]` marks): three of the four are settled and one stays open. Checked on the CPU
+> against stored evidence, on the tree of `e415524`; no GPU run, nothing built or changed. The text above is
+> unchanged.
+>
+> **The room's floor path is `candidate`.** The stored room proxy log records the fit (`floor plane 124576 inliers,
+> tilt 3.9 deg`), and the capture-frame means are not missing: the stored splats are the 600,000 recon means moved by
+> the program's `world_T_recon`, whose inverse gives them back. `fit_floor` of the proxy's commit `48c3ef8`, replayed
+> on them without cameras and with the hint on a 3.9° cone around the recorded normal, gives 124,576 inliers and the
+> recorded normal at each of four azimuths; the lowest-tenth fallback gives 18 to 25 inliers and a normal 3.9° off;
+> today's `fit_floor` gives `path` `candidate` and the same plane. Two runs, equal output. So B3 does not reach the
+> room, and "It cannot be closed from what is stored locally" above was wrong for the room. The camera filter was not
+> replayed (no cameras are stored); it can only remove candidates, and the logged run kept one.
+>
+> **The garden's census row holds.** `name_objects` at its run's build writes only the naming fields (and mass and
+> friction under `apply_priors`, which was off); on the room, from the same build, its output equals its proxy input
+> in every other field of all 67 objects. The garden's own proxy program is not stored, so this is a control, not a
+> direct check.
+>
+> **The fourth recording registers under COLMAP's defaults.** Measured: the mapper alone on the archived database of
+> the fourth recording (its sha256 equals the archive's), with COLMAP's default options (overlap 20, 50 models;
+> pycolmap 4.2.1, the version locked at `171881d`; colours off; unseeded), made one model of 565 of 610 frames in each
+> of two runs, the same 565 frames by name as the capture of record, with 61,429 and 61,481 points against 61,405 (371
+> and 375 s on the CPU). No later model reached 10 frames. So the registration that the mark asks about holds under
+> the two defaults that a rollback of 42 restores, and "if it does not" above did not arise in these runs. This is the
+> mapper step only: whether the whole capture of record can be made again after such a rollback is not measured. Not
+> checked: feature extraction and matching were not run again (the stored ones were used), poses were not compared
+> with the kept model, the lens step and the rest of the capture stage were not run, and no seeded run was made. That
+> the kept run used pycolmap 4.2.1 is read from the lock file, not from a run record.
+>
+> **The garden's floor path stays `[verify]`.** No garden proxy output or log is stored; a pull of its proxy output
+> with the same 2 s replay, or a garden proxy re-run, settles it. ADR-045's two restatements of these marks (its
+> decision 3 and its list of open marks) follow this note: of the three it lists, none is open, and the garden's floor
+> path is the one that remains.
+
 ## ADR-045 — ADR-044 B1 to B4 accepted; `S4.gpu_hours` is judged only on a complete sum (accepted, 2026-12-09)
 
 **Context.** ADR-044 (proposed, 2026-12-07) holds four decisions on what S4 changed (B1 to B4), a rule for
@@ -2841,3 +2875,24 @@ stay with its unit tests or be reverted with them. No stored report needs a migr
 > `jepa_plan_eval`, kept equal), their docs and the GPU run (about 2.1 h `[estimate]`, on the owner's word) come as
 > their own change, and whether a scene-file key is "the default configuration" of PRD §8 rule 1 is the owner's
 > to say. Until one is built, A holds. The text above is unchanged; "runs on it now" was true when written.
+
+> Note 2026-12-12 (decision 4, C3 B built): B is built on the CPU and not run. `configs/scene/living_room.yaml` sets
+> `coverage_min_frac: 0.005` under `rollouts` and under `jepa_plan_eval`; `tests/test_living_room_coverage.py`
+> holds, through `load_stage_config`, the two equal and every other committed scene, and `blocked_motion` on every
+> scene, on the stage default 0.1. With the committed scene file read through `load_stage_config` and no patch, the
+> stage's seed 0 samples 20 of 20 goals on the downloaded proxy v3 output and the planning grid keeps 20.52 m² free,
+> twice with equal output (measured). `src/world2/eval/drive_breakdown.py` reads a pulled `jepa_plan_eval` run by
+> where the robot drove: it drives each episode's stored actions again with the executor's rule, refuses unless that
+> replay gives the run's stored values, and puts every position in floor the default cut keeps (A) or added floor
+> (B, C2 and C1, the render check's bands); a block with no completed episode reads not measurable with null rates
+> (ADR-043). A run whose metrics hold `replay_inputs` (`world2.replay-inputs/1`: the executor's fps and tubelet and
+> the sha256 of the proxy's program and splats) is replayed with those and refused on a differing tubelet or proxy
+> file, and reads `verified` true; a run without it is read at fps 12 and tubelet 2 with the proxy matched by commit
+> and scene only, and reads `verified` false with `caveats` that say so. `jepa_plan_eval` writes that record, its
+> only change; every stored output is unchanged; on the stored `living_room` run all four planning blocks read
+> not measurable (20 of 20 skipped), with `verified` false, and the split there is trivial because that run
+> predates the key. No GPU run was made and nothing is accepted. Two things stay the owner's: the word for the GPU run
+> (rollouts through `jepa_plan_eval`, about 2.1 h on the free T4 `[estimate]`), and whether a key in a scene file is
+> "the default configuration" of PRD §8 rule 1, or an opt-in setting under which a passing criterion is an exception
+> with an accepted ADR (rule 3). Rollback: delete the two keys, and the breakdown's module and test with them. The
+> text above is unchanged.

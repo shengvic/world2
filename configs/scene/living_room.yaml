@@ -20,4 +20,8 @@ capture:
   preflight: enforce
 recon: {max_steps: 7000, cap_max: 600000}
 proxy: {segmenter: sam2, align: floor, metric_scale: camera_height, camera_height_m: 1.40}
-rollouts: {n_rollouts: 300}
+# The coverage mask's cut for this place (ADR-048, C3 option B), equal in rollouts and jepa_plan_eval; a
+# test holds them equal. At the stage default (0.1) the planning grid has 0.72 m² free and the stage's seed
+# samples no goal; at 0.005 it has 20.52 m² free and 20 of 20 goals (docs/03 §4.8). Rollback: delete both keys.
+rollouts: {n_rollouts: 300, coverage_min_frac: 0.005}
+jepa_plan_eval: {coverage_min_frac: 0.005}

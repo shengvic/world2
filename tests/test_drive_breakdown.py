@@ -1,0 +1,389 @@
+"""The drive breakdown (ADR-048, C3 B): where a planning run's robot drove, against the default coverage cut.
+
+An empty SimRoom (x -3 to 3 m) whose splat centres are dense for x < 0, 3 % of that density for 0 <= x < 1.5 and
+1 % for x >= 1.5. The default cut (0.1) holds about x < 0.15 free for the robot; the run's cut (0.005) frees the
+whole room. So a drive at x < -1 is on default floor, and a drive from x = -0.6 towards x = 1.2 crosses onto
+added floor.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import torch
+
+from world2.capture.synthetic import SimRoomSpec, simroom_program
+from world2.common.io import sha256_file
+from world2.eval.drive_breakdown import (
+    PROXY_FILES,
+    REPLAY_INPUTS,
+    Bands,
+    BreakdownRefusedError,
+    breakdown,
+    coverage_mask,
+    main,
+    replay_episode,
+)
+from world2.eval.planning_eval import planning_grid
+from world2.stages import load_stage_config
+
+RUN = {"coverage_mask": True, "coverage_min_frac": 0.005, "goal_radius": 0.5, "max_steps": 40}
+DEFAULT = {"coverage_mask": True, "coverage_min_frac": 0.1}
+FORWARD = [[1.0, 0.0]] * 40
+
+
+def _points() -> np.ndarray:
+    rng = np.random.default_rng(0)
+
+    def patch(x0: float, x1: float, n: int) -> np.ndarray:
+        return np.column_stack([rng.uniform(x0, x1, n), rng.uniform(-2.5, 2.5, n), rng.uniform(0.0, 2.0, n)])
+
+    dense = 40000 / 3.0  # per metre of x
+    return np.vstack(
+        [patch(-3.0, 0.0, 40000), patch(0.0, 1.5, int(0.03 * dense * 1.5)), patch(1.5, 3.0, int(0.01 * dense * 1.5))]
+    )
+
+
+PROGRAM = simroom_program(SimRoomSpec(objects=[]))
+MEANS = _points()
+DENSE = np.vstack([MEANS[:40000], MEANS[:40000] + np.array([3.0, 0.0, 0.0])])  # dense over the whole room
+
+
+def _episode(
+    goal_index: int,
+    start: tuple[float, float],
+    goal: tuple[float, float],
+    yaw0: float = 0.0,
+    actions: list[list[float]] = FORWARD,
+) -> dict[str, Any]:
+    """A stored episode as ``planning_success`` writes it, driven by ``actions`` (straight ahead) on the run's
+    grid. The replay builds it, so it checks the bands and refusals, not the replay: the executor tests below do."""
+    grid = planning_grid(PROGRAM, coverage_mask(PROGRAM, MEANS, RUN))
+    rec: dict[str, Any] = {"goal": goal_index, "start_full": list(start), "goal_full": list(goal), "yaw0_full": yaw0}
+    got = replay_episode(grid, {**rec, "action_trace": actions}, goal_radius=0.5, max_steps=40, fps=12, tubelet=2)
+    return {
+        **rec,
+        "action_trace": actions[: got["n_actions"]],
+        **{k: got[k] for k in ("steps", "success", "n_blocked_moves", "travelled_m", "final_dist", "closest")},
+        "pose_final": [round(x, 4) for x in got["pose_final"]],
+    }
+
+
+def _block(*episodes: dict[str, Any]) -> dict[str, Any]:
+    n = len(episodes)
+    return {"per_goal": list(episodes), "n_goals": n, "success_rate": sum(e["success"] for e in episodes) / n}
+
+
+ON_DEFAULT = _episode(0, (-2.0, 0.0), (-1.0, 0.0))
+ONTO_ADDED = _episode(1, (-0.6, 0.0), (1.2, 0.0))
+STILL = _episode(2, (-2.0, 0.0), (1.0, 0.0), actions=[[0.0, 0.0]] * 40)  # 40 actions, never moves
+
+
+def _record(proxy_dir: Path | None = None, **change: Any) -> dict[str, Any]:
+    """A ``replay_inputs`` record: the proxy files' own hashes (or placeholders), ``change`` on top."""
+    hashes = {k: sha256_file(proxy_dir / name) if proxy_dir else "0" * 64 for k, name in PROXY_FILES.items()}
+    return {"schema": REPLAY_INPUTS, "fps": 12, "tubelet": 2, "proxy": hashes, **change}
+
+
+def test_each_density_falls_in_its_band() -> None:
+    bands = Bands(PROGRAM, MEANS, RUN, DEFAULT)
+    assert [bands.of(np.array([x, 0.0])) for x in (-2.0, 0.3, 1.0, 2.3)] == ["A", "B", "C2", "C1"]
+    assert not bands.trivial
+
+
+def test_a_drive_on_default_floor_and_one_onto_added_floor() -> None:
+    out = breakdown({"planning": _block(ON_DEFAULT, ONTO_ADDED)}, RUN, PROGRAM, MEANS, default_cfg=DEFAULT)
+    assert out["split"] == "split" and out["coverage_min_frac"] == {"run": 0.005, "default": 0.1}
+    block = out["blocks"]["planning"]
+    on_default, onto_added = block["episodes"]
+    assert on_default["success"] and onto_added["success"]
+    assert on_default["default_free_step_frac"] == 1.0 and on_default["on_default_floor"]
+    assert on_default["band_positions"] == {"A": on_default["n_positions"], "B": 0, "C2": 0, "C1": 0}
+    assert on_default["n_positions"] == 1 + 2 * on_default["n_steps"]
+    assert 0.0 < onto_added["default_free_step_frac"] < 1.0 and not onto_added["on_default_floor"]
+    assert onto_added["start_band"] == "A" and onto_added["goal_band"] == "C2"
+    assert onto_added["band_positions"]["B"] > 0 and onto_added["band_positions"]["C2"] > 0
+    assert block["default_floor"] == {"n_episodes": 1, "n_success": 1, "success_rate": 1.0}
+    assert block["added_floor"] == {"n_episodes": 1, "n_success": 1, "success_rate": 1.0}
+    assert block["mean_default_free_step_frac"] == pytest.approx((1.0 + onto_added["default_free_step_frac"]) / 2)
+    assert sum(block["band_positions"].values()) == on_default["n_positions"] + onto_added["n_positions"]
+
+
+def test_no_override_gives_the_trivial_split() -> None:
+    """A scene with no coverage key: the run's grid is the stage file's, so every position is default floor."""
+    run = load_stage_config("jepa_plan_eval", "simroom")
+    out = breakdown({"planning": _block(_episode(0, (-2.0, 0.0), (-1.0, 0.0)))}, run, PROGRAM, MEANS)
+    assert out["split"] == "trivial" and out["coverage_min_frac"]["run"] == out["coverage_min_frac"]["default"]
+    block = out["blocks"]["planning"]
+    assert block["mean_default_free_step_frac"] == 1.0 and block["added_floor"]["n_episodes"] == 0
+    assert block["added_floor"]["success_rate"] is None
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        # as the stored living_room run wrote it, before ADR-043
+        {"per_goal": [], "n_goals": 0, "success_rate": 0.0, "n_requested_goals": 20, "n_skipped_goals": 20},
+        # as a run writes it since ADR-043
+        {
+            "per_goal": [],
+            "n_goals": 0,
+            "success_rate": None,
+            "measurable": False,
+            "not_measurable_reason": "no completed goal: 20 requested, 20 skipped by sampling",
+            "evaluation_status": "not_measurable",
+            "n_requested_goals": 20,
+        },
+    ],
+)
+def test_an_all_skipped_run_is_not_measurable(block: dict[str, Any]) -> None:
+    out = breakdown({"planning": block, "planning_gt": block}, RUN, PROGRAM, MEANS, default_cfg=DEFAULT)
+    for b in out["blocks"].values():
+        assert b["measurable"] is False and "20" in b["not_measurable_reason"]
+        assert b["default_floor"]["success_rate"] is None and b["added_floor"]["success_rate"] is None
+        assert b["mean_default_free_step_frac"] is None and b["n_episodes"] == 0
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        (lambda e: e.update(n_blocked_moves=e["n_blocked_moves"] + 1), "n_blocked_moves"),
+        (lambda e: e.update(travelled_m=e["travelled_m"] + 0.01), "travelled_m"),
+        (lambda e: e.update(closest=None), "closest"),
+        (lambda e: e.update(action_trace=e["action_trace"] + [[1.0, 0.0]]), "action_trace length"),
+        (lambda e: e.pop("yaw0_full"), "yaw0_full"),
+    ],
+)
+def test_a_replay_that_disagrees_with_the_run_is_refused(change: Any, says: str) -> None:
+    episode = json.loads(json.dumps(ONTO_ADDED))
+    change(episode)
+    with pytest.raises(BreakdownRefusedError, match=says):
+        breakdown({"planning": _block(episode)}, RUN, PROGRAM, MEANS, default_cfg=DEFAULT)
+
+
+def test_a_wrong_tubelet_or_count_or_block_is_refused() -> None:
+    metrics = {"planning": _block(ONTO_ADDED)}
+    with pytest.raises(BreakdownRefusedError, match="replay does not give"):
+        breakdown(metrics, RUN, PROGRAM, MEANS, default_cfg=DEFAULT, tubelet=3)
+    with pytest.raises(BreakdownRefusedError, match="replay does not give"):
+        breakdown({**metrics, "replay_inputs": _record(tubelet=3)}, RUN, PROGRAM, MEANS, default_cfg=DEFAULT)
+    with pytest.raises(BreakdownRefusedError, match="counts 2 completed goals"):
+        breakdown({"planning": {**_block(ONTO_ADDED), "n_goals": 2}}, RUN, PROGRAM, MEANS, default_cfg=DEFAULT)
+    with pytest.raises(BreakdownRefusedError, match="no 'planning' block"):
+        breakdown({"planning_gt": _block(ONTO_ADDED)}, RUN, PROGRAM, MEANS, default_cfg=DEFAULT)
+
+
+def test_a_stationary_episode_reads_the_recorded_tubelet_or_says_it_was_assumed() -> None:
+    """The review's counterexample: 40 actions that never move replay alike at any tubelet."""
+    legacy = {"planning": _block(STILL)}
+    for tubelet, n_positions in ((2, 81), (3, 121)):
+        out = breakdown(legacy, RUN, PROGRAM, MEANS, default_cfg=DEFAULT, tubelet=tubelet)
+        assert out["blocks"]["planning"]["episodes"][0]["n_positions"] == n_positions
+        assert out["verified"] == {"timing": False, "proxy_content": False}
+        assert f"assumes fps 12 and tubelet {tubelet}" in out["caveats"][1]
+        assert "cannot tell tubelets apart" in out["caveats"][2]
+    recorded = {**legacy, "replay_inputs": _record()}
+    with pytest.raises(BreakdownRefusedError, match="tubelet 3 was asked for; the run recorded tubelet 2"):
+        breakdown(recorded, RUN, PROGRAM, MEANS, default_cfg=DEFAULT, tubelet=3)
+    out = breakdown(recorded, RUN, PROGRAM, MEANS, default_cfg=DEFAULT)
+    assert out["blocks"]["planning"]["episodes"][0]["n_positions"] == 81
+    assert out["verified"] == {"timing": True, "proxy_content": False}
+    assert out["caveats"] == ["no proxy file hashes were given, so the proxy content is not checked against the run"]
+    out = breakdown({**legacy, "replay_inputs": _record(tubelet=3)}, RUN, PROGRAM, MEANS, default_cfg=DEFAULT)
+    assert out["blocks"]["planning"]["episodes"][0]["n_positions"] == 121
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"schema": "world2.replay-inputs/0"},
+        {"fps": 0},
+        {"tubelet": True},
+        {"tubelet": 2.0},
+        {"proxy": {"scene_program_sha256": "0" * 64}},
+        {"proxy": {"scene_program_sha256": "0" * 64, "splats_sha256": "0" * 63}},
+    ],
+)
+def test_a_malformed_record_is_refused(change: dict[str, Any]) -> None:
+    with pytest.raises(BreakdownRefusedError, match=r"not a world2\.replay-inputs/1 record"):
+        breakdown({"planning": _block(ON_DEFAULT), "replay_inputs": _record(**change)}, RUN, PROGRAM, MEANS)
+
+
+def _save_means(proxy: Path, means: np.ndarray) -> None:
+    torch.save({"tensors": {"means": torch.from_numpy(means).float()}, "meta": {}}, proxy / "splats.pt")
+
+
+def _artifacts(
+    root: Path,
+    metrics: dict[str, Any],
+    *,
+    proxy_commit: str = "abc",
+    recorded: bool = False,
+    means: np.ndarray = MEANS,
+) -> tuple[Path, Path]:
+    """A pulled run and its proxy folder. The run ran on splat centres ``MEANS`` (``recorded``: its metrics carry
+    ``replay_inputs`` with those files' hashes); the proxy folder holds ``means``, of the same commit."""
+    run, proxy = root / "jepa_plan_eval" / "simroom", root / "proxy" / "simroom"
+    run.mkdir(parents=True)
+    proxy.mkdir(parents=True)
+    PROGRAM.save(proxy / "scene_program.json")
+    _save_means(proxy, MEANS)
+    if recorded:
+        metrics = {**metrics, "replay_inputs": _record(proxy)}
+    if means is not MEANS:
+        _save_means(proxy, means)
+    (proxy / "manifest.json").write_text(json.dumps({"stage": "proxy", "scene": "simroom", "commit": "abc"}))
+    (run / "metrics.json").write_text(json.dumps(metrics))
+    manifest = {
+        "stage": "jepa_plan_eval",
+        "scene": "simroom",
+        "commit": "def",
+        "config": RUN,
+        "inputs": [{"stage": "proxy", "scene": "simroom", "commit": proxy_commit}],
+    }
+    (run / "manifest.json").write_text(json.dumps(manifest))
+    return run, proxy
+
+
+def test_the_cli_reads_pulled_folders_and_writes_strict_json(tmp_path: Path, capsys: Any) -> None:
+    run, proxy = _artifacts(tmp_path / "a", {"planning": _block(ON_DEFAULT, ONTO_ADDED)})
+    out = tmp_path / "breakdown.json"
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
+    report = json.loads(out.read_text())
+    assert report["schema"] == "world2.drive-breakdown/1" and report["scene"] == "simroom"
+    assert report["inputs"]["proxy_commit"] == "abc" and len(report["inputs"]["splats_sha256"]) == 64
+    assert report["blocks"]["planning"]["added_floor"]["n_episodes"] == 1
+    # a run that stores no replay_inputs (every stored run): read as before, and it says what it assumed
+    assert report["verified"] == {"timing": False, "proxy_content": False} and len(report["caveats"]) == 3
+    assert "matched by commit and scene only" in report["caveats"][0]
+    # the run read another proxy: refused, exit 2, nothing written
+    run, proxy = _artifacts(tmp_path / "b", {"planning": _block(ON_DEFAULT)}, proxy_commit="other")
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(tmp_path / "no.json")]) == 2
+    assert "refused" in capsys.readouterr().err and not (tmp_path / "no.json").exists()
+
+
+def test_a_recorded_run_refuses_other_proxy_content_of_its_commit(tmp_path: Path, capsys: Any) -> None:
+    """The review's case: a proxy of the run's commit and scene with other splats (dense over the whole room)."""
+    metrics = {"planning": _block(ON_DEFAULT, ONTO_ADDED)}
+    out = tmp_path / "breakdown.json"
+    run, proxy = _artifacts(tmp_path / "a", metrics, recorded=True)
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
+    report = json.loads(out.read_text())
+    assert report["verified"] == {"timing": True, "proxy_content": True} and report["caveats"] == []
+    assert report["blocks"]["planning"]["episodes"][1]["default_free_step_frac"] < 1.0
+    run, proxy = _artifacts(tmp_path / "b", metrics, recorded=True, means=DENSE)
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(tmp_path / "no.json")]) == 2
+    assert "splats.pt is not what the run loaded" in capsys.readouterr().err
+    assert not (tmp_path / "no.json").exists()
+    # with no record the other content is read, and the result moves: the caveat is all that marks it
+    run, proxy = _artifacts(tmp_path / "c", metrics, means=DENSE)
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
+    report = json.loads(out.read_text())
+    assert report["verified"] == {"timing": False, "proxy_content": False}
+    assert report["caveats"][0] == "the run records no proxy hashes, so the proxy is matched by commit and scene only"
+    assert report["blocks"]["planning"]["episodes"][1]["default_free_step_frac"] == 1.0
+
+
+def test_a_recorded_run_refuses_a_conflicting_tubelet(tmp_path: Path, capsys: Any) -> None:
+    run, proxy = _artifacts(tmp_path, {"planning": _block(STILL)}, recorded=True)
+    assert main(["--run", str(run), "--proxy", str(proxy), "--tubelet", "3", "--out", str(tmp_path / "no.json")]) == 2
+    assert "tubelet 3 was asked for; the run recorded tubelet 2" in capsys.readouterr().err
+    assert main(["--run", str(run), "--proxy", str(proxy), "--tubelet", "2", "--out", str(tmp_path / "ok.json")]) == 0
+
+
+def _plan(goals: list[tuple[np.ndarray, np.ndarray]], cem: Any, **kw: Any) -> dict[str, Any]:
+    """The executor itself, ``planning_success``, on SimRoom with the run's coverage mask, its own fps and a
+    TinyEncoder of tubelet 2."""
+    from world2.capture.synthetic import make_simroom
+    from world2.eval.planning_eval import planning_success
+    from world2.jepa.encoder import TinyEncoder
+    from world2.jepa.predictor import ActionConditionedPredictor, PredictorConfig
+    from world2.render.backend import CpuSplatRenderer
+    from world2.render.compositor import SceneAssets
+
+    room = make_simroom(SimRoomSpec(objects=[], spacing=0.5, image_w=16, image_h=12, n_ring=4, n_corner=0))
+    assert room.program.model_dump() == PROGRAM.model_dump()
+    torch.manual_seed(0)
+    return planning_success(
+        room.program,
+        SceneAssets.from_program(room.program, room.gaussians, spacing=0.5),
+        CpuSplatRenderer(),
+        TinyEncoder(latent_dim=8, size=16, tubelet=2, grid=(2, 2)),
+        ActionConditionedPredictor(PredictorConfig(latent_dim=8, n_tokens=4, d_model=16, n_layers=1, n_heads=2)),
+        None,
+        goals=goals,
+        **{"max_steps": 12, "context": 1, "clip_len": 2, "image": (16, 12), **kw},
+        blocked=coverage_mask(PROGRAM, MEANS, RUN),
+        cem=cem,
+    )
+
+
+def test_the_replay_gives_what_planning_success_stored() -> None:
+    """The executor's stored traces: the breakdown's replay gives the stored steps, success, blocked moves,
+    distances and final pose (else it refuses). One call plans freely from default floor onto added floor; one is
+    held to a tight left circle by the wall, so some sub-steps are blocked."""
+    from world2.jepa.planner import CemConfig
+
+    free = _plan(
+        [(np.array([-0.6, 0.5]), np.array([1.2, 0.5]))], CemConfig(horizon=1, n_samples=4, n_elite=2, n_iter=1)
+    )
+    circle = _plan(
+        [(np.array([-2.4, 0.0]), np.array([-1.0, 0.0]))],
+        CemConfig(horizon=1, n_samples=2, n_elite=2, n_iter=1, action_low=[1, 1], action_high=[1, 1]),
+    )
+    assert circle["per_goal"][0]["n_blocked_moves"] > 0 and not circle["per_goal"][0]["success"]
+    stored = [*free["per_goal"], *circle["per_goal"]]
+    block = breakdown(
+        {"planning": {"per_goal": stored, "n_goals": 2}}, {**RUN, "max_steps": 12}, PROGRAM, MEANS, default_cfg=DEFAULT
+    )["blocks"]["planning"]
+    assert block["measurable"] and block["n_episodes"] == 2
+    for episode, rec in zip(block["episodes"], stored, strict=True):
+        assert episode["n_positions"] == 1 + 2 * len(rec["action_trace"])
+    assert block["episodes"][0]["start_band"] == "A" and block["episodes"][0]["goal_band"] == "C2"
+    assert block["episodes"][1]["on_default_floor"] and block["default_floor"]["n_success"] == 0
+
+
+SUB_STEP_M = 0.8 / 12  # one sub-step at full speed: DiffDriveController's max_v over the executor's fps
+
+
+@pytest.mark.parametrize(
+    ("d0", "max_steps", "steps", "n_actions"),
+    [
+        # 13 sub-steps leave 0.533 m, 14 leave 0.467 m: the goal is reached as action 7 ends, and the check at
+        # step 8 stops the episode
+        (1.40, 12, 8, 7),
+        # 14 sub-steps leave 0.517 m, 15 leave 0.450 m: reached on the first sub-step of action 8, whose second
+        # sub-step still runs; the check at step 9 stops it
+        (1.45, 12, 9, 8),
+        # the same goal with 8 steps allowed: reached on the final allowed action, and no check step follows
+        (1.45, 8, 8, 8),
+    ],
+    ids=["end_of_tubelet", "mid_tubelet", "final_allowed_action"],
+)
+def test_a_successful_stop_replays_as_the_executor_counted_it(
+    d0: float, max_steps: int, steps: int, n_actions: int
+) -> None:
+    """Full speed straight at a goal ``d0`` ahead (goal radius 0.5 m, tubelet 2): the executor's ``steps`` and the
+    distances against numbers worked out by hand, then the breakdown's replay of that record."""
+    from world2.jepa.planner import CemConfig
+
+    forward = CemConfig(horizon=1, n_samples=2, n_elite=2, n_iter=1, action_low=[1, 0], action_high=[1, 0])
+    start = np.array([-2.4, 0.0])
+    stored = _plan([(start, start + [d0, 0.0])], forward, max_steps=max_steps, yaw_noise=0.0)["per_goal"]
+    (rec,) = stored
+    assert rec["success"] and rec["steps"] == steps and len(rec["action_trace"]) == n_actions
+    assert rec["travelled_m"] == pytest.approx(2 * n_actions * SUB_STEP_M, abs=1e-9)
+    assert rec["final_dist"] == pytest.approx(d0 - 2 * n_actions * SUB_STEP_M, abs=1e-9)
+    block = breakdown(
+        {"planning": {"per_goal": stored, "n_goals": 1}},
+        {**RUN, "max_steps": max_steps},
+        PROGRAM,
+        MEANS,
+        default_cfg=DEFAULT,
+    )["blocks"]["planning"]
+    assert block["default_floor"] == {"n_episodes": 1, "n_success": 1, "success_rate": 1.0}
+    assert block["episodes"][0]["n_positions"] == 1 + 2 * n_actions

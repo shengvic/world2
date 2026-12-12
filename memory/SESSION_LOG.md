@@ -2327,3 +2327,62 @@ in this tree (ADR-036).]
   all-skipped planning run is `done` or `partial`, the 68 near-limit tests, ADR-044's `[verify]` marks, the old
   remote branch `origin/claude/vigilant-volta-4s1wgb`. Deferred: start, goal and yaw in `trace.npz` (it would change
   S2's frozen trace format). Unmade GPU runs: garden resume and throughput.
+
+## 2026-12-12 — ADR-048 C3 B built and reviewed (coverage cut for `living_room`, drive breakdown); not run
+
+- Goal: let the `living_room` planning evaluation sample its 20 goals (the binding `M4.planning` read 0.0 from zero
+  episodes), and make the coming run readable by where the robot drove. Built, not run: the GPU run is the owner's.
+- Done, on the branch `feat/c3-b-living-room-coverage` (stacked on `docs/state-refresh-2026-12-12`, `e415524`):
+  `f4d5733` `coverage_min_frac: 0.005` under `rollouts:` and `jepa_plan_eval:` in `configs/scene/living_room.yaml`
+  (no other scene, no stage default); `2808438` the drive breakdown `python -m world2.eval.drive_breakdown`
+  (`world2.drive-breakdown/1`): it replays a pulled planning run's stored actions with the executor's rule, refuses
+  unless the replay gives the stored episode numbers, and splits each episode's positions by band (A default
+  floor; B, C2 and C1 the floor the cut adds). One fix round after review: `ff9660b` the tool reads the run's
+  `replay_inputs` record and says what it did not verify (`verified`, `caveats`); `c5814b4` executor success cases
+  for the replay; `d114627` the render check's hole result restated; `239eacc` `jepa_plan_eval` writes
+  `replay_inputs` (`world2.replay-inputs/1`: fps, tubelet, sha256 of the proxy's `scene_program.json` and
+  `splats.pt`). The stage's planning code is otherwise unchanged; a run stored before the key reads `verified` false.
+- Correction to the entry above (C3 B render check): "the 68 % with at least 0.02 of the p90 count show no more
+  see-through pixels than the 72 cells kept at 0.1 (Cliff's delta within 0.04, every interval spans 0)" overstated
+  the result. Measured, from the same stored output: the median hole share is zero in every band; 6 % of C2's and
+  15 % of C1's frames are over 5 % see-through, against none from kept floor and none from B; over all frames the
+  comparison of B and of C2 with kept floor is inconclusive (Cliff's delta −0.03 and +0.00, intervals spanning
+  zero), and in the two middle image bands C2's interval lies above zero (+0.09 and +0.07). `docs/03` §4.8 and
+  `docs/runbooks/phone-capture.md` §10 carry the corrected text. The inference stands with that caveat: the renders
+  give no reason to cancel the run, and its planning result is read by where the robot drove.
+- Review: an independent Codex review of the two build commits requested changes: 1 Important (the proxy was matched
+  by commit, not content: another proxy output of the same commit passed the replay and moved an episode's
+  default-floor share from 0.5238 to 1.0) and 3 Minor (a wrong tubelet passes on an episode that never moves; no
+  independent oracle for a successful stop; "no more holes" overstated). All four were confirmed and fixed in the
+  four commits above. The second Codex review, of the fix round, approves: all four closed, no new finding; it ran
+  ten fast tests and read the stage tests without running them.
+- A ruling in the fix round: the S2 guard `tests/test_s2_helpers.py` refuses any new top-level key of the stage's
+  metrics outside its allow-list `NEW_STAGE`. `replay_inputs` was added to that list, as the keys of ADR-043 were;
+  the golden JSON did not change and the guard still asserts the exact set of new keys.
+- Checks: at `239eacc` `make check` exits 0, 1539 passed, 1 deselected (521.89 s of pytest); `make check-fast` exits
+  0, 1310 passed, 230 deselected (45.28 s of pytest), every generated block current. On the stored `living_room` run
+  the tool's output before and after the fix round differs only in the new `verified` and `caveats` keys.
+- CI (not this branch's defect): the run of PR #14 (48858122108, prose only) failed on both Pythons with the same
+  600 s timeout at the setup of the `eval_run` fixture of `tests/test_blocked_motion_stage.py` that cost PR #13 one
+  rerun: 3 failures in 4 `check` jobs on this stack. It was not run again. The fix is PR #15 (branch
+  `fix/ci-eval-run-timeout`, off `main`; tests and pytest options only): the two tests that request the fixture get
+  a 2400 s limit, and pytest lists its 20 slowest steps in every log. Root cause, measured locally: the test settings
+  shrink every cost of the stage but re-localisation (about 55 CPU renders per goal, 20 goals for each of three
+  arms; rendering is 86 % of the set-up). The fixture was not made cheaper: three of four cheaper settings measured
+  turn the tuning run's pick from `posterior` to `nohead`, so the module would check less, and the fourth keeps it
+  by 0.6 mm of drift. PR #15's CI run 48876165434 is green on all three jobs: the set-up took 850.87 s on Python
+  3.11 and 889.33 s on 3.13 (measured, from the run's own durations list), so both would have failed under 600 s;
+  1411 passed, 6 skipped, 1 deselected on each (2360.05 s and 2402.64 s of pytest).
+- ADR-044's `[verify]` marks (CPU checks on stored evidence; a dated note under ADR-044 records them): three of four
+  are settled. The room floor path is `candidate` (a replay of the floor fit of `48c3ef8` on the stored room proxy
+  gives 124576 inliers and the recorded normal); the garden census row holds (a control on the room, not a direct
+  check); the fourth recording registers under COLMAP's default mapper options (the mapper alone on the archived
+  database, two unseeded runs: one model of 565 of 610 frames each, the same 565 frames as the capture of record).
+  The garden floor path stays `[verify]`: no garden proxy output is stored.
+- Not claimed: no GPU or Kaggle run; no stored report or evidence changed; nothing is accepted; no threshold, gate
+  or binding flag changed; the stored `living_room` report still reads `fail`.
+- Next (owner): merge PR #15, then PR #13, PR #14 and this branch's pull request in that order; the word for the GPU
+  run (`rollouts` through `jepa_plan_eval` on `living_room`, about 2.1 h on the free T4 `[estimate]`); and whether a
+  key in a scene file is "the default configuration" of PRD §8 rule 1 or a rule 3 exception with its own ADR
+  (recommended: rule 3, an ADR that names the key, its reach and its rollback).
+- Open: as in the entry above; of ADR-044's `[verify]` marks only the garden floor path.
