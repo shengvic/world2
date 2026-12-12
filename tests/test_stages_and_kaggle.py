@@ -8,7 +8,15 @@ from world2 import stages
 from world2.common.budget import TimeBudget
 from world2.common.io import load_json, load_npz
 from world2.common.paths import Workspace
-from world2.kaggle.artifacts import find_input, write_manifest
+from world2.kaggle.artifacts import (
+    RecordError,
+    find_input,
+    latest_metrics,
+    preserve_record,
+    read_manifest,
+    read_run_record,
+    write_manifest,
+)
 from world2.kaggle.cli import kernel_slug, render_kernel, stage_kaggle_config
 from world2.recon.dataset import ColmapDataset
 from world2.recon.gaussians import GaussianSet
@@ -118,6 +126,75 @@ def test_find_input_under_nested_kaggle_mounts(tmp_path: Path) -> None:
     assert kaggle_mount("world2-wheels", kin) is None
     assert ds in kaggle_mounts(kin) and kern in kaggle_mounts(kin)
     assert kaggle_mounts(tmp_path / "missing") == []
+
+
+def test_a_rerun_keeps_the_record_before_it_in_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``stages.run`` on a toy stage (review finding 6): a done run, a rerun that fails, then a done rerun. The
+    failed rerun leaves its own manifest and no metrics.json; each run's record moves whole to ``_history/<n>``
+    before the next writes; a finished manifest records its metrics.json's sha256."""
+    from world2.common.io import sha256_file
+
+    def toy(ctx: stages.StageContext) -> dict[str, object]:
+        if ctx.cfg.get("boom"):
+            raise RuntimeError("boom")
+        (ctx.out / "data.txt").write_text(str(ctx.cfg["x"]))  # a stage's data file stays where it is
+        return {"x": ctx.cfg["x"], "per_goal": [1, 2]}
+
+    monkeypatch.setitem(stages.REGISTRY, "toy", toy)
+    ws = Workspace(tmp_path)
+    d = ws.stage_dir("toy", "s", create=False)
+
+    def run(**cfg: object) -> None:
+        stages.run("toy", "s", dict(cfg), ws, TimeBudget.unlimited())
+
+    run(x=1)
+    first = {n: (d / n).read_bytes() for n in ("manifest.json", "metrics.json")}
+    rec = read_run_record(d)
+    assert rec.status == "done" and rec.metrics["x"] == 1 and rec.sha256_bound and rec.n_scalars == 2
+    assert rec.manifest["metrics_sha256"] == sha256_file(d / "metrics.json") and not (d / "_history").exists()
+    with pytest.raises(RuntimeError):
+        run(x=2, boom=True)
+    failed = read_manifest(d)
+    assert failed is not None and failed["status"] == "failed" and failed["config"]["x"] == 2
+    assert not (d / "metrics.json").exists() and (d / "data.txt").read_text() == "1"
+    with pytest.raises(RecordError, match="status 'failed' \\(RuntimeError\\('boom'\\)\\)"):
+        read_run_record(d)
+    assert {p.name: p.read_bytes() for p in (d / "_history" / "0001").iterdir()} == first
+    assert latest_metrics(d) == d / "_history" / "0001" / "metrics.json"  # what an edit index carries on from
+    run(x=3)
+    assert sorted(p.name for p in (d / "_history").iterdir()) == ["0001", "0002"]
+    assert (read_manifest(d / "_history" / "0002") or {})["status"] == "failed"
+    assert read_run_record(d).metrics["x"] == 3 and latest_metrics(d) == d / "metrics.json"
+    # a shard child writes into its parent's folder, whose record the parent moved: it moves nothing
+    run(x=4, shard=1, n_shards=2)
+    assert sorted(p.name for p in (d / "_history").iterdir()) == ["0001", "0002"]
+
+
+def test_preserve_record_finishes_a_cut_short_move_and_overwrites_nothing(tmp_path: Path) -> None:
+    def entry(folder: Path) -> dict[str, str]:
+        return {p.name: p.read_text() for p in folder.iterdir()}
+
+    d = tmp_path / "stage"
+    assert preserve_record(d) is None
+    d.mkdir()
+    (d / "frames.bin").write_bytes(b"data")
+    assert preserve_record(d) is None and not (d / "_history").exists()  # no record, nothing to keep
+    incoming = d / "_history" / ".incoming"
+    # cut short after the manifest moved: the next call moves metrics.json after it, into one entry
+    incoming.mkdir(parents=True)
+    (incoming / "manifest.json").write_text("A")
+    (d / "metrics.json").write_text("a")
+    assert preserve_record(d) == d / "_history" / "0001" and not incoming.exists()
+    assert entry(d / "_history" / "0001") == {"manifest.json": "A", "metrics.json": "a"}
+    # cut short, and a newer record of the same names was written since: the two stay apart
+    incoming.mkdir()
+    (incoming / "manifest.json").write_text("B")
+    (d / "manifest.json").write_text("C")
+    (d / "metrics.json").write_text("c")
+    assert preserve_record(d) == d / "_history" / "0003"
+    assert (d / "_history" / "0002" / "manifest.json").read_text() == "B"
+    assert entry(d / "_history" / "0003") == {"manifest.json": "C", "metrics.json": "c"}
+    assert (d / "frames.bin").read_bytes() == b"data" and not (d / "manifest.json").exists()
 
 
 def test_jit_cache_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -35,8 +35,20 @@ position is in ``A``, on added floor otherwise. Without a scene override the run
 every position is ``A`` and the split is ``trivial``. A block with no completed episode is ``not_measurable``:
 its rates and shares are null, never 0.0 (ADR-043).
 
+The run folder must hold one finished run (``read_run_record``, review finding 6): a manifest that reads ``done``
+or ``partial`` and the ``metrics.json`` that run wrote. A manifest that reads ``failed``, ``running`` (a run killed
+or still going) or no status is refused, and so is a metrics.json whose sha256 is not the manifest's
+``metrics_sha256`` or that differs from a scalar the manifest copied from it: the config read is always the config
+of the run whose metrics are replayed. ``verified`` reads ``metrics_sha256`` true when the manifest records the hash
+and it matches, and ``metrics_scalars`` true when the manifest copied at least one scalar and every one matches. A
+run written before the hash (every run stored before 2026-12-13) is tied by its scalars alone and says so in
+``caveats``; one tied by neither is refused. A ``partial`` run is read, with ``complete`` false and a caveat: the
+time budget left goals unexecuted or an ablation unrun, and the breakdown covers only what ran. Since a rerun moves
+the record before it to ``_history/<n>`` (``preserve_record``), ``--run`` may name such an entry. The proxy's
+manifest must read ``done`` or ``partial`` too.
+
 Reads, never writes: the run's ``metrics.json`` and ``manifest.json`` and the proxy's ``scene_program.json``,
-``splats.pt`` (``weights_only=True``) and ``manifest.json``. Run:
+``splats.pt`` (``weights_only=True``) and ``manifest.json``; a refusal writes no report. Run:
 ``python -m world2.eval.drive_breakdown --run <jepa_plan_eval dir> --proxy <proxy dir> [--tubelet N] [--out FILE]``.
 """
 
@@ -54,11 +66,12 @@ import numpy as np
 from world2.common.se3 import quat_from_yaw, yaw_from_quat
 from world2.eval.blocked_motion import DEFAULTS
 from world2.eval.planning_eval import planning_grid
+from world2.kaggle.artifacts import FINISHED, RecordError, RunRecord, read_run_record
 from world2.proxy.program import SceneProgram
 from world2.sim.occupancy import OccupancyGrid, coverage_grid
 from world2.sim.robots import DiffDriveController
 
-SCHEMA = "world2.drive-breakdown/1"
+SCHEMA = "world2.drive-breakdown/2"  # /2: the run record (run_status, complete, verified metrics_*)
 BANDS = ("A", "B", "C2", "C1")
 BAND_EDGE = 0.02  # the C2 / C1 edge, a fraction of the coverage reference (the render check of 2026-12-12)
 REPLAY_INPUTS = "world2.replay-inputs/1"  # the run's record of what the replay needs and cannot check
@@ -233,9 +246,8 @@ def block_breakdown(
     n_goals = block.get("n_goals")
     if n_goals is not None and int(n_goals) != len(records):
         raise BreakdownRefusedError(f"the block counts {n_goals} completed goals but stores {len(records)} episodes")
-    head = {
-        k: block[k] for k in ("evaluation_status", "n_requested_goals", "n_skipped_goals") if block.get(k) is not None
-    }
+    keep = ("evaluation_status", "n_requested_goals", "n_skipped_goals", "n_budget_unexecuted_goals")
+    head = {k: block[k] for k in keep if block.get(k) is not None}
     if not records:
         reason = block.get("not_measurable_reason") or (
             f"no episode completed: {block.get('n_requested_goals')} requested, {block.get('n_skipped_goals')} skipped"
@@ -318,11 +330,13 @@ def breakdown(
     tubelet: int | None = None,
     proxy_sha256: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """The drive breakdown of one planning run: its ``metrics``, the config it ran with and its proxy's program and
-    splat centres. ``default_cfg`` defaults to the stage file's own settings. ``fps`` and ``tubelet`` are the
-    replay's timing for a run with no ``replay_inputs`` (default ``FPS`` and ``TUBELET``) and must equal the
-    record's otherwise. ``proxy_sha256`` (keys of ``PROXY_FILES``) are the hashes of the files ``program`` and
-    ``means`` came from, checked against the record; the caller matches the proxy by commit and scene."""
+    """The replay part of the drive breakdown of one planning run: its ``metrics``, the config it ran with and its
+    proxy's program and splat centres. ``default_cfg`` defaults to the stage file's own settings. ``fps`` and
+    ``tubelet`` are the replay's timing for a run with no ``replay_inputs`` (default ``FPS`` and ``TUBELET``) and
+    must equal the record's otherwise. ``proxy_sha256`` (keys of ``PROXY_FILES``) are the hashes of the files
+    ``program`` and ``means`` came from, checked against the record; the caller matches the proxy by commit and
+    scene. ``metrics`` and ``run_cfg`` must be of one run: ``breakdown_dirs`` reads them from one run record and
+    adds the report's ``schema`` and the record's fields."""
     rec = recorded_inputs(metrics)
     timing_verified = rec is not None
     if rec is None:
@@ -353,7 +367,6 @@ def breakdown(
     bands = Bands(program, means, run_cfg, default_cfg)
     goal_radius, max_steps = float(run_cfg.get("goal_radius", 0.5)), int(run_cfg.get("max_steps", 40))
     return {
-        "schema": SCHEMA,
         "verified": {"timing": timing_verified, "proxy_content": proxy_verified},
         "caveats": caveats,
         "coverage_mask": {
@@ -378,7 +391,10 @@ def breakdown(
 def _read_json(path: Path) -> dict[str, Any]:
     if not path.is_file():
         raise BreakdownRefusedError(f"missing {path}")
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise BreakdownRefusedError(f"{path} is not JSON: {e}") from None
     if not isinstance(data, dict):
         raise BreakdownRefusedError(f"{path} is not a JSON object")
     return data
@@ -391,21 +407,56 @@ def _proxy_commit(run_manifest: Mapping[str, Any]) -> str | None:
     return None
 
 
+def record_terms(record: RunRecord) -> tuple[dict[str, bool], list[str]]:
+    """What ties the run's metrics.json to its manifest (the ``verified`` flags ``metrics_sha256`` and
+    ``metrics_scalars``) and the caveats the record carries; a record tied by nothing is refused."""
+    flags = {"metrics_sha256": record.sha256_bound, "metrics_scalars": record.n_scalars > 0}
+    caveats = []
+    if record.status != "done":
+        caveats.append(
+            f"the run is incomplete (status {record.status!r}): the time budget left goals unexecuted or an ablation "
+            "unrun, so the breakdown covers only what ran"
+        )
+    if not record.sha256_bound:
+        if not record.n_scalars:
+            raise BreakdownRefusedError(
+                "the run's manifest records neither the sha256 of metrics.json nor any scalar copied from it, so "
+                "nothing ties metrics.json to the config this breakdown would read"
+            )
+        caveats.append(
+            f"the manifest records no sha256 of metrics.json (a run written before 2026-12-13), so metrics.json is "
+            f"tied to it only by the {record.n_scalars} scalars it copied, which all match; the per-goal records "
+            "are not covered"
+        )
+    return flags, caveats
+
+
 def breakdown_dirs(
     run_dir: Path, proxy_dir: Path, *, fps: int | None = None, tubelet: int | None = None
 ) -> dict[str, Any]:
-    """``breakdown`` over a pulled ``jepa_plan_eval`` artifact folder and the proxy folder it read: the proxy must
-    be of the run's scene and of the commit the run's manifest names, and its files are hashed for ``breakdown``."""
+    """``breakdown`` over a pulled ``jepa_plan_eval`` artifact folder (or one of its ``_history/<n>`` entries) and
+    the proxy folder it read. The run folder must hold one finished run (``read_run_record``): its metrics and its
+    config come from that one record. The proxy must be finished, of the run's scene and of the commit the run's
+    manifest names, and its files are hashed for ``breakdown``."""
     import torch
 
     from world2.common.io import sha256_file
 
-    run_manifest = _read_json(run_dir / "manifest.json")
+    try:
+        record = read_run_record(run_dir)
+    except RecordError as e:
+        raise BreakdownRefusedError(str(e)) from None
+    run_manifest = record.manifest
     proxy_manifest = _read_json(proxy_dir / "manifest.json")
     if run_manifest.get("stage") != "jepa_plan_eval":
         raise BreakdownRefusedError(f"{run_dir} is a {run_manifest.get('stage')!r} artifact, not jepa_plan_eval")
     if proxy_manifest.get("stage") != "proxy":
         raise BreakdownRefusedError(f"{proxy_dir} is a {proxy_manifest.get('stage')!r} artifact, not proxy")
+    if proxy_manifest.get("status") not in FINISHED:
+        raise BreakdownRefusedError(
+            f"{proxy_dir}: the proxy's manifest reads status {proxy_manifest.get('status')!r}, not done or partial, "
+            "so its files are not known to be the ones a finished proxy run wrote"
+        )
     if run_manifest.get("scene") != proxy_manifest.get("scene"):
         raise BreakdownRefusedError(
             f"run scene {run_manifest.get('scene')!r} != proxy scene {proxy_manifest.get('scene')!r}"
@@ -415,11 +466,14 @@ def breakdown_dirs(
         raise BreakdownRefusedError(
             f"the run read a proxy of commit {wanted!r}; this one is {proxy_manifest.get('commit')!r}"
         )
+    flags, caveats = record_terms(record)
+    if missing := [name for name in PROXY_FILES.values() if not (proxy_dir / name).is_file()]:
+        raise BreakdownRefusedError(f"{proxy_dir} has no {' or '.join(missing)}, which the replay reads")
     hashes = {key: sha256_file(proxy_dir / name) for key, name in PROXY_FILES.items()}
     splats = torch.load(proxy_dir / "splats.pt", map_location="cpu", weights_only=True)
     means = np.asarray(splats["tensors"]["means"].detach().cpu().numpy(), np.float64)
     out = breakdown(
-        _read_json(run_dir / "metrics.json"),
+        record.metrics,
         dict(run_manifest.get("config") or {}),
         SceneProgram.load(proxy_dir / "scene_program.json"),
         means,
@@ -428,12 +482,17 @@ def breakdown_dirs(
         proxy_sha256=hashes,
     )
     return {
+        "schema": SCHEMA,
         "scene": run_manifest.get("scene"),
+        "run_status": record.status,
+        "complete": record.status == "done",
         **out,
+        "verified": {**flags, **out["verified"]},
+        "caveats": [*caveats, *out["caveats"]],
         "inputs": {
             "run_commit": run_manifest.get("commit"),
             "proxy_commit": proxy_manifest.get("commit"),
-            "run_metrics_sha256": sha256_file(run_dir / "metrics.json"),
+            "run_metrics_sha256": record.metrics_sha256,
             **hashes,
         },
     }
@@ -455,7 +514,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         report = finite_report(breakdown_dirs(args.run, args.proxy, tubelet=args.tubelet))
     except BreakdownRefusedError as exc:
-        print(f"refused: {exc}", file=sys.stderr)
+        print(f"refused: {exc}; nothing was written", file=sys.stderr)
         return 2
     if args.out:
         save_json_strict(args.out, report)

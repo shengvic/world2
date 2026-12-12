@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import math
 import os
 import subprocess
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from world2.common.io import load_json, save_json
+from world2.common.io import load_json, save_json, sha256_bytes
 from world2.common.paths import KAGGLE_INPUT, Workspace, kaggle_mounts
 
 
@@ -62,6 +65,11 @@ def find_input(
     return best[1]
 
 
+def manifest_scalars(metrics: Mapping[str, Any]) -> dict[str, Any]:
+    """What a manifest copies of a run's metrics: the top-level numbers, strings and booleans."""
+    return {k: v for k, v in metrics.items() if isinstance(v, (int, float, str, bool))}
+
+
 def write_manifest(
     stage_dir: Path,
     stage: str,
@@ -73,12 +81,15 @@ def write_manifest(
     started: str | None = None,
     extra: Mapping[str, Any] | None = None,
     diagnostics: dict[str, Any] | None = None,
+    metrics_sha256: str | None = None,
 ) -> dict[str, Any]:
     """``manifest.json``; ``extra`` adds top-level blocks a stage names (``StageContext.manifest_extra``, e.g. the
     ``profile`` of ``blocked_motion`` in mode eval) and may not replace a standard key.
 
     ``diagnostics`` holds lists and nested values ``metrics`` cannot; the key is written only when non-empty, and
-    it is reserved either way: ``extra`` may not name it."""
+    it is reserved either way: ``extra`` may not name it. ``metrics_sha256`` is the sha256 of the ``metrics.json``
+    this run wrote beside the manifest (``run`` gives it for a done or partial run; :func:`read_run_record` checks
+    it); written only when given, reserved either way."""
     now = datetime.now(UTC).isoformat()
     m = {
         "stage": stage,
@@ -93,7 +104,9 @@ def write_manifest(
     }
     if diagnostics:
         m["diagnostics"] = diagnostics
-    clash = sorted(set(extra or {}) & (set(m) | {"diagnostics"}))
+    if metrics_sha256 is not None:
+        m["metrics_sha256"] = metrics_sha256
+    clash = sorted(set(extra or {}) & (set(m) | {"diagnostics", "metrics_sha256"}))
     if clash:
         raise ValueError(f"manifest extra keys {clash} would replace standard keys")
     m.update(extra or {})
@@ -104,3 +117,129 @@ def write_manifest(
 def read_manifest(stage_dir: Path) -> dict[str, Any] | None:
     p = stage_dir / "manifest.json"
     return load_json(p) if p.exists() else None
+
+
+# ---- one run's record, and the runs before it (review finding 6) -------------------------------------------------
+#
+# A stage folder's record is its manifest.json and metrics.json. ``run`` moves the record already there into
+# ``_history/<n>`` before it writes its own, so a rerun that fails or is killed leaves the run before it whole, under
+# its own manifest, where no reader takes it for the folder's run. Data files a stage writes stay where they are.
+
+HISTORY = "_history"
+RECORD = ("manifest.json", "metrics.json")  # moved manifest first: a move cut short leaves no manifest without metrics
+FINISHED = ("done", "partial")
+
+
+def _history_entries(stage_dir: Path) -> list[Path]:
+    """``_history/<n>``, oldest first."""
+    h = stage_dir / HISTORY
+    return sorted((p for p in h.iterdir() if p.name.isdigit()), key=lambda p: int(p.name)) if h.is_dir() else []
+
+
+def _file_incoming(stage_dir: Path, incoming: Path) -> Path:
+    entries = _history_entries(stage_dir)
+    target = stage_dir / HISTORY / f"{1 + (int(entries[-1].name) if entries else 0):04d}"
+    if target.exists():
+        raise FileExistsError(f"{target} exists; the record history is not filed by number")
+    incoming.rename(target)
+    return target
+
+
+def preserve_record(stage_dir: Path) -> Path | None:
+    """Move the record in ``stage_dir`` (the run before this one) to ``_history/<n>``, numbered after the newest
+    entry; the entry, or None when the folder holds no record.
+
+    Moves only, with ``os.replace`` and ``rename`` inside one folder: nothing is copied, overwritten or deleted. A
+    move cut short leaves ``_history/.incoming``; the next call finishes it first, as its own entry."""
+    history = stage_dir / HISTORY
+    incoming = history / ".incoming"
+    if incoming.is_dir():
+        held = {p.name for p in incoming.iterdir()}
+        if not held:
+            incoming.rmdir()
+        elif held & {n for n in RECORD if (stage_dir / n).is_file()}:
+            _file_incoming(stage_dir, incoming)  # the folder holds a newer record: the cut-short move stays apart
+    present = [n for n in RECORD if (stage_dir / n).is_file()]
+    if not present and not incoming.is_dir():
+        return None
+    incoming.mkdir(parents=True, exist_ok=True)
+    for name in present:
+        os.replace(stage_dir / name, incoming / name)
+    return _file_incoming(stage_dir, incoming)
+
+
+def latest_metrics(stage_dir: Path) -> Path | None:
+    """``metrics.json`` of the newest finished (done or partial) run recorded in ``stage_dir``: the folder's own
+    record, then ``_history`` newest first. A stage that carries an index from run to run reads its last one here."""
+    for d in [stage_dir, *reversed(_history_entries(stage_dir))]:
+        m = read_manifest(d)
+        if m is not None and m.get("status") in FINISHED and (d / "metrics.json").is_file():
+            return d / "metrics.json"
+    return None
+
+
+class RecordError(ValueError):
+    """A stage folder holds no finished run whose metrics.json is the file that run wrote."""
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    """One finished run, read from its folder. ``sha256_bound``: the manifest records metrics.json's sha256 and it
+    matches. ``n_scalars``: how many scalars the manifest copied from metrics.json, every one equal to the file's
+    (0 when it copied none). A record written by ``run`` since review finding 6 has both."""
+
+    manifest: dict[str, Any]
+    metrics: dict[str, Any]
+    metrics_sha256: str
+    sha256_bound: bool
+    n_scalars: int
+
+    @property
+    def status(self) -> str:
+        return str(self.manifest["status"])
+
+
+def _same(a: Any, b: Any) -> bool:
+    nan = isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b)
+    return type(a) is type(b) and (a == b or nan)
+
+
+def read_run_record(stage_dir: Path) -> RunRecord:
+    """The finished run in ``stage_dir``, or :class:`RecordError` naming why there is none: a manifest that is not
+    done or partial (failed, still running, killed, or no status), no metrics.json, a metrics.json whose sha256 is
+    not the manifest's, or one that disagrees with a scalar the manifest copied from it."""
+    manifest = read_manifest(stage_dir)
+    if manifest is None:
+        raise RecordError(f"{stage_dir}: no manifest.json")
+    status = manifest.get("status")
+    if status not in FINISHED:
+        error = (manifest.get("metrics") or {}).get("error") if status == "failed" else None
+        raise RecordError(
+            f"{stage_dir}: the manifest reads status {status!r}{f' ({error})' if error else ''}, not done or "
+            f"partial, so the folder holds no finished run (a run before it, if any, is under {HISTORY}/)"
+        )
+    path = stage_dir / "metrics.json"
+    if not path.is_file():
+        raise RecordError(f"{stage_dir}: the manifest reads status {status!r}, but there is no metrics.json")
+    data = path.read_bytes()
+    digest = sha256_bytes(data)
+    recorded = manifest.get("metrics_sha256")
+    if recorded is not None and recorded != digest:
+        raise RecordError(
+            f"{stage_dir}: metrics.json hashes to {digest}, but the manifest records {recorded}: it is not the file "
+            "this run wrote"
+        )
+    try:
+        metrics = json.loads(data)
+    except ValueError as e:
+        raise RecordError(f"{path} is not JSON: {e}") from None
+    if not isinstance(metrics, dict):
+        raise RecordError(f"{path} is not a JSON object")
+    copied = manifest.get("metrics") or {}
+    differ = sorted(k for k, v in copied.items() if k not in metrics or not _same(v, metrics[k]))
+    if differ:
+        raise RecordError(
+            f"{stage_dir}: metrics.json disagrees with the manifest's copy of {differ}: it is not the file this run "
+            "wrote"
+        )
+    return RunRecord(manifest, metrics, digest, recorded is not None, len(copied))

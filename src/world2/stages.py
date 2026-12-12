@@ -23,7 +23,7 @@ from world2.common.paths import Workspace
 from world2.eval.edit_plan import DRIVE_STEPS as DRIVE_STEPS  # re-exported
 from world2.eval.edit_plan import drive_failure_reason as drive_failure_reason  # re-exported
 from world2.eval.edit_plan import drive_rollout, plan_drive
-from world2.kaggle.artifacts import find_input, read_manifest
+from world2.kaggle.artifacts import find_input, latest_metrics, read_manifest
 
 if TYPE_CHECKING:
     from world2.capture.settings import CaptureSettings
@@ -2588,8 +2588,8 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     # 12., 14. source check and finalise (ruling 19) ----------------------------------------------
     _finalise_edit(m, d, reasons, sha_before, (src_program, src_splats), site is not None, cfg)
     # 15. the stage index (ruling 20) -----------------------------------------------------------
-    prev = ctx.out / "metrics.json"
-    old = load_json(prev) if prev.is_file() else {}
+    prev = latest_metrics(ctx.out)  # the index of the last finished run, kept in _history by `run`
+    old = load_json(prev) if prev is not None else {}
     index_edits = dict(old.get("edits", {}))
     index_edits[edits.name] = {
         "complete": m["complete"],
@@ -2875,8 +2875,8 @@ def _edit_scan(ctx: StageContext) -> dict[str, Any]:
         "device": ec.renderer_device(renderer),
     }
     io.save_json(ctx.out / "scan.json", scan)
-    prev = ctx.out / "metrics.json"
-    old = load_json(prev) if prev.is_file() else {}
+    prev = latest_metrics(ctx.out)
+    old = load_json(prev) if prev is not None else {}
     index: dict[str, Any] = dict(old) or {"schema": "world2.edit-index/1", "edits": {}, "n_edits": 0, "edit_names": ""}
     index.pop("seconds", None)
     index.setdefault("edits", {})
@@ -2888,11 +2888,18 @@ def _edit_scan(ctx: StageContext) -> dict[str, Any]:
 
 
 def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget: TimeBudget) -> dict[str, Any]:
-    from world2.kaggle.artifacts import write_manifest
+    """One run of a stage into ``artifacts/<stage>/<scene>/``. The record a run before it left there moves to
+    ``_history/<n>`` first (``preserve_record``), so this run's manifest never stands beside another run's
+    metrics.json; a done or partial manifest records the sha256 of the metrics.json written beside it."""
+    from world2.common.io import sha256_file
+    from world2.kaggle.artifacts import manifest_scalars, preserve_record, write_manifest
 
     fn = REGISTRY[stage_name]
     ctx = StageContext(stage_name, scene, cfg, ws, budget)
     started = time.time()
+    # a shard child (`_launch_shards`) writes into its parent's folder, whose earlier record the parent has moved
+    if int(cfg.get("n_shards", 1)) <= 1 and (kept := preserve_record(ctx.out)) is not None:
+        log.info("stage %s/%s: the record of the run before is kept in %s", stage_name, scene, kept)
     write_manifest(ctx.out, stage_name, scene, "running", cfg, [])
     try:
         metrics = fn(ctx)
@@ -2919,9 +2926,10 @@ def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget:
         status,
         cfg,
         ctx.inputs,
-        {k: v for k, v in metrics.items() if isinstance(v, (int, float, str, bool))},
+        manifest_scalars(metrics),
         extra=ctx.manifest_extra,
         diagnostics=ctx.diagnostics,
+        metrics_sha256=sha256_file(ctx.out / "metrics.json"),
     )
     log.info("stage %s/%s %s in %.1fs", stage_name, scene, status, metrics["seconds"])
     return metrics
