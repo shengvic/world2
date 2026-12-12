@@ -66,10 +66,11 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **S5 browser viewer (built and reviewed 2026-11-17, branch `s5/browser-viewer`; on `main`, not accepted):**
   `world2 viewer export` writes a viewer bundle `world2.viewer-bundle/1`, the web app under `viewer/` shows the
   splat, object boxes and names, replays rollout tracks, previews and exports an edit file `world2.edits/1`, and
-  `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 and ADR-033 are proposed.
-  ADR-033's two unmeasured claims about the runner-up PlayCanvas were measured on SimRoom on 2026-12-12 and neither
-  holds as written (it renders every frame by default; its camera takes an adapter from public properties); the
-  choice of Spark is not touched (ADR-033's note of that date).
+  `world2 viewer serve` binds `127.0.0.1` only (`docs/runbooks/viewer.md`). ADR-032 is proposed. The owner
+  accepted ADR-033 (the splat library: Spark) on 2026-12-12 (ADR-049), so S5-A12 reads met; it accepts neither S5
+  nor ADR-032. ADR-033's two unmeasured claims about the runner-up PlayCanvas were measured on SimRoom that day and
+  neither holds as written (it renders every frame by default; its camera takes an adapter from public properties);
+  the acceptance was made with that note in hand.
   S5-A10 awaits the owner's bench on the reference device. The CI viewer job (`.github/workflows/ci.yml`) is on
   `main` and green (run 48950746406); no owner review of it is recorded.
 - **S4 own-place capture (built and reviewed 2026-12-04, final review and one fix wave 2026-12-05, branch `s4/phone-capture` in
@@ -165,8 +166,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   history); then ADR-040, ADR-041 and ADR-043 (accepted 2026-12-07), ADR-042 (superseded by ADR-044; its text is history),
   ADR-044 (B1 to B4 accepted by ADR-045, part C ruled by ADR-048), ADR-045 (accepted 2026-12-09), ADR-046 (proposed
   2026-12-11, accepted by ADR-048: check the report's `gpu_hours.chain` against the evidence map), ADR-047 (proposed
-  2026-12-11: ADR-044 part C written up for the owner's ruling) and ADR-048 (accepted 2026-12-11: the owner's rulings
-  on ADR-046 and ADR-047); ADR-034 is unused).
+  2026-12-11: ADR-044 part C written up for the owner's ruling), ADR-048 (accepted 2026-12-11: the owner's rulings
+  on ADR-046 and ADR-047) and ADR-049 (accepted 2026-12-12: the owner accepts ADR-033); ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |

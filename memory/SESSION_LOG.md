@@ -2474,3 +2474,20 @@ in this tree (ADR-036).]
   whether an all-skipped planning run is `done` or `partial`, the 68 near-limit tests, of ADR-044's `[verify]`
   marks the garden floor path, the old remote branch `origin/claude/vigilant-volta-4s1wgb`. Deferred: start, goal
   and yaw in `trace.npz` (it would change S2's frozen trace format). Unmade GPU runs: garden resume and throughput.
+
+## 2026-12-12 — ADR-049: the owner accepts ADR-033 (the viewer renders with Spark)
+
+- Done: on 2026-12-12 the owner answered the open ruling on ADR-033 with "accept Spark for ADR-033". ADR-049
+  (accepted) records it; ADR-033's text is unchanged and carries a dated note. The tree already is the decision
+  (`@sparkjsdev/spark` 2.4.0 and `three` 0.187.0 behind `viewer/src/render/backend.ts`, `spark.ts` the only
+  importer), so no code, configuration, gate or stored report changes.
+- By hand: `memory/DECISIONS.md` (the note under ADR-033 and ADR-049), `docs/specs/S5-browser-viewer.md` (Status
+  line, the S5-A12 box and its §6.1 row: met), `docs/05` (the viewer rows of §5 and §6), `CLAUDE.md` (the S5 bullet
+  and the ADR reading list).
+- Not accepted by it: S5, ADR-032 (the bundle format, still proposed), any `[estimate]` threshold. S5-A10 still
+  waits on the owner's bench; ADR-033's fps table compares candidates and is not that bench.
+- Checks: `make docs-check` passes; `make check-fast` passes (`1311 passed, 230 deselected`); `git diff --check` clean.
+  A read-only Codex review of the ADR commit found nothing and approved.
+- Next (owner): as in the entry above (the GPU word for `living_room`; PRD §8 rule 1 or rule 3). The ruling on
+  ADR-033 is no longer open.
+- Open: as in the entry above.
