@@ -1189,6 +1189,11 @@ disables `updateProjectionMatrix` on the camera, so the off-centre OpenCV projec
 > 2026-11-17 are settled by this one. This note adds no decision; the choice of Spark is not touched, and the ADR
 > stays proposed.
 
+> Note 2026-12-12 (accepted): the owner accepted this ADR (ADR-049): "accept Spark for ADR-033". The text above is
+> unchanged and its heading stays `proposed` as written. "Proposed: the owner may overrule it before v1.0" held
+> until this date. The two runner-up claims under Alternatives are read with the note above, which corrects them.
+> S5 is not accepted and ADR-032 stays proposed.
+
 ## ADR-036 — `main` merged into `int/v1.0` with the v1.0 tree kept; Part H is not carried (proposed, 2026-11-23)
 
 **Context.** Two lines grew from the same base, `9b7b603` (the session log's Part G commit, 2026-11-09):
@@ -2941,3 +2946,43 @@ stay with its unit tests or be reverted with them. No stored report needs a migr
 > "the default configuration" of PRD §8 rule 1, or an opt-in setting under which a passing criterion is an exception
 > with an accepted ADR (rule 3). Rollback: delete the two keys, and the breakdown's module and test with them. The
 > text above is unchanged.
+
+## ADR-049 — ADR-033 accepted: the browser viewer renders with Spark (accepted, 2026-12-12)
+
+**Context.** ADR-033 (proposed, 2026-11-17) chose Spark as the browser viewer's splat library from a bake-off of
+three candidates, and ended "Proposed: the owner may overrule it before v1.0". Two of its statements about the
+runner-up PlayCanvas were not measured then. Its note of 2026-12-12 measured both on SimRoom, and neither holds as
+written. With that note in hand, on 2026-12-12 the owner answered: "accept Spark for ADR-033". ADRs are
+append-only, so ADR-033's text stays as written, with a note; this ADR is the acceptance. It accepts no spec and
+confirms no threshold.
+
+**Decision.**
+1. **ADR-033's Decision is accepted as built.** The viewer renders with Spark: `@sparkjsdev/spark` pinned exactly
+   at 2.4.0, with `three` 0.187.0 (`viewer/package.json`). The viewer reaches the library only through
+   `viewer/src/render/backend.ts`, and `viewer/src/render/spark.ts` is the only file that imports it. Nothing is
+   built or changed with this ADR: the tree of `f977b87` already is this decision.
+2. **What the acceptance rests on.** The measured rows of ADR-033. Spark loads the room bundle (600,000 Gaussians)
+   and SimRoom, blends Gaussians of different pieces in one depth order, draws in a headless browser, works offline
+   under the ruling-17 CSP, comes under the MIT licence and shares the three.js scene graph. GaussianSplats3D does
+   not load the room bundle and fails the blending check. The two reasons ADR-033 gave against PlayCanvas ("it
+   renders only on demand", a bridge "through a private field") are not among the grounds: the note of 2026-12-12
+   corrects both, and they are read with it. What still separates PlayCanvas is that it is a second engine with its
+   own scene graph (ADR-033's table); the viewer's three.js overlays (boxes, names, grid) would need another path
+   there, which that note names and did not check.
+3. **What is not accepted.** S5 is not accepted. ADR-032 (bundle format) stays proposed. S5-A10 (frame rate on the
+   reference device) still waits on the owner's bench: ADR-033's fps table compares candidates and is not a
+   performance claim. No threshold tagged `[estimate]` is confirmed.
+4. **S5-A12 reads met.** Its one unmet part was that ADR-033 was still proposed
+   (`docs/specs/S5-browser-viewer.md` §6.1). The criterion asks that ADRs record the library choice and the bundle
+   format; it does not ask that ADR-032 be accepted, and the row counted ADR-032 as met while proposed.
+
+**Alternatives.**
+- **Leave ADR-033 proposed until S5 is accepted:** not taken; the owner ruled on it by name.
+- **Overrule it for PlayCanvas:** not taken. The note of 2026-12-12 removed two arguments against PlayCanvas. It
+  made no case for it: no PlayCanvas `RenderBackend` with moving pieces and overlays was built or measured.
+
+**Consequences.**
+- "Proposed: the owner may overrule it before v1.0" in ADR-033 held until this date.
+- A change of library from here is a new ADR that supersedes this one. Its cost is as ADR-033 states it: one
+  adapter file rewritten against `RenderBackend`, and the bake-off run again.
+- Rollback: that superseding ADR. This ADR changes no code, no config, no gate and no stored report.
