@@ -32,6 +32,7 @@ Not in scope for this scene:
 - `M2.named_objects`: scope scene: measured in real-scene reports
 - `M2.mask_iou`: scope scene: measured in real-scene reports
 - `M2.mjcf_settles`: scope scene: measured in real-scene reports
+- `M2.settle_displacement`: scope scene: measured in real-scene reports
 - `M3.determinism`: scope scene: measured in real-scene reports
 - `M3.penetration`: scope scene: measured in real-scene reports
 - `M3.throughput`: scope scene: measured in real-scene reports
@@ -55,7 +56,7 @@ Not in scope for this scene:
 - `S4.scale_error`: scope scene: measured in real-scene reports
 - `S4.gpu_hours`: scope scene: measured in real-scene reports
 
-Status **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 33 not in scope (binding gates; 0 logged).
+Status **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 34 not in scope (binding gates; 0 logged).
 
-Report generated at commit `9ca062dc01f8` on 2026-12-11.
+Report generated at commit `f977b87c0f7f` on 2026-12-12.
 <!-- acceptance:end -->

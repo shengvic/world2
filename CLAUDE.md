@@ -12,42 +12,41 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **Audited baseline (S1 built, 2026-11-16; not accepted):** the gate register `configs/gates.yaml` and
   `world2 acceptance` give one report per scene, `docs/results/<scene>.acceptance.json`; the README scoreboard and the
   results-page gate blocks are generated from them (`make docs-check`). Since the S1 closure (2026-11-17; reports
-  regenerated 2026-12-11 UTC at `9ca062d` (`main`, the merge of PR #9, CI green), with the S2, S3 and S4 gates, from a
-  clean tree; every verdict as on 2026-11-23 at `8f177d4`) all three scenes read `pending`: room 23 pass · 0 fail · 2
-  pending · 2 exception · 5 not in scope (the S4 gates; its page is built from the clean eval kernel
-  `shengruan/world2-eval-mipnerf360-room-clean` v3, which mounts `refiner_probe`; `M6.report_regenerated` passes; 6
-  logged gates: `M4.blocked_auroc` passes, `M4.blocked_motion` is pending, and of the four S3 gates `S3.locality_psnr`
-  fails); garden 18 pass · 5 pending · 1 exception · 13 not in scope (no refiner, no edit stage, no blocked-motion
-  evaluation, no S4 gate); simroom 3 pass · 1 pending · 1 exception · 33 not in scope. Exceptions: `M1.resume_psnr`
-  (ADR-023, shared-prefix, 0.0746 dB vs default 0.1535 dB) and `M3.depth_alignment` (ADR-024, dense-profile run v1,
-  20/20 views, 1.745 cm vs default 2.362 cm). Open: `M1.ply_opens` (owner attestation), `M3.silhouette_alignment`
-  (owner decision), garden `M1.resume_*` and `M3.throughput` (no garden run). `M0.check_green` passes on room and
-  garden: `make check-record` wrote the record for `9ca062d` from CI run 48714510282 (the push to `main`; the records
-  for `9b66c11`, `91d6b75` and `8f177d4` are kept as `out/validation/check-record.9b66c11.json`,
-  `check-record.91d6b75.json` and `check-record.8f177d4.json`); it counts only while that commit is HEAD at report
-  time, so a later commit needs a new record, and the commit that carries these reports is already later. Room
-  blocked motion fails closed-loop (AUROC 0.237, recall 0/5;
-  outside the register; logged, not binding, ADR-013; measured again by S2, below), while the register's logged gate
-  `M4.blocked_auroc` reads offline 0.9614 pass; garden M4 gates are split `legacy`. Latest checks on `9ca062d`
-  (2026-12-11): `make check-record` passes 1417 CPU tests (1 deselected; 502.55 s of pytest) and full CPU e2e passes;
-  CI run 48714510282 on `main` is green (`viewer`, `check (3.11)` and `check (3.13)` succeed, 1411 passed, 6 skipped,
-  1 deselected on each Python). INT-1 measured `make check` at a median 745 s wall; its pytest time (median 425 s,
-  376 s at best) is 3 to 4 times the 2-minute limit of NFR-2. `make check-fast` is the edit loop and carries NFR-2's
-  limit (ADR-038, accepted with corrections by ADR-040 on 2026-12-07): on `main` at `9ca062d` (2026-12-11) 45 to 46 s
-  wall for 1189 of 1418 tests; at `91d6b75` (2026-12-10) 38 s with no Node on `PATH`, so S5-A11 is met (earlier
-  timings: `memory/SESSION_LOG.md`). `make check`, `make test`, `make check-record` and CI stay the full suite.
-  Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3, S4 and S5 are on `main` (below).
-  Merges by the owner, none of which accepts a spec: PR #3 (`int/v1.0`, 2026-11-23; accepts ADR-036, ADR-037) and
-  PR #4 (two test defects, `main` = `8f177d4`); PR #5 (`int/s4-adr-038-039`: S4, the check-fast tier, the M0 check
-  record and the evaluation fixes of ADR-040, 041, 043 and 045; 2026-12-10, `main` = `91d6b75`); PR #6 to PR #10
-  (2026-12-10 and 11: the check records for `91d6b75`, `9b66c11` and `9ca062d` with the reports made with them, and
-  two rounds of deferred review findings, the second proposing ADR-046; PR #9 = `9ca062d`, PR #10 = `10ed541`); PR #11
-  (`chore/session-log-2026-12-11`, `main` = `a3dd6ca`) and PR #12 (`docs/adr-044-part-c`: ADR-047, proposed; `main`
-  = `6e60200`, tree identical to `3bb5e4f`'s), both 2026-12-11. The record for `9ca062d` does not count at any later
-  commit. Open: the branch `feat/adr-048-rulings` (tip `a250825`: ADR-048, its build, one review fix round and
-  ADR-048's note of 2026-12-12) is PR #13, open, not merged; the merge is the owner's. GitHub deletes a branch when
-  its PR is merged (`delete_branch_on_merge`, since 2026-12-10); the spec branches and `codex/new-approach` are gone,
-  and their tips are in `main`'s history.
+  regenerated 2026-12-12 UTC at `f977b87` (`main`, the merge of PR #17, CI green), with the S2, S3 and S4 gates and
+  `M2.settle_displacement`, from a clean tree; every other verdict as on 2026-11-23 at `8f177d4`) all three scenes read
+  `pending`: room 23 pass · 0 fail · 2 pending · 2 exception · 5 not in scope (the S4 gates; its page is built from
+  the clean eval kernel `shengruan/world2-eval-mipnerf360-room-clean` v3, which mounts `refiner_probe`;
+  `M6.report_regenerated` passes; 7 logged gates: `M4.blocked_auroc` passes, `M4.blocked_motion` is pending,
+  `M2.settle_displacement` fails at 0.3844 m, and of the four S3 gates `S3.locality_psnr` fails); garden 18 pass · 5
+  pending · 1 exception · 13 not in scope (no refiner, no edit stage, no blocked-motion evaluation, no S4 gate; the
+  logged `M2.settle_displacement` passes); simroom 3 pass · 1 pending · 1 exception · 34 not in scope. Exceptions:
+  `M1.resume_psnr` (ADR-023, shared-prefix, 0.0746 dB vs default 0.1535 dB) and `M3.depth_alignment` (ADR-024,
+  dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). Open: `M1.ply_opens` (owner attestation),
+  `M3.silhouette_alignment` (owner decision), garden `M1.resume_*` and `M3.throughput` (no garden run).
+  `M0.check_green` passes on room and garden: `make check-record` wrote the record for `f977b87` from CI run
+  48950746406 (the push to `main`; the records for `9ca062d`, `9b66c11`, `91d6b75` and `8f177d4` are kept as
+  `out/validation/check-record.<commit>.json`); it counts only while that commit is HEAD at report time, so a later
+  commit needs a new record, and the commit that carries these reports is already later. Room blocked motion fails
+  closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013; measured again by S2,
+  below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass; garden M4 gates are split
+  `legacy`. Latest checks on `f977b87` (2026-12-12): `make check-record` passes 1539 CPU tests (1 deselected; 511.17 s
+  of pytest); CI run 48950746406 on `main` is green (`viewer`, `check (3.11)` and `check (3.13)` succeed, 1533 passed,
+  6 skipped, 1 deselected and CPU e2e green on each Python). INT-1 measured `make check` at a median 745 s wall; its
+  pytest time (median 425 s, 376 s at best) is 3 to 4 times the 2-minute limit of NFR-2. `make check-fast` is the
+  edit loop and carries NFR-2's limit (ADR-038, accepted with corrections by ADR-040 on 2026-12-07): on `main` at
+  `9ca062d` (2026-12-11) 45 to 46 s wall for 1189 of 1418 tests; at `91d6b75` (2026-12-10) 38 s with no Node on
+  `PATH`, so S5-A11 is met (earlier timings: `memory/SESSION_LOG.md`). `make check`, `make test`, `make check-record`
+  and CI stay the full suite. Build state per criterion: `docs/specs/S1-audited-baseline.md` §7.1. S2, S3, S4 and S5
+  are on `main` (below). Merges by the owner, none of which accepts a spec: PR #3 (`int/v1.0`, 2026-11-23; accepts
+  ADR-036, ADR-037) and PR #4 (two test defects, `main` = `8f177d4`); PR #5 (`int/s4-adr-038-039`: S4, the check-fast
+  tier, the M0 check record and the evaluation fixes of ADR-040, 041, 043 and 045; 2026-12-10, `main` = `91d6b75`);
+  PR #6 to PR #10 (2026-12-10 and 11: the check records for `91d6b75`, `9b66c11` and `9ca062d` with the reports made
+  with them, and two rounds of deferred review findings, the second proposing ADR-046); PR #11 (session log) and
+  PR #12 (ADR-047, proposed), both 2026-12-11. On the owner's word of 2026-12-12 the orchestrator merged PR #15
+  (longer limits for two `eval_run` tests), #13 (ADR-048 and its build), #14, #16 (ADR-048 C3 B) and #17, in that
+  order (`main` = `f977b87`, tree identical to `3c0b25b`'s; no spec accepted); no PR is open.
+  GitHub deletes a branch when its PR is merged (`delete_branch_on_merge`, since 2026-12-10); the spec branches and
+  `codex/new-approach` are gone, and their tips are in `main`'s history.
 - **S2 blocked motion (built and reviewed 2026-11-18, branch `s2/blocked-motion`; on `main`, not accepted):**
   plan `docs/superpowers/plans/2026-11-16-s2-blocked-motion.md`, Tasks 1–10, F1–F4, C1, final review, one fix
   wave, re-review clean. The room evaluation (80 goals, frozen profile) ended with the exit `open`,
@@ -72,7 +71,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   holds as written (it renders every frame by default; its camera takes an adapter from public properties); the
   choice of Spark is not touched (ADR-033's note of that date).
   S5-A10 awaits the owner's bench on the reference device. The CI viewer job (`.github/workflows/ci.yml`) is on
-  `main` and green (run 48714510282); no owner review of it is recorded.
+  `main` and green (run 48950746406); no owner review of it is recorded.
 - **S4 own-place capture (built and reviewed 2026-12-04, final review and one fix wave 2026-12-05, branch `s4/phone-capture` in
   `.worktrees/s4-phone-capture`, removed 2026-12-10; on `main` since PR #5 (2026-12-10), not accepted):** plan
   `docs/superpowers/plans/2026-11-16-s4-phone-capture.md`, Tasks 1–12. Scene `living_room`: the fourth recording of
@@ -100,9 +99,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   of 2026-12-12): `coverage_min_frac` 0.005 for `living_room` in `rollouts` and `jepa_plan_eval`, and the drive
   breakdown `python -m world2.eval.drive_breakdown` that reads a pulled planning run by where the robot drove; the
   GPU run waits for the owner's word (`docs/03` §4.8); a new logged gate `M2.settle_displacement` reads the
-  largest settle displacement (C4 B). Built: a report made again
-  reads it `fail` on `living_room` (1.4886 m, object 51) and on the room page (0.3844 m), `pass` on garden; no stored
-  report has its row. None of it accepts S4 or a threshold, and every S4 gate stays logged. Since ADR-045
+  largest settle displacement (C4 B). On `main` since PR #13 and #16 (2026-12-12): the stored room report reads it
+  `fail` (0.3844 m) and garden `pass`; the stored `living_room` report has no row, and a report made again reads it
+  `fail` (1.4886 m, object 51). None of it accepts S4 or a threshold, and every S4 gate stays logged. Since ADR-045
   `S4.gpu_hours` is judged only on a complete sum (`missing_key: gpu_hours.missing`): `pending` when a declared
   GPU stage has no manifest or the report names no declared chain; since ADR-048 also when the report's
   `gpu_hours.chain` differs from the evidence map's `stages` (`chain_key`, ADR-046); the stored `living_room`
@@ -133,7 +132,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **Approved order:** finish validation, then scene reliability (masked naming, blocked-head diagnosis,
   garden re-localisation), object-edit demo/critic, fresh phone capture, browser viewer. Clean room
   retraining/evaluation is complete. Both GPU audit and shared-prefix diagnostic are inspected. The downloaded depth-filter
-  comparison is verified; real-scene renderer defaults remain unchanged. Real phone input is still needed later.
+  comparison is verified; real-scene renderer defaults remain unchanged. The phone capture is made (S4, above).
 - **Requirements and specs (proposed 2026-11-13, ADR-021):** `docs/05-prd.md` holds the PRD and the
   definition of done (§8); `docs/specs/S1…S8` specify roadmap steps 1–8. Gates in `docs/03` are
   unchanged; numbers tagged `[estimate]` and the open questions in PRD §11 await the owner.
