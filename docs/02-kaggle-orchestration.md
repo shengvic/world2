@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
+- **Last updated:** 2026-12-13 (§2 step 2: the stage records the commit of the source it ran, the `COMMIT` file is required, a failed or other git checkout stops the kernel; §3: `world2-src` holds `COMMIT`, the git path's token goes through a credential helper only); 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -43,10 +43,18 @@ hand.
 `run.py` (templated, ≈ 90 lines, imports nothing from `world2` before installing it):
 1. print Python / torch / CUDA versions and `nvidia-smi`, and list every `/kaggle/input` mount;
 2. find the source: `**/world2-src.tgz` anywhere under `/kaggle/input` (or an extracted `world2/`
-   folder), extract it to `/kaggle/tmp/src` (kept out of the kernel output) and `pip install` it;
-   fall back to `git clone` + `git checkout <sha>` only when a `GH_TOKEN` Kaggle secret exists,
-   otherwise exit 2 with a message (a kernel pushed before the dataset version is "ready" sees
-   nothing — `world2 kaggle src` now waits for readiness);
+   folder), extract it to `/kaggle/tmp/src` (kept out of the kernel output) and `pip install` it.
+   The dataset's `COMMIT` file names the commit of its source, and the stage records that commit
+   (`WORLD2_COMMIT`, then the manifest's `commit`). A dataset without a `COMMIT` file, or with one
+   that is not a 40-character SHA, stops the kernel with exit 2 before the install. A `COMMIT` other
+   than the commit the kernel was rendered at (a pinned or older `world2-src` version) is allowed:
+   the log prints a `WARNING` naming both, and the stage records the dataset's commit. The dataset
+   path never reads the `GH_TOKEN` secret. With no source dataset, the kernel falls back to git only
+   when a `GH_TOKEN` Kaggle secret exists, otherwise it exits 2 with a message (a kernel pushed before
+   the dataset version is "ready" sees nothing; `world2 kaggle src` now waits for readiness). The git
+   path clones, fetches and checks out the rendered commit, runs `git rev-parse HEAD` and stops with
+   exit 2 when any step fails or the checked-out commit is another one, so a stage never runs on other
+   source;
 3. GPU stack via `world2.kaggle.bootstrap.install_gpu_stack`: from the `world2-wheels` mount when
    present (`pip install --no-index --find-links … sam2 lpips einops`), else `gsplat` from PyPI
    (JIT-compiled at first import; git + `BUILD_NO_CUDA=1` as fallback), `sam2` from git with
@@ -64,12 +72,14 @@ hand.
    --margin-s <margin_s>` (`margin_s` from `configs/kaggle/<stage>.yaml`, default 1200 s; smoke 120 s).
 
 The commit SHA and the config are templated into `run.py`, so every kernel version is reproducible.
+The commit a stage records is the commit of the source it ran (step 2), which a pinned `world2-src`
+version can make older than the rendered one.
 
 ## 3. Support datasets (made once, versioned)
 
 | Dataset | Contents | Made by |
 |---|---|---|
-| `world2-src` | `world2-src.tgz` = `git archive HEAD` + `dataset-metadata.json` | `make kaggle-src` (dev env) |
+| `world2-src` | `world2-src.tgz` = `git archive` of the SHA of `HEAD`, `COMMIT` = that SHA (from `git rev-parse HEAD`, never `WORLD2_COMMIT`), `dataset-metadata.json` | `make kaggle-src` (dev env) |
 | `world2-wheels` | `sam_2`, `lpips`, `einops` wheels (installed as `SAM-2 lpips einops`), **`<cuda tag>/gsplat-1.5.3-cp313-cp313-linux_x86_64.whl`** with the compiled CUDA extension (sm_75; built by smoke v12 in 363 s, so no JIT build in later kernels on the same torch build — Kaggle's image pool mixes torch 2.11.0+cu128 and +cu130 since 2026-11-05, the bootstrap import-tests the wheel, files wheels under `cu128/`, `cu130/` … and the smoke kernel builds the missing tag's wheel) and `torch_extensions/` = gsplat's JIT build as a fallback (`gsplat_cuda.so`, its `.o` objects and ninja's log/deps; restored by `bootstrap.restore_jit_cache`, which stamps outputs from `.ninja_log`, ages the sources and logs ninja's verdict — recon v1, proxy v1 and proxy v2 still paid 309–332 s); re-promote when torch/CUDA/Python change | smoke kernel → `make kaggle-promote-wheels` |
 | `world2-models` | `hf/facebook/sam2.1-hiera-small/` and `hf/facebook/vjepa2-vitl-fpc64-256/` as plain files (`snapshot_download(local_dir=…)`, `original/*` skipped: the Hub cache layout's blob links do not survive a kernel-output download), menagerie `unitree_go2` under `menagerie/`; since 2026-11-08 (Part F) `torch/hub/checkpoints/alexnet-owt-7be5be79.pth` (the LPIPS AlexNet backbone, found through `TORCH_HOME`) and `hf/openai/clip-vit-base-patch32/` (0.6 GB, object naming, ADR-015); since 2026-11-07 (ADR-011) `hf/Wan-AI/Wan2.1-T2V-1.3B-Diffusers/` with the transformer in fp16, VAE, scheduler, tokenizer and **`prompt_embeds.pt`** (the fixed prompt encoded once on CPU with umT5-XXL; the text encoder itself is not stored). Models already mounted are skipped by the kernel and kept by `make kaggle-promote-models` (`--merge`) | `fetch_models` CPU kernel (`make kaggle-push STAGE=fetch_models`) → `make kaggle-promote-models` |
 | `world2-refiner-latents-<scene>` | the refiner's VAE-encoded (proxy, target, context) latents of one rollouts version and recipe (`train/`, `val/` with `meta.json` signatures; ≈ 110 MB on room), so a `refiner_train` kernel mounted with `--dataset world2-refiner-latents-<scene>` skips the ≈ 27 min encode | `make kaggle-promote-latents SCENE=… SUFFIX=…` from a train kernel's output |
@@ -108,8 +118,13 @@ does the same from config. `wait_dataset_ready` prints the new version number af
 promote, ready to paste into `--pin`.
 
 The source dataset keeps the repo **private without putting any token in a kernel**
-(ADR-005). `WORLD2_SOURCE=git` plus a `GH_TOKEN` Kaggle Secret (read with
-`kaggle_secrets.UserSecretsClient`) remains available as an alternative.
+(ADR-005). `world2 kaggle push --source git` plus a `GH_TOKEN` Kaggle Secret (read with
+`kaggle_secrets.UserSecretsClient`) remains available as an alternative. The kernel reads the
+secret only on the git path and hands it to git through a credential helper that reads it from the
+git process's environment: the token is in no URL, command line, log line, exception text or
+`.git/config`, and the helper set on the command line first switches off any configured helper (a
+`store` helper would save the token). `GIT_TERMINAL_PROMPT=0` makes a refused token a failed step,
+not a prompt.
 
 ### fetch_data (CPU kernel, no GPU quota)
 
