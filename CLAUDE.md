@@ -132,7 +132,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **Approved order:** finish validation, then scene reliability (masked naming, blocked-head diagnosis,
   garden re-localisation), object-edit demo/critic, fresh phone capture, browser viewer. Clean room
   retraining/evaluation is complete. Both GPU audit and shared-prefix diagnostic are inspected. The downloaded depth-filter
-  comparison is verified; real-scene renderer defaults remain unchanged. Real phone input is still needed later.
+  comparison is verified; real-scene renderer defaults remain unchanged. The phone capture is made (S4, above).
 - **Requirements and specs (proposed 2026-11-13, ADR-021):** `docs/05-prd.md` holds the PRD and the
   definition of done (§8); `docs/specs/S1…S8` specify roadmap steps 1–8. Gates in `docs/03` are
   unchanged; numbers tagged `[estimate]` and the open questions in PRD §11 await the owner.

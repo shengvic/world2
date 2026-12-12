@@ -158,7 +158,7 @@ def _stored(scene: str, evidence_root: Path) -> dict[str, Any]:
 
 def test_the_committed_room_and_garden_pages_read_as_adr_048_inferred(tmp_path: Path) -> None:
     """Both maps read the committed `docs/results/<scene>.json` (base `repo`): room fails on object 11, garden
-    passes; neither stored acceptance report has a row for the gate."""
+    passes, as the stored acceptance reports made on 2026-12-12 read."""
     room = _stored("mipnerf360_room", tmp_path)
     assert (room["status"], round(room["default"]["value"], 4)) == ("fail", 0.3844)
     assert room["default"]["evidence"]["path"] == "docs/results/mipnerf360_room.json"

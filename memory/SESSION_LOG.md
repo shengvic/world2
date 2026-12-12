@@ -2457,6 +2457,12 @@ in this tree (ADR-036).]
 - Checks: `make docs-check` passes (every generated block current); `git diff --check` is clean; `make check-fast`
   passes at the tip (ruff clean, 244 files formatted, mypy clean on 127 source files, `1311 passed, 230 deselected
   in 52.97s`, 57.08 s wall).
+- Review (read-only Codex, before the push): the report audit passed (only `generated.*`, the `M0.check_green`
+  evidence hash and the new row differ). Two Important findings on standing state in `docs/05`, fixed in a third
+  commit: FR-A2 read "met" while `M1.ply_opens` is `pending` on room, garden and `living_room`; the §8 annotation
+  said item 3 "holds by labels" while room's `M5.lpips` reads split `unknown`. Minor, fixed with them: §2 of S1 is
+  marked as the baseline of the proposal (kept as history), §6's first sentence of `docs/05` says milestone runs,
+  `CLAUDE.md` no longer says a phone capture is still needed, one stale test docstring.
 - Not claimed: no GPU or Kaggle run; no evidence, gate, threshold, binding flag, exception or attestation changed;
   nothing is accepted; `make e2e-cpu` was not run locally at `f977b87` (CI ran it on both Pythons).
 - Next (owner): the word for the GPU run (`rollouts` through `jepa_plan_eval` on `living_room`, about 2.1 h on the

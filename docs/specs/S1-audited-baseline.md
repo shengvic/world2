@@ -1,7 +1,7 @@
 # S1 — Audited baseline (roadmap step 1)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0 (ADR-022); built on `codex/new-approach` (build tasks 1–6, §7.1), not accepted: acceptance is the owner's. The two gate decisions in §6 were accepted by the owner on 2026-11-14 (ADR-023, ADR-024). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-12-12 (§7.1 S1-A10, S1-A11: the record for `f977b87` (PR #17)); 2026-12-11 (§5.2 exception conditions: the reason names the unshown condition first, a short count follows it; §7.1 S1-A10, S1-A11: the record for `9ca062d` (PR #9)); 2026-12-10 (§7.1 S1-A10, S1-A11: records for `9b66c11` (PR #7) and `91d6b75` (PR #5)); 2026-11-23
+- **Last updated:** 2026-12-12 (§7.1 S1-A10, S1-A11: the record for `f977b87` (PR #17); §2 marked as the baseline of the proposal, kept as history); 2026-12-11 (§5.2 exception conditions: the reason names the unshown condition first, a short count follows it; §7.1 S1-A10, S1-A11: the record for `9ca062d` (PR #9)); 2026-12-10 (§7.1 S1-A10, S1-A11: records for `9b66c11` (PR #7) and `91d6b75` (PR #5)); 2026-11-23
 - **Related:** `docs/05-prd.md` (FR-A3, FR-B2, FR-D1 … FR-D4), `docs/03-eval-plan.md` §2 (gates), `docs/runbooks/validation-first.md` (evidence), `memory/DECISIONS.md` (ADR-016, ADR-019, ADR-023, ADR-024), `src/world2/eval/acceptance.py`, `src/world2/eval/report.py`
 
 ## 1. Intent
@@ -14,6 +14,8 @@ have an owner decision, and the work of the last two weeks is committed with CI 
 This step produces no new capability. It makes every later step judgeable.
 
 ## 2. Where things stand
+
+*The baseline this spec was proposed against (2026-11-13), with later dated annotations; kept as history. The built state is §7.1.*
 
 | Item | Evidence | State |
 |---|---|---|
