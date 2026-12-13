@@ -144,8 +144,9 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
   modes, coverage cut, rollout settings; `docs/01` §6.4), and `jepa-features` reuses a latent only
   when its `latents/<id>.source.json` matches the rollout files, `clip_len` and encoder (`docs/01`
   §6.5). Otherwise the stage stops before it renders or encodes and names the differing inputs; no
-  rollout or latent is deleted. A run made before 2026-12-13 has no record, so it is refused as a source to seed or top
-  up from and its latents are encoded again; its rollouts are still read as a features input
+  rollout or latent is deleted. A run made before 2026-12-13 has no record, so its rollouts are
+  refused as a source to seed or top up from and its latents are refused as a cache (a features
+  run into a fresh folder encodes them again); its rollouts are still read as a features input
   (since 2026-12-13).
 - **Both T4s**: `rollouts` shards work across `cuda:0` / `cuda:1` with one child process per GPU
   (`n_gpus: auto` in `configs/rollouts.yaml` → each child runs `python -m world2.kaggle.stage

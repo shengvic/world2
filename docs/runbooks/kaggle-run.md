@@ -123,9 +123,10 @@ the differing fields named (names, not values; for example `settings.coverage_mi
 copied, deleted or overwritten. A rollouts output or promoted dataset made before that date has no
 record and is refused as a seed source: leave it out of `dataset_sources` (and
 `WORLD2_INPUT_ROOTS`) and make the rollouts again under a new suffix. `jepa_features` likewise
-reuses a latent only when its `latents/<id>.source.json` matches (§6.5 there), so a features
-kernel that mounts its own earlier output with other rollouts or another encoder stops and names
-them; it still encodes rollouts made before that date.
+reuses a latent already in its own `latents/` folder only when its `latents/<id>.source.json`
+matches (§6.5 there), so a rerun into a folder that holds latents of other rollouts, of another
+encoder, or with no record (made before that date) stops and names them; run it in a fresh
+workspace. It still encodes rollouts made before that date.
 
 ```bash
 make kaggle-promote STAGE=recon SCENE=mipnerf360_room   # → <user>/world2-artifacts-recon (new version)
