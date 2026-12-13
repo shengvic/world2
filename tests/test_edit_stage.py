@@ -624,3 +624,53 @@ def test_set_only_file_writes_no_clips(tmp_path: Path, src: Src) -> None:
     after = SceneProgram.load(d / "program_after.json")
     assert (after.object_by_id(7).name, after.object_by_id(6).mobility) == ("crate", "static")
     assert m["placement"]["objects"] == {}
+
+
+# ---- the stage index across runs (second review of the record history, finding 7) --------------------------------
+
+SET_OPS = [{"op": "set", "id": 7, "name": "crate"}]
+
+
+def test_the_index_carries_on_across_a_failed_run_from_before_the_record_history(tmp_path: Path, src: Src) -> None:
+    """Before the record history, a done edit then a failed one left the done run's index (metrics.json) beside the
+    failed manifest. The next edit moves that pair to ``_history`` and carries the index on, because every edit it
+    names still holds the metrics its entry copied."""
+    from world2.kaggle.artifacts import write_manifest
+
+    program, splats, write = src
+    write(tmp_path, program, splats, SCENE)
+    d = tmp_path / "artifacts" / "edit" / SCENE
+    _run(tmp_path, program, "a", SET_OPS)
+    index_a = (d / "metrics.json").read_bytes()
+    write_manifest(d, "edit", SCENE, "failed", {}, [], {"error": "RuntimeError('b')"})  # what the failed run left
+    _run(tmp_path, program, "c", SET_OPS)
+    index = load_json(d / "metrics.json")
+    assert sorted(index["edits"]) == ["a", "c"] and index["n_edits"] == 2
+    assert index["edits"]["a"] == load_json(d / "_history" / "0001" / "metrics.json")["edits"]["a"]
+    assert (d / "_history" / "0001" / "metrics.json").read_bytes() == index_a
+
+
+def test_an_index_naming_an_edit_whose_folder_no_longer_matches_stops_the_next_run(
+    tmp_path: Path, src: Src, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rerun of edit ``a`` that fails after it cleared ``a/`` leaves the last index naming ``a`` with no metrics
+    under it. The next edit stops, naming the index and how to recover, and carries no entry it cannot check; a
+    rerun of ``a`` mends it."""
+    program, splats, write = src
+    write(tmp_path, program, splats, SCENE)
+    d = tmp_path / "artifacts" / "edit" / SCENE
+    _run(tmp_path, program, "a", SET_OPS)
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("broken")
+
+    with monkeypatch.context() as m:
+        m.setattr(stages, "_finalise_edit", broken)
+        with pytest.raises(RuntimeError, match="broken"):
+            _run(tmp_path, program, "a", SET_OPS)
+    assert not (d / "a" / "metrics.json").exists()
+    with pytest.raises(ValueError, match=r"_history/0001/metrics\.json.*edit 'a'.*run edit 'a' again"):
+        _run(tmp_path, program, "c", SET_OPS)
+    _run(tmp_path, program, "a", SET_OPS)
+    _run(tmp_path, program, "c", SET_OPS)
+    assert sorted(load_json(d / "metrics.json")["edits"]) == ["a", "c"]

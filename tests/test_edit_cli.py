@@ -20,6 +20,7 @@ from world2.cli import app
 from world2.common.budget import TimeBudget
 from world2.common.io import load_json, save_json, sha256_file
 from world2.common.paths import Workspace
+from world2.kaggle.artifacts import HISTORY
 from world2.proxy.edit import EditFile, MoveOp, RemoveOp, apply_edits, placement_report
 from world2.proxy.program import SceneProgram
 from world2.recon.gaussians import GaussianSet
@@ -317,7 +318,8 @@ def test_scan_ranks_evaluable_objects(scanned: Scanned, src: Src) -> None:
     assert s["order_check_psnr_db"] == 100.0
     assert s["renderer"] == "cpu" and s["device"] == "cpu"
     assert s["complete"] is True and s["incomplete_reason"] == []
-    assert not [p for p in _stage_dir(root).iterdir() if p.is_dir() and p.name != "a"]  # no per-edit dir
+    # no per-edit dir; _history holds the demo run's record, which the scan's run moved aside
+    assert not [p for p in _stage_dir(root).iterdir() if p.is_dir() and p.name not in ("a", HISTORY)]
 
 
 @pytest.mark.slow

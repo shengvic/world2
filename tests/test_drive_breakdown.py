@@ -9,6 +9,7 @@ added floor.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ from world2.eval.drive_breakdown import (
     replay_episode,
 )
 from world2.eval.planning_eval import planning_grid
+from world2.kaggle.artifacts import manifest_scalars
 from world2.stages import load_stage_config
 
 RUN = {"coverage_mask": True, "coverage_min_frac": 0.005, "goal_radius": 0.5, "max_steps": 40}
@@ -224,27 +226,39 @@ def _artifacts(
     proxy_commit: str = "abc",
     recorded: bool = False,
     means: np.ndarray = MEANS,
+    status: str | None = "done",
+    bound: bool = True,
+    copied: dict[str, Any] | None = None,
+    proxy_status: str | None = "done",
 ) -> tuple[Path, Path]:
     """A pulled run and its proxy folder. The run ran on splat centres ``MEANS`` (``recorded``: its metrics carry
-    ``replay_inputs`` with those files' hashes); the proxy folder holds ``means``, of the same commit."""
+    ``replay_inputs`` with those files' hashes); the proxy folder holds ``means``, of the same commit. The run's
+    record is as ``stages.run`` writes it: ``seconds`` in metrics.json, the manifest's scalar copy (``copied``
+    replaces it) and, when ``bound``, metrics.json's sha256 (a manifest written before review finding 6 has none)."""
     run, proxy = root / "jepa_plan_eval" / "simroom", root / "proxy" / "simroom"
     run.mkdir(parents=True)
     proxy.mkdir(parents=True)
     PROGRAM.save(proxy / "scene_program.json")
     _save_means(proxy, MEANS)
+    metrics = {**metrics, "seconds": 12.5}
     if recorded:
         metrics = {**metrics, "replay_inputs": _record(proxy)}
     if means is not MEANS:
         _save_means(proxy, means)
-    (proxy / "manifest.json").write_text(json.dumps({"stage": "proxy", "scene": "simroom", "commit": "abc"}))
+    proxy_manifest = {"stage": "proxy", "scene": "simroom", "commit": "abc", "status": proxy_status}
+    (proxy / "manifest.json").write_text(json.dumps(proxy_manifest))
     (run / "metrics.json").write_text(json.dumps(metrics))
     manifest = {
         "stage": "jepa_plan_eval",
         "scene": "simroom",
         "commit": "def",
+        "status": status,
         "config": RUN,
         "inputs": [{"stage": "proxy", "scene": "simroom", "commit": proxy_commit}],
+        "metrics": manifest_scalars(metrics) if copied is None else copied,
     }
+    if bound:
+        manifest["metrics_sha256"] = sha256_file(run / "metrics.json")
     (run / "manifest.json").write_text(json.dumps(manifest))
     return run, proxy
 
@@ -254,12 +268,19 @@ def test_the_cli_reads_pulled_folders_and_writes_strict_json(tmp_path: Path, cap
     out = tmp_path / "breakdown.json"
     assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
     report = json.loads(out.read_text())
-    assert report["schema"] == "world2.drive-breakdown/1" and report["scene"] == "simroom"
+    assert report["schema"] == "world2.drive-breakdown/2" and report["scene"] == "simroom"
+    assert report["run_status"] == "done" and report["complete"] is True
     assert report["inputs"]["proxy_commit"] == "abc" and len(report["inputs"]["splats_sha256"]) == 64
     assert report["blocks"]["planning"]["added_floor"]["n_episodes"] == 1
     # a run that stores no replay_inputs (every stored run): read as before, and it says what it assumed
-    assert report["verified"] == {"timing": False, "proxy_content": False} and len(report["caveats"]) == 3
-    assert "matched by commit and scene only" in report["caveats"][0]
+    assert report["verified"] == {
+        "metrics_sha256": True,
+        "metrics_scalars": True,
+        "timing": False,
+        "proxy_content": False,
+    }
+    assert len(report["caveats"]) == 3 and "matched by commit and scene only" in report["caveats"][0]
+    assert report["inputs"]["run_metrics_sha256"] == sha256_file(run / "metrics.json")
     # the run read another proxy: refused, exit 2, nothing written
     run, proxy = _artifacts(tmp_path / "b", {"planning": _block(ON_DEFAULT)}, proxy_commit="other")
     assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(tmp_path / "no.json")]) == 2
@@ -273,7 +294,7 @@ def test_a_recorded_run_refuses_other_proxy_content_of_its_commit(tmp_path: Path
     run, proxy = _artifacts(tmp_path / "a", metrics, recorded=True)
     assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
     report = json.loads(out.read_text())
-    assert report["verified"] == {"timing": True, "proxy_content": True} and report["caveats"] == []
+    assert all(report["verified"].values()) and len(report["verified"]) == 4 and report["caveats"] == []
     assert report["blocks"]["planning"]["episodes"][1]["default_free_step_frac"] < 1.0
     run, proxy = _artifacts(tmp_path / "b", metrics, recorded=True, means=DENSE)
     assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(tmp_path / "no.json")]) == 2
@@ -283,7 +304,7 @@ def test_a_recorded_run_refuses_other_proxy_content_of_its_commit(tmp_path: Path
     run, proxy = _artifacts(tmp_path / "c", metrics, means=DENSE)
     assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
     report = json.loads(out.read_text())
-    assert report["verified"] == {"timing": False, "proxy_content": False}
+    assert report["verified"]["timing"] is False and report["verified"]["proxy_content"] is False
     assert report["caveats"][0] == "the run records no proxy hashes, so the proxy is matched by commit and scene only"
     assert report["blocks"]["planning"]["episodes"][1]["default_free_step_frac"] == 1.0
 
@@ -293,6 +314,256 @@ def test_a_recorded_run_refuses_a_conflicting_tubelet(tmp_path: Path, capsys: An
     assert main(["--run", str(run), "--proxy", str(proxy), "--tubelet", "3", "--out", str(tmp_path / "no.json")]) == 2
     assert "tubelet 3 was asked for; the run recorded tubelet 2" in capsys.readouterr().err
     assert main(["--run", str(run), "--proxy", str(proxy), "--tubelet", "2", "--out", str(tmp_path / "ok.json")]) == 0
+
+
+@pytest.mark.parametrize("status", ["failed", "running", None])
+def test_a_folder_without_a_finished_run_is_refused_and_nothing_is_written(
+    tmp_path: Path, capsys: Any, status: str | None
+) -> None:
+    """A manifest that is not done or partial: a rerun that failed, one killed or still going, or no status. Its
+    config is another run's than the metrics.json beside it may be."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)}, status=status)
+    out = tmp_path / "no.json"
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert f"status {status!r}" in err and "nothing was written" in err and not out.exists()
+
+
+def _refusal(run: Path, proxy: Path, capsys: Any, out: Path) -> str:
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 2
+    assert not out.exists()
+    return str(capsys.readouterr().err)
+
+
+def test_metrics_that_are_not_the_runs_own_are_refused(tmp_path: Path, capsys: Any) -> None:
+    """The defect's shape: one run's manifest beside another run's metrics.json."""
+    other = json.dumps({"planning": _block(ONTO_ADDED), "seconds": 3.0})
+    out = tmp_path / "no.json"
+    run, proxy = _artifacts(tmp_path / "a", {"planning": _block(ON_DEFAULT)})
+    (run / "metrics.json").write_text(other)
+    assert "it is not the file this run wrote" in _refusal(run, proxy, capsys, out)
+    # a manifest from before the hash: its scalar copy does not match
+    run, proxy = _artifacts(tmp_path / "b", {"planning": _block(ON_DEFAULT)}, bound=False)
+    (run / "metrics.json").write_text(other)
+    assert "disagrees with the manifest's copy of ['seconds']" in _refusal(run, proxy, capsys, out)
+    # nothing ties them: no hash and no scalar copied
+    run, proxy = _artifacts(tmp_path / "c", {"planning": _block(ON_DEFAULT)}, bound=False, copied={})
+    assert "neither the sha256 of metrics.json nor any scalar" in _refusal(run, proxy, capsys, out)
+    # a finished manifest with no metrics.json
+    run, proxy = _artifacts(tmp_path / "d", {"planning": _block(ON_DEFAULT)})
+    (run / "metrics.json").unlink()
+    assert "there is no metrics.json" in _refusal(run, proxy, capsys, out)
+    # a proxy folder whose own run did not finish
+    run, proxy = _artifacts(tmp_path / "e", {"planning": _block(ON_DEFAULT)}, proxy_status="failed")
+    assert "the proxy's manifest reads status 'failed'" in _refusal(run, proxy, capsys, out)
+    # a proxy folder pulled without its splats (the stored living_room proxy-v3)
+    run, proxy = _artifacts(tmp_path / "f", {"planning": _block(ON_DEFAULT)})
+    (proxy / "splats.pt").unlink()
+    assert "has no splats.pt, which the replay reads" in _refusal(run, proxy, capsys, out)
+
+
+@pytest.mark.parametrize("text", ['{"stage": "jepa_plan_eval", "sta', "[1, 2]", ""])
+def test_a_malformed_run_manifest_is_refused_without_a_traceback(tmp_path: Path, capsys: Any, text: str) -> None:
+    """A manifest cut short (a copy or a pull broken off) or not a JSON object: exit 2, a reason, nothing written."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)})
+    (run / "manifest.json").write_text(text)
+    err = _refusal(run, proxy, capsys, tmp_path / "no.json")
+    assert "manifest.json is not" in err and "Traceback" not in err
+
+
+def test_the_legacy_tie_counts_only_the_scalars_a_manifest_copies(tmp_path: Path, capsys: Any) -> None:
+    """``manifest_scalars`` copies only top-level numbers, strings and booleans; a manifest whose ``metrics`` holds
+    nothing else (a list, a dict) ties no value of metrics.json, so with no hash it is refused, not read as legacy."""
+    metrics = {"planning": _block(ON_DEFAULT), "tags": ["a"]}
+    for i, copied in enumerate(({"tags": ["a"]}, {"planning": metrics["planning"]})):
+        run, proxy = _artifacts(tmp_path / str(i), metrics, bound=False, copied=copied)
+        assert "neither the sha256 of metrics.json nor any scalar" in _refusal(run, proxy, capsys, tmp_path / "no.json")
+
+
+@pytest.mark.parametrize("recorded", ["abc", "A" * 64, 5, None, ["0" * 64]])
+def test_a_malformed_metrics_sha256_is_refused_not_read_as_legacy(
+    tmp_path: Path, capsys: Any, recorded: object
+) -> None:
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)})
+    manifest = json.loads((run / "manifest.json").read_text())
+    (run / "manifest.json").write_text(json.dumps({**manifest, "metrics_sha256": recorded}))
+    assert "metrics_sha256" in (err := _refusal(run, proxy, capsys, tmp_path / "no.json"))
+    assert "is not a sha256" in err
+
+
+def test_out_may_not_name_a_file_the_breakdown_reads(tmp_path: Path, capsys: Any) -> None:
+    """``--out`` inside the run folder, the proxy folder or any ``_history`` folder: exit 2, every file as it was."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)})
+    (run / "_history" / "0001").mkdir(parents=True)
+    (run / "_history" / "0001" / "metrics.json").write_text("{}")
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    for out in (
+        run / "metrics.json",
+        run / "manifest.json",
+        run / "breakdown.json",
+        proxy / "x" / "breakdown.json",
+        run / "_history" / "0001" / "metrics.json",
+        tmp_path / "elsewhere" / "_history" / "breakdown.json",
+        run.parent / "simroom" / ".." / "simroom" / "breakdown.json",
+    ):
+        args = ["--run", str(run), "--proxy", str(proxy), "--out", str(out)]
+        assert main(args) == 2, out
+        err = capsys.readouterr().err
+        assert "--out" in err and "nothing was written" in err
+        assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+    # a run read from its history: the stage folder above it holds the record of a later run
+    entry = run / "_history" / "0001"
+    for name in ("manifest.json", "metrics.json"):
+        (entry / name).write_bytes((run / name).read_bytes())
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    assert main(["--run", str(entry), "--proxy", str(proxy), "--out", str(run / "metrics.json")]) == 2
+    assert "--out" in capsys.readouterr().err
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(tmp_path / "breakdown.json")]) == 0
+
+
+def _tree(root: Path) -> dict[str, object]:
+    """Every entry under ``root`` as it stands: a link by its target (never followed), a file by its bytes."""
+    seen: dict[str, object] = {}
+    for top, dirs, files in os.walk(root):
+        for name in [*dirs, *files]:
+            p = Path(top) / name
+            seen[p.relative_to(root).as_posix()] = (
+                os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else "folder"
+            )
+    return seen
+
+
+def _out_refused(run: Path, proxy: Path, out: Path, capsys: Any) -> None:
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 2, out
+    err = capsys.readouterr().err
+    assert "--out" in err and "nothing was written" in err, err
+
+
+def test_out_may_not_reach_an_input_folder_by_another_case(tmp_path: Path, capsys: Any) -> None:
+    """Codex round 2, P1: on a case-insensitive volume (APFS and NTFS by default) ``JEPA_PLAN_EVAL/SimRoom`` is the
+    run folder and ``_HISTORY`` its history folder. The guard compares folders by what they are, not by spelling."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)})
+    entry = run / "_history" / "0001"
+    entry.mkdir(parents=True)
+    for name in ("manifest.json", "metrics.json"):
+        (entry / name).write_bytes((run / name).read_bytes())
+    alias = tmp_path / "JEPA_PLAN_EVAL" / "SimRoom"
+    if not alias.is_dir():
+        pytest.skip("this volume is case-sensitive: no folder answers to another case")
+    before = _tree(tmp_path)
+    for out in (alias / "metrics.json", alias / "breakdown.json", tmp_path / "PROXY" / "simroom" / "b.json"):
+        _out_refused(run, proxy, out, capsys)
+        assert _tree(tmp_path) == before
+    # a run read from its history under another case: the stage folder above it is still held
+    _out_refused(run / "_HISTORY" / "0001", proxy, run / "metrics.json", capsys)
+    assert _tree(tmp_path) == before
+
+
+def test_out_may_not_lie_in_a_history_folder_of_any_case(tmp_path: Path, capsys: Any) -> None:
+    run, proxy = _artifacts(tmp_path / "in", {"planning": _block(ON_DEFAULT)})
+    before = _tree(tmp_path)
+    for out in (tmp_path / "out" / "_History" / "breakdown.json", tmp_path / "out" / "_HISTORY" / "1" / "b.json"):
+        _out_refused(run, proxy, out, capsys)
+        assert _tree(tmp_path) == before
+
+
+def test_out_may_not_be_a_link_or_another_name_of_an_input(tmp_path: Path, capsys: Any) -> None:
+    """Codex round 2, P1: an ``--out`` that is a symbolic link (to a file elsewhere, to nothing, to an input or to
+    the run folder), one under a linked folder, and one that is a hard link to a file the breakdown reads: exit 2,
+    every file and link as it was."""
+    run, proxy = _artifacts(tmp_path / "in", {"planning": _block(ON_DEFAULT)})
+    side = tmp_path / "side"
+    side.mkdir()
+    (side / "old.json").write_text("{}")
+    links = {"file": side / "old.json", "nothing": side / "gone.json", "metrics": run / "metrics.json", "run": run}
+    for name, target in links.items():
+        (side / f"to_{name}.json").symlink_to(target)
+    (side / "linked").symlink_to(run, target_is_directory=True)
+    os.link(run / "metrics.json", side / "same_as_metrics.json")
+    os.link(proxy / "scene_program.json", side / "same_as_program.json")
+    before = _tree(tmp_path)
+    outs = [*(side / f"to_{name}.json" for name in links), side / "linked" / "breakdown.json"]
+    for out in [*outs, side / "same_as_metrics.json", side / "same_as_program.json"]:
+        _out_refused(run, proxy, out, capsys)
+        assert _tree(tmp_path) == before
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(side / "fresh.json")]) == 0
+
+
+@pytest.mark.parametrize("name", ["splats.pt", "scene_program.json", "manifest.json"])
+def test_a_proxy_file_replaced_while_the_breakdown_reads_it_is_refused(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Codex round 2, P2: ``verified.proxy_content`` is about the bytes the replay used. A proxy file replaced after
+    it is hashed (here as the splats load: other splats, the program's bytes, the manifest's commit) is refused and
+    nothing is written."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT, ONTO_ADDED)}, recorded=True)
+    manifest = json.loads((proxy / "manifest.json").read_text())
+    replace = {
+        "splats.pt": lambda: _save_means(proxy, DENSE),
+        "scene_program.json": lambda: (proxy / name).write_bytes((proxy / name).read_bytes() + b" "),
+        "manifest.json": lambda: (proxy / name).write_text(json.dumps({**manifest, "commit": "other"})),
+    }[name]
+    real = torch.load
+
+    def load(*args: Any, **kw: Any) -> Any:
+        monkeypatch.setattr(torch, "load", real)
+        replace()
+        return real(*args, **kw)
+
+    monkeypatch.setattr(torch, "load", load)
+    err = _refusal(run, proxy, capsys, tmp_path / "no.json")
+    assert f"{name} changed while the breakdown read it" in err
+
+
+NO_CONFIG = object()
+
+
+@pytest.mark.parametrize("config", [NO_CONFIG, None, [], "coverage", 5], ids=["absent", "null", "list", "str", "int"])
+def test_a_run_manifest_without_a_config_object_is_refused(tmp_path: Path, capsys: Any, config: object) -> None:
+    """Codex round 2: a run manifest whose ``config`` is missing or not an object gives no settings for the replay;
+    reading it as the defaults (coverage 0.1 among them) would replay another run than the one recorded."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)})
+    manifest = json.loads((run / "manifest.json").read_text())
+    if config is NO_CONFIG:
+        del manifest["config"]
+    else:
+        manifest["config"] = config
+    (run / "manifest.json").write_text(json.dumps(manifest))
+    err = _refusal(run, proxy, capsys, tmp_path / "no.json")
+    assert "config" in err and "the replay would use the defaults" in err
+
+
+@pytest.mark.parametrize(("status", "complete"), [("done", False), ("partial", True), ("partial", None)])
+def test_a_status_that_contradicts_complete_is_refused(
+    tmp_path: Path, capsys: Any, status: str, complete: bool | None
+) -> None:
+    """``run`` writes ``partial`` exactly when metrics.json reads ``complete: false``. A record that reads otherwise
+    is not one run's whole record, and the report's ``complete`` would take one side of it: refused, both named."""
+    metrics = {"planning": _block(ON_DEFAULT), **({} if complete is None else {"complete": complete})}
+    run, proxy = _artifacts(tmp_path, metrics, status=status)
+    err = _refusal(run, proxy, capsys, tmp_path / "no.json")
+    shown = "absent" if complete is None else repr(complete)
+    assert f"status {status!r}" in err and f"complete {shown}" in err and "contradict" in err
+
+
+def test_a_legacy_or_partial_run_is_read_and_says_how_far_it_is_checked(tmp_path: Path) -> None:
+    out = tmp_path / "breakdown.json"
+    # written before the hash (the stored runs): tied by the scalars the manifest copied, which match
+    run, proxy = _artifacts(tmp_path / "a", {"planning": _block(ON_DEFAULT)}, bound=False)
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
+    report = json.loads(out.read_text())
+    assert report["verified"]["metrics_sha256"] is False and report["verified"]["metrics_scalars"] is True
+    assert report["caveats"][0].startswith("the manifest records no sha256 of metrics.json")
+    assert "only by the 1 scalars it copied" in report["caveats"][0] and report["complete"] is True
+    # a partial run: read as itself, and marked incomplete
+    block = {**_block(ON_DEFAULT), "n_budget_unexecuted_goals": 3}
+    run, proxy = _artifacts(tmp_path / "b", {"planning": block, "complete": False}, status="partial")
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
+    report = json.loads(out.read_text())
+    assert report["run_status"] == "partial" and report["complete"] is False
+    assert report["caveats"][0].startswith("the run is incomplete (status 'partial')")
+    assert report["blocks"]["planning"]["n_budget_unexecuted_goals"] == 3
 
 
 def _plan(goals: list[tuple[np.ndarray, np.ndarray]], cem: Any, **kw: Any) -> dict[str, Any]:
@@ -387,3 +658,119 @@ def test_a_successful_stop_replays_as_the_executor_counted_it(
     )["blocks"]["planning"]
     assert block["default_floor"] == {"n_episodes": 1, "n_success": 1, "success_rate": 1.0}
     assert block["episodes"][0]["n_positions"] == 1 + 2 * n_actions
+
+
+# ---- the stage lifecycle (review finding 6): a finished run, then a rerun of another config ----------------------
+
+PLAN = ["n_goals=2", "max_steps=4", "image=[64,48]", "cem.horizon=3", "cem.n_samples=16", "cem.n_elite=4"]
+PLAN += ["cem.n_iter=1", "clip_len=8"]
+
+
+@pytest.fixture(scope="module")
+def planned(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """SimRoom's proxy and upstream stages at tiny settings (as ``test_planning_validity``), then a finished
+    ``jepa_plan_eval`` at coverage cut 0.1."""
+    import s2_golden as golden
+
+    from world2 import stages
+    from world2.common.budget import TimeBudget
+    from world2.common.paths import Workspace
+
+    root = tmp_path_factory.mktemp("breakdown_lifecycle")
+    ws = Workspace(root)
+    golden._write_proxy(ws, "simroom")
+    overrides = {
+        "rollouts": ["n_rollouts=4", "duration_s=1.5", "image_w=64", "image_h=48"],
+        "jepa_features": [],
+        "jepa_train": ["train.steps=20", "train.checkpoint_every=20", "train.log_every=10"],
+        "jepa_plan_eval": [*PLAN, "coverage_min_frac=0.1"],
+    }
+    for st, ov in overrides.items():
+        stages.run(st, "simroom", stages.load_stage_config(st, "simroom", ov), ws, TimeBudget.unlimited())
+    return root
+
+
+class _Killed(BaseException):
+    """What the stage cannot catch: Ctrl-C, or the session's end."""
+
+
+def _rerun(root: Path, monkeypatch: pytest.MonkeyPatch, plan_protocol: Any) -> tuple[Path, Path, dict[str, bytes]]:
+    """``jepa_plan_eval`` again at cut 0.005 on a copy of ``planned``, with ``plan_protocol`` in place of the
+    stage's; (run dir, proxy dir, the first run's record files as they were)."""
+    from world2 import stages
+    from world2.common.budget import TimeBudget
+    from world2.common.paths import Workspace
+
+    ws = Workspace(root)
+    run, proxy = ws.stage_dir("jepa_plan_eval", "simroom", create=False), ws.stage_dir("proxy", "simroom", create=False)
+    before = {name: (run / name).read_bytes() for name in ("manifest.json", "metrics.json")}
+    monkeypatch.setattr(stages, "plan_protocol", plan_protocol)
+    cfg = stages.load_stage_config("jepa_plan_eval", "simroom", [*PLAN, "coverage_min_frac=0.005"])
+    stages.run("jepa_plan_eval", "simroom", cfg, ws, TimeBudget.unlimited())
+    return run, proxy, before
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("crash", "status"), [(RuntimeError("planner crashed"), "failed"), (_Killed(), "running")], ids=["fails", "killed"]
+)
+def test_a_rerun_that_dies_is_refused_and_keeps_the_run_before_it(
+    planned: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: Any,
+    crash: BaseException,
+    status: str,
+) -> None:
+    import shutil
+
+    from world2.kaggle.artifacts import read_manifest
+
+    def die(*args: Any, **kwargs: Any) -> Any:
+        raise crash
+
+    root = Path(shutil.copytree(planned, tmp_path / "ws"))
+    with pytest.raises(type(crash)):
+        _rerun(root, monkeypatch, die)
+    run = root / "artifacts" / "jepa_plan_eval" / "simroom"
+    proxy = root / "artifacts" / "proxy" / "simroom"
+    manifest = read_manifest(run)
+    assert manifest is not None and manifest["status"] == status
+    assert manifest["config"]["coverage_min_frac"] == 0.005
+    out = tmp_path / "breakdown.json"
+    # the folder's manifest is the dead rerun's: no breakdown, nothing written
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 2
+    assert f"status '{status}'" in capsys.readouterr().err and not out.exists()
+    # the finished run is kept whole, apart, and still reads as itself
+    (kept,) = sorted((run / "_history").iterdir())
+    assert {p.name: p.read_bytes() for p in kept.iterdir()} == {
+        "manifest.json": (planned / "artifacts" / "jepa_plan_eval" / "simroom" / "manifest.json").read_bytes(),
+        "metrics.json": (planned / "artifacts" / "jepa_plan_eval" / "simroom" / "metrics.json").read_bytes(),
+    }
+    assert main(["--run", str(kept), "--proxy", str(proxy), "--out", str(out)]) == 0
+    report = json.loads(out.read_text())
+    assert report["schema"] == "world2.drive-breakdown/2"
+    assert report["coverage_min_frac"]["run"] == 0.1 and report["run_status"] == "done" and report["complete"]
+    assert report["verified"]["metrics_sha256"] is True and report["verified"]["metrics_scalars"] is True
+
+
+@pytest.mark.slow
+def test_a_partial_rerun_reads_as_itself_and_says_it_is_incomplete(
+    planned: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    from world2 import stages
+
+    orig = stages.plan_protocol
+    root = Path(shutil.copytree(planned, tmp_path / "ws"))
+    run, proxy, before = _rerun(root, monkeypatch, lambda *a, **k: orig(*a, **{**k, "should_stop": lambda: True}))
+    out = tmp_path / "breakdown.json"
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
+    report = json.loads(out.read_text())
+    assert report["coverage_min_frac"]["run"] == 0.005
+    assert report["run_status"] == "partial" and report["complete"] is False
+    assert any("incomplete" in c for c in report["caveats"])
+    assert report["verified"]["metrics_sha256"] is True
+    (kept,) = sorted((run / "_history").iterdir())
+    assert {p.name: p.read_bytes() for p in kept.iterdir()} == before
