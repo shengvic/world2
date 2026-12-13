@@ -56,6 +56,8 @@ class StageContext:
         self.manifest_extra: dict[str, Any] = {}  # top-level manifest blocks beside ``config`` (write_manifest)
         # Lists and nested values for the manifest's ``diagnostics`` key, kept on success and on failure.
         self.diagnostics: dict[str, Any] = {}
+        # The descriptor that holds ``out`` for this run (``_sole_run``), passed to shard children; None without one.
+        self.lock_fd: int | None = None
 
     def input(self, stage: str, required: bool = True) -> Path | None:
         d = find_input(stage, self.scene, self.ws)
@@ -1124,13 +1126,16 @@ def _encoder_device(ctx: StageContext, enc: Any) -> str:
 def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
     """One child process per GPU (``CUDA_VISIBLE_DEVICES=i``) running this stage with
     ``shard=i, n_shards=n_gpus`` into the same output folder under this run's deadline; returns the
-    exit codes once every child is done."""
+    exit codes once every child is done. Each child's config reads ``shard_child`` true, so it records nothing and
+    takes no lock, and it inherits the run's locked descriptor (``ctx.lock_fd``), so the folder stays held while
+    any child runs, even past its parent. Without a lock (the warning of ``_sole_run``) children launch as before."""
     import subprocess
     import sys
 
+    keep = () if ctx.lock_fd is None else (ctx.lock_fd,)
     procs: list[subprocess.Popen[bytes]] = []
     for i in range(n_gpus):
-        cfg_i = {**ctx.cfg, "shard": i, "n_shards": n_gpus, "n_gpus": 1}
+        cfg_i = {**ctx.cfg, "shard": i, "n_shards": n_gpus, "n_gpus": 1, SHARD_CHILD: True}
         cfg_path = ctx.out / f"shard{i}_config.json"
         save_json(cfg_path, cfg_i)
         cmd = [sys.executable, "-m", "world2.kaggle.stage", "--stage", ctx.stage, "--scene", ctx.scene]
@@ -1141,7 +1146,7 @@ def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
         roots = [str(ctx.ws.artifacts), *filter(None, os.environ.get("WORLD2_INPUT_ROOTS", "").split(os.pathsep))]
         env["WORLD2_INPUT_ROOTS"] = os.pathsep.join(roots)
         log.info("shard %d/%d: %s", i, n_gpus, " ".join(cmd))
-        procs.append(subprocess.Popen(cmd, env=env))
+        procs.append(subprocess.Popen(cmd, env=env, pass_fds=keep))
     codes = [p.wait() for p in procs]
     for i, c in enumerate(codes):
         if c != 0:
@@ -2914,46 +2919,61 @@ def _edit_scan(ctx: StageContext) -> dict[str, Any]:
 
 
 SHARDED = ("rollouts", "jepa_features")  # the stages whose run splits into one child per GPU (`_launch_shards`)
+SHARD_CHILD = "shard_child"  # the config key `_launch_shards` sets, and only it: this run is one part of a parent's
 
 
 @contextlib.contextmanager
-def _sole_run(stage_dir: Path, what: str) -> Iterator[None]:
-    """Hold ``stage_dir`` for one run: a second run into it stops before it moves or writes anything. A folder
-    that takes no lock runs with a warning, and one run at a time is then the operator's to keep."""
+def _sole_run(stage_dir: Path, what: str) -> Iterator[int | None]:
+    """Hold ``stage_dir`` for one run: a second run into it stops before it moves or writes anything. Gives the
+    locked descriptor, which ``_launch_shards`` passes to each shard child: the lock belongs to the open file, so it
+    holds until the run and every child have closed it, and a child that outlives its parent keeps the folder held.
+    It is never unlocked by hand (``LOCK_UN`` would free it for the children too). A folder that cannot be opened or
+    takes no lock gives None and runs with a warning, and one run at a time is then the operator's to keep."""
     import fcntl
 
-    fd = os.open(stage_dir, os.O_RDONLY)
+    def unlocked(e: OSError) -> None:
+        log.warning("%s takes no lock (%r): nothing stops a second run of %s; run one at a time", stage_dir, e, what)
+
     try:
+        fd = os.open(stage_dir, os.O_RDONLY)
+    except OSError as e:
+        unlocked(e)
+        fd = None
+    if fd is None:
+        yield None
+        return
+    try:
+        held: int | None = fd
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError(f"another run of {what} holds {stage_dir}; this run moved and wrote nothing") from None
         except OSError as e:
-            log.warning(
-                "%s takes no lock (%r): nothing stops a second run of %s; run one at a time", stage_dir, e, what
-            )
-        yield
+            unlocked(e)
+            held = None
+        yield held
     finally:
-        os.close(fd)  # closing the descriptor releases the lock
+        os.close(fd)  # the run's own hold ends here; a shard child still running holds the lock until it exits
 
 
 def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget: TimeBudget) -> dict[str, Any]:
     """One run of a stage into ``artifacts/<stage>/<scene>/``, holding the folder (``_sole_run``). The record a run
     before it left there moves to ``_history/<n>`` first (``preserve_record``), so this run's manifest never stands
     beside another run's metrics.json; a done or partial manifest records the sha256 of the metrics.json written
-    beside it. A shard child (``shard``/``n_shards`` of a stage in ``SHARDED``) is one part of its parent's run:
-    it writes its part and no record, and leaves the folder to the parent, which holds it."""
+    beside it. A shard child (a stage in ``SHARDED`` whose config reads ``shard_child`` true, which only
+    ``_launch_shards`` sets) is one part of its parent's run: it writes its part and no record, and takes no lock,
+    since it holds its parent's. Any other run, ``n_shards`` given or not, is recorded and locked."""
     fn = REGISTRY[stage_name]
     ctx = StageContext(stage_name, scene, cfg, ws, budget)
-    if stage_name in SHARDED and int(cfg.get("n_shards", 1)) > 1:
+    if stage_name in SHARDED and cfg.get(SHARD_CHILD) is True:
         return fn(ctx)
-    with _sole_run(ctx.out, f"{stage_name}/{scene}"):
+    with _sole_run(ctx.out, f"{stage_name}/{scene}") as ctx.lock_fd:
         return _recorded_run(ctx, fn)
 
 
 def _recorded_run(ctx: StageContext, fn: StageFn) -> dict[str, Any]:
     from world2.common.io import sha256_file
-    from world2.kaggle.artifacts import manifest_scalars, preserve_record, write_manifest
+    from world2.kaggle.artifacts import finished_status, manifest_scalars, preserve_record, write_manifest
 
     stage_name, scene, cfg = ctx.stage, ctx.scene, ctx.cfg
     started = time.time()
@@ -2975,7 +2995,7 @@ def _recorded_run(ctx: StageContext, fn: StageFn) -> dict[str, Any]:
             diagnostics=ctx.diagnostics,
         )
         raise
-    status = "done" if metrics.get("complete", True) else "partial"
+    status = finished_status(metrics)
     metrics["seconds"] = time.time() - started
     save_json(ctx.out / "metrics.json", metrics)
     write_manifest(

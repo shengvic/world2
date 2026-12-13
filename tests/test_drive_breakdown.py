@@ -9,6 +9,7 @@ added floor.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -419,6 +420,131 @@ def test_out_may_not_name_a_file_the_breakdown_reads(tmp_path: Path, capsys: Any
     assert "--out" in capsys.readouterr().err
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
     assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(tmp_path / "breakdown.json")]) == 0
+
+
+def _tree(root: Path) -> dict[str, object]:
+    """Every entry under ``root`` as it stands: a link by its target (never followed), a file by its bytes."""
+    seen: dict[str, object] = {}
+    for top, dirs, files in os.walk(root):
+        for name in [*dirs, *files]:
+            p = Path(top) / name
+            seen[p.relative_to(root).as_posix()] = (
+                os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else "folder"
+            )
+    return seen
+
+
+def _out_refused(run: Path, proxy: Path, out: Path, capsys: Any) -> None:
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 2, out
+    err = capsys.readouterr().err
+    assert "--out" in err and "nothing was written" in err, err
+
+
+def test_out_may_not_reach_an_input_folder_by_another_case(tmp_path: Path, capsys: Any) -> None:
+    """Codex round 2, P1: on a case-insensitive volume (APFS and NTFS by default) ``JEPA_PLAN_EVAL/SimRoom`` is the
+    run folder and ``_HISTORY`` its history folder. The guard compares folders by what they are, not by spelling."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)})
+    entry = run / "_history" / "0001"
+    entry.mkdir(parents=True)
+    for name in ("manifest.json", "metrics.json"):
+        (entry / name).write_bytes((run / name).read_bytes())
+    alias = tmp_path / "JEPA_PLAN_EVAL" / "SimRoom"
+    if not alias.is_dir():
+        pytest.skip("this volume is case-sensitive: no folder answers to another case")
+    before = _tree(tmp_path)
+    for out in (alias / "metrics.json", alias / "breakdown.json", tmp_path / "PROXY" / "simroom" / "b.json"):
+        _out_refused(run, proxy, out, capsys)
+        assert _tree(tmp_path) == before
+    # a run read from its history under another case: the stage folder above it is still held
+    _out_refused(run / "_HISTORY" / "0001", proxy, run / "metrics.json", capsys)
+    assert _tree(tmp_path) == before
+
+
+def test_out_may_not_lie_in_a_history_folder_of_any_case(tmp_path: Path, capsys: Any) -> None:
+    run, proxy = _artifacts(tmp_path / "in", {"planning": _block(ON_DEFAULT)})
+    before = _tree(tmp_path)
+    for out in (tmp_path / "out" / "_History" / "breakdown.json", tmp_path / "out" / "_HISTORY" / "1" / "b.json"):
+        _out_refused(run, proxy, out, capsys)
+        assert _tree(tmp_path) == before
+
+
+def test_out_may_not_be_a_link_or_another_name_of_an_input(tmp_path: Path, capsys: Any) -> None:
+    """Codex round 2, P1: an ``--out`` that is a symbolic link (to a file elsewhere, to nothing, to an input or to
+    the run folder), one under a linked folder, and one that is a hard link to a file the breakdown reads: exit 2,
+    every file and link as it was."""
+    run, proxy = _artifacts(tmp_path / "in", {"planning": _block(ON_DEFAULT)})
+    side = tmp_path / "side"
+    side.mkdir()
+    (side / "old.json").write_text("{}")
+    links = {"file": side / "old.json", "nothing": side / "gone.json", "metrics": run / "metrics.json", "run": run}
+    for name, target in links.items():
+        (side / f"to_{name}.json").symlink_to(target)
+    (side / "linked").symlink_to(run, target_is_directory=True)
+    os.link(run / "metrics.json", side / "same_as_metrics.json")
+    os.link(proxy / "scene_program.json", side / "same_as_program.json")
+    before = _tree(tmp_path)
+    outs = [*(side / f"to_{name}.json" for name in links), side / "linked" / "breakdown.json"]
+    for out in [*outs, side / "same_as_metrics.json", side / "same_as_program.json"]:
+        _out_refused(run, proxy, out, capsys)
+        assert _tree(tmp_path) == before
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(side / "fresh.json")]) == 0
+
+
+@pytest.mark.parametrize("name", ["splats.pt", "scene_program.json", "manifest.json"])
+def test_a_proxy_file_replaced_while_the_breakdown_reads_it_is_refused(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Codex round 2, P2: ``verified.proxy_content`` is about the bytes the replay used. A proxy file replaced after
+    it is hashed (here as the splats load: other splats, the program's bytes, the manifest's commit) is refused and
+    nothing is written."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT, ONTO_ADDED)}, recorded=True)
+    manifest = json.loads((proxy / "manifest.json").read_text())
+    replace = {
+        "splats.pt": lambda: _save_means(proxy, DENSE),
+        "scene_program.json": lambda: (proxy / name).write_bytes((proxy / name).read_bytes() + b" "),
+        "manifest.json": lambda: (proxy / name).write_text(json.dumps({**manifest, "commit": "other"})),
+    }[name]
+    real = torch.load
+
+    def load(*args: Any, **kw: Any) -> Any:
+        monkeypatch.setattr(torch, "load", real)
+        replace()
+        return real(*args, **kw)
+
+    monkeypatch.setattr(torch, "load", load)
+    err = _refusal(run, proxy, capsys, tmp_path / "no.json")
+    assert f"{name} changed while the breakdown read it" in err
+
+
+NO_CONFIG = object()
+
+
+@pytest.mark.parametrize("config", [NO_CONFIG, None, [], "coverage", 5], ids=["absent", "null", "list", "str", "int"])
+def test_a_run_manifest_without_a_config_object_is_refused(tmp_path: Path, capsys: Any, config: object) -> None:
+    """Codex round 2: a run manifest whose ``config`` is missing or not an object gives no settings for the replay;
+    reading it as the defaults (coverage 0.1 among them) would replay another run than the one recorded."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)})
+    manifest = json.loads((run / "manifest.json").read_text())
+    if config is NO_CONFIG:
+        del manifest["config"]
+    else:
+        manifest["config"] = config
+    (run / "manifest.json").write_text(json.dumps(manifest))
+    err = _refusal(run, proxy, capsys, tmp_path / "no.json")
+    assert "config" in err and "the replay would use the defaults" in err
+
+
+@pytest.mark.parametrize(("status", "complete"), [("done", False), ("partial", True), ("partial", None)])
+def test_a_status_that_contradicts_complete_is_refused(
+    tmp_path: Path, capsys: Any, status: str, complete: bool | None
+) -> None:
+    """``run`` writes ``partial`` exactly when metrics.json reads ``complete: false``. A record that reads otherwise
+    is not one run's whole record, and the report's ``complete`` would take one side of it: refused, both named."""
+    metrics = {"planning": _block(ON_DEFAULT), **({} if complete is None else {"complete": complete})}
+    run, proxy = _artifacts(tmp_path, metrics, status=status)
+    err = _refusal(run, proxy, capsys, tmp_path / "no.json")
+    shown = "absent" if complete is None else repr(complete)
+    assert f"status {status!r}" in err and f"complete {shown}" in err and "contradict" in err
 
 
 def test_a_legacy_or_partial_run_is_read_and_says_how_far_it_is_checked(tmp_path: Path) -> None:

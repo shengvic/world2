@@ -132,14 +132,30 @@ def read_manifest(stage_dir: Path) -> dict[str, Any] | None:
 
 # ---- one run's record, and the runs before it (review finding 6) -------------------------------------------------
 #
-# A stage folder's record is its manifest.json and metrics.json. ``run`` moves the record already there into
+# A stage folder's record is its manifest.json and metrics.json, and the summaries its shard children wrote
+# (``shard<i>_metrics.json``, read by the parent into its metrics). ``run`` moves the record already there into
 # ``_history/<n>`` before it writes its own, so a rerun that fails or is killed leaves the run before it whole, under
-# its own manifest, where no reader takes it for the folder's run. Data files a stage writes stay where they are.
+# its own manifest, where no reader takes it for the folder's run, and a rerun's parent reads no summary of the run
+# before. Data files a stage writes stay where they are.
 
 HISTORY = "_history"
 RECORD = ("manifest.json", "metrics.json")  # moved manifest first: a move cut short leaves no manifest without metrics
+SHARD_SUMMARY = re.compile(r"shard\d+_metrics\.json")
 FINISHED = ("done", "partial")
 SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _record_files(stage_dir: Path) -> list[str]:
+    """The record files in ``stage_dir``, in the order they move: ``RECORD``, then the shard summaries."""
+    names = sorted(p.name for p in stage_dir.iterdir()) if stage_dir.is_dir() else []
+    shards = [name for name in names if SHARD_SUMMARY.fullmatch(name)]
+    return [name for name in (*RECORD, *shards) if (stage_dir / name).is_file()]
+
+
+def finished_status(metrics: Mapping[str, Any]) -> str:
+    """The status ``run`` writes for a run that returned ``metrics``: ``partial`` exactly when ``complete`` reads
+    false, ``done`` otherwise (``complete`` true or absent)."""
+    return "done" if metrics.get("complete", True) else "partial"
 
 
 def _history_entries(stage_dir: Path) -> list[Path]:
@@ -161,17 +177,19 @@ def preserve_record(stage_dir: Path) -> Path | None:
     """Move the record in ``stage_dir`` (the run before this one) to ``_history/<n>``, numbered after the newest
     entry; the entry, or None when the folder holds no record.
 
-    Moves only, with ``os.replace`` and ``rename`` inside one folder: nothing is copied, overwritten or deleted. A
-    move cut short leaves ``_history/.incoming``; the next call finishes it first, as its own entry."""
+    Moves only, with ``os.replace`` and ``rename`` inside one folder: nothing is copied, overwritten or deleted. The
+    shard summaries move with the record, after it. A move cut short leaves ``_history/.incoming``; the next call
+    finishes it first: into one entry with what is left of it in the folder, or as its own entry when the folder
+    holds a file of that name again (a newer record)."""
     history = stage_dir / HISTORY
     incoming = history / ".incoming"
     if incoming.is_dir():
         held = {p.name for p in incoming.iterdir()}
         if not held:
             incoming.rmdir()
-        elif held & {n for n in RECORD if (stage_dir / n).is_file()}:
+        elif held & set(_record_files(stage_dir)):
             _file_incoming(stage_dir, incoming)  # the folder holds a newer record: the cut-short move stays apart
-    present = [n for n in RECORD if (stage_dir / n).is_file()]
+    present = _record_files(stage_dir)
     if not present and not incoming.is_dir():
         return None
     incoming.mkdir(parents=True, exist_ok=True)
@@ -220,15 +238,20 @@ def _same(a: Any, b: Any) -> bool:
 
 def read_run_record(stage_dir: Path) -> RunRecord:
     """The finished run in ``stage_dir``, or :class:`RecordError` naming why there is none: a manifest that is not a
-    JSON object or not done or partial (failed, still running, killed, or no status), no metrics.json, a
-    ``metrics_sha256`` that is not a sha256 or not the file's, a metrics.json that disagrees with a value the manifest
-    copied from it, or a manifest that records neither the sha256 nor any scalar (``manifest_scalars``) of it."""
+    JSON object, whose ``metrics`` is present and not an object, or that is not done or partial (failed, still
+    running, killed, or no status), no metrics.json, a ``metrics_sha256`` that is not a sha256 or not the file's, a
+    metrics.json that disagrees with a value the manifest copied from it, a manifest that records neither the sha256
+    nor any scalar (``manifest_scalars``) of it, or a status that contradicts the file's ``complete``
+    (:func:`finished_status`)."""
     manifest = read_manifest(stage_dir)
     if manifest is None:
         raise RecordError(f"{stage_dir}: no manifest.json")
+    copied = manifest.get("metrics", {})
+    if not isinstance(copied, dict):
+        raise RecordError(f"{stage_dir}: the manifest's metrics {copied!r} is not a JSON object")
     status = manifest.get("status")
     if status not in FINISHED:
-        error = (manifest.get("metrics") or {}).get("error") if status == "failed" else None
+        error = copied.get("error") if status == "failed" else None
         raise RecordError(
             f"{stage_dir}: the manifest reads status {status!r}{f' ({error})' if error else ''}, not done or "
             f"partial, so the folder holds no finished run (a run before it, if any, is under {HISTORY}/)"
@@ -255,9 +278,6 @@ def read_run_record(stage_dir: Path) -> RunRecord:
         raise RecordError(f"{path} is not JSON: {e}") from None
     if not isinstance(metrics, dict):
         raise RecordError(f"{path} is not a JSON object")
-    copied = manifest.get("metrics") or {}
-    if not isinstance(copied, dict):
-        raise RecordError(f"{stage_dir}: the manifest's metrics is not a JSON object")
     differ = sorted(k for k, v in copied.items() if k not in metrics or not _same(v, metrics[k]))
     if differ:
         raise RecordError(
@@ -269,5 +289,11 @@ def read_run_record(stage_dir: Path) -> RunRecord:
         raise RecordError(
             f"{stage_dir}: the manifest records neither the sha256 of metrics.json nor any scalar copied from it, so "
             "nothing ties metrics.json to the config this run's manifest holds"
+        )
+    if status != finished_status(metrics):
+        shown = repr(metrics["complete"]) if "complete" in metrics else "absent"
+        raise RecordError(
+            f"{stage_dir}: the manifest reads status {status!r}, but metrics.json reads complete {shown}; the two "
+            "contradict (a run writes partial exactly when complete is false), so they are not one run's record"
         )
     return RunRecord(manifest, metrics, digest, recorded is not None, n_scalars)
