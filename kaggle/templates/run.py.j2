@@ -3,10 +3,12 @@
 import glob
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.parse
 from typing import NoReturn
@@ -41,8 +43,8 @@ def is_sha(text: str) -> bool:
 
 
 def dataset_commit(folder: str) -> str:
-    """The commit in the COMMIT file `world2 kaggle src` writes beside world2-src.tgz (looked for from ``folder`` up
-    to /kaggle/input). Without one the source is of unknown commit, and the kernel stops."""
+    """The commit the COMMIT file `world2 kaggle src` writes beside world2-src.tgz declares (looked for in ``folder``,
+    then upward below /kaggle/input). Without one the source is of unknown commit, and the kernel stops."""
     while folder.startswith("/kaggle/input/"):
         path = os.path.join(folder, "COMMIT")
         if os.path.isfile(path):
@@ -73,7 +75,8 @@ def git(*args: str, token: str = "") -> str:
     """Run git without a shell and stop the kernel if it fails. git gets none of the session's GIT_* variables (its
     tracing prints the variables it is told to), no prompt program and no user or system configuration. A token
     reaches git only through the credential helper, for the host of GIT_URL; the empty helper before it switches off
-    any other one (a `store` helper would save the token). What git says reaches this log with the token masked."""
+    any other one (a `store` helper would save the token). git's stderr reaches this log with the token masked; its
+    stdout is returned, not printed."""
     command = "git " + " ".join(args)
     note = " (GH_TOKEN through the credential helper)" if token else ""
     print(f"[run +{time.time() - T0:6.0f}s] $ {command}{note}", flush=True)
@@ -99,15 +102,16 @@ for u in UPSTREAM:
     print("[run] upstream input:", u, os.path.exists(f"/kaggle/input/{u}"), flush=True)
 
 # 1. source code (kept out of /kaggle/working so it is not saved as kernel output) ----------------
-src_dir = "/kaggle/tmp/src" if os.path.isdir("/kaggle/tmp") else "/tmp/world2-src"
-if os.path.exists(src_dir):  # a source an earlier run left here (a reused session) would mix into this one
-    shutil.rmtree(src_dir)
-os.makedirs(src_dir)
+# a new folder of this run's own: a source an earlier run left (a reused session) never mixes in, and nothing that
+# exists is removed
+src_dir = tempfile.mkdtemp(prefix="world2-src-", dir="/kaggle/tmp" if os.path.isdir("/kaggle/tmp") else None)
 repo = os.path.join(src_dir, "world2")
+print("[run] source folder:", src_dir, flush=True)
 for mount in sorted(glob.glob("/kaggle/input/*")):
     print("[run] input:", mount, sorted(os.listdir(mount))[:8] if os.path.isdir(mount) else "", flush=True)
 # the world2-src dataset holds world2-src.tgz (or, if Kaggle extracted it, a world2/ folder) and a COMMIT file.
-# The stage records the commit of the source it runs; with a pinned world2-src version that can differ from COMMIT.
+# The stage records the commit its source declares (COMMIT; git's HEAD on the git path), which with a pinned
+# world2-src version can differ from the commit this kernel was rendered at.
 tgz = sorted(glob.glob("/kaggle/input/**/world2-src.tgz", recursive=True))
 extracted = sorted(glob.glob("/kaggle/input/**/world2/pyproject.toml", recursive=True))
 if SOURCE == "dataset" and tgz:
@@ -115,7 +119,8 @@ if SOURCE == "dataset" and tgz:
     source_commit = dataset_commit(os.path.dirname(tgz[0]))
     with tarfile.open(tgz[0]) as t:
         # `git archive` names the commit it archived on every file (pax comment) and `world2 kaggle src` writes
-        # COMMIT from the same SHA: an archive that names another commit, or none, is not the source COMMIT names
+        # COMMIT from the same SHA: an archive that names another commit, or none, is not the source COMMIT names.
+        # This catches a mistake, not a forgery: whoever can write the dataset can write both names.
         archived = sorted({m.pax_headers.get("comment", "") for m in t.getmembers()})
         if archived != [source_commit]:
             names = ", ".join(a[:40] or "no commit" for a in archived) or "nothing"
@@ -154,7 +159,7 @@ if source_commit != COMMIT:
         "(a pinned or older world2-src version). The stage records the source's commit.",
         flush=True,
     )
-sh(f"pip install --quiet --disable-pip-version-check {repo}")
+sh(f"pip install --quiet --disable-pip-version-check {shlex.quote(repo)}")
 os.environ["WORLD2_COMMIT"] = source_commit
 EXTRA_PIP = {{ extra_pip_json }}
 if EXTRA_PIP:
