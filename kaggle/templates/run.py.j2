@@ -3,10 +3,12 @@
 import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
 import time
+import urllib.parse
 from typing import NoReturn
 
 STAGE = "{{ stage }}"
@@ -18,8 +20,8 @@ SOURCE = "{{ source }}"
 GIT_URL = "{{ git_url }}"
 NEEDS_GPU_STACK = {{ "True" if needs_gpu_stack else "False" }}
 UPSTREAM = {{ upstream | tojson }}
-# git asks this helper for the GH_TOKEN secret, which only the git process holds, in its environment: the token is
-# never in a URL, a command line, this log or .git/config
+# git asks this helper for the GH_TOKEN secret, which only the git process holds, in its environment, and only for
+# the host of GIT_URL: the token is never in a URL, a command line, this log or .git/config
 CREDENTIAL_HELPER = '!f() { test "$1" = get && printf "username=x-access-token\\npassword=%s\\n" "$WORLD2_GH_TOKEN"; }; f'
 T0 = time.time()
 
@@ -44,8 +46,8 @@ def dataset_commit(folder: str) -> str:
     while folder.startswith("/kaggle/input/"):
         path = os.path.join(folder, "COMMIT")
         if os.path.isfile(path):
-            with open(path) as f:
-                commit = f.read().strip()
+            with open(path, "rb") as f:
+                commit = f.read().decode("ascii", errors="backslashreplace").strip()
             if not is_sha(commit):
                 fail(f"{path} holds {commit[:60]!r}, not a commit SHA. Re-run `make kaggle-src`, then push again.")
             return commit
@@ -68,17 +70,23 @@ def github_token() -> str:
 
 
 def git(*args: str, token: str = "") -> str:
-    """Run git without a shell and stop the kernel if it fails. A token reaches git only through the credential
-    helper; the empty helper before it switches off any configured one (a `store` helper would save the token)."""
+    """Run git without a shell and stop the kernel if it fails. git gets none of the session's GIT_* variables (its
+    tracing prints the variables it is told to), no prompt program and no user or system configuration. A token
+    reaches git only through the credential helper, for the host of GIT_URL; the empty helper before it switches off
+    any other one (a `store` helper would save the token). What git says reaches this log with the token masked."""
     command = "git " + " ".join(args)
     note = " (GH_TOKEN through the credential helper)" if token else ""
     print(f"[run +{time.time() - T0:6.0f}s] $ {command}{note}", flush=True)
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "SSH_ASKPASS"}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
     auth = []
     if token:
         env["WORLD2_GH_TOKEN"] = token
-        auth = ["-c", "credential.helper=", "-c", "credential.helper=" + CREDENTIAL_HELPER]
-    done = subprocess.run(["git", *auth, *args], env=env, stdout=subprocess.PIPE, text=True)
+        host = urllib.parse.urlsplit(GIT_URL).netloc
+        auth = ["-c", "credential.helper=", "-c", f"credential.https://{host}.helper=" + CREDENTIAL_HELPER]
+    done = subprocess.run(["git", *auth, *args], env=env, capture_output=True, encoding="utf-8", errors="replace")
+    for line in done.stderr.splitlines():
+        print("[git]", line.replace(token, "<GH_TOKEN>") if token else line, flush=True)
     if done.returncode != 0:
         fail(f"`{command}` failed with exit code {done.returncode}, so the stage does not run.")
     return done.stdout.strip()
@@ -92,7 +100,9 @@ for u in UPSTREAM:
 
 # 1. source code (kept out of /kaggle/working so it is not saved as kernel output) ----------------
 src_dir = "/kaggle/tmp/src" if os.path.isdir("/kaggle/tmp") else "/tmp/world2-src"
-os.makedirs(src_dir, exist_ok=True)
+if os.path.exists(src_dir):  # a source an earlier run left here (a reused session) would mix into this one
+    shutil.rmtree(src_dir)
+os.makedirs(src_dir)
 repo = os.path.join(src_dir, "world2")
 for mount in sorted(glob.glob("/kaggle/input/*")):
     print("[run] input:", mount, sorted(os.listdir(mount))[:8] if os.path.isdir(mount) else "", flush=True)
@@ -104,11 +114,20 @@ if SOURCE == "dataset" and tgz:
     print("[run] source dataset files:", sorted(os.listdir(os.path.dirname(tgz[0]))), flush=True)
     source_commit = dataset_commit(os.path.dirname(tgz[0]))
     with tarfile.open(tgz[0]) as t:
+        # `git archive` names the commit it archived on every file (pax comment) and `world2 kaggle src` writes
+        # COMMIT from the same SHA: an archive that names another commit, or none, is not the source COMMIT names
+        archived = sorted({m.pax_headers.get("comment", "") for m in t.getmembers()})
+        if archived != [source_commit]:
+            names = ", ".join(a[:40] or "no commit" for a in archived) or "nothing"
+            fail(
+                f"{tgz[0]} holds the source of {names}, not of the commit {source_commit} its COMMIT file names. "
+                "Re-run `make kaggle-src`, then push again."
+            )
         t.extractall(src_dir, filter="data")
     print("[run] source from dataset", tgz[0], "commit", source_commit, flush=True)
 elif SOURCE == "dataset" and extracted:
     source_commit = dataset_commit(os.path.dirname(os.path.dirname(extracted[0])))
-    sh(f"cp -r {os.path.dirname(extracted[0])} {repo}")
+    shutil.copytree(os.path.dirname(extracted[0]), repo)
     print("[run] source from extracted dataset", extracted[0], "commit", source_commit, flush=True)
 else:
     token = github_token()
@@ -120,8 +139,9 @@ else:
         )
     if not is_sha(COMMIT):
         fail(f"this kernel was rendered at {COMMIT!r}, not a commit SHA, so git has nothing to check out.")
-    if not os.path.exists(repo):
-        git("clone", "--quiet", GIT_URL, repo, token=token)
+    if token and urllib.parse.urlsplit(GIT_URL).scheme != "https":
+        fail(f"the git source {GIT_URL} is not an https URL, and GH_TOKEN goes to git over https only.")
+    git("clone", "--quiet", GIT_URL, repo, token=token)
     git("-C", repo, "fetch", "--quiet", "--depth", "1", "origin", COMMIT, token=token)
     git("-C", repo, "checkout", "--quiet", COMMIT)
     source_commit = git("-C", repo, "rev-parse", "HEAD")
