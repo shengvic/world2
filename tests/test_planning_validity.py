@@ -293,6 +293,45 @@ def _expire_during_episode(monkeypatch: pytest.MonkeyPatch, budget: Any, k: int)
     monkeypatch.setattr(planning_eval, "execute_astar", deadline_passes_in_episode_k)
 
 
+@pytest.fixture(scope="module")
+def unlimited(upstream: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """The stage's metrics under an unlimited budget, the headline and the `gt` ablation: what an episode that ran
+    to its end records."""
+    root = Path(shutil.copytree(upstream, tmp_path_factory.mktemp("plan_unlimited") / "ws"))
+    with pytest.MonkeyPatch.context() as mp:
+        metrics, manifest = _run_plan_eval(root, mp, ablations={"gt": {"localization": "gt"}})
+    assert manifest["status"] == "done"
+    return metrics
+
+
+def _assert_ran_whole(rec: dict[str, Any], ref: dict[str, Any]) -> None:
+    """`rec` is the episode `ref` recorded under an unlimited budget, its executed A* baseline included; only the
+    wall time may differ."""
+    assert rec["astar_execution"] == ref["astar_execution"]
+    assert {k: v for k, v in rec.items() if k != "seconds"} == {k: v for k, v in ref.items() if k != "seconds"}
+
+
+@pytest.mark.slow
+def test_stage_with_a_complete_headline_and_a_budget_skipped_ablation_is_partial(
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The headline completes every goal and is not cut; the deadline passes during its last episode, so the
+    ablation is skipped, and that skip alone makes the stage partial."""
+    import time
+
+    from world2.common.budget import TimeBudget
+
+    root = Path(shutil.copytree(upstream, tmp_path / "ws"))
+    budget = TimeBudget(deadline=time.time() + 3600.0)
+    _expire_during_episode(monkeypatch, budget, 2)  # the headline's second and last episode
+    metrics, manifest = _run_plan_eval(root, monkeypatch, budget=budget, ablations={"gt": {"localization": "gt"}})
+    head = metrics["planning"]
+    assert (head["n_sampled_goals"], head["n_completed_goals"], head["n_budget_unexecuted_goals"]) == (2, 2, 0)
+    assert "stopped_early" not in head and metrics["planning_status"] == "complete"
+    assert metrics["skipped_gt"] is True and "planning_gt" not in metrics
+    assert metrics["complete"] is False and manifest["status"] == "partial"
+
+
 @pytest.mark.slow
 def test_stage_with_a_spent_budget_runs_no_episode_and_is_partial(
     upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -318,7 +357,7 @@ def test_stage_with_a_spent_budget_runs_no_episode_and_is_partial(
 
 @pytest.mark.slow
 def test_stage_budget_spent_during_an_episode_stops_before_the_next(
-    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unlimited: dict[str, Any]
 ) -> None:
     """The episode under way when the deadline passes runs to its end and counts; the next goal is not started."""
     import time
@@ -335,12 +374,13 @@ def test_stage_budget_spent_during_an_episode_stops_before_the_next(
     assert p["stopped_early"] is True and p["evaluation_status"] == "incomplete" and p["measurable"] is True
     assert metrics["planning_status"] == "incomplete" and metrics["success_rate"] in (0.0, 1.0)
     _check_invariants(p)
+    _assert_ran_whole(p["per_goal"][0], unlimited["planning"]["per_goal"][0])
     assert metrics["complete"] is False and manifest["status"] == "partial"
 
 
 @pytest.mark.slow
 def test_stage_budget_spent_during_an_ablation_cuts_the_ablation(
-    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unlimited: dict[str, Any]
 ) -> None:
     """An ablation that has started obeys the budget between its goals too, not only at its start."""
     import time
@@ -357,6 +397,7 @@ def test_stage_budget_spent_during_an_ablation_cuts_the_ablation(
     assert (gt["n_completed_goals"], gt["n_budget_unexecuted_goals"]) == (1, 1) and gt["stopped_early"] is True
     assert gt["evaluation_status"] == "incomplete"
     _check_invariants(gt)
+    _assert_ran_whole(gt["per_goal"][0], unlimited["planning_gt"]["per_goal"][0])
     assert metrics["complete"] is False and manifest["status"] == "partial"
 
 
