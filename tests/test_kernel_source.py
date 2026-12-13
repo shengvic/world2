@@ -1,22 +1,27 @@
 """The source step of a rendered kernel (`kaggle/templates/run.py.j2`).
 
-A GitHub token never reaches the kernel log, a command line, an exception, a process other than git or
-`.git/config`, and the commit a stage records is the commit of the source it ran. The rendered `run.py` runs in
-this process with Kaggle's folders moved under ``tmp_path``, a fake `kaggle_secrets` holding a dummy token and
-every external process mocked, up to the point where the script hands over to the GPU stack (or, with
-``through_stage``, up to the stage command). The tests marked "real git" run git itself, offline, against a local
-repository, a closed loopback port and an isolated git configuration.
+In these runs a dummy GitHub token is not found in the kernel log, a command line the kernel runs, an exception,
+the environment of a process the kernel starts other than git, or a file under the test's Kaggle folders; and the
+commit a stage records is git's own HEAD on the git path and what the dataset's COMMIT file declares on the dataset
+path. The rendered `run.py` runs in this process with Kaggle's folders moved under ``tmp_path``, a fake
+`kaggle_secrets` holding a dummy token and every external process mocked, up to the point where the script hands
+over to the GPU stack (or, with ``through_stage``, up to the stage command). The tests marked "real git" run git
+itself, offline, against a local repository, a closed loopback port and an isolated git configuration. No test
+runs an authenticated clone, so none shows what git and the processes git starts do with the token over a real
+connection.
 """
 
 from __future__ import annotations
 
 import io
 import os
+import shlex
 import shutil
 import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -82,6 +87,13 @@ class Run:
     def ran(self, word: str) -> bool:
         return any(word in c.text for c in self.calls)
 
+    @property
+    def repo(self) -> Path:
+        """The source folder the run installed with pip."""
+        pip = [c.text for c in self.calls if "pip install" in c.text]
+        assert pip, "the run installed nothing"
+        return Path(shlex.split(pip[0])[-1])
+
 
 def render(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str = "dataset", commit: str = RENDERED) -> str:
     monkeypatch.setenv("WORLD2_KAGGLE_USER", "tester")
@@ -142,10 +154,15 @@ def put_dataset(
     return ds
 
 
-def source_tree(root: Path) -> dict[str, bytes]:
-    """Every file under the kernel's source folder, which pip installs from."""
-    src = root / "kaggle" / "tmp" / "src"
+def source_tree(run: Run) -> dict[str, bytes]:
+    """Every file under the folder that holds the source pip installed (the run's own scratch folder)."""
+    src = run.repo.parent
     return {str(p.relative_to(src)): p.read_bytes() for p in sorted(src.rglob("*")) if p.is_file()}
+
+
+def unpacked(root: Path) -> list[Path]:
+    """Every world2/ source folder under Kaggle's scratch folder."""
+    return sorted((root / "kaggle" / "tmp").glob("*/world2"))
 
 
 def run_kernel(
@@ -270,7 +287,7 @@ def test_dataset_source_never_reads_the_token(
     assert run.handed_over, (run.exit_code, run.error, run.out)
     assert run.secret_reads == [], "the dataset path asked Kaggle for GH_TOKEN"
     assert not any(c.is_git for c in run.calls)
-    assert (root / "kaggle" / "tmp" / "src" / "world2" / "pyproject.toml").is_file()
+    assert run.repo.parent.parent == root / "kaggle" / "tmp" and (run.repo / "pyproject.toml").is_file()
     assert run.ran("pip install") and run.recorded_commit == RENDERED
     assert_token_never_shown(run)
 
@@ -323,7 +340,7 @@ def test_archive_that_does_not_name_the_commit_file_s_commit_stops_before_instal
     assert run.exit_code == 2 and not run.error, (run.exit_code, run.error, run.out)
     assert not run.ran("pip install") and run.recorded_commit is None
     assert "make kaggle-src" in run.out and RENDERED in run.out
-    assert not (root / "kaggle" / "tmp" / "src" / "world2").exists(), "the archive was unpacked before the check"
+    assert unpacked(root) == [], "the archive was unpacked before the check"
     assert run.secret_reads == []
 
 
@@ -341,9 +358,45 @@ def test_a_second_run_installs_only_the_new_source(
     put_dataset(root, RENDERED, extracted, files={"pyproject.toml": PYPROJECT})
     second = run_kernel(script, root, monkeypatch, capfd)
     assert second.handed_over and second.recorded_commit == RENDERED, (second.exit_code, second.error, second.out)
-    assert source_tree(root) == {"world2/pyproject.toml": PYPROJECT}
-    pip = [c.text for c in second.calls if "pip install" in c.text]
-    assert pip and pip[0].endswith(str(root / "kaggle" / "tmp" / "src" / "world2"))
+    assert source_tree(second) == {"world2/pyproject.toml": PYPROJECT}
+    assert second.repo != first.repo and second.repo.parent.parent == root / "kaggle" / "tmp"
+
+
+@pytest.mark.parametrize("source", ["tgz", "extracted", "git"])
+def test_a_folder_at_the_old_fixed_path_is_left_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], source: str
+) -> None:
+    """The kernel makes a new scratch folder of its own for the source and removes nothing that exists, so other
+    work a reused session keeps at /kaggle/tmp/src (the folder earlier kernels emptied) survives the run."""
+    script = render(tmp_path, monkeypatch, source="git" if source == "git" else "dataset")
+    root = kaggle_root(tmp_path)
+    other = root / "kaggle" / "tmp" / "src"
+    (other / "world2").mkdir(parents=True)
+    (other / "notes.txt").write_text("unrelated work\n")
+    (other / "world2" / "pyproject.toml").write_text("# not this run's source\n")
+    if source != "git":
+        put_dataset(root, RENDERED, extracted=source == "extracted")
+    run = run_kernel(script, root, monkeypatch, capfd)
+    assert run.handed_over and run.recorded_commit == RENDERED, (run.exit_code, run.error, run.out)
+    assert (other / "notes.txt").read_text() == "unrelated work\n"
+    assert (other / "world2" / "pyproject.toml").read_text() == "# not this run's source\n"
+    assert run.repo.parent != other and run.repo.parent.parent == root / "kaggle" / "tmp"
+
+
+def test_without_kaggle_s_scratch_folder_the_source_goes_to_a_new_temporary_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    script = render(tmp_path, monkeypatch)
+    root = kaggle_root(tmp_path)
+    (root / "kaggle" / "tmp").rmdir()
+    system_tmp = tmp_path / "system-tmp"
+    system_tmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(system_tmp))
+    put_dataset(root, RENDERED)
+    run = run_kernel(script, root, monkeypatch, capfd)
+    assert run.handed_over and run.recorded_commit == RENDERED, (run.exit_code, run.error, run.out)
+    assert run.repo.parent.parent == system_tmp and run.repo.parent.name.startswith("world2-src-")
+    assert source_tree(run) == {"world2/pyproject.toml": PYPROJECT}
 
 
 def test_extracted_dataset_reads_the_commit_above_the_folder(
@@ -355,6 +408,24 @@ def test_extracted_dataset_reads_the_commit_above_the_folder(
     run = run_kernel(script, root, monkeypatch, capfd)
     assert run.handed_over, (run.exit_code, run.error, run.out)
     assert run.recorded_commit == OTHER and run.secret_reads == []
+
+
+@pytest.mark.parametrize(
+    "content", [None, "unknown", RENDERED[:12], b"\xff\xfe"], ids=["missing", "word", "short", "bytes"]
+)
+def test_extracted_dataset_without_a_valid_commit_stops_before_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], content: str | bytes | None
+) -> None:
+    """An extracted world2/ folder carries no commit of its own, so without a valid COMMIT above it the kernel
+    stops (the valid case is the test above)."""
+    script = render(tmp_path, monkeypatch)
+    root = kaggle_root(tmp_path)
+    put_dataset(root, content, extracted=True)
+    run = run_kernel(script, root, monkeypatch, capfd)
+    assert run.exit_code == 2 and not run.error, (run.exit_code, run.error, run.out)
+    assert not run.ran("pip install") and run.recorded_commit is None
+    assert "COMMIT" in run.out and "make kaggle-src" in run.out
+    assert run.secret_reads == [] and unpacked(root) == []
 
 
 # --- git ----------------------------------------------------------------------------------------------------------
@@ -392,7 +463,7 @@ def test_git_source_with_a_token_keeps_it_out_of_sight(
 def test_git_output_reaches_the_log_with_the_token_masked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """What git prints (here a line holding the token, as a trace of its environment would) is in the log, masked."""
+    """git's stderr (here a line holding the token, as a trace of its environment would) is in the log, masked."""
     script = render(tmp_path, monkeypatch, source="git")
     said = f"fatal: something about {TOKEN} went wrong\n"
     run = run_kernel(script, kaggle_root(tmp_path), monkeypatch, capfd, git_fails="clone", git_says=said)
@@ -413,11 +484,12 @@ def test_a_token_goes_to_git_only_over_https(
     assert_token_never_shown(run)
 
 
-def test_no_process_but_git_gets_the_token(
+def test_no_process_the_kernel_starts_but_git_gets_the_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """pip, the stage and every other process the kernel starts run without the token in their environment, and
-    the stage gets the commit of its source."""
+    """pip, the stage and every other process the kernel starts itself run without the token in their environment
+    (the processes git starts, such as its credential helper, are not observed here), and the stage gets the commit
+    of its source."""
     script = render(tmp_path, monkeypatch, source="git")
     run = run_kernel(script, kaggle_root(tmp_path), monkeypatch, capfd, through_stage=True)
     assert run.exit_code == 0 and not run.error, (run.exit_code, run.error, run.out)
@@ -427,11 +499,12 @@ def test_no_process_but_git_gets_the_token(
     assert_token_never_shown(run)
 
 
-@pytest.mark.parametrize("fails", ["clone", "fetch", "checkout"])
+@pytest.mark.parametrize("fails", ["clone", "fetch", "checkout", "rev-parse"])
 def test_git_failure_stops_before_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], fails: str
 ) -> None:
-    """A failed clone (as when authentication fails), fetch or checkout ends the kernel before anything runs."""
+    """A failed clone (as when authentication fails), fetch, checkout or `rev-parse HEAD` ends the kernel before
+    anything runs."""
     script = render(tmp_path, monkeypatch, source="git")
     root = kaggle_root(tmp_path)
     run = run_kernel(script, root, monkeypatch, capfd, git_fails=fails)
@@ -460,6 +533,31 @@ def test_git_source_without_a_commit_is_refused(
     run = run_kernel(script, root, monkeypatch, capfd)
     assert run.exit_code == 2, (run.exit_code, run.error, run.out)
     assert not any(c.is_git for c in run.calls) and not run.ran("pip install")
+
+
+@pytest.mark.parametrize("clone_fails", [False, True], ids=["public", "private"])
+def test_git_source_without_a_token_clones_anonymously(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], clone_fails: bool
+) -> None:
+    """`--source git` with no GH_TOKEN secret tries a clone with no credential: a public repository is cloned; a
+    private one fails at the clone (mocked here as git's exit 128), and the kernel stops with exit 2 before the
+    install."""
+    script = render(tmp_path, monkeypatch, source="git")
+    run = run_kernel(
+        script, kaggle_root(tmp_path), monkeypatch, capfd, token=None, git_fails="clone" if clone_fails else ""
+    )
+    assert run.secret_reads == ["GH_TOKEN"] and "no GH_TOKEN secret" in run.out
+    git = [c for c in run.calls if c.is_git]
+    assert git and git[0].cmd[:2] == ["git", "clone"] and GIT_URL in git[0].cmd
+    for c in git:
+        assert "WORLD2_GH_TOKEN" not in c.env and not any("credential" in a for a in c.cmd)
+        assert c.env.get("GIT_TERMINAL_PROMPT") == "0"
+    if clone_fails:
+        assert run.exit_code == 2 and not run.error, (run.exit_code, run.error, run.out)
+        assert len(git) == 1 and not run.ran("pip install") and run.recorded_commit is None
+        assert "git clone" in run.out and "failed with exit code 128" in run.out
+    else:
+        assert run.handed_over and run.recorded_commit == RENDERED, (run.exit_code, run.error, run.out)
 
 
 def test_missing_dataset_falls_back_to_git_only_with_a_token(
@@ -498,7 +596,8 @@ def test_real_git_helper_gives_the_token_to_the_git_host_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """git, run with the options and environment the kernel's clone gets, hands the token to github.com (the host
-    of GIT_URL), to no other host, prints it nowhere with tracing on in the session, and stores it nowhere."""
+    of GIT_URL) and to no other host, with tracing on in the session does not write it to the stderr of `git
+    credential`, and does not save it through the `store` helper the session's configuration names."""
     home = isolate_git(tmp_path, monkeypatch)
     for name, value in TRACING.items():
         monkeypatch.setenv(name, value)
@@ -560,8 +659,8 @@ def test_real_git_error_reaches_the_log_without_the_token(
 def test_real_git_checks_out_the_rendered_commit_into_a_fresh_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """git puts exactly the rendered commit in the source folder, also over a checkout an earlier run left behind
-    and changed. The remote is a local file:// one, so no token is used (it goes to git over https only)."""
+    """git puts exactly the rendered commit in the run's new source folder, also when a checkout an earlier run left
+    behind was changed. The remote is a local file:// one, so no token is used (it goes to git over https only)."""
     home = isolate_git(tmp_path, monkeypatch)
     work = tmp_path / "work"
     work.mkdir()
@@ -577,10 +676,13 @@ def test_real_git_checks_out_the_rendered_commit_into_a_fresh_folder(
     script = render(tmp_path, monkeypatch, source="git", commit=first)
     script = script.replace(f'GIT_URL = "{GIT_URL}"', f'GIT_URL = "file://{tmp_path / "remote.git"}"')
     root = kaggle_root(tmp_path)
-    repo = root / "kaggle" / "tmp" / "src" / "world2"
-    for attempt in ("first run", "second run over a changed checkout"):
+    repos: list[Path] = []
+    for attempt in ("first run", "second run after a changed checkout"):
         run = run_kernel(script, root, monkeypatch, capfd, token=None, real_git=True)
         assert run.handed_over and run.recorded_commit == first, (attempt, run.exit_code, run.error, run.out)
+        repo = run.repo
+        assert repo not in repos and repo.parent.parent == root / "kaggle" / "tmp"
+        repos.append(repo)
         head = REAL_RUN(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
         assert head.stdout.strip() == first
         status = REAL_RUN(
@@ -629,4 +731,45 @@ def test_source_dataset_names_the_commit_it_archives(
     shutil.copytree(build, root / "kaggle" / "input" / "datasets" / "tester" / "world2-src")
     run = run_kernel(script, root, monkeypatch, capfd)
     assert run.handed_over and run.recorded_commit == head.stdout.strip(), (run.exit_code, run.error, run.out)
-    assert source_tree(root) == {"world2/pyproject.toml": PYPROJECT}
+    assert source_tree(run) == {"world2/pyproject.toml": PYPROJECT}
+
+
+# --- the git URL ---------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("account", "stage", "expected"),
+    [
+        (None, None, GIT_URL),
+        ("https://git.example.invalid/account/world2", None, "https://git.example.invalid/account/world2"),
+        (
+            "https://git.example.invalid/account/world2",
+            "https://git.example.invalid/stage/world2",
+            "https://git.example.invalid/stage/world2",
+        ),
+    ],
+    ids=["default", "account-file", "stage-file-over-account-file"],
+)
+def test_git_url_comes_from_the_account_file_then_the_stage_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, account: str | None, stage: str | None, expected: str
+) -> None:
+    """`git_url` in configs/kaggle/kaggle.yaml (the file the runbook names) reaches the kernel, a stage file
+    overrides it, and without either the kernel gets the built-in URL."""
+    from world2.kaggle import cli
+
+    real = cli.repo_root()
+    fake = tmp_path / "repo"
+    shutil.copytree(real / "kaggle" / "templates", fake / "kaggle" / "templates")
+    (fake / "configs" / "kaggle").mkdir(parents=True)
+    (fake / "configs" / "kaggle" / "kaggle.yaml").write_text(
+        "user: tester\n" + (f"git_url: {account}\n" if account else "")
+    )
+    if stage:
+        (fake / "configs" / "kaggle" / "rollouts.yaml").write_text(f"git_url: {stage}\n")
+    monkeypatch.setattr(cli, "repo_root", lambda: fake)
+    monkeypatch.setenv("WORLD2_COMMIT", RENDERED)
+    monkeypatch.delenv("WORLD2_KAGGLE_USER", raising=False)
+    monkeypatch.delenv("KAGGLE_USERNAME", raising=False)
+    assert cli.stage_kaggle_config("rollouts").get("git_url", GIT_URL) == expected
+    folder = cli.render_kernel("rollouts", "simroom", source="git", out_root=tmp_path / "kernels")
+    assert f'GIT_URL = "{expected}"' in (folder / "run.py").read_text()
