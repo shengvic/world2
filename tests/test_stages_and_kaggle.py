@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -165,9 +166,89 @@ def test_a_rerun_keeps_the_record_before_it_in_history(tmp_path: Path, monkeypat
     assert sorted(p.name for p in (d / "_history").iterdir()) == ["0001", "0002"]
     assert (read_manifest(d / "_history" / "0002") or {})["status"] == "failed"
     assert read_run_record(d).metrics["x"] == 3 and latest_metrics(d) == d / "metrics.json"
-    # a shard child writes into its parent's folder, whose record the parent moved: it moves nothing
+    # a stage that does not shard reads no n_shards: the run keeps the record before it like any rerun
+    third = {n: (d / n).read_bytes() for n in ("manifest.json", "metrics.json")}
     run(x=4, shard=1, n_shards=2)
-    assert sorted(p.name for p in (d / "_history").iterdir()) == ["0001", "0002"]
+    assert sorted(p.name for p in (d / "_history").iterdir()) == ["0001", "0002", "0003"]
+    assert {p.name: p.read_bytes() for p in (d / "_history" / "0003").iterdir()} == third
+    assert read_run_record(d).metrics["x"] == 4
+
+
+def _files(d: Path) -> dict[str, bytes]:
+    return {p.relative_to(d).as_posix(): p.read_bytes() for p in sorted(d.rglob("*")) if p.is_file()}
+
+
+@pytest.mark.parametrize("stage", ["rollouts", "jepa_features"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_shard_child_leaves_the_stage_record_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str, fails: bool
+) -> None:
+    """A shard child (``_launch_shards``) is one part of its parent's run: whether it finishes or fails, it writes
+    no manifest.json or metrics.json and moves nothing, so the folder's record stays the parent's alone."""
+
+    def part(ctx: stages.StageContext) -> dict[str, object]:
+        if ctx.cfg.get("boom"):
+            raise RuntimeError("boom")
+        (ctx.out / f"part{ctx.cfg.get('shard', 0)}.txt").write_text("part")
+        return {"x": ctx.cfg["x"]}
+
+    monkeypatch.setitem(stages.REGISTRY, stage, part)
+    ws = Workspace(tmp_path)
+    d = ws.stage_dir(stage, "s", create=False)
+    stages.run(stage, "s", {"x": 1}, ws, TimeBudget.unlimited())
+    before = _files(d)
+    child = {"x": 2, "shard": 1, "n_shards": 2, "n_gpus": 1, "boom": fails}
+    if fails:
+        with pytest.raises(RuntimeError, match="boom"):
+            stages.run(stage, "s", child, ws, TimeBudget.unlimited())
+        assert _files(d) == before
+    else:
+        assert stages.run(stage, "s", child, ws, TimeBudget.unlimited())["x"] == 2
+        assert _files(d) == {**before, "part1.txt": b"part"}
+    assert read_run_record(d).metrics["x"] == 1
+
+
+def test_a_second_run_on_a_held_folder_stops_before_it_moves_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two runs of one stage and scene at once (two shells, or a CLI run beside a kernel) would each move the other's
+    record: the second finds the folder held, stops with a message, and moves and writes nothing."""
+    import fcntl
+
+    monkeypatch.setitem(stages.REGISTRY, "toy", lambda ctx: {"x": ctx.cfg["x"]})
+    ws = Workspace(tmp_path)
+    d = ws.stage_dir("toy", "s", create=False)
+    stages.run("toy", "s", {"x": 1}, ws, TimeBudget.unlimited())
+    before = _files(d)
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # what the first run holds while it runs
+        with pytest.raises(RuntimeError, match=r"another run of toy/s holds .*; this run moved and wrote nothing"):
+            stages.run("toy", "s", {"x": 2}, ws, TimeBudget.unlimited())
+        assert _files(d) == before
+    finally:
+        os.close(fd)
+    stages.run("toy", "s", {"x": 2}, ws, TimeBudget.unlimited())  # released: the next run goes ahead
+    assert read_run_record(d).metrics["x"] == 2
+    assert {p.name: p.read_bytes() for p in (d / "_history" / "0001").iterdir()} == before
+
+
+def test_a_folder_that_takes_no_lock_runs_with_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import errno
+    import fcntl
+
+    def no_locks(fd: int, op: int) -> None:
+        raise OSError(errno.ENOLCK, "no locks available")
+
+    monkeypatch.setitem(stages.REGISTRY, "toy", lambda ctx: {"x": ctx.cfg["x"]})
+    monkeypatch.setattr(fcntl, "flock", no_locks)
+    ws = Workspace(tmp_path)
+    with caplog.at_level("WARNING", logger="world2.stages"):
+        stages.run("toy", "s", {"x": 1}, ws, TimeBudget.unlimited())
+    assert read_run_record(ws.stage_dir("toy", "s", create=False)).metrics["x"] == 1
+    assert any("takes no lock" in r.getMessage() and "run one at a time" in r.getMessage() for r in caplog.records)
 
 
 def test_preserve_record_finishes_a_cut_short_move_and_overwrites_nothing(tmp_path: Path) -> None:

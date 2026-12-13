@@ -7,9 +7,10 @@ and resumable: re-running with existing outputs continues or returns quickly.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
@@ -2385,6 +2386,33 @@ def _edit_gates(m: dict[str, Any]) -> dict[str, Any]:
     return gates
 
 
+def _carried_index(stage_dir: Path, replacing: str | None) -> dict[str, Any]:
+    """The last edit index (``latest_metrics``), to carry on: every edit it names, but ``replacing``, must still hold
+    the metrics its entry copied. Otherwise the run stops before it writes anything, naming the index and the edit
+    to run again; the index stays where it is."""
+    import json
+
+    prev = latest_metrics(stage_dir)
+    if prev is None:
+        return {}
+    old: dict[str, Any] = load_json(prev)
+    for name, entry in (old.get("edits") or {}).items():
+        if name == replacing:
+            continue
+        p = stage_dir / str(entry.get("path", f"{name}/metrics.json"))
+        m = load_json(p) if p.is_file() else None
+        if m is None or any(
+            json.dumps(m.get(k), sort_keys=True) != json.dumps(entry.get(k), sort_keys=True)
+            for k in ("complete", "source_unchanged", "gates")
+        ):
+            raise ValueError(
+                f"the last edit index, {prev}, names edit {name!r}, whose {p} "
+                f"{'is missing' if m is None else 'no longer holds what the index copied'}; run edit {name!r} again "
+                "to mend it (the index stays where it is)"
+            )
+    return old
+
+
 @stage("edit")
 def stage_edit(ctx: StageContext) -> dict[str, Any]:
     """One edit file on the proxy world: edited program and splat, paired clips, metrics, gates (S3 §5.4–5.5).
@@ -2430,6 +2458,7 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     critic_pre = _critic_inputs(ctx, before) if critic_on else None  # before any edit output (minor 2)
     # 2.–3. apply, edit the splat, placement -----------------------------------------------------
     edits = EditFile.load(edits_path)
+    old = _carried_index(ctx.out, edits.name)  # the index this run carries on, checked before it writes anything
     after = apply_edits(before, edits)
     splats_after, report = edit_splats(splats, before, after)
     ids = edited_ids(before, after)
@@ -2588,8 +2617,6 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     # 12., 14. source check and finalise (ruling 19) ----------------------------------------------
     _finalise_edit(m, d, reasons, sha_before, (src_program, src_splats), site is not None, cfg)
     # 15. the stage index (ruling 20) -----------------------------------------------------------
-    prev = latest_metrics(ctx.out)  # the index of the last finished run, kept in _history by `run`
-    old = load_json(prev) if prev is not None else {}
     index_edits = dict(old.get("edits", {}))
     index_edits[edits.name] = {
         "complete": m["complete"],
@@ -2759,6 +2786,7 @@ def _edit_scan(ctx: StageContext) -> dict[str, Any]:
     from world2.render import edit_clips as ec
 
     cfg = ctx.cfg
+    old = _carried_index(ctx.out, None)  # the index this scan carries on, checked before it writes anything
     prox = ctx.input("proxy")
     assert prox is not None
     inputs = {"proxy": _input_record(ctx, "proxy")}
@@ -2875,8 +2903,6 @@ def _edit_scan(ctx: StageContext) -> dict[str, Any]:
         "device": ec.renderer_device(renderer),
     }
     io.save_json(ctx.out / "scan.json", scan)
-    prev = latest_metrics(ctx.out)
-    old = load_json(prev) if prev is not None else {}
     index: dict[str, Any] = dict(old) or {"schema": "world2.edit-index/1", "edits": {}, "n_edits": 0, "edit_names": ""}
     index.pop("seconds", None)
     index.setdefault("edits", {})
@@ -2887,18 +2913,51 @@ def _edit_scan(ctx: StageContext) -> dict[str, Any]:
     return index
 
 
+SHARDED = ("rollouts", "jepa_features")  # the stages whose run splits into one child per GPU (`_launch_shards`)
+
+
+@contextlib.contextmanager
+def _sole_run(stage_dir: Path, what: str) -> Iterator[None]:
+    """Hold ``stage_dir`` for one run: a second run into it stops before it moves or writes anything. A folder
+    that takes no lock runs with a warning, and one run at a time is then the operator's to keep."""
+    import fcntl
+
+    fd = os.open(stage_dir, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError(f"another run of {what} holds {stage_dir}; this run moved and wrote nothing") from None
+        except OSError as e:
+            log.warning(
+                "%s takes no lock (%r): nothing stops a second run of %s; run one at a time", stage_dir, e, what
+            )
+        yield
+    finally:
+        os.close(fd)  # closing the descriptor releases the lock
+
+
 def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget: TimeBudget) -> dict[str, Any]:
-    """One run of a stage into ``artifacts/<stage>/<scene>/``. The record a run before it left there moves to
-    ``_history/<n>`` first (``preserve_record``), so this run's manifest never stands beside another run's
-    metrics.json; a done or partial manifest records the sha256 of the metrics.json written beside it."""
+    """One run of a stage into ``artifacts/<stage>/<scene>/``, holding the folder (``_sole_run``). The record a run
+    before it left there moves to ``_history/<n>`` first (``preserve_record``), so this run's manifest never stands
+    beside another run's metrics.json; a done or partial manifest records the sha256 of the metrics.json written
+    beside it. A shard child (``shard``/``n_shards`` of a stage in ``SHARDED``) is one part of its parent's run:
+    it writes its part and no record, and leaves the folder to the parent, which holds it."""
+    fn = REGISTRY[stage_name]
+    ctx = StageContext(stage_name, scene, cfg, ws, budget)
+    if stage_name in SHARDED and int(cfg.get("n_shards", 1)) > 1:
+        return fn(ctx)
+    with _sole_run(ctx.out, f"{stage_name}/{scene}"):
+        return _recorded_run(ctx, fn)
+
+
+def _recorded_run(ctx: StageContext, fn: StageFn) -> dict[str, Any]:
     from world2.common.io import sha256_file
     from world2.kaggle.artifacts import manifest_scalars, preserve_record, write_manifest
 
-    fn = REGISTRY[stage_name]
-    ctx = StageContext(stage_name, scene, cfg, ws, budget)
+    stage_name, scene, cfg = ctx.stage, ctx.scene, ctx.cfg
     started = time.time()
-    # a shard child (`_launch_shards`) writes into its parent's folder, whose earlier record the parent has moved
-    if int(cfg.get("n_shards", 1)) <= 1 and (kept := preserve_record(ctx.out)) is not None:
+    if (kept := preserve_record(ctx.out)) is not None:
         log.info("stage %s/%s: the record of the run before is kept in %s", stage_name, scene, kept)
     write_manifest(ctx.out, stage_name, scene, "running", cfg, [])
     try:

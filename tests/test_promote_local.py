@@ -282,3 +282,23 @@ def test_from_dir_malformed_manifest_names_the_file(uploads: list[dict[str, Any]
     with pytest.raises(ValueError, match=r"manifest\.json: not a stage manifest"):
         kcli.promote("capture", "living_room", "tester", dataset="world2-capture-living-room", from_dir=src)
     assert uploads == []
+
+
+def test_promote_leaves_the_record_history_out(
+    uploads: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``_history`` holds the records of earlier runs (review finding 6). A dataset is one run's output, so neither
+    promote copies it, and an earlier manifest's local path cannot stop a local promote."""
+    src = _stage_folder(tmp_path / "cap")
+    old = src / "_history" / "0001"
+    earlier = {"stage": "capture", "scene": "living_room", "status": "done", "source": LOCAL_PATHS[0]}
+    save_json(old / "manifest.json", earlier)
+    kcli.promote("capture", "living_room", "tester", dataset="world2-capture-living-room", from_dir=src)
+    assert uploads[-1]["tree"] == sorted(f"artifacts/capture/living_room/{f}" for f in CAPTURE_FILES)
+    assert (old / "manifest.json").is_file()  # the source keeps its history
+    pulled = tmp_path / "pulled"
+    _stage_folder(pulled / "artifacts" / "capture" / "simroom", scene="simroom")
+    save_json(pulled / "artifacts" / "capture" / "simroom" / "_history" / "0001" / "manifest.json", {"status": "done"})
+    monkeypatch.setattr(kcli, "output", lambda *args: pulled)
+    kcli.promote("capture", "simroom", "tester")
+    assert not any("_history" in f for f in uploads[-1]["tree"])

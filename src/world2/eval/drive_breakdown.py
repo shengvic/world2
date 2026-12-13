@@ -1,4 +1,4 @@
-"""Where the robot drove in a planning run, against the floor the default coverage cut keeps (ADR-048, C3 B).
+"""The floor band of every position a planning run's robot passed, and success split by band (ADR-048, C3 B).
 
 A ``jepa_plan_eval`` run stores, per episode, the start, goal and start yaw and the normalised action of every
 executed step (``start_full``, ``goal_full``, ``yaw0_full``, ``action_trace``), not the positions. ``breakdown``
@@ -33,22 +33,27 @@ where the camera stood for each frame). Each lies on a cell free on the run's gr
 ``default_free_step_frac`` is an episode's share of positions in ``A``. An episode is on default floor when every
 position is in ``A``, on added floor otherwise. Without a scene override the run's grid is the default grid,
 every position is ``A`` and the split is ``trivial``. A block with no completed episode is ``not_measurable``:
-its rates and shares are null, never 0.0 (ADR-043).
+its rates and shares are null, never 0.0 (ADR-043). The split describes where the episodes drove; it does not say
+whether added floor carried a plan. An episode is not placed on a band at random: one that starts on added floor is
+on added floor, so where the admissible starts lie decides the two groups, and on a place where nearly every start
+lies below the default cut the default-floor group is too small to compare.
 
 The run folder must hold one finished run (``read_run_record``, review finding 6): a manifest that reads ``done``
 or ``partial`` and the ``metrics.json`` that run wrote. A manifest that reads ``failed``, ``running`` (a run killed
 or still going) or no status is refused, and so is a metrics.json whose sha256 is not the manifest's
-``metrics_sha256`` or that differs from a scalar the manifest copied from it: the config read is always the config
-of the run whose metrics are replayed. ``verified`` reads ``metrics_sha256`` true when the manifest records the hash
-and it matches, and ``metrics_scalars`` true when the manifest copied at least one scalar and every one matches. A
-run written before the hash (every run stored before 2026-12-13) is tied by its scalars alone and says so in
-``caveats``; one tied by neither is refused. A ``partial`` run is read, with ``complete`` false and a caveat: the
-time budget left goals unexecuted or an ablation unrun, and the breakdown covers only what ran. Since a rerun moves
-the record before it to ``_history/<n>`` (``preserve_record``), ``--run`` may name such an entry. The proxy's
-manifest must read ``done`` or ``partial`` too.
+``metrics_sha256`` or that differs from a value the manifest copied from it: the config read is always the config
+of the run whose metrics are replayed. A manifest that is not a JSON object, or whose ``metrics_sha256`` is not a
+sha256, is refused too. ``verified`` reads ``metrics_sha256`` true when the manifest records the hash and it
+matches, and ``metrics_scalars`` true when the manifest copied at least one scalar (``manifest_scalars``) and every
+copied value matches. A run written before the hash (every run stored before 2026-12-13) is tied by its scalars
+alone and says so in ``caveats``; one tied by neither is refused. A ``partial`` run is read, with ``complete``
+false and a caveat: the time budget left goals unexecuted or an ablation unrun, and the breakdown covers only what
+ran. Since a rerun moves the record before it to ``_history/<n>`` (``preserve_record``), ``--run`` may name such an
+entry. The proxy's manifest must read ``done`` or ``partial`` too.
 
 Reads, never writes: the run's ``metrics.json`` and ``manifest.json`` and the proxy's ``scene_program.json``,
-``splats.pt`` (``weights_only=True``) and ``manifest.json``; a refusal writes no report. Run:
+``splats.pt`` (``weights_only=True``) and ``manifest.json``; a refusal writes no report. ``--out`` may not lie in
+the run's folder, the proxy's, the stage folder above a run read from ``_history``, or any ``_history``. Run:
 ``python -m world2.eval.drive_breakdown --run <jepa_plan_eval dir> --proxy <proxy dir> [--tubelet N] [--out FILE]``.
 """
 
@@ -66,7 +71,7 @@ import numpy as np
 from world2.common.se3 import quat_from_yaw, yaw_from_quat
 from world2.eval.blocked_motion import DEFAULTS
 from world2.eval.planning_eval import planning_grid
-from world2.kaggle.artifacts import FINISHED, RecordError, RunRecord, read_run_record
+from world2.kaggle.artifacts import FINISHED, HISTORY, RecordError, RunRecord, read_run_record
 from world2.proxy.program import SceneProgram
 from world2.sim.occupancy import OccupancyGrid, coverage_grid
 from world2.sim.robots import DiffDriveController
@@ -409,7 +414,7 @@ def _proxy_commit(run_manifest: Mapping[str, Any]) -> str | None:
 
 def record_terms(record: RunRecord) -> tuple[dict[str, bool], list[str]]:
     """What ties the run's metrics.json to its manifest (the ``verified`` flags ``metrics_sha256`` and
-    ``metrics_scalars``) and the caveats the record carries; a record tied by nothing is refused."""
+    ``metrics_scalars``) and the caveats the record carries (``read_run_record`` refuses a record tied by nothing)."""
     flags = {"metrics_sha256": record.sha256_bound, "metrics_scalars": record.n_scalars > 0}
     caveats = []
     if record.status != "done":
@@ -418,11 +423,6 @@ def record_terms(record: RunRecord) -> tuple[dict[str, bool], list[str]]:
             "unrun, so the breakdown covers only what ran"
         )
     if not record.sha256_bound:
-        if not record.n_scalars:
-            raise BreakdownRefusedError(
-                "the run's manifest records neither the sha256 of metrics.json nor any scalar copied from it, so "
-                "nothing ties metrics.json to the config this breakdown would read"
-            )
         caveats.append(
             f"the manifest records no sha256 of metrics.json (a run written before 2026-12-13), so metrics.json is "
             f"tied to it only by the {record.n_scalars} scalars it copied, which all match; the per-goal records "
@@ -498,8 +498,22 @@ def breakdown_dirs(
     }
 
 
+def _check_out(out: Path, run_dir: Path, proxy_dir: Path) -> None:
+    """``--out`` may not lie in a folder the breakdown reads (the run's, the proxy's, and the stage folder above a
+    run read from ``_history``) nor in any ``_history`` folder: the report would land beside a record."""
+    target = out.resolve()
+    run, proxy = run_dir.resolve(), proxy_dir.resolve()
+    held = [run, proxy, *([run.parent.parent] if run.parent.name == HISTORY else [])]
+    inside = next((d for d in held if target.is_relative_to(d)), None)
+    if inside is not None or HISTORY in target.parts:
+        where = f"inside {inside}, which the breakdown reads" if inside is not None else f"inside a {HISTORY} folder"
+        raise BreakdownRefusedError(f"--out {out} lies {where}")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Where the robot drove in a planning run (ADR-048, C3 B).")
+    parser = argparse.ArgumentParser(
+        description="The floor band of every position a planning run's robot passed, and success split by band."
+    )
     parser.add_argument("--run", type=Path, required=True, help="pulled artifacts/jepa_plan_eval/<scene> folder")
     parser.add_argument("--proxy", type=Path, required=True, help="the artifacts/proxy/<scene> folder it read")
     parser.add_argument(
@@ -512,6 +526,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     from world2.common.io import finite_report, save_json_strict
 
     try:
+        if args.out:
+            _check_out(args.out, args.run, args.proxy)
         report = finite_report(breakdown_dirs(args.run, args.proxy, tubelet=args.tubelet))
     except BreakdownRefusedError as exc:
         print(f"refused: {exc}; nothing was written", file=sys.stderr)

@@ -361,6 +361,66 @@ def test_metrics_that_are_not_the_runs_own_are_refused(tmp_path: Path, capsys: A
     assert "has no splats.pt, which the replay reads" in _refusal(run, proxy, capsys, out)
 
 
+@pytest.mark.parametrize("text", ['{"stage": "jepa_plan_eval", "sta', "[1, 2]", ""])
+def test_a_malformed_run_manifest_is_refused_without_a_traceback(tmp_path: Path, capsys: Any, text: str) -> None:
+    """A manifest cut short (a copy or a pull broken off) or not a JSON object: exit 2, a reason, nothing written."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)})
+    (run / "manifest.json").write_text(text)
+    err = _refusal(run, proxy, capsys, tmp_path / "no.json")
+    assert "manifest.json is not" in err and "Traceback" not in err
+
+
+def test_the_legacy_tie_counts_only_the_scalars_a_manifest_copies(tmp_path: Path, capsys: Any) -> None:
+    """``manifest_scalars`` copies only top-level numbers, strings and booleans; a manifest whose ``metrics`` holds
+    nothing else (a list, a dict) ties no value of metrics.json, so with no hash it is refused, not read as legacy."""
+    metrics = {"planning": _block(ON_DEFAULT), "tags": ["a"]}
+    for i, copied in enumerate(({"tags": ["a"]}, {"planning": metrics["planning"]})):
+        run, proxy = _artifacts(tmp_path / str(i), metrics, bound=False, copied=copied)
+        assert "neither the sha256 of metrics.json nor any scalar" in _refusal(run, proxy, capsys, tmp_path / "no.json")
+
+
+@pytest.mark.parametrize("recorded", ["abc", "A" * 64, 5, None, ["0" * 64]])
+def test_a_malformed_metrics_sha256_is_refused_not_read_as_legacy(
+    tmp_path: Path, capsys: Any, recorded: object
+) -> None:
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)})
+    manifest = json.loads((run / "manifest.json").read_text())
+    (run / "manifest.json").write_text(json.dumps({**manifest, "metrics_sha256": recorded}))
+    assert "metrics_sha256" in (err := _refusal(run, proxy, capsys, tmp_path / "no.json"))
+    assert "is not a sha256" in err
+
+
+def test_out_may_not_name_a_file_the_breakdown_reads(tmp_path: Path, capsys: Any) -> None:
+    """``--out`` inside the run folder, the proxy folder or any ``_history`` folder: exit 2, every file as it was."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)})
+    (run / "_history" / "0001").mkdir(parents=True)
+    (run / "_history" / "0001" / "metrics.json").write_text("{}")
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    for out in (
+        run / "metrics.json",
+        run / "manifest.json",
+        run / "breakdown.json",
+        proxy / "x" / "breakdown.json",
+        run / "_history" / "0001" / "metrics.json",
+        tmp_path / "elsewhere" / "_history" / "breakdown.json",
+        run.parent / "simroom" / ".." / "simroom" / "breakdown.json",
+    ):
+        args = ["--run", str(run), "--proxy", str(proxy), "--out", str(out)]
+        assert main(args) == 2, out
+        err = capsys.readouterr().err
+        assert "--out" in err and "nothing was written" in err
+        assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+    # a run read from its history: the stage folder above it holds the record of a later run
+    entry = run / "_history" / "0001"
+    for name in ("manifest.json", "metrics.json"):
+        (entry / name).write_bytes((run / name).read_bytes())
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    assert main(["--run", str(entry), "--proxy", str(proxy), "--out", str(run / "metrics.json")]) == 2
+    assert "--out" in capsys.readouterr().err
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(tmp_path / "breakdown.json")]) == 0
+
+
 def test_a_legacy_or_partial_run_is_read_and_says_how_far_it_is_checked(tmp_path: Path) -> None:
     out = tmp_path / "breakdown.json"
     # written before the hash (the stored runs): tied by the scalars the manifest copied, which match

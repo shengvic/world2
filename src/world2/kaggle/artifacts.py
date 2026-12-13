@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -115,8 +116,18 @@ def write_manifest(
 
 
 def read_manifest(stage_dir: Path) -> dict[str, Any] | None:
+    """``manifest.json`` of ``stage_dir``; None when there is none, :class:`RecordError` when it is not a JSON
+    object (cut short, empty or a list)."""
     p = stage_dir / "manifest.json"
-    return load_json(p) if p.exists() else None
+    if not p.exists():
+        return None
+    try:
+        m = load_json(p)
+    except ValueError as e:
+        raise RecordError(f"{p} is not JSON: {e}") from None
+    if not isinstance(m, dict):
+        raise RecordError(f"{p} is not a JSON object")
+    return m
 
 
 # ---- one run's record, and the runs before it (review finding 6) -------------------------------------------------
@@ -128,6 +139,7 @@ def read_manifest(stage_dir: Path) -> dict[str, Any] | None:
 HISTORY = "_history"
 RECORD = ("manifest.json", "metrics.json")  # moved manifest first: a move cut short leaves no manifest without metrics
 FINISHED = ("done", "partial")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def _history_entries(stage_dir: Path) -> list[Path]:
@@ -169,11 +181,12 @@ def preserve_record(stage_dir: Path) -> Path | None:
 
 
 def latest_metrics(stage_dir: Path) -> Path | None:
-    """``metrics.json`` of the newest finished (done or partial) run recorded in ``stage_dir``: the folder's own
-    record, then ``_history`` newest first. A stage that carries an index from run to run reads its last one here."""
+    """The newest ``metrics.json`` recorded in ``stage_dir``: the folder's own, then ``_history`` newest first,
+    whatever its manifest says (a run killed before its final manifest, or a failed run from before the record
+    history, leaves the index it wrote or kept beside a manifest that is not finished). A stage that carries an index
+    from run to run reads its last one here and checks each entry against disk before it carries it on."""
     for d in [stage_dir, *reversed(_history_entries(stage_dir))]:
-        m = read_manifest(d)
-        if m is not None and m.get("status") in FINISHED and (d / "metrics.json").is_file():
+        if (d / "metrics.json").is_file():
             return d / "metrics.json"
     return None
 
@@ -185,8 +198,9 @@ class RecordError(ValueError):
 @dataclass(frozen=True)
 class RunRecord:
     """One finished run, read from its folder. ``sha256_bound``: the manifest records metrics.json's sha256 and it
-    matches. ``n_scalars``: how many scalars the manifest copied from metrics.json, every one equal to the file's
-    (0 when it copied none). A record written by ``run`` since review finding 6 has both."""
+    matches. ``n_scalars``: how many scalars (``manifest_scalars``) the manifest copied from metrics.json, every one
+    equal to the file's. A record has at least one of the two; one written by ``run`` since review finding 6 has
+    both."""
 
     manifest: dict[str, Any]
     metrics: dict[str, Any]
@@ -205,9 +219,10 @@ def _same(a: Any, b: Any) -> bool:
 
 
 def read_run_record(stage_dir: Path) -> RunRecord:
-    """The finished run in ``stage_dir``, or :class:`RecordError` naming why there is none: a manifest that is not
-    done or partial (failed, still running, killed, or no status), no metrics.json, a metrics.json whose sha256 is
-    not the manifest's, or one that disagrees with a scalar the manifest copied from it."""
+    """The finished run in ``stage_dir``, or :class:`RecordError` naming why there is none: a manifest that is not a
+    JSON object or not done or partial (failed, still running, killed, or no status), no metrics.json, a
+    ``metrics_sha256`` that is not a sha256 or not the file's, a metrics.json that disagrees with a value the manifest
+    copied from it, or a manifest that records neither the sha256 nor any scalar (``manifest_scalars``) of it."""
     manifest = read_manifest(stage_dir)
     if manifest is None:
         raise RecordError(f"{stage_dir}: no manifest.json")
@@ -221,9 +236,14 @@ def read_run_record(stage_dir: Path) -> RunRecord:
     path = stage_dir / "metrics.json"
     if not path.is_file():
         raise RecordError(f"{stage_dir}: the manifest reads status {status!r}, but there is no metrics.json")
+    recorded = manifest.get("metrics_sha256")
+    if "metrics_sha256" in manifest and not (isinstance(recorded, str) and SHA256.fullmatch(recorded)):
+        raise RecordError(
+            f"{stage_dir}: the manifest's metrics_sha256 {recorded!r} is not a sha256 (64 lowercase hex digits), so "
+            "it ties metrics.json to nothing"
+        )
     data = path.read_bytes()
     digest = sha256_bytes(data)
-    recorded = manifest.get("metrics_sha256")
     if recorded is not None and recorded != digest:
         raise RecordError(
             f"{stage_dir}: metrics.json hashes to {digest}, but the manifest records {recorded}: it is not the file "
@@ -236,10 +256,18 @@ def read_run_record(stage_dir: Path) -> RunRecord:
     if not isinstance(metrics, dict):
         raise RecordError(f"{path} is not a JSON object")
     copied = manifest.get("metrics") or {}
+    if not isinstance(copied, dict):
+        raise RecordError(f"{stage_dir}: the manifest's metrics is not a JSON object")
     differ = sorted(k for k, v in copied.items() if k not in metrics or not _same(v, metrics[k]))
     if differ:
         raise RecordError(
             f"{stage_dir}: metrics.json disagrees with the manifest's copy of {differ}: it is not the file this run "
             "wrote"
         )
-    return RunRecord(manifest, metrics, digest, recorded is not None, len(copied))
+    n_scalars = len(manifest_scalars(copied))
+    if recorded is None and not n_scalars:
+        raise RecordError(
+            f"{stage_dir}: the manifest records neither the sha256 of metrics.json nor any scalar copied from it, so "
+            "nothing ties metrics.json to the config this run's manifest holds"
+        )
+    return RunRecord(manifest, metrics, digest, recorded is not None, n_scalars)
