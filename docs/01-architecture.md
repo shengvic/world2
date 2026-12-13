@@ -1,7 +1,9 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-12-13 (§6.4, the rollout generation key `rollouts/generation.json`,
+  `world2.rollout-generation/1`, checked on every reuse path; §6.5, the latent source record
+  `latents/<rollout_id>.source.json`, `world2.latent-source/1`); 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-027, ADR-028 for the own-place capture and the T4; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -447,6 +449,22 @@ is present only when the stage filled it, so other manifests keep their shape.
   `actions.json`; `meta.json {dt, fps, seed, program_sha, n_blocked_steps}`.
 - Rendered: `rgb.mp4`, `proxy.mp4` (flat palette colours), `depth.npz` (fp16 `[T,H,W]`),
   `seg.npz` (uint8 `[T,H,W]` object ids), `cameras.json` (per frame).
+- `rollouts/generation.json` (2026-12-13, `world2.rollout-generation/1`, `sim/generation.py`): the generation key,
+  every input that decides what rollout `rNNNNN` holds. `proxy`: `program_sha` (`SceneProgram.sha()`) and
+  `splats_content_sha256` (the splat tensors and `meta`, not the `splats.pt` bytes, which `torch.save` changes on
+  every save). `renderer`: the kind it resolved to (`auto` is recorded as `gsplat` or `cpu`) and its `eps2d`,
+  `near`, `packed`. `settings`: `seed`, `cameras`, `modes`, `coverage_mask`, `coverage_min_frac` (only with the
+  mask on) and every `RolloutConfig` field but `camera` and `seed`, defaults filled in. Rollout `i` is made with
+  seed `seed + i` and camera `cameras[i % len(cameras)]`, so `n_rollouts`, `shard`, `n_shards`, `n_gpus`, the time
+  budget and `scene_meta` are not in the key (`OPERATIONAL_KEYS`; a test fails on a rollouts key with no
+  decision). The run writes the key before its first rollout (a sharded kernel's parent, before it launches the
+  children), and every reuse checks it with one rule: the local resume, seeding from an input root
+  (`_seed_rollouts`), each shard child (it checks and never writes) and the parent that finishes the leftovers. A
+  folder or root that holds rollouts with another key, or rollouts and no record (every run made before
+  2026-12-13), stops the run with the differing field names; no rollout is deleted, overwritten or copied. The
+  stage's metrics add `generation_sha256` (the key's hash) and `n_seeded` (rollouts copied from an input root).
+  On the CPU renderer an unchanged config gives byte-identical rollout files before and after the key was added
+  (the `.npz` compared by their arrays).
 
 ### 6.5 jepa / eval
 - `latents/<rollout_id>.npz {z[T',N_tok,D] fp16, action[T',A], pose[T',3], blocked[T']}`,
@@ -456,6 +474,15 @@ is present only when the stage filled it, so other manifests keep their shape.
   move the executor refused — the label of the blocked-step head (BCE; binarised at 0.5 for metrics);
   derived from `rollout.npz` likewise when absent, all zero (`has_blocked` false, head untrained) when
   neither carries it.
+- `latents/<rollout_id>.source.json` (2026-12-13, `world2.latent-source/1`, written before its latent):
+  `rollout_files` (the arrays of `rollout.npz` and the bytes of `rgb.mp4`, or of the `rgb/` frames), `clip_len`
+  and `encoder` (`kind` and `kwargs` as configured, `class` as built: `auto` can resolve to V-JEPA 2 or fall back
+  to `TinyEncoder`). The stage reuses a latent only when its record equals the one it would write
+  (`jepa.features.check_latents`), and checks the whole folder before it encodes anything (on a multi-GPU kernel
+  before it launches the children, and again after them): a latent with another record, with no record (every
+  features run made before 2026-12-13), of a rollout outside the input (training reads every `*.npz` there), or
+  latents from two encoder classes stop the run with the rollouts and fields named; no latent is deleted or
+  overwritten. A rollouts artifact with no `generation.json` is still read as an input.
 - `jepa/predictor.pt {state_dict, cfg, step, norm, train_cfg, pose_trained, blocked_trained}`,
   `jepa/metrics.json` (horizon curve + pose-head held-out error + blocked-head AUROC / precision /
   recall), `jepa/plan_eval.json`.

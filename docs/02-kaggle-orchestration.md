@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
+- **Last updated:** 2026-12-13 (§4, Resume and Both T4s: `rollouts` and `jepa-features` reuse only what their generation and latent source records match, `docs/01` §6.4 and §6.5); 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -139,11 +139,21 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
   steps the cosine schedule is shortened to what the remaining budget holds), so a train kernel ends
   `complete` instead of `partial` when a node is slower than planned (`-v2` ran 1.69 s/step against
   v1's 1.41 and stopped at 2 781 / 3 000).
+  `rollouts` reuses a rollout, from its own folder or seeded from a mounted earlier run, only when
+  that folder's `generation.json` holds the same generation key (proxy, renderer, seed, cameras,
+  modes, coverage cut, rollout settings; `docs/01` §6.4), and `jepa-features` reuses a latent only
+  when its `latents/<id>.source.json` matches the rollout files, `clip_len` and encoder (`docs/01`
+  §6.5). Otherwise the stage stops before it renders or encodes and names the differing inputs; no
+  rollout or latent is deleted. A run made before 2026-12-13 has no record, so it is refused as a source to seed or top
+  up from and its latents are encoded again; its rollouts are still read as a features input
+  (since 2026-12-13).
 - **Both T4s**: `rollouts` shards work across `cuda:0` / `cuda:1` with one child process per GPU
   (`n_gpus: auto` in `configs/rollouts.yaml` → each child runs `python -m world2.kaggle.stage
   --config-file …` with `shard=i, n_shards=2` and `CUDA_VISIBLE_DEVICES=i`, same output folder, same
-  deadline; implemented 2026-11-05). `jepa-features` shards the same way (each child encodes every
-  `n_shards`-th rollout into the shared `latents/`, the parent writes `norm.json`). No
+  deadline; implemented 2026-11-05). The parent records the generation key before it launches the
+  children; each child checks it and never writes it (since 2026-12-13). `jepa-features` shards the
+  same way (each child encodes every `n_shards`-th rollout into the shared `latents/`, the parent
+  checks the latent folder before and after the children and writes `norm.json`). No
   DataParallel. The refiner may split its model across both cards with
   `device_map`.
 - **Quota is wall time**: every push passes `-t`, stages honour `--max-minutes`, outputs are fp16

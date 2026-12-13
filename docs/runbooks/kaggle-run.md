@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-13 (§3: `rollouts` seeds and resumes only from a folder with the same generation key, `jepa_features` reuses only latents with the same source record; runs made before that date are refused as seed sources); 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -112,6 +112,20 @@ locally) are copied into the new run and skipped. To resume on Kaggle: `make kag
 STAGE=rollouts SCENE=<scene>`, add `world2-artifacts-rollouts` to `dataset_sources` in
 `configs/kaggle/rollouts.yaml`, push again. On the dual-T4 kernel the stage runs one child process
 per GPU (`n_gpus: auto` → `shard`/`n_shards`), both writing into the same `rollouts/` folder.
+
+Since 2026-12-13 the stage writes `rollouts/generation.json` (the generation key: proxy content,
+renderer, seed, cameras, modes, coverage cut and rollout settings; `docs/01-architecture.md` §6.4)
+before its first rollout, and seeds or resumes only from a folder whose record is the same. Raising
+`n_rollouts` or changing the time budget keeps the key, so a top-up of a recorded run works as
+before (the manifest's `n_seeded` counts the copied rollouts). Any other difference, such as a new
+`coverage_min_frac` or a proxy made again with other content, stops the run before it renders, with
+the differing fields named (names, not values; for example `settings.coverage_min_frac`); no rollout is
+copied, deleted or overwritten. A rollouts output or promoted dataset made before that date has no
+record and is refused as a seed source: leave it out of `dataset_sources` (and
+`WORLD2_INPUT_ROOTS`) and make the rollouts again under a new suffix. `jepa_features` likewise
+reuses a latent only when its `latents/<id>.source.json` matches (§6.5 there), so a features
+kernel that mounts its own earlier output with other rollouts or another encoder stops and names
+them; it still encodes rollouts made before that date.
 
 ```bash
 make kaggle-promote STAGE=recon SCENE=mipnerf360_room   # → <user>/world2-artifacts-recon (new version)

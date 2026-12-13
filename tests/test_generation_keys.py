@@ -1,0 +1,267 @@
+"""The rollout generation key and the latent source record, without running a stage: every rollouts config key
+has a recorded decision (content or operational), content keys change the key, operational keys do not, the
+reuse checks refuse without writing, and the latent check names what differs."""
+
+from __future__ import annotations
+
+import inspect
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import torch
+
+from world2 import stages
+from world2.common.config import load_yaml
+from world2.common.io import load_json, save_json
+from world2.jepa.features import check_latents, latent_source, source_path
+from world2.proxy.program import SceneProgram
+from world2.recon.gaussians import GaussianSet
+from world2.render.backend import get_renderer
+from world2.sim import generation as gen
+from world2.sim.rollout import RolloutConfig
+
+CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+RC_FIELDS = set(RolloutConfig.__dataclass_fields__)
+CFG_KEY = re.compile(r"cfg(?:\.get\(|\[)\s*[\"'](\w+)[\"']")
+
+
+def _config_keys() -> set[str]:
+    keys = set(load_yaml(CONFIGS / "rollouts.yaml"))
+    for scene in sorted((CONFIGS / "scene").glob("*.yaml")):
+        keys |= set(load_yaml(scene).get("rollouts") or {})
+    return keys
+
+
+def _code_keys() -> set[str]:
+    fns: list[Callable[..., Any]] = [
+        stages.stage_rollouts,
+        stages._rollouts_single,
+        stages._rollouts_sharded,
+        stages._seed_rollouts,
+        stages._n_gpus,
+        stages.StageContext.renderer,
+        gen.RolloutSettings.from_cfg,
+    ]
+    return {k for fn in fns for k in CFG_KEY.findall(inspect.getsource(fn))}
+
+
+def test_every_rollouts_key_has_a_decision() -> None:
+    content = set(gen.CONTENT_KEYS) | (RC_FIELDS - {"camera"})
+    operational = set(gen.OPERATIONAL_KEYS)
+    assert not content & operational, "a key is both content and operational"
+    assert set(gen.CONTENT_KEYS) & RC_FIELDS == {"seed"}  # seed is read per rollout (seed + i), not passed through
+    for key in sorted(_config_keys() | _code_keys() | {"scene_meta"}):
+        assert key in content | operational, (
+            f"rollouts config key {key!r} has no decision: add it to CONTENT_KEYS (it changes what a rollout "
+            "contains; record it in RolloutSettings.identity) or OPERATIONAL_KEYS (it does not), with the reason"
+        )
+
+
+def _perturbed(v: Any) -> Any:
+    if isinstance(v, bool):
+        return not v
+    if isinstance(v, int):
+        return v + 1
+    if isinstance(v, float):
+        return v * 2 + 0.1
+    if isinstance(v, (list, tuple)):
+        return [*v[1:], v[0]] if len(set(map(str, v))) > 1 else [*v, *v]
+    raise AssertionError(f"no perturbation for {v!r}")
+
+
+def _base() -> dict[str, Any]:
+    cfg = load_yaml(CONFIGS / "rollouts.yaml")
+    for f in RC_FIELDS - {"camera"}:  # every field set, so each one has a value to perturb
+        cfg.setdefault(f, getattr(RolloutConfig(), f))
+    return cfg
+
+
+def test_content_settings_change_the_key_and_operational_ones_do_not() -> None:
+    base = _base()
+    ident = gen.RolloutSettings.from_cfg(base).identity()
+    content = (set(gen.CONTENT_KEYS) | RC_FIELDS) - {"camera", "renderer", "renderer_eps2d"}
+    for key in sorted(content):
+        other = gen.RolloutSettings.from_cfg({**base, key: _perturbed(base[key])}).identity()
+        assert any(d.startswith(key) for d in _diff(ident, other)), key
+    changed = {"n_rollouts": 900, "shard": 1, "n_shards": 2, "n_gpus": 2, "scene_meta": {"private": True}}
+    assert set(changed) == set(gen.OPERATIONAL_KEYS)
+    for key, value in changed.items():
+        assert gen.RolloutSettings.from_cfg({**base, key: value}).identity() == ident, key
+
+
+def test_the_density_cut_counts_only_with_the_mask_on() -> None:
+    off = {**_base(), "coverage_mask": False}
+    a = gen.RolloutSettings.from_cfg({**off, "coverage_min_frac": 0.1}).identity()
+    b = gen.RolloutSettings.from_cfg({**off, "coverage_min_frac": 0.005}).identity()
+    assert a == b
+
+
+def test_defaults_are_recorded_as_their_values() -> None:
+    """A key left out and the same key set to its default give one key, so a config that spells a default out
+    reuses the rollouts of one that does not."""
+    bare = gen.RolloutSettings.from_cfg({}).identity()
+    spelled = {f: getattr(RolloutConfig(), f) for f in RC_FIELDS - {"camera", "seed"}}
+    spelled |= {"seed": 0, "cameras": ["follow", "first", "orbit"], "modes": ["rgb", "depth", "proxy", "seg"]}
+    spelled |= {"coverage_mask": True, "coverage_min_frac": 0.1}
+    assert gen.RolloutSettings.from_cfg(spelled).identity() == bare
+
+
+def _diff(a: Any, b: Any) -> list[str]:
+    from world2.eval.relocalize_real import key_differences
+
+    return key_differences(a, b)
+
+
+def _splats(seed: int = 0) -> GaussianSet:
+    rng = np.random.default_rng(seed)
+    s = GaussianSet.from_points(rng.random((5, 3)), rng.random((5, 3)))
+    s.meta["spacing"] = 0.1
+    return s
+
+
+def test_splat_hash_reads_content_not_file_bytes(tmp_path: Path) -> None:
+    a = _splats()
+    a.save_pt(tmp_path / "a.pt")
+    a.save_pt(tmp_path / "b.pt")
+    one, two = GaussianSet.load_pt(tmp_path / "a.pt"), GaussianSet.load_pt(tmp_path / "b.pt")
+    assert gen.splats_content_sha256(one) == gen.splats_content_sha256(two) == gen.splats_content_sha256(a)
+    moved = _splats()
+    moved.means[0, 0] += 1e-3
+    assert gen.splats_content_sha256(moved) != gen.splats_content_sha256(a)
+    meta = _splats()
+    meta.meta["spacing"] = 0.2
+    assert gen.splats_content_sha256(meta) != gen.splats_content_sha256(a)
+    wider = _splats()
+    wider.object_ids = wider.object_ids.to(torch.int32)
+    assert gen.splats_content_sha256(wider) != gen.splats_content_sha256(a)
+
+
+def _key(name: str = "a", eps2d: float = 0.3, **cfg: Any) -> dict[str, Any]:
+    renderer = get_renderer("cpu", eps2d=eps2d)
+    return gen.generation_key(SceneProgram(name=name), _splats(), renderer, gen.RolloutSettings.from_cfg(cfg))
+
+
+def test_the_key_names_the_proxy_and_the_renderer() -> None:
+    base = _key()
+    assert base["renderer"]["kind"] == "cpu"
+    assert _diff(base, _key(name="b")) == ["proxy.program_sha"]
+    assert _diff(base, _key(eps2d=0.5)) == ["renderer.eps2d"]
+    assert _diff(base, _key(coverage_min_frac=0.005)) == ["settings.coverage_min_frac"]
+    assert _diff(base, _key(n_rollouts=900, shard=1, n_shards=2, n_gpus=2)) == []
+
+
+def _rollouts(tmp_path: Path, key: dict[str, Any], record: bool = True) -> Path:
+    d = tmp_path / "rollouts"
+    (d / "r00000").mkdir(parents=True)
+    if record:
+        save_json(d / gen.GENERATION_FILE, key)
+    return d
+
+
+def test_claim_records_an_empty_folder_and_refuses_other_rollouts(tmp_path: Path) -> None:
+    key, other = _key(), _key(coverage_min_frac=0.005)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    gen.claim(empty, other)  # a record over no rollout is replaced
+    gen.claim(empty, key)
+    assert load_json(empty / gen.GENERATION_FILE) == key
+    done = _rollouts(tmp_path, other)
+    with pytest.raises(RuntimeError, match=r"settings\.coverage_min_frac.*No rollout was deleted"):
+        gen.claim(done, key)
+    assert load_json(done / gen.GENERATION_FILE) == other
+    gen.claim(done, other)  # the same key resumes
+
+
+def test_claim_refuses_rollouts_without_a_record(tmp_path: Path) -> None:
+    done = _rollouts(tmp_path, _key(), record=False)
+    with pytest.raises(RuntimeError, match="no generation record"):
+        gen.claim(done, _key())
+    assert not (done / gen.GENERATION_FILE).exists()
+
+
+def test_a_shard_checks_and_never_writes(tmp_path: Path) -> None:
+    empty = tmp_path / "rollouts"
+    empty.mkdir()
+    with pytest.raises(RuntimeError, match="parent recorded"):
+        gen.check_shard(empty, _key())
+    assert not (empty / gen.GENERATION_FILE).exists()
+    save_json(empty / gen.GENERATION_FILE, _key())
+    gen.check_shard(empty, _key())
+    with pytest.raises(RuntimeError, match=r"renderer\.eps2d"):
+        gen.check_shard(empty, _key(eps2d=0.5))
+
+
+def test_a_source_root_needs_the_same_record(tmp_path: Path) -> None:
+    src = _rollouts(tmp_path, _key(), record=False)
+    with pytest.raises(RuntimeError, match="Nothing was copied"):
+        gen.check_source(src, _key())
+    save_json(src / gen.GENERATION_FILE, _key(name="b"))
+    with pytest.raises(RuntimeError, match=r"proxy\.program_sha.*Nothing was copied"):
+        gen.check_source(src, _key())
+    gen.check_source(src, _key(name="b"))
+
+
+TINY = {"kind": "tiny", "kwargs": {}}
+
+
+def _latents(tmp_path: Path, n: int = 2) -> tuple[Path, list[Path]]:
+    dirs = []
+    for i in range(n):
+        rd = tmp_path / "rollouts" / f"r{i:05d}"
+        rd.mkdir(parents=True)
+        np.savez(rd / "rollout.npz", t=np.arange(i + 1))
+        (rd / "rgb.mp4").write_bytes(bytes([i]) * 8)
+        dirs.append(rd)
+    out = tmp_path / "latents"
+    out.mkdir()
+    for rd in dirs:
+        (out / f"{rd.name}.npz").write_bytes(b"z")
+        save_json(source_path(out, rd.name), latent_source(rd, 4, {**TINY, "class": "TinyEncoder"}))
+    return out, dirs
+
+
+def test_latents_of_the_same_sources_pass(tmp_path: Path) -> None:
+    out, dirs = _latents(tmp_path)
+    check_latents(out, dirs, 4, TINY)
+    check_latents(out, dirs, 4, {**TINY, "class": "TinyEncoder"})
+    check_latents(tmp_path / "nowhere", dirs, 4, TINY)
+
+
+def test_latents_name_the_rollout_file_that_changed(tmp_path: Path) -> None:
+    out, dirs = _latents(tmp_path)
+    (dirs[1] / "rgb.mp4").write_bytes(b"another video")
+    with pytest.raises(RuntimeError, match=r"r00001 \(rollout_files\.rgb\.mp4\)"):
+        check_latents(out, dirs, 4, TINY)
+    assert (out / "r00001.npz").read_bytes() == b"z"
+
+
+def test_latents_refuse_another_clip_len_or_encoder(tmp_path: Path) -> None:
+    out, dirs = _latents(tmp_path)
+    with pytest.raises(RuntimeError, match="clip_len"):
+        check_latents(out, dirs, 8, TINY)
+    with pytest.raises(RuntimeError, match=r"encoder\.kind"):
+        check_latents(out, dirs, 4, {"kind": "auto", "kwargs": {}})
+    with pytest.raises(RuntimeError, match=r"encoder\.class"):
+        check_latents(out, dirs, 4, {**TINY, "class": "HfVjepa2Encoder"})
+
+
+def test_latents_of_two_encoder_classes_are_refused(tmp_path: Path) -> None:
+    out, dirs = _latents(tmp_path)
+    save_json(source_path(out, "r00001"), latent_source(dirs[1], 4, {**TINY, "class": "HfVjepa2Encoder"}))
+    with pytest.raises(RuntimeError, match="2 encoder classes"):
+        check_latents(out, dirs, 4, TINY)
+
+
+def test_orphan_and_unrecorded_latents_are_refused(tmp_path: Path) -> None:
+    out, dirs = _latents(tmp_path)
+    with pytest.raises(RuntimeError, match=r"r00001.*training reads every latent"):
+        check_latents(out, dirs[:1], 4, TINY)
+    check_latents(out, dirs[:1], 4, TINY, orphans=False)
+    source_path(out, "r00000").unlink()
+    with pytest.raises(RuntimeError, match=r"no source record.*\(r00000\)"):
+        check_latents(out, dirs, 4, TINY)
+    assert (out / "r00000.npz").exists()
