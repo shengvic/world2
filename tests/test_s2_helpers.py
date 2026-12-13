@@ -28,8 +28,9 @@ NEW_PLANNING = {
     "n_sampled_goals", "n_completed_goals", "n_sampling_skipped_goals", "n_budget_unexecuted_goals",
     "measurable", "evaluation_status",
 }  # fmt: skip
-# `replay_inputs` (2026-12-12, ADR-048 C3 B) is additive too: what the drive breakdown replays a run with
-NEW_STAGE = {"planning_status", "complete", "replay_inputs"}
+# `replay_inputs` (2026-12-12, ADR-048 C3 B) is additive too: what the drive breakdown replays a run with;
+# so is `latents_verified` (2026-12-14): whether the features' latents were checked against the rollouts input
+NEW_STAGE = {"planning_status", "complete", "replay_inputs", "latents_verified"}
 
 
 def _new_keys_only_per_goal(old: Any, new: Any) -> None:

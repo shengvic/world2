@@ -205,7 +205,11 @@ def encode_rollouts(
     ``norm.json`` over all of them. Stops early (``complete: false``) when ``budget`` says so.
     ``encoding`` is the requested encoder (``kind``, ``kwargs``): each latent's source record is written
     before the latent, and an existing latent is skipped only when its record matches this run's
-    (``check_latents``, done before anything is encoded)."""
+    (``check_latents``, done before anything is encoded). The record hashes the rollout's files before they
+    are read for encoding, so a file replaced meanwhile makes the record disagree with the rollout (a later
+    run refuses it) rather than describe a latent made from other files. ``skip_existing=False`` removes
+    the old latent before anything new is written, so a cut-off overwrite never leaves an old latent under a
+    new record."""
     budget = budget or TimeBudget.unlimited()
     out_dir.mkdir(parents=True, exist_ok=True)
     full = {**encoding, "class": type(encoder).__name__}
@@ -225,14 +229,17 @@ def encode_rollouts(
             log.warning("budget exhausted after %d rollouts", done)
             stopped = True
             break
+        if not skip_existing:
+            target.unlink(missing_ok=True)
         t1 = time.time()
+        source = latent_source(rd, clip_len, full)  # the files as they are before encoding reads them
         d = encode_rollout(encoder, rd, clip_len, device)
         enc_s += time.time() - t1
         n_steps += int(d["z"].shape[0])
         if not np.isfinite(d["z"].astype(np.float32)).all():
             n_nonfinite += 1
             log.warning("non-finite latents in %s", rd.name)
-        save_json(source_path(out_dir, rd.name), latent_source(rd, clip_len, full))
+        save_json(source_path(out_dir, rd.name), source)
         save_npz(target, **d)
         done += 1
         if done == 1 or done % 25 == 0:
@@ -262,3 +269,51 @@ def encode_rollouts(
     if (out_dir / "norm.json").exists() and "latent_dim" not in info:
         info["latent_dim"] = int(load_json(out_dir / "norm.json")["latent_dim"])
     return info
+
+
+def verify_latents(latent_dir: Path, rollout_dirs: list[Path] | None, stage: str) -> bool:
+    """The check of a stage that reads the latents of a ``jepa_features`` input: every latent there must have
+    a source record matching a rollout of the ``rollouts`` input it reads beside them (``check_latents``, with
+    orphans and the encoder class; ``clip_len`` and the encoder come from the records, which must name one of
+    each). ``RuntimeError`` otherwise, before anything is read or written. Returns whether the latents were
+    verified: ``False`` (with a warning) when no latent has a record (legacy features, made before records
+    existed) or no ``rollouts`` input is given; a mix of latents with and without records is refused."""
+    names = sorted(p.stem for p in latent_dir.glob("*.npz")) if latent_dir.is_dir() else []
+    if not names:
+        return True
+    recorded = [n for n in names if source_path(latent_dir, n).is_file()]
+    if not recorded:
+        log.warning(
+            "%s: the %d latents in %s have no source records (legacy features); they are read unverified",
+            stage,
+            len(names),
+            latent_dir,
+        )
+        return False
+    if len(recorded) < len(names):
+        bare = [n for n in names if n not in recorded]
+        raise RuntimeError(
+            f"{stage}: the latents in {latent_dir} mix latents with and without source records (no record: "
+            f"{_listed(bare)}), so some come from another run. Nothing was read or changed. Use features made in "
+            "one run, or run jepa_features again in a fresh workspace."
+        )
+    if rollout_dirs is None:
+        log.warning("%s: no rollouts input; the latents in %s are read unverified", stage, latent_dir)
+        return False
+    first = load_json(source_path(latent_dir, recorded[0]))
+    encoding = first.get("encoder") if isinstance(first, Mapping) else None
+    clip_len = first.get("clip_len") if isinstance(first, Mapping) else None
+    if not isinstance(encoding, Mapping) or not isinstance(clip_len, int) or isinstance(clip_len, bool):
+        raise RuntimeError(
+            f"{stage}: {source_path(latent_dir, recorded[0])} is not a {SOURCE_SCHEMA} record. Nothing was read or "
+            "changed. Run jepa_features again in a fresh workspace."
+        )
+    try:
+        check_latents(latent_dir, rollout_dirs, clip_len, encoding)
+    except RuntimeError as e:
+        raise RuntimeError(
+            f"{stage}: the latents of the jepa_features input do not match the rollouts input it reads beside "
+            f"them. Nothing was read or changed. Use the features made from this rollouts artifact, or run "
+            f"jepa_features again. ({e})"
+        ) from e
+    return True

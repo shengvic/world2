@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import inspect
 import re
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ import torch
 
 from world2 import stages
 from world2.common.config import load_yaml
-from world2.common.io import load_json, save_json
+from world2.common.io import load_json, save_json, sha256_json
 from world2.jepa.features import check_latents, latent_source, source_path
 from world2.proxy.program import SceneProgram
 from world2.recon.gaussians import GaussianSet
@@ -152,6 +153,122 @@ def test_the_key_names_the_proxy_and_the_renderer() -> None:
     assert _diff(base, _key(eps2d=0.5)) == ["renderer.eps2d"]
     assert _diff(base, _key(coverage_min_frac=0.005)) == ["settings.coverage_min_frac"]
     assert _diff(base, _key(n_rollouts=900, shard=1, n_shards=2, n_gpus=2)) == []
+
+
+def test_one_number_has_one_digest() -> None:
+    """``key_differences`` reads 1 and 1.0 as equal, so the digest must too: a run set to ``duration_s: 1`` and
+    one set to ``1.0`` are one generation, and the digest a run reports is the digest of the record it wrote."""
+    assert gen.canonical({"a": 1.0, "b": [2.0, 0.25], "c": True, "d": {"e": -3.0}}) == {
+        "a": 1,
+        "b": [2, 0.25],
+        "c": True,
+        "d": {"e": -3},
+    }
+    assert type(gen.canonical({"a": 1.0})["a"]) is int
+    whole, floated = _key(duration_s=1), _key(duration_s=1.0)
+    assert gen.generation_digest(whole) == gen.generation_digest(floated)
+    assert gen.generation_digest(_key(duration_s=1.5)) != gen.generation_digest(whole)
+
+
+def test_claim_writes_the_record_its_digest_names(tmp_path: Path) -> None:
+    key = gen.generation_key(
+        SceneProgram(name="a"),
+        _splats(),
+        get_renderer("cpu", eps2d=0.3),
+        gen.RolloutSettings.from_cfg({"duration_s": 1.0, "coverage_min_frac": 0.5}),
+    )
+    gen.claim(tmp_path, {**key, "settings": {**key["settings"], "duration_s": 1.0}})
+    record = load_json(tmp_path / gen.GENERATION_FILE)
+    assert record["settings"]["duration_s"] == 1 and type(record["settings"]["duration_s"]) is int
+    assert sha256_json(record) == gen.generation_digest(key)
+
+
+def test_claim_writes_an_equal_record_again_in_one_form_over_no_rollout(tmp_path: Path) -> None:
+    """A record written before numbers had one form (``duration_s: 1.0``) reads equal to this key; over no rollout
+    claim stores it again in the one form, so the stage's digest is the digest of the record. Over rollouts it
+    leaves the record as it is: those rollouts carry no state and the run refuses them."""
+    key = _key(duration_s=1)
+    old = {**key, "settings": {**key["settings"], "duration_s": 1.0}}
+    save_json(tmp_path / gen.GENERATION_FILE, old)
+    gen.claim(tmp_path, key)
+    assert sha256_json(load_json(tmp_path / gen.GENERATION_FILE)) == gen.generation_digest(key)
+    save_json(tmp_path / gen.GENERATION_FILE, old)
+    (tmp_path / "r00000").mkdir()
+    before = (tmp_path / gen.GENERATION_FILE).read_bytes()
+    gen.claim(tmp_path, key)
+    assert (tmp_path / gen.GENERATION_FILE).read_bytes() == before
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_key_value_is_refused(value: float) -> None:
+    """NaN equals nothing, not even itself: a record holding one could be neither resumed nor refused."""
+    with pytest.raises(RuntimeError, match=r"settings\.coverage_min_frac is .*non-finite"):
+        _key(coverage_min_frac=value)
+
+
+def _state_folder(tmp_path: Path, digest: str) -> Path:
+    """A recorded folder: r00000 finished, r00001 unfinished, r00002 blank (empty)."""
+    d = tmp_path / "rollouts"
+    for name in ("r00000", "r00001", "r00002"):
+        (d / name).mkdir(parents=True)
+    gen.mark(d / "r00000", digest, complete=True)
+    gen.mark(d / "r00001", digest, complete=False)
+    (d / "r00000" / "rgb.mp4").write_bytes(b"video")
+    (d / "r00001" / "rgb.mp4").write_bytes(b"half")
+    return d
+
+
+def test_rollout_states_read_each_rollout_against_the_digest(tmp_path: Path) -> None:
+    d = _state_folder(tmp_path, "abc")
+    assert gen.rollout_states(d, "abc") == {"r00000": True, "r00001": False, "r00002": False}
+    assert gen.rollout_states(d, "abc", names=["r00001", "r00009"]) == {"r00001": False}
+    (d / "r00003").mkdir()
+    (d / "r00003" / "rgb.mp4").write_bytes(b"legacy")
+    (d / "r00004").mkdir()
+    gen.mark(d / "r00004", "other", complete=True)
+    before = sorted(p.relative_to(d) for p in d.rglob("*"))
+    with pytest.raises(RuntimeError, match=r"r00003 \(no rollout_state\.json\), r00004 \(another generation\)"):
+        gen.rollout_states(d, "abc")
+    with pytest.raises(RuntimeError, match="Nothing was copied"):
+        gen.rollout_states(d, "abc", source=True)
+    assert sorted(p.relative_to(d) for p in d.rglob("*")) == before
+    assert gen.rollout_states(d, "abc", names=["r00000"]) == {"r00000": True}  # a shard reads its own only
+
+
+def test_only_finished_rollouts_of_the_record_are_read(tmp_path: Path) -> None:
+    d = _state_folder(tmp_path, "abc")
+    save_json(d / gen.GENERATION_FILE, {"schema": gen.GENERATION_SCHEMA})
+    digest = gen.generation_digest(load_json(d / gen.GENERATION_FILE))
+    assert gen.finished_rollouts(d) == []  # the states name another digest than the record's
+    for name in ("r00000", "r00001"):
+        gen.mark(d / name, digest, complete=name == "r00000")
+    assert gen.finished_rollouts(d) == [d / "r00000"]
+    (d / gen.GENERATION_FILE).unlink()  # a legacy folder: the RGB rule of before records
+    assert gen.finished_rollouts(d) == [d / "r00000", d / "r00001"]
+
+
+def test_a_copy_reads_unfinished_until_its_last_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = tmp_path / "src" / "r00000"
+    src.mkdir(parents=True)
+    for name in ("a.npz", "b.json", "rgb.mp4"):
+        (src / name).write_bytes(name.encode())
+    gen.mark(src, "abc", complete=True)
+    dst = tmp_path / "dst" / "r00000"
+    real = shutil.copyfile
+
+    def cut(a: Any, b: Any, *args: Any, **kw: Any) -> Any:
+        if Path(a).name == "rgb.mp4":
+            raise OSError("cut off")
+        return real(a, b, *args, **kw)
+
+    monkeypatch.setattr(shutil, "copyfile", cut)
+    with pytest.raises(OSError, match="cut off"):
+        gen.copy_rollout(src, dst, "abc")
+    assert gen.read_state(dst) == ("abc", False)
+    monkeypatch.setattr(shutil, "copyfile", real)
+    gen.copy_rollout(src, dst, "abc")
+    assert gen.read_state(dst) == ("abc", True)
+    assert {p.name: p.read_bytes() for p in dst.iterdir()} == {p.name: p.read_bytes() for p in src.iterdir()}
 
 
 def _rollouts(tmp_path: Path, key: dict[str, Any], record: bool = True) -> Path:
