@@ -1229,6 +1229,23 @@ def _rollout_dirs(ro: Path) -> list[Path]:
     return finished_rollouts(ro / "rollouts")
 
 
+def _latents_read_with(
+    ctx: StageContext, enc: Any, latent_dir: Path, verified: bool, reason: str, stage: str
+) -> tuple[bool, str]:
+    """``latents_verified`` and ``latents_reason`` of a stage that encodes its own clips beside the latents it
+    reads: a ``clip_len`` or encoder other than the latents' records is recorded (the latents do not read
+    verified), and the stage goes on."""
+    from world2.jepa.features import encoding_differences
+
+    own = {**_encoding(ctx), "class": type(enc).__name__}
+    diffs = encoding_differences(latent_dir, int(ctx.cfg.get("clip_len", 16)), own)
+    if not diffs:
+        return verified, reason
+    note = "; ".join(diffs)
+    log.warning("%s: the latents were made with another encoding than this stage's (%s)", stage, note)
+    return False, note if verified else f"{reason}; {note}"
+
+
 @stage("jepa_features")
 def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
     """Encode every rendered rollout with the frozen video encoder. On a multi-GPU kernel one child
@@ -1242,6 +1259,11 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
     ro = ctx.input("rollouts")
     assert ro is not None
     dirs = _rollout_dirs(ro)
+    if not dirs:
+        raise RuntimeError(
+            "jepa_features: the rollouts input holds no finished rollout, so there is nothing to encode. Nothing was "
+            "written. Let the rollouts run finish (run it again in its workspace), then encode."
+        )
     out = ctx.out / "latents"
     clip_len = int(ctx.cfg.get("clip_len", 16))
     shard, n_shards = int(ctx.cfg.get("shard", 0)), int(ctx.cfg.get("n_shards", 1))
@@ -1316,7 +1338,7 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
     # pose-head labels: the latents' `pose` arrays, or the rollouts' rollout.npz when the features
     # artifact predates them (features v5 on mipnerf360_room is reused that way)
     ro = ctx.input("rollouts", required=False)
-    verified = verify_latents(feats / "latents", _rollout_dirs(ro) if ro else None, "jepa_train")
+    verified, latents_reason = verify_latents(feats / "latents", _rollout_dirs(ro) if ro else None, "jepa_train")
     tcfg = TrainConfig(
         **{k: v for k, v in ctx.cfg.get("train", {}).items() if k in TrainConfig.model_fields}, device=ctx.device()
     )
@@ -1334,7 +1356,7 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
     metrics["pose_err_deg"] = pose.get("yaw_deg_at_horizon")
     blocked = metrics.get("blocked", {})
     metrics["blocked_auroc"] = blocked.get("auroc") if blocked.get("available") else None
-    metrics["latents_verified"] = verified
+    metrics["latents_verified"], metrics["latents_reason"] = verified, latents_reason
     metrics.pop("history", None)
     return metrics
 
@@ -1488,7 +1510,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     trained = ctx.input("jepa_train")
     ro = ctx.input("rollouts", required=False)
     assert prox is not None and feats is not None and trained is not None
-    verified = verify_latents(feats / "latents", _rollout_dirs(ro) if ro else None, "jepa_plan_eval")
+    verified, latents_reason = verify_latents(feats / "latents", _rollout_dirs(ro) if ro else None, "jepa_plan_eval")
     model, ck = load_predictor(trained / "predictor.pt", ctx.device())
     tcfg = ck.get("train_cfg", {})
     context, horizon = int(tcfg.get("context", 4)), int(tcfg.get("horizon", 4))
@@ -1610,6 +1632,9 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             program, splats.means.cpu().numpy(), min_frac=float(ctx.cfg.get("coverage_min_frac", 0.1))
         )
     renderer, encoder = ctx.renderer(), _encoder(ctx)
+    verified, latents_reason = _latents_read_with(
+        ctx, encoder, feats / "latents", verified, latents_reason, "jepa_plan_eval"
+    )
     # what the drive breakdown replays the run with (world2.replay-inputs/1, docs/01): the executor's fps is
     # planning_success's default, since plan_protocol passes none; its tubelet is this encoder's; the proxy files are
     # the ones this run read. A protocol ablation changes neither number.
@@ -1681,7 +1706,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         out[f"success_rate_{name}"] = out[f"planning_{name}"]["success_rate"]
         budget_cut = budget_cut or out[f"planning_{name}"]["n_budget_unexecuted_goals"] > 0
     out["auroc_mean"] = out["critic"]["auroc_mean"]
-    out["latents_verified"] = verified
+    out["latents_verified"], out["latents_reason"] = verified, latents_reason
     out["complete"] = not budget_cut
     return out
 
@@ -1775,11 +1800,21 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     feats = ctx.input("jepa_features")  # the checkpoint's features (eval: their fingerprint is checked)
     assert prox is not None and ro is not None and trained is not None and feats is not None
     # both modes: the features the checkpoint was trained on must come from the rollouts read beside them
-    verified = verify_latents(feats / "latents", _rollout_dirs(ro), "blocked_motion")
+    finished = _rollout_dirs(ro)
+    verified, latents_reason = verify_latents(feats / "latents", finished, "blocked_motion")
     model, ck = load_predictor(trained / "predictor.pt", ctx.device())
     prov, norm = ck.get("split_provenance"), ck.get("norm")
     if not prov or not prov.get("train_rollouts") or not prov.get("val_rollouts"):
         raise ValueError("blocked_motion needs a checkpoint with split_provenance (train_rollouts, val_rollouts)")
+    # tuning and fix D open the rollouts the checkpoint names by name: each must be a finished rollout of the input
+    unfinished = sorted({str(n) for n in (*prov["train_rollouts"], *prov["val_rollouts"])} - {d.name for d in finished})
+    if unfinished:
+        shown = ", ".join(unfinished[:8]) + (f" and {len(unfinished) - 8} more" if len(unfinished) > 8 else "")
+        raise RuntimeError(
+            f"blocked_motion: the checkpoint's train and validation rollouts are not all finished rollouts of this "
+            f"run's input ({shown}). The stage stopped before any episode. Use the rollouts artifact the checkpoint "
+            "was trained on, with every rollout finished, or train again on this one."
+        )
     t_ctx = int(ck.get("train_cfg", {}).get("context", 4))
     context = t_ctx if cfg.get("context", "auto") in ("auto", None) else int(cfg["context"])
     identity = {
@@ -1845,6 +1880,9 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
         bm.check_disjoint(tuning_eps, episodes)
         eval_bytes = bm.episodes_json(episodes)
     renderer, encoder = run_ctx.renderer(), _encoder(run_ctx)
+    verified, latents_reason = _latents_read_with(
+        run_ctx, encoder, feats / "latents", verified, latents_reason, "blocked_motion"
+    )
 
     # fix B (S2 §6.4 B, plan D8): the posterior arm's margin, calibrated causally on the validation rollouts
     fix_b: dict[str, Any]
@@ -2037,6 +2075,7 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
         "pairing": pairing,
         "retire_candidate": candidate,
         "latents_verified": verified,
+        "latents_reason": latents_reason,
         "complete": complete,
     }
     if prof is not None:
