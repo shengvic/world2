@@ -1160,6 +1160,7 @@ def test_simroom_trajectory_tripwire(tmp_path: Path, simroom: Any, proxy_artifac
             np.testing.assert_allclose(
                 got[k],
                 np.asarray(v, dtype=np.float64),
+                rtol=0,
                 atol=1e-6,
                 err_msg=f"{name} {k} moved: bump {GENERATION_SCHEMA} (GENERATION_SCHEMA) and record the new values",
             )
