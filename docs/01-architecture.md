@@ -513,11 +513,12 @@ again. The index records no identity of an edit's run, so an edit run again to t
   run that had used up one root moved on to the next). That root must record the same key and hold no rollout of
   another generation, without a state, or whose files differ from its state's list, read whole before the first
   copy. Only its finished rollouts among those names that this run lacks are copied, so `n_seeded` is at most
-  `n_rollouts`. Other roots are never read or copied from. A shard child checks the record
-  (it never writes one) and its own rollouts; the parent read the whole folder before it launched them. When a
-  child dies, the parent makes the missing rollouts itself from the source it chose and does not seed again. A
-  refusal names the rollouts and the differing fields (names, not values); no rollout is deleted, overwritten or
-  copied. The stage's metrics add `generation_sha256` and `n_seeded` (rollouts copied from an input root). On the
+  `n_rollouts`. A root before the source is looked at only for those names (each absent or blank there), no
+  later root is looked at, and no other root is copied from. A shard child checks the record (it never writes
+  one) and its own rollouts; the parent read the whole folder before it launched them. When a child dies, the
+  parent makes the missing rollouts itself from the source it chose and does not seed again. A refusal names
+  the rollouts and the differing fields (names, not values); no rollout is deleted, overwritten or copied.
+  The stage's metrics add `generation_sha256` and `n_seeded` (rollouts copied from an input root). On the
   CPU renderer an unchanged config gives byte-identical rollout files before and after the key and the state
   were added (the `.npz` compared by their arrays; measured on SimRoom, 4 rollouts, 2026-12-14); each rollout
   folder adds `rollout_state.json`, and `generation.json` differs only in number form (`duration_s: 3.0` is now

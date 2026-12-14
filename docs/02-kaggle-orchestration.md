@@ -197,7 +197,8 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
   only source the first input root that holds a non-blank rollout folder among the run's names
   `r00000` to `r{n_rollouts-1}`, whether or not the run has that rollout already, reads that root
   whole before it copies anything, and copies only finished rollouts among those names that the run
-  lacks; other roots are not read, so a run that has used up its source does not take another.
+  lacks. A root before the source is looked at only for those names, a later root is not looked at,
+  and no other root is copied from, so a run that has used up its source does not take another.
   `jepa-features` encodes each rollout from a private copy checked against its state, and reuses a
   latent only when its `latents/<id>.source.json` matches the rollout files, `clip_len` and encoder
   (`docs/01` §6.5). Otherwise the stage stops before it renders, copies or encodes and names the
