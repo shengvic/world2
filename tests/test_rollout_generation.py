@@ -2059,3 +2059,28 @@ def test_planning_refuses_rollouts_of_another_proxy(
     (legacy / "rollouts").mkdir(parents=True)
     verified, reason = stages._rollouts_proxy(legacy, program, moved, "jepa_plan_eval")
     assert verified is False and "no generation record" in reason
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind", ["past", "in_margin"])
+@pytest.mark.parametrize("n_gpus", [1, 2])
+def test_a_spent_run_does_not_certify_latents_of_another_encoder_class(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch, kind: str, n_gpus: int
+) -> None:
+    """Whole-branch review, P2-5: a complete cache recorded under another encoder class (an ``auto`` run that fell
+    back to TinyEncoder, then a kernel where V-JEPA 2 loads; simulated by rewriting the records' class), read by a
+    run whose budget already says stop. On one device the stage refuses. On two it launched no child, so nobody
+    held the class, and it reported the cache complete."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    _features(a)
+    latents = _latents(a)
+    for p in latents.glob("r*.npz"):
+        record = _record(p)
+        record["encoder"]["class"] = "HfVjepa2Encoder"
+        _set_record(p, record)
+    before = _hashes(latents)
+    cmds = _inline_children(monkeypatch)
+    with pytest.raises(RuntimeError, match=r"encoder\.class"):
+        stages.run("jepa_features", "simroom", {**FEATS, "n_gpus": n_gpus}, a, _spent(kind))
+    assert not cmds and _hashes(latents) == before and _status(a, "jepa_features") == "failed"

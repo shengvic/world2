@@ -1355,9 +1355,11 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
         check_latents(out, dirs, clip_len, encoding)  # what the children wrote: one encoder class
         info: dict[str, Any] = {"n_gpus": n_gpus, "shard_exit_codes": codes}
         missing = [d for d in dirs if not (out / f"{d.name}.npz").exists()]
-        if any(codes) or (missing and not ctx.budget.should_stop()):
-            # a child failed (perhaps refusing a latent of another encoder class, which this parent cannot see
-            # without its encoder) or left rollouts: the single-process path, whose check includes the class
+        if not codes or any(codes) or (missing and not ctx.budget.should_stop()):
+            # no child ran (the budget was spent before any launch), a child failed (perhaps refusing a latent of
+            # another encoder class, which this parent cannot see without its encoder) or rollouts are left: the
+            # single-process path, whose check includes the class. With a spent budget it encodes nothing, as on
+            # one device, so a run never reads complete over latents no process compared with this encoder.
             log.warning("%d rollouts left after the shards (exit codes %s); the parent goes on", len(missing), codes)
             enc = _encoder(ctx)
             rest = encode_rollouts(
