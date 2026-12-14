@@ -244,7 +244,7 @@ def _artifacts(
     """A pulled run and its proxy folder. The run ran on splat centres ``MEANS`` (``recorded``: its metrics carry
     ``replay_inputs`` with those files' hashes); the proxy folder holds ``means``, of the same commit. The run's
     record is as ``stages.run`` writes it: ``seconds`` in metrics.json, the manifest's scalar copy (``copied``
-    replaces it) and, when ``bound``, metrics.json's sha256 (a manifest written before review finding 6 has none)."""
+    replaces it) and, when ``bound``, metrics.json's sha256 (a manifest written before review finding 5 has none)."""
     run, proxy = root / "jepa_plan_eval" / "simroom", root / "proxy" / "simroom"
     run.mkdir(parents=True)
     proxy.mkdir(parents=True)
@@ -685,7 +685,7 @@ def test_a_successful_stop_replays_as_the_executor_counted_it(
     assert block["episodes"][0]["n_positions"] == 1 + 2 * n_actions
 
 
-# ---- the stage lifecycle (review finding 6): a finished run, then a rerun of another config ----------------------
+# ---- the stage lifecycle (review finding 5): a finished run, then a rerun of another config ----------------------
 
 PLAN = ["n_goals=2", "max_steps=4", "image=[64,48]", "cem.horizon=3", "cem.n_samples=16", "cem.n_elite=4"]
 PLAN += ["cem.n_iter=1", "clip_len=8"]

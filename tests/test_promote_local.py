@@ -287,7 +287,7 @@ def test_from_dir_malformed_manifest_names_the_file(uploads: list[dict[str, Any]
 def test_promote_leaves_the_record_history_out(
     uploads: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``_history`` holds the records of earlier runs (review finding 6). A dataset is one run's output, so neither
+    """``_history`` holds the records of earlier runs (review finding 5). A dataset is one run's output, so neither
     promote copies it, and an earlier manifest's local path cannot stop a local promote."""
     src = _stage_folder(tmp_path / "cap")
     old = src / "_history" / "0001"

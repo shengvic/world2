@@ -130,7 +130,7 @@ def read_manifest(stage_dir: Path) -> dict[str, Any] | None:
     return m
 
 
-# ---- one run's record, and the runs before it (review finding 6) -------------------------------------------------
+# ---- one run's record, and the runs before it (review finding 5) -------------------------------------------------
 #
 # A stage folder's record is its manifest.json and metrics.json, and the summaries its shard children wrote
 # (``shard<i>_metrics.json``, read by the parent into its metrics). ``run`` moves the record already there into
@@ -217,7 +217,7 @@ class RecordError(ValueError):
 class RunRecord:
     """One finished run, read from its folder. ``sha256_bound``: the manifest records metrics.json's sha256 and it
     matches. ``n_scalars``: how many scalars (``manifest_scalars``) the manifest copied from metrics.json, every one
-    equal to the file's. A record has at least one of the two; one written by ``run`` since review finding 6 has
+    equal to the file's. A record has at least one of the two; one written by ``run`` since review finding 5 has
     both."""
 
     manifest: dict[str, Any]

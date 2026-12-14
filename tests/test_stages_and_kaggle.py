@@ -131,7 +131,7 @@ def test_find_input_under_nested_kaggle_mounts(tmp_path: Path) -> None:
 
 
 def test_a_rerun_keeps_the_record_before_it_in_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``stages.run`` on a toy stage (review finding 6): a done run, a rerun that fails, then a done rerun. The
+    """``stages.run`` on a toy stage (review finding 5): a done run, a rerun that fails, then a done rerun. The
     failed rerun leaves its own manifest and no metrics.json; each run's record moves whole to ``_history/<n>``
     before the next writes; a finished manifest records its metrics.json's sha256."""
     from world2.common.io import sha256_file
