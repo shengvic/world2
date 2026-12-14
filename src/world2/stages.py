@@ -907,31 +907,34 @@ def _polygon_area(poly: list[list[float]]) -> float:
     return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2)
 
 
-def _seed_rollouts(ctx: StageContext, done_dir: Path, key: dict[str, Any], states: dict[str, bool]) -> int:
+def _seed_rollouts(ctx: StageContext, done_dir: Path, key: dict[str, Any], states: dict[str, bool], n: int) -> int:
     """Resume: copy finished rollouts of an earlier (partial) run of this stage found under an input root (a
     promoted ``world2-artifacts-rollouts`` dataset, a mounted kernel output or ``WORLD2_INPUT_ROOTS``) into this
     run, so only the missing ones are simulated and rendered. ``states`` is this run's folder as
-    ``rollout_states`` read it. The first root with rollouts this run has not finished is the only source: its
-    folder must record this run's generation ``key`` and hold no rollout of another generation or without state
-    (``world2.sim.generation``), else nothing is copied and the run stops. Its unfinished rollouts are not
-    copied; a copy reads unfinished until its last file is in place."""
+    ``rollout_states`` read it; ``n`` is the run's count, so the wanted rollouts are ``r00000`` to ``r{n-1}``.
+    The source is the first root (other than this run's folder) that holds any non-blank rollout in that range,
+    whether or not this run has it already, and it is the only one: no later root is consulted, so a run that
+    has used its source up does not take another. Its folder must record this run's generation ``key`` and hold
+    no rollout of another generation, without state, or whose files differ from its state
+    (``world2.sim.generation``), else nothing is copied and the run stops. Only its finished rollouts in the
+    range that this run lacks are copied; a copy reads unfinished until it equals its source's file list."""
     from world2.kaggle.artifacts import input_roots
     from world2.sim.generation import blank, check_source, copy_rollout, generation_digest, rollout_states
 
     digest = generation_digest(key)
+    wanted = [f"r{i:05d}" for i in range(n)]
     for root in input_roots(ctx.ws):
         prev = root / ctx.stage / ctx.scene / "rollouts"
         if not prev.is_dir() or prev.resolve() == done_dir.resolve():
             continue
-        todo = [src for src in sorted(prev.iterdir()) if src.is_dir() and not blank(src) and not states.get(src.name)]
-        if not todo:
+        if not any((prev / name).is_dir() and not blank(prev / name) for name in wanted):
             continue
         check_source(prev, key)
         finished = rollout_states(prev, digest, source=True)
-        todo = [src for src in todo if finished[src.name]]
-        for src in todo:
-            copy_rollout(src, done_dir / src.name, digest)
-        log.info("seeded %d finished rollouts from %s", len(todo), prev)
+        todo = [name for name in wanted if finished.get(name) and not states.get(name)]
+        for name in todo:
+            copy_rollout(prev / name, done_dir / name, digest)
+        log.info("seeded %d finished rollouts from %s (the run's only seed source)", len(todo), prev)
         return len(todo)
     return 0
 
@@ -972,7 +975,7 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
     done_dir.mkdir(exist_ok=True)
     claim(done_dir, key)
     # every rollout here is read before anything is copied or launched, so a refusal leaves the folder as it was
-    n_seeded = _seed_rollouts(ctx, done_dir, key, rollout_states(done_dir, digest))
+    n_seeded = _seed_rollouts(ctx, done_dir, key, rollout_states(done_dir, digest), n)
     t0 = time.time()
     if torch.cuda.is_available():
         # gsplat without a compiled wheel JIT-builds its extension on first import and wipes the
@@ -1003,7 +1006,8 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
     from world2.eval.sim_sanity import sim_sanity
     from world2.sim.rollout import action_stats_for
 
-    actions = action_stats_for([done_dir / f"r{i:05d}" for i in range(n)])
+    # the rollouts counted above, finished ones only: an unfinished folder's files are not a rollout of this run
+    actions = action_stats_for([done_dir / f"r{i:05d}" for i in range(n) if states.get(f"r{i:05d}")])
     log.info(
         "actions over %d rollouts: %s", actions["n_rollouts"], {k: v for k, v in actions.items() if k != "speed_bins"}
     )
@@ -1081,7 +1085,7 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
         claim(done_dir, key)
         states = rollout_states(done_dir, digest)  # the whole folder, before anything is copied or rendered
         if seed:
-            n_seeded = _seed_rollouts(ctx, done_dir, key, states)
+            n_seeded = _seed_rollouts(ctx, done_dir, key, states, n)
     else:
         check_shard(done_dir, key)  # the parent wrote the record before it launched this child
         # this shard's rollouts only: the other shards write theirs meanwhile
@@ -1098,18 +1102,22 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
         blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=settings.coverage_min_frac)
         log.info("coverage mask: %.0f%% of the floor grid blocked (low splat density)", 100 * blocked.occupied.mean())
     grid = robot_grid(program, blocked)
-    n_done = 0
+    done: list[Path] = []  # this process's finished rollouts: the count and the action statistics read these
+    stopped = False
     t0 = time.time()
     for i in range(n):
         if i % n_shards != shard:
             continue
         rdir = done_dir / f"r{i:05d}"
         if finished(rdir.name):
-            n_done += 1
+            done.append(rdir)
             continue
-        if ctx.budget.should_stop():
-            log.warning("budget exhausted after %d rollouts", n_done)
-            break
+        if stopped or ctx.budget.should_stop():
+            # out of time: make nothing more, but go on counting the finished rollouts after this one
+            if not stopped:
+                log.warning("budget exhausted after %d rollouts", len(done))
+            stopped = True
+            continue
         rng = np.random.default_rng(settings.seed + i)
         cfg = settings.config(i)
         world = World.from_program(program)
@@ -1119,7 +1127,7 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
             world, tl, cfg, camera_fn_for(cfg, program, rng, blocked), meta={"index": i, **info}, grid=grid
         )
         if finished(rdir.name):  # made by another writer of this generation meanwhile
-            n_done += 1
+            done.append(rdir)
             continue
         # unfinished (state false) until the last file is in place; an earlier unfinished try is cleared first
         clear(rdir, digest)
@@ -1127,7 +1135,8 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
         ro.save(rdir)
         render_rollout(ro, assets, renderer, rdir, modes=settings.modes)
         mark(rdir, digest, complete=True)
-        n_done += 1
+        done.append(rdir)
+        n_done = len(done)
         if n_done == 1 or n_done % 10 == 0:
             log.info(
                 "rollouts %d/%d (%.1fs, %.2f s/frame)",
@@ -1138,7 +1147,8 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
             )
     from world2.eval.sim_sanity import sim_sanity
 
-    actions = action_stats_for([done_dir / f"r{i:05d}" for i in range(n)])
+    n_done = len(done)
+    actions = action_stats_for(done)
     log.info(
         "actions over %d rollouts: turning %.0f%%, stopped %.0f%%, reverse %.0f%%, full speed %.0f%%, "
         "blocked %.1f%% of frames (%d rollouts with blocked steps), policies %s",
