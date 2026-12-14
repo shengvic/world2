@@ -24,7 +24,8 @@ Positions are the start and the position after every sub-step of every executed 
 where the camera stood for each frame). Each lies on a cell free on the run's grid and falls in one band:
 
 - ``A``: free on the default grid, built the same way from the stage file's own coverage settings
-  (``configs/jepa_plan_eval.yaml`` with no scene section; ``blocked_motion.DEFAULTS`` where it sets none);
+  (``configs/jepa_plan_eval.yaml`` with no scene section; where it sets none, ``blocked_motion.DEFAULTS``
+  for the mask and ``occupancy.coverage_cut`` for the cut, which reads a null as the default);
 - ``B``: not free there, but the cell's smoothed coverage density (``coverage_grid``) meets the default cut, so it
   is freed only because it lies within the robot's clearance of thinner floor;
 - ``C2``: density under the default cut and at least ``BAND_EDGE`` of its reference (the 90th percentile);
@@ -86,7 +87,7 @@ from world2.eval.blocked_motion import DEFAULTS
 from world2.eval.planning_eval import planning_grid
 from world2.kaggle.artifacts import FINISHED, HISTORY, RECORD, RecordError, RunRecord, read_run_record
 from world2.proxy.program import SceneProgram
-from world2.sim.occupancy import OccupancyGrid, coverage_grid
+from world2.sim.occupancy import OccupancyGrid, coverage_cut, coverage_grid
 from world2.sim.robots import DiffDriveController
 
 SCHEMA = "world2.drive-breakdown/2"  # /2: the run record (run_status, complete, verified metrics_*)
@@ -108,11 +109,7 @@ def coverage_mask(program: SceneProgram, means: np.ndarray, cfg: Mapping[str, An
     """The coverage mask a planning stage with config ``cfg`` joins into its grid (as ``stage_jepa_plan_eval``)."""
     if not cfg.get("coverage_mask", DEFAULTS["coverage_mask"]):
         return None
-    return coverage_grid(program, means, min_frac=cut_of(cfg))
-
-
-def cut_of(cfg: Mapping[str, Any]) -> float:
-    return float(cfg.get("coverage_min_frac", DEFAULTS["coverage_min_frac"]))
+    return coverage_grid(program, means, min_frac=coverage_cut(cfg))
 
 
 def stage_file_config() -> dict[str, Any]:
@@ -218,7 +215,7 @@ class Bands:
     ) -> None:
         self.run_grid = planning_grid(program, coverage_mask(program, means, run_cfg))
         self.default_grid = planning_grid(program, coverage_mask(program, means, default_cfg))
-        self.under_cut = coverage_grid(program, means, min_frac=cut_of(default_cfg)).occupied
+        self.under_cut = coverage_grid(program, means, min_frac=coverage_cut(default_cfg)).occupied
         self.under_edge = coverage_grid(program, means, min_frac=BAND_EDGE).occupied
         self.trivial = bool(np.array_equal(self.run_grid.occupied, self.default_grid.occupied))
 
@@ -391,7 +388,7 @@ def breakdown(
             "run": bool(run_cfg.get("coverage_mask", DEFAULTS["coverage_mask"])),
             "default": bool(default_cfg.get("coverage_mask", DEFAULTS["coverage_mask"])),
         },
-        "coverage_min_frac": {"run": cut_of(run_cfg), "default": cut_of(default_cfg)},
+        "coverage_min_frac": {"run": coverage_cut(run_cfg), "default": coverage_cut(default_cfg)},
         "band_edge": BAND_EDGE,
         "split": "trivial" if bands.trivial else "split",
         "free_floor_m2": {
