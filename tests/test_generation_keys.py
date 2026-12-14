@@ -237,22 +237,19 @@ def test_a_numpy_scalar_is_one_value_with_its_python_number() -> None:
     assert gen.generation_digest(python) == "e58a7384298eda092a36701d696cb20c8a5fb526e8f7255237a9dd853b773127"
 
 
-def test_an_npz_is_read_by_its_arrays(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Round 3: a rollout's inventory hashes an ``.npz`` by its arrays, as the latent source record does. Its zip
-    entries carry the time they were written, so two saves of the same arrays differ in bytes and read as one
-    inventory; one value changed reads as another."""
-    import time
-
+def test_an_npz_is_read_by_its_arrays(tmp_path: Path) -> None:
+    """Round 3: a rollout's inventory hashes an ``.npz`` by its arrays, as the latent source record does, so the
+    zip container (stored or deflated) does not enter it: the same arrays in other bytes read as one inventory, and
+    one value changed reads as another."""
     from world2.common.io import save_npz
 
     arrays = {"t": np.arange(4.0), "a": np.ones((2, 3), np.float32)}
     d = tmp_path / "r00000"
     d.mkdir()
-    monkeypatch.setattr(time, "time", lambda: 1_700_000_000.0)
     save_npz(d / "rollout.npz", **arrays)
     first_bytes, first = (d / "rollout.npz").read_bytes(), gen.inventory(d)
-    monkeypatch.setattr(time, "time", lambda: 1_800_000_000.0)
-    save_npz(d / "rollout.npz", **arrays)
+    with open(d / "rollout.npz", "wb") as f:
+        np.savez(f, **arrays)
     assert (d / "rollout.npz").read_bytes() != first_bytes
     assert gen.inventory(d) == first
     save_npz(d / "rollout.npz", **{**arrays, "t": np.array([0.0, 1.0, 2.0, 3.5])})
@@ -260,14 +257,15 @@ def test_an_npz_is_read_by_its_arrays(tmp_path: Path, monkeypatch: pytest.Monkey
 
 
 def _state_folder(tmp_path: Path, digest: str) -> Path:
-    """A recorded folder: r00000 finished, r00001 unfinished, r00002 blank (empty)."""
+    """A recorded folder: r00000 finished, r00001 unfinished, r00002 blank (empty). A finished state lists the
+    rollout's files, so each rollout's files are in place before its state is written."""
     d = tmp_path / "rollouts"
     for name in ("r00000", "r00001", "r00002"):
         (d / name).mkdir(parents=True)
-    gen.mark(d / "r00000", digest, complete=True)
-    gen.mark(d / "r00001", digest, complete=False)
     (d / "r00000" / "rgb.mp4").write_bytes(b"video")
     (d / "r00001" / "rgb.mp4").write_bytes(b"half")
+    gen.mark(d / "r00000", digest, complete=True)
+    gen.mark(d / "r00001", digest, complete=False)
     return d
 
 
@@ -296,7 +294,11 @@ def test_only_finished_rollouts_of_the_record_are_read(tmp_path: Path) -> None:
     for name in ("r00000", "r00001"):
         gen.mark(d / name, digest, complete=name == "r00000")
     assert gen.finished_rollouts(d) == [d / "r00000"]
-    (d / gen.GENERATION_FILE).unlink()  # a legacy folder: the RGB rule of before records
+    (d / gen.GENERATION_FILE).unlink()  # states without a record: not a legacy folder, the reader stops
+    with pytest.raises(RuntimeError, match=r"rollout_state\.json.*generation\.json"):
+        gen.finished_rollouts(d)
+    for name in ("r00000", "r00001"):
+        (d / name / gen.STATE_FILE).unlink()  # a legacy folder: the RGB rule of before records
     assert gen.finished_rollouts(d) == [d / "r00000", d / "r00001"]
 
 

@@ -10,10 +10,16 @@ them. A mismatch or a folder with rollouts but no record is refused; no rollout 
 
 The folder record does not vouch for the rollouts in it: a download of another run into the same folder, or a
 writer killed half way, leaves rollouts the record does not describe. So every rollout carries its own state,
-``rNNNNN/rollout_state.json`` (``world2.rollout-state/1``): the digest of the generation it was made under and
-``complete``. A writer (a render or a seed copy) writes ``complete: false`` first, then the rollout's files, then
-``complete: true`` last. In a recorded folder a rollout counts as finished only with ``complete: true`` and this
-generation's digest; a rollout with no state or another digest stops the run before anything is written.
+``rNNNNN/rollout_state.json`` (``world2.rollout-state/2``): the digest of the generation it was made under, the
+rollout's name and ``complete``. A writer (a render or a seed copy) writes ``complete: false`` first, with the
+names it writes (``writes``), then the rollout's files, then ``complete: true`` last, with every file of the
+rollout and its hash (``files``; an ``.npz`` by its arrays, ``inventory``). In a recorded folder a rollout counts
+as finished only with ``complete: true``, this generation's digest, its own name and exactly the files its state
+lists. A rollout with no state, another digest, files that differ from its list, or (unfinished) a file its writer
+does not make stops the run before anything is written; a run makes an unfinished rollout again only after
+removing what its writer makes (``clear``), and refuses with nothing deleted when the rollout changed after it was
+read. A folder whose rollouts carry states but that has no record is not a legacy folder: a reader stops there.
+State ``world2.rollout-state/1`` (no file list) reads as no state; there is no migration.
 
 ``GENERATION_SCHEMA`` is the version of the generator, not only of this record. Anything that changes what a
 rollout contains and is not in the key bumps it to ``world2.rollout-generation/N+1``: the MuJoCo timestep, the
@@ -29,14 +35,16 @@ import json
 import logging
 import math
 import shutil
-from collections.abc import Mapping
+import zipfile
+import zlib
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from world2.common.io import load_json, save_json, sha256_json
+from world2.common.io import load_json, load_npz, save_json, sha256_file, sha256_json
 
 log = logging.getLogger(__name__)
 
@@ -47,8 +55,25 @@ if TYPE_CHECKING:
 
 GENERATION_SCHEMA = "world2.rollout-generation/1"
 GENERATION_FILE = "generation.json"
-STATE_SCHEMA = "world2.rollout-state/1"
+STATE_SCHEMA = "world2.rollout-state/2"
 STATE_FILE = "rollout_state.json"
+# What the rollouts stage's writers put in a rollout folder: ``Rollout.save`` (rollout.npz, cameras.json,
+# meta.json) and ``render_rollout`` (rgb.mp4 and proxy.mp4, or the PNG folders rgb/ and proxy/ where H.264 is
+# missing; depth.npz, seg.npz, render_meta.json). An unfinished rollout is made again after these are removed.
+RECORDER_FILES = frozenset(
+    {
+        "cameras.json",
+        "depth.npz",
+        "meta.json",
+        "proxy",
+        "proxy.mp4",
+        "render_meta.json",
+        "rgb",
+        "rgb.mp4",
+        "rollout.npz",
+        "seg.npz",
+    }
+)
 DEFAULT_CAMERAS = ("follow", "first", "orbit")
 DEFAULT_MODES = ("rgb", "depth", "proxy", "seg")
 
@@ -258,15 +283,78 @@ def check_source(prev: Path, key: Mapping[str, Any]) -> None:
         )
 
 
-def mark(rdir: Path, digest: str, *, complete: bool) -> None:
-    """Write rollout ``rdir``'s state, atomically: ``complete=False`` before any of its files, ``True`` after
-    the last."""
-    save_json(rdir / STATE_FILE, {"schema": STATE_SCHEMA, "generation_sha256": digest, "complete": complete})
+def npz_sha256(path: Path) -> str:
+    """Hash of an ``.npz`` by its arrays (names, dtypes, shapes, values), not by the zip container's bytes, so the
+    container (stored or deflated, the zlib that wrote it) does not enter it. The latent source record hashes
+    ``rollout.npz`` by the same rule."""
+    h = hashlib.sha256()
+    for name, a in sorted(load_npz(path).items()):
+        a = np.ascontiguousarray(a)
+        h.update(json.dumps([name, a.dtype.str, list(a.shape)]).encode())
+        h.update(a.data)
+    return h.hexdigest()
 
 
-def read_state(rdir: Path) -> tuple[str, bool] | None:
-    """``(generation digest, complete)`` from rollout ``rdir``'s state, ``None`` when it has none (or none of
-    this schema)."""
+def _file_sha256(p: Path) -> str:
+    if p.suffix == ".npz":
+        try:
+            return npz_sha256(p)
+        except (OSError, ValueError, EOFError, zipfile.BadZipFile, zlib.error):
+            return "bytes:" + sha256_file(p)  # not an array archive: read by its bytes
+    return sha256_file(p)
+
+
+def _state_temp(name: str) -> bool:
+    return name.startswith(f".{STATE_FILE}.") and name.endswith(".tmp")
+
+
+def inventory(rdir: Path) -> dict[str, str]:
+    """``{path: hash}`` of every file in rollout ``rdir`` but its state (and the temporary file of a state write):
+    paths relative to ``rdir`` with ``/``, an ``.npz`` hashed by its arrays (``npz_sha256``), any other file by its
+    bytes. What a finished state lists, and what it is compared with."""
+    out: dict[str, str] = {}
+    for p in sorted(rdir.rglob("*")):
+        rel = p.relative_to(rdir)
+        if len(rel.parts) == 1 and (p.name == STATE_FILE or _state_temp(p.name)):
+            continue
+        if p.is_file():
+            out[rel.as_posix()] = _file_sha256(p)
+    return out
+
+
+def mark(
+    rdir: Path,
+    digest: str,
+    *,
+    complete: bool,
+    files: Mapping[str, str] | None = None,
+    writes: Iterable[str] | None = None,
+) -> None:
+    """Write rollout ``rdir``'s state, atomically. ``complete=False`` goes before the writer's first file and names
+    what that writer makes (``writes``, by default ``RECORDER_FILES``): a later run removes those and nothing else
+    before it makes the rollout again. ``complete=True`` goes after the last file and lists every file of the
+    rollout with its hash (``files``, by default the folder's ``inventory``): the state vouches for those files
+    and no others."""
+    state: dict[str, Any] = {
+        "schema": STATE_SCHEMA,
+        "generation_sha256": digest,
+        "name": rdir.name,
+        "complete": complete,
+    }
+    if complete:
+        state["files"] = dict(inventory(rdir) if files is None else files)
+    else:
+        state["writes"] = sorted(RECORDER_FILES if writes is None else set(writes))
+    save_json(rdir / STATE_FILE, state)
+
+
+def _plain_name(name: object) -> bool:
+    return isinstance(name, str) and name not in ("", ".", "..") and "/" not in name and "\\" not in name
+
+
+def _state(rdir: Path) -> dict[str, Any] | None:
+    """Rollout ``rdir``'s state when it is a well-formed ``world2.rollout-state/2`` state, else ``None``. Every
+    path in it is a plain relative path inside the rollout, so no state can name a file elsewhere."""
     p = rdir / STATE_FILE
     try:
         s = load_json(p) if p.is_file() else None
@@ -274,26 +362,104 @@ def read_state(rdir: Path) -> tuple[str, bool] | None:
         return None
     if not isinstance(s, Mapping) or s.get("schema") != STATE_SCHEMA:
         return None
-    digest, complete = s.get("generation_sha256"), s.get("complete")
-    if not isinstance(digest, str) or not isinstance(complete, bool):
+    if not isinstance(s.get("generation_sha256"), str) or not isinstance(s.get("name"), str):
         return None
-    return digest, complete
+    if s.get("complete") is True:
+        files = s.get("files")
+        if not isinstance(files, Mapping) or not all(
+            isinstance(k, str) and isinstance(v, str) and all(_plain_name(part) for part in k.split("/"))
+            for k, v in files.items()
+        ):
+            return None
+    elif s.get("complete") is False:
+        writes = s.get("writes")
+        if not isinstance(writes, list) or not all(_plain_name(w) for w in writes):
+            return None
+    else:
+        return None
+    return dict(s)
+
+
+def read_state(rdir: Path) -> tuple[str, bool] | None:
+    """``(generation digest, complete)`` from rollout ``rdir``'s state, ``None`` when it has none (or none of
+    this schema)."""
+    s = _state(rdir)
+    return None if s is None else (s["generation_sha256"], s["complete"])
 
 
 def blank(rdir: Path) -> bool:
     """A rollout folder that holds nothing of a rollout: empty, gone, or only the temporary file of a state
     write that was cut off. It counts as not made yet."""
     try:
-        return all(p.name.startswith(f".{STATE_FILE}.") and p.name.endswith(".tmp") for p in rdir.iterdir())
+        return all(_state_temp(p.name) for p in rdir.iterdir())
     except FileNotFoundError:
         return True
 
 
-def clear(rdir: Path) -> None:
-    """Remove every file of the unfinished rollout ``rdir`` but its state, which keeps reading unfinished
-    (this generation) if the removal is cut off."""
-    for p in sorted(rdir.iterdir()) if rdir.is_dir() else []:
-        if p.name == STATE_FILE:
+def _differences(recorded: Mapping[str, str], actual: Mapping[str, str]) -> str:
+    """Where the files ``actual`` differ from those a state lists, by kind (``changed: ...; missing: ...; extra:
+    ...``); empty when they are the same."""
+    changed = sorted(k for k in recorded.keys() & actual.keys() if recorded[k] != actual[k])
+    missing = sorted(recorded.keys() - actual.keys())
+    extra = sorted(actual.keys() - recorded.keys())
+    kinds = (("changed", changed), ("missing", missing), ("extra", extra))
+    return "; ".join(f"{kind}: {_fields(names)}" for kind, names in kinds if names)
+
+
+def _ours(name: str, writes: set[str]) -> bool:
+    """An entry an unfinished rollout's writer may have left: its state, one of ``writes``, or the temporary file
+    of an atomic write of either."""
+    if name == STATE_FILE or name in writes or _state_temp(name):
+        return True
+    return name.endswith(".tmp") and any(name.startswith(f".{w}.") for w in writes)
+
+
+def _verdict(d: Path, digest: str) -> tuple[bool, str | None]:
+    """``(finished, problem)`` of rollout folder ``d`` read against this generation's ``digest``. ``problem``
+    names the rollout and what stops a run there; ``(False, None)`` is this generation's unfinished work (blank, or
+    unfinished with only its writer's files)."""
+    if blank(d):
+        return False, None
+    s = _state(d)
+    if s is None:
+        if (d / STATE_FILE).exists():
+            return False, f"{d.name} ({STATE_FILE} is not a {STATE_SCHEMA} state)"
+        return False, f"{d.name} (no {STATE_FILE})"
+    if s["generation_sha256"] != digest:
+        return False, f"{d.name} (another generation)"
+    if s["name"] != d.name:
+        return False, f"{d.name} (its state is {s['name']}'s)"
+    if s["complete"]:
+        diff = _differences(s["files"], inventory(d))
+        return (False, f"{d.name} ({diff})") if diff else (True, None)
+    foreign = [p.name for p in sorted(d.iterdir()) if not _ours(p.name, set(s["writes"]))]
+    if foreign:
+        return False, f"{d.name} (unfinished, with files its writer does not make: {_fields(foreign)})"
+    return False, None
+
+
+def clear(rdir: Path, digest: str) -> None:
+    """Make the unfinished rollout ``rdir`` ready to be written again: remove what its writer makes (its state's
+    ``writes``) and the temporary files of their writes, and keep its state, which keeps reading unfinished if the
+    removal is cut off. A rollout that is not this generation's unfinished work with only its writer's files (no
+    state, another generation's or another rollout's state, finished, files changed, or a file its writer does not
+    make) raises ``RuntimeError`` and nothing in it is deleted: it changed after the caller read it."""
+    if not rdir.is_dir():
+        return
+    finished, problem = _verdict(rdir, digest)
+    if finished:
+        problem = f"{rdir.name} (finished)"
+    if problem:
+        raise RuntimeError(
+            f"rollouts: {rdir.parent} changed after this run read it: {problem}, so it is not this run's unfinished "
+            "rollout to make again. Nothing in it was deleted. Another writer is at work in this folder (a "
+            "filesystem without locks lets a second run in) or files were put there by hand; let the other run "
+            "finish, then rerun."
+        )
+    s = _state(rdir)
+    writes = set(s["writes"]) if s is not None else set()
+    for p in sorted(rdir.iterdir()):
+        if p.name == STATE_FILE or not _ours(p.name, writes):
             continue
         if p.is_dir() and not p.is_symlink():
             shutil.rmtree(p)
@@ -309,29 +475,28 @@ def rollout_states(
     folder: Path, digest: str, *, names: list[str] | None = None, source: bool = False
 ) -> dict[str, bool]:
     """``{name: finished}`` for every rollout folder in the recorded rollouts folder ``folder`` (or those of
-    ``names`` that exist), read against this generation's ``digest``: ``complete: true`` is finished,
-    ``complete: false`` and a blank folder are this generation's unfinished work. A rollout with no state or
-    another generation's digest stops the run (``RuntimeError`` naming each): the folder holds rollouts its
-    record does not describe. ``source`` words the message for an input root that is being seeded from."""
+    ``names`` that exist), read against this generation's ``digest``: ``complete: true`` with exactly the files its
+    state lists is finished; ``complete: false`` with only its writer's files, and a blank folder, are this
+    generation's unfinished work. Anything else stops the run (``RuntimeError`` naming each rollout and, where
+    files differ, the files): no state, another generation's digest, another rollout's state, finished files that
+    changed, went missing or were added, or an unfinished rollout holding a file its writer does not make. Nothing
+    is deleted. ``source`` words the message for an input root that is being seeded from."""
     out: dict[str, bool] = {}
     bad: list[str] = []
     dirs = _rollout_dirs(folder) if names is None else [folder / n for n in names if (folder / n).is_dir()]
     for d in dirs:
-        if blank(d):
-            out[d.name] = False
-            continue
-        st = read_state(d)
-        if st is None:
-            bad.append(f"{d.name} (no {STATE_FILE})")
-        elif st[0] != digest:
-            bad.append(f"{d.name} (another generation)")
+        finished, problem = _verdict(d, digest)
+        if problem:
+            bad.append(problem)
         else:
-            out[d.name] = st[1]
+            out[d.name] = finished
     if bad:
         what = (
-            "A rollout with no state was written before per-rollout state existed or by another writer; a rollout of "
-            f"another generation was made from other inputs than the {GENERATION_FILE} there records (a download "
-            "of another run into the same folder leaves both)."
+            "A rollout with no state was written before per-rollout state existed (or before "
+            f"{STATE_SCHEMA}) or by another writer; a rollout of another generation was made from other inputs than "
+            f"the {GENERATION_FILE} there records (a download of another run into the same folder leaves both); a "
+            "finished rollout whose files changed, went missing or were added no longer holds what its state lists; "
+            "an unfinished rollout with a file its writer does not make holds something a run would have to delete."
         )
         if source:
             raise RuntimeError(
@@ -348,30 +513,75 @@ def rollout_states(
 
 
 def copy_rollout(src: Path, dst: Path, digest: str) -> None:
-    """Seed one finished rollout: ``dst`` reads unfinished until every file of ``src`` is copied. A ``dst``
-    left by an earlier copy that was cut off (unfinished, this generation) is cleared first."""
-    clear(dst)
-    mark(dst, digest, complete=False)
-    for p in sorted(src.iterdir()):
-        if p.name == STATE_FILE:
-            continue
-        if p.is_dir():
-            shutil.copytree(p, dst / p.name)
+    """Seed one finished rollout of this generation. ``dst`` reads unfinished, naming the files it is to hold,
+    until every file ``src``'s state lists is copied and the copy compared with that list; only then is it marked
+    finished, with the source's list. A ``dst`` left by an earlier copy that was cut off is cleared first
+    (``clear``). A source that is not finished under ``digest`` raises ``RuntimeError`` before anything is
+    written; a copy that lands different from the list raises and stays unfinished, for the next run to copy
+    again."""
+    s = _state(src)
+    if s is None or s["generation_sha256"] != digest or s["complete"] is not True or s["name"] != src.name:
+        raise RuntimeError(
+            f"rollouts: {src} is not a finished rollout of this generation (its {STATE_FILE} is missing, malformed, "
+            "unfinished, of another generation or of another rollout). Nothing was copied. Remove that root from "
+            "this run's inputs (dataset_sources, WORLD2_INPUT_ROOTS)."
+        )
+    files: dict[str, str] = dict(s["files"])
+    names = sorted({f.split("/", 1)[0] for f in files})
+    clear(dst, digest)
+    mark(dst, digest, complete=False, writes=names)
+    for n in names:
+        if (src / n).is_dir() and not (src / n).is_symlink():
+            shutil.copytree(src / n, dst / n)
         else:
-            shutil.copy2(p, dst / p.name)
-    mark(dst, digest, complete=True)
+            shutil.copy2(src / n, dst / n)
+    diff = _differences(files, inventory(dst))
+    if diff:
+        raise RuntimeError(
+            f"rollouts: the copy of {src} into {dst.parent} is not what its source's state lists: {dst.name} "
+            f"({diff}). It stays unfinished, and the next run clears it and copies it again. No rollout was deleted."
+        )
+    mark(dst, digest, complete=True, files=files)
 
 
 def finished_rollouts(folder: Path) -> list[Path]:
-    """The rollouts a stage may read as its input from the rollouts folder ``folder``. In a recorded folder,
-    those that are finished under its record (the others are skipped with a warning); in a legacy folder (no
-    record), those with an RGB video or frame folder, as before records existed."""
+    """The rollouts a stage may read as its input from the rollouts folder ``folder``. In a recorded folder, those
+    finished under its record (rollouts of another generation, with no state or unfinished are skipped with a
+    warning); a finished rollout of the record whose files differ from its state's list stops the reader
+    (``RuntimeError``), which reads, writes and deletes nothing. In a legacy folder (no record and no rollout
+    state), those with an RGB video or frame folder, as before records existed; rollout states without a record
+    stop the reader."""
     dirs = _rollout_dirs(folder)
     if not (folder / GENERATION_FILE).is_file():
+        stated = [d.name for d in dirs if (d / STATE_FILE).exists()]
+        if stated:
+            raise RuntimeError(
+                f"rollouts: {folder} holds rollouts with a {STATE_FILE} ({_fields(stated)}) but no "
+                f"{GENERATION_FILE}: it is not a folder made before records existed, and nothing says which "
+                f"generation those states name. Nothing was read, written or deleted. Restore its {GENERATION_FILE} "
+                "(pull that run again into a fresh folder) or read a run that holds one."
+            )
         return [d for d in dirs if (d / "rgb.mp4").exists() or (d / "rgb").exists()]
     digest = generation_digest(load_json(folder / GENERATION_FILE))
-    out = [d for d in dirs if read_state(d) == (digest, True)]
-    skipped = [d.name for d in dirs if d not in out and not blank(d)]
+    out: list[Path] = []
+    bad: list[str] = []
+    skipped: list[str] = []
+    for d in dirs:
+        s = _state(d)
+        if s is not None and s["generation_sha256"] == digest and s["complete"]:
+            finished, problem = _verdict(d, digest)
+            if finished:
+                out.append(d)
+            else:
+                bad.append(str(problem))
+        elif not blank(d):
+            skipped.append(d.name)
+    if bad:
+        raise RuntimeError(
+            f"rollouts: {folder} holds finished rollouts that do not hold what their state lists: {_fields(bad)}. "
+            "Files were swapped in, removed or added after the rollout was finished. Nothing was read, written or "
+            "deleted. Pull that run again into a fresh folder, or make the rollouts again in a fresh workspace."
+        )
     if skipped:
         log.warning(
             "%s: %d rollouts are not finished under its %s and are not read: %s",

@@ -1122,7 +1122,7 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
             n_done += 1
             continue
         # unfinished (state false) until the last file is in place; an earlier unfinished try is cleared first
-        clear(rdir)
+        clear(rdir, digest)
         mark(rdir, digest, complete=False)
         ro.save(rdir)
         render_rollout(ro, assets, renderer, rdir, modes=settings.modes)

@@ -263,8 +263,7 @@ def test_features_encode_legacy_rollouts(tmp_path: Path, thin_room: Any, proxy_a
 
 
 def _content(d: Path) -> dict[str, Any]:
-    """Every file under ``d`` by its bytes, an ``.npz`` by its arrays: its zip entries carry the time they were
-    written, so two equal runs differ in those bytes only."""
+    """Every file under ``d`` by its bytes, an ``.npz`` by its arrays (the rule of the rollout inventory)."""
     out: dict[str, Any] = {}
     for p in sorted(d.rglob("*")):
         if not p.is_file():

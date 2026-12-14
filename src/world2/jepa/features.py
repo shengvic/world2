@@ -5,7 +5,6 @@ latents/<rollout>.source.json (the rollout files, ``clip_len`` and the encoder i
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 from collections.abc import Mapping
@@ -19,6 +18,7 @@ from world2.common.budget import TimeBudget
 from world2.common.io import load_json, load_npz, read_mp4, save_json, save_npz, sha256_file, sha256_json
 from world2.common.log import get_logger
 from world2.jepa.encoder import VideoEncoder
+from world2.sim.generation import npz_sha256
 
 log = get_logger("world2.jepa")
 
@@ -29,21 +29,11 @@ def source_path(out_dir: Path, name: str) -> Path:
     return out_dir / f"{name}.source.json"
 
 
-def _arrays_sha256(path: Path) -> str:
-    """Hash of an ``.npz`` by its arrays (names, dtypes, shapes, values), not by the zip container's bytes."""
-    h = hashlib.sha256()
-    for name, a in sorted(load_npz(path).items()):
-        a = np.ascontiguousarray(a)
-        h.update(json.dumps([name, a.dtype.str, list(a.shape)]).encode())
-        h.update(a.data)
-    return h.hexdigest()
-
-
 def rollout_files(rollout_dir: Path) -> dict[str, str]:
     """Content hashes of the rollout files a latent is made from: the arrays of ``rollout.npz`` and the bytes of
     the rgb video (or of its PNG frames). Rollouts made again from the same generation key give the same hashes
     (measured on the CPU renderer; ``docs/01`` §6.5)."""
-    out = {"rollout.npz": _arrays_sha256(rollout_dir / "rollout.npz")}
+    out = {"rollout.npz": npz_sha256(rollout_dir / "rollout.npz")}
     if (rollout_dir / "rgb.mp4").exists():
         out["rgb.mp4"] = sha256_file(rollout_dir / "rgb.mp4")
     else:
