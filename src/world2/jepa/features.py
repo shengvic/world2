@@ -22,7 +22,7 @@ from world2.common.budget import TimeBudget
 from world2.common.io import load_json, load_npz, read_mp4, save_json, save_npz, save_npz_new, sha256_file, sha256_json
 from world2.common.log import get_logger
 from world2.jepa.encoder import VideoEncoder
-from world2.sim.generation import npz_sha256, snapshot
+from world2.sim.generation import Listing, npz_sha256, snapshot
 
 log = get_logger("world2.jepa")
 
@@ -254,16 +254,19 @@ def encode_rollouts(
     write_norm_json: bool = True,
     *,
     encoding: Mapping[str, Any],
+    listing: Listing,
 ) -> dict[str, Any]:
     """Encode every rollout in ``rollout_dirs`` (skipping those whose ``.npz`` exists) and write
     ``norm.json`` over all of them. Stops early (``complete: false``) when ``budget`` says so.
     ``encoding`` is the requested encoder (``kind``, ``kwargs``): each latent carries its source record as one
     more array (``source_record``) of the same file, written in one save, and an existing latent is skipped only
     when its record matches this run's (``check_latents``, done before anything is encoded). Each rollout is
-    encoded from a private copy of the files it is read from (``generation.snapshot``), checked against the
-    rollout's state, and its record is hashed from that copy, so the record describes the files the latent was
-    made from even when the rollout's folder changes meanwhile; a rollout whose files no longer match its state
-    is refused (``RuntimeError``) and no latent of it is written. No latent is ever deleted. With
+    encoded from a private copy of the files it is read from (``generation.snapshot``), held to ``listing`` (what
+    the caller saw when it listed the rollouts folder, ``generation.listed_rollouts``), and its record is hashed
+    from that copy, so the record describes the files the latent was made from even when the rollout's folder
+    changes meanwhile; a rollout that is no longer what the listing saw (its record or state gone or added, a
+    link put there, files that differ from the state's list) is refused (``RuntimeError``) and no latent of it
+    is written. No latent is ever deleted. With
     ``skip_existing`` a latent is put in place only where none is (``io.save_npz_new``): one that arrived while
     this run encoded is kept when its record equals this run's and stops the run otherwise. Without it a latent
     is replaced by one atomic rename after the new one is encoded and written, so an encode or a save that fails
@@ -290,7 +293,7 @@ def encode_rollouts(
         t1 = time.time()
         read = ("rollout.npz", "rgb.mp4") if (rd / "rgb.mp4").exists() else ("rollout.npz", "rgb")
         with tempfile.TemporaryDirectory(prefix="world2-rollout-") as tmp:
-            snap = snapshot(rd, Path(tmp), read, reader="jepa_features")  # one version: record and latent
+            snap = snapshot(rd, Path(tmp), read, reader="jepa_features", listing=listing)  # one version
             source = latent_source(snap, clip_len, full)
             d = encode_rollout(encoder, snap, clip_len, device)
         enc_s += time.time() - t1
@@ -344,7 +347,7 @@ def encode_rollouts(
 VERIFIED = "every latent's source record matches a finished rollout of the rollouts input"
 
 
-def verify_latents(latent_dir: Path, rollout_dirs: list[Path] | None, stage: str) -> tuple[bool, str]:
+def verify_latents(latent_dir: Path, rollouts: Listing | None, stage: str) -> tuple[bool, str]:
     """The check of a stage that reads the latents of a ``jepa_features`` input: every latent there must have
     a source record matching a finished rollout of the ``rollouts`` input it reads beside them (``check_latents``,
     with orphans and the encoder; ``clip_len`` and the encoder come from the records). ``RuntimeError`` before
@@ -353,7 +356,13 @@ def verify_latents(latent_dir: Path, rollout_dirs: list[Path] | None, stage: str
     when a record does not match. Returns ``(verified, reason)``: verified only when every latent was checked
     against the rollouts input (``reason`` then says so); otherwise ``False`` with a warning and the reason a
     consumer records as ``latents_reason``: no latent, no record on any latent (legacy features, made before
-    records existed), or no ``rollouts`` input."""
+    records existed), or no ``rollouts`` input.
+
+    ``rollouts`` is the listing of the rollouts input (``generation.listed_rollouts``). Latents without records
+    cannot be shown to come from it, but beside a recorded rollouts folder each must still bear the name of a
+    finished rollout of it (``RuntimeError`` otherwise): a consumer reads the labels of such a latent from the
+    rollout of its name, and an unfinished or absent rollout is not an input. Beside a rollouts folder from
+    before records nothing says which rollouts are finished, and the latents are read as before."""
     names = sorted(p.stem for p in latent_dir.glob("*.npz")) if latent_dir.is_dir() else []
     if not names:
         reason = "no latent in the jepa_features input, so none was checked"
@@ -363,6 +372,17 @@ def verify_latents(latent_dir: Path, rollout_dirs: list[Path] | None, stage: str
     records = {n: r for n, r in found.items() if r is not None}
     recorded = sorted(records)
     if not recorded:
+        if rollouts is not None and rollouts.digest is not None:
+            finished = {d.name for d in rollouts.dirs}
+            stray = [n for n in names if n not in finished]
+            if stray:
+                raise RuntimeError(
+                    f"{stage}: the latents in {latent_dir} are not all of finished rollouts of the rollouts input "
+                    f"({_listed(stray)}). They have no source record, so their labels would be read from the "
+                    f"rollouts of their names in {rollouts.folder}, and those are unfinished, of another "
+                    "generation or absent. Nothing was read or changed. Use the rollouts artifact these features "
+                    "were made from, or run jepa_features again in a fresh workspace."
+                )
         reason = f"the {len(names)} latents have no source record (legacy features, made before records existed)"
         log.warning("%s: %s; they are read unverified", stage, reason)
         return False, reason
@@ -387,12 +407,12 @@ def verify_latents(latent_dir: Path, rollout_dirs: list[Path] | None, stage: str
             "so they come from more than one run. Nothing was read or changed. Use features made in one run, or run "
             "jepa_features again in a fresh workspace."
         )
-    if rollout_dirs is None:
+    if rollouts is None:
         reason = "no rollouts input, so the latents' source records were not checked against rollouts"
         log.warning("%s: %s", stage, reason)
         return False, reason
     try:
-        check_latents(latent_dir, rollout_dirs, clip_lens[0], records[recorded[0]]["encoder"])
+        check_latents(latent_dir, rollouts.dirs, clip_lens[0], records[recorded[0]]["encoder"])
     except RuntimeError as e:
         raise RuntimeError(
             f"{stage}: the latents of the jepa_features input do not match the rollouts input it reads beside "

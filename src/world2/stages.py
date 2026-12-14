@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from world2.proxy.program import SceneProgram
     from world2.render.backend import SplatRenderer
     from world2.render.compositor import SceneAssets
+    from world2.sim.generation import Listing
     from world2.sim.occupancy import OccupancyGrid
 
 log = get_logger("world2.stages")
@@ -1253,10 +1254,12 @@ def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
     return codes
 
 
-def _rollout_dirs(ro: Path) -> list[Path]:
-    from world2.sim.generation import finished_rollouts
+def _rollouts_listing(ro: Path) -> Listing:
+    """The finished rollouts of the rollouts input ``ro`` with what the listing saw, taken once per stage: the
+    stage reads only these, and what it makes from a rollout's files is held to this listing."""
+    from world2.sim.generation import listed_rollouts
 
-    return finished_rollouts(ro / "rollouts")
+    return listed_rollouts(ro / "rollouts")
 
 
 def _latents_read_with(
@@ -1288,7 +1291,8 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
 
     ro = ctx.input("rollouts")
     assert ro is not None
-    dirs = _rollout_dirs(ro)
+    listing = _rollouts_listing(ro)
+    dirs = listing.dirs
     if not dirs:
         raise RuntimeError(
             "jepa_features: the rollouts input holds no finished rollout, so there is nothing to encode. Nothing was "
@@ -1320,6 +1324,7 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
                 device=_encoder_device(ctx, enc),
                 budget=ctx.budget,
                 encoding=encoding,
+                listing=listing,
             )
             info.update({k: v for k, v in rest.items() if k not in ("latent_dim", "finite")})
             info["encoder"] = type(enc).__name__
@@ -1348,6 +1353,7 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
         budget=ctx.budget,
         write_norm_json=n_shards == 1,
         encoding=encoding,
+        listing=listing,
     )
     info["encoder"] = type(enc).__name__
     if n_shards > 1:
@@ -1368,7 +1374,7 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
     # pose-head labels: the latents' `pose` arrays, or the rollouts' rollout.npz when the features
     # artifact predates them (features v5 on mipnerf360_room is reused that way)
     ro = ctx.input("rollouts", required=False)
-    verified, latents_reason = verify_latents(feats / "latents", _rollout_dirs(ro) if ro else None, "jepa_train")
+    verified, latents_reason = verify_latents(feats / "latents", _rollouts_listing(ro) if ro else None, "jepa_train")
     tcfg = TrainConfig(
         **{k: v for k, v in ctx.cfg.get("train", {}).items() if k in TrainConfig.model_fields}, device=ctx.device()
     )
@@ -1540,7 +1546,9 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     trained = ctx.input("jepa_train")
     ro = ctx.input("rollouts", required=False)
     assert prox is not None and feats is not None and trained is not None
-    verified, latents_reason = verify_latents(feats / "latents", _rollout_dirs(ro) if ro else None, "jepa_plan_eval")
+    verified, latents_reason = verify_latents(
+        feats / "latents", _rollouts_listing(ro) if ro else None, "jepa_plan_eval"
+    )
     model, ck = load_predictor(trained / "predictor.pt", ctx.device())
     tcfg = ck.get("train_cfg", {})
     context, horizon = int(tcfg.get("context", 4)), int(tcfg.get("horizon", 4))
@@ -1830,8 +1838,9 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     feats = ctx.input("jepa_features")  # the checkpoint's features (eval: their fingerprint is checked)
     assert prox is not None and ro is not None and trained is not None and feats is not None
     # both modes: the features the checkpoint was trained on must come from the rollouts read beside them
-    finished = _rollout_dirs(ro)
-    verified, latents_reason = verify_latents(feats / "latents", finished, "blocked_motion")
+    listing = _rollouts_listing(ro)
+    finished = listing.dirs
+    verified, latents_reason = verify_latents(feats / "latents", listing, "blocked_motion")
     model, ck = load_predictor(trained / "predictor.pt", ctx.device())
     prov, norm = ck.get("split_provenance"), ck.get("norm")
     if not prov or not prov.get("train_rollouts") or not prov.get("val_rollouts"):

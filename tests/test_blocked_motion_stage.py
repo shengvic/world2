@@ -537,7 +537,9 @@ def test_zero_budget_skips_every_arm_and_writes_every_file(upstream: Path, tmp_p
 def test_the_checkpoints_rollouts_must_be_finished(upstream: Path, tmp_path: Path) -> None:
     """Round 3 (P2-3): tuning opens the rollouts the checkpoint names for training and validation by name, so
     those names go through the finished-rollout check. Latents with no source record (read unverified) and the
-    validation rollout r00002 left with no finished state: the stage stops and names it."""
+    validation rollout r00002 left with no finished state: the stage stops and names it. Since round 4 the
+    latent of r00002 is refused first (a latent with no record must be of a finished rollout); with that latent
+    away the checkpoint's own check still names the rollout."""
     from world2.common.io import load_npz, save_npz
     from world2.sim import generation as gen
 
@@ -547,8 +549,11 @@ def test_the_checkpoints_rollouts_must_be_finished(upstream: Path, tmp_path: Pat
         save_npz(p, **{k: v for k, v in load_npz(p).items() if k != "source_record"})
     ro = prep / "artifacts" / "rollouts" / SCENE / "rollouts"
     (ro / "r00002" / gen.STATE_FILE).unlink()
-    with pytest.raises(RuntimeError, match=r"not all finished rollouts of this run's input \(r00002\)"):
+    with pytest.raises(RuntimeError, match=r"latents in .* are not all of finished rollouts .*\(r00002\)"):
         _run(prep, tmp_path / "ws", ["budget_s=0"])
+    (prep / "artifacts" / "jepa_features" / SCENE / "latents" / "r00002.npz").unlink()
+    with pytest.raises(RuntimeError, match=r"not all finished rollouts of this run's input \(r00002\)"):
+        _run(prep, tmp_path / "ws2", ["budget_s=0"])
 
 
 @pytest.mark.slow

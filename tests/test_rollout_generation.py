@@ -21,6 +21,7 @@ from world2 import stages
 from world2.common.budget import TimeBudget
 from world2.common.io import load_json, load_npz, save_npz, sha256_file, sha256_json
 from world2.common.paths import Workspace
+from world2.sim import generation as gen
 
 # 3 short rollouts on a 16x12 CPU render: about half a second
 CFG: dict[str, Any] = {
@@ -721,6 +722,7 @@ def test_a_rollout_changed_before_its_encode_publishes_nothing(
     a = _ws(tmp_path, "a", thin_room, proxy_artifact)
     _rollouts(a, 0.1, n_rollouts=2)
     ro, out = _ro_dir(a), tmp_path / "latents"
+    listing = gen.listed_rollouts(ro)  # what the stage sees when it starts
     shutil.copy2(ro / "r00000" / "rgb.mp4", ro / "r00001" / "rgb.mp4")
     with pytest.raises(RuntimeError, match=r"r00001 \(changed: rgb\.mp4\)"):
         features.encode_rollouts(
@@ -729,6 +731,7 @@ def test_a_rollout_changed_before_its_encode_publishes_nothing(
             out,
             clip_len=4,
             encoding={"kind": "tiny", "kwargs": {}},
+            listing=listing,
         )
     assert sorted(p.name for p in out.iterdir()) == ["r00000.npz"]
 
@@ -925,7 +928,7 @@ def test_no_latent_is_not_verified(tmp_path: Path) -> None:
     from world2.jepa.features import verify_latents
 
     (tmp_path / "latents").mkdir()
-    result = verify_latents(tmp_path / "latents", [], "jepa_train")
+    result = verify_latents(tmp_path / "latents", gen.Listing(tmp_path / "rollouts", [], None, {}), "jepa_train")
     assert result is not True
     verified, reason = result
     assert verified is False and reason and "no latent" in reason
@@ -972,7 +975,7 @@ def test_every_latent_record_is_validated(tmp_path: Path) -> None:
         whole = r"the source record in .*r00001\.npz is not a whole world2\.latent-source/2 record"
         with pytest.raises(RuntimeError, match=r"jepa_features: " + whole):
             check_latents(d, rollouts, 4, good["encoder"])
-        for given in (None, rollouts):
+        for given in (None, gen.Listing(ro, rollouts, None, {})):  # a rollouts folder from before records
             with pytest.raises(RuntimeError, match=r"jepa_train: " + whole):
                 verify_latents(d, given, "jepa_train")
         assert _hashes(d) == before
@@ -1014,7 +1017,6 @@ def test_refiner_lists_finished_rollouts_only(
     build), so the videos stay on disk, in a build no reader lists."""
     from world2.refiner.data import list_rollouts
     from world2.render import compositor
-    from world2.sim import generation as gen
 
     a = _ws(tmp_path, "a", thin_room, proxy_artifact)
     real = compositor.save_npz
@@ -1068,6 +1070,7 @@ def test_latent_dim_comes_from_a_latent_that_exists(tmp_path: Path, thin_room: A
         budget=TimeBudget(deadline=0.0),
         write_norm_json=False,
         encoding={"kind": "tiny", "kwargs": {}},
+        listing=gen.listed_rollouts(ro),
     )
     assert info["n_rollouts"] == 1 and info["latent_dim"] == load_npz(latents / "r00001.npz")["z"].shape[-1]
 
@@ -1179,6 +1182,7 @@ def test_an_overwrite_that_fails_keeps_the_old_latent_whole(
             skip_existing=False,
             write_norm_json=False,
             encoding={"kind": "tiny", "kwargs": {}},
+            listing=gen.listed_rollouts(ro),
         )
 
     def failed(*args: Any, **kw: Any) -> Any:
@@ -1197,7 +1201,7 @@ def test_an_overwrite_that_fails_keeps_the_old_latent_whole(
         with pytest.raises(OSError, match="killed during the save"):
             overwrite()
     assert _hashes(latents) == before
-    assert features.verify_latents(latents, [ro / "r00000", ro / "r00001"], "jepa_train") == (True, features.VERIFIED)
+    assert features.verify_latents(latents, gen.listed_rollouts(ro), "jepa_train") == (True, features.VERIFIED)
     out = _features(a)
     assert out["complete"] and out["encoded"] == 0
 
@@ -1296,8 +1300,6 @@ def test_a_writer_installs_nothing_under_another_generations_record(
     """Round 4, finding 3: with no lock, a 0.1 run stopped before its first rollout is in place and a 0.005 run
     claims the folder, still empty of rollouts, and finishes. The 0.1 run then installs nothing: the folder's
     record is no longer its own. The earlier writer wrote its files in place, over the other run's rollout."""
-    from world2.sim import generation as gen
-
     a = _ws(tmp_path, "a", thin_room, proxy_artifact)
     _no_locks(monkeypatch)
     seen: list[dict[str, str]] = []
@@ -1317,8 +1319,6 @@ def test_two_writers_of_one_generation_keep_each_others_rollouts(
     """Round 4, finding 3, the legitimate case: a second run of the same inputs finishes rollouts while the
     first is still building its own. The first keeps them as they are (the same files, not rewritten), drops
     its build and makes the rest; the folder equals a clean run's."""
-    from world2.sim import generation as gen
-
     a, clean = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "clean", thin_room, proxy_artifact)
     _no_locks(monkeypatch)
     real, other = gen.mark, {}
@@ -1447,7 +1447,6 @@ def test_a_killed_build_is_never_read_and_never_deleted(
     nothing under the rollout's name. No reader lists the build, no later run deletes it (the stage counts it
     as ``leftover_builds``), and the rerun makes the rollout, equal to a clean run's."""
     from world2.render import compositor
-    from world2.sim import generation as gen
 
     a, clean = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "clean", thin_room, proxy_artifact)
     with monkeypatch.context() as m:
@@ -1468,6 +1467,127 @@ def test_a_killed_build_is_never_read_and_never_deleted(
     assert sorted(p.name for p in _latents(a).glob("*.npz")) == ["r00000.npz", "r00001.npz"]
     _rollouts(clean, 0.1, n_rollouts=2)
     assert _visible(_content(ro)) == _content(_ro_dir(clean))
+
+
+# ---- round 4, Unit C (2026-12-14): a snapshot is held to what the run listed; labels only from finished rollouts ----
+
+
+def _legacy(ro: Path, away: Path) -> None:
+    """Make ``ro`` a folder from before records: its record and every rollout state moved to ``away``."""
+    away.mkdir()
+    shutil.move(str(ro / "generation.json"), away / "generation.json")
+    for p in sorted(ro.glob("r*/rollout_state.json")):
+        shutil.move(str(p), away / f"{p.parent.name}.json")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("legacy", "change", "problem"),
+    [
+        (False, "state", r"r00001 \(no finished world2\.rollout-state/2 state of its own\)"),
+        (False, "record", r"r00001 \(the folder's generation\.json is gone or cannot be read\)"),
+        (False, "folder", r"r00001 \(no longer an ordinary folder\)"),
+        (False, "link", r"r00001 \(symbolic links: extra\.bin\)"),
+        (True, "state", r"r00001 \(it gained a rollout_state\.json\)"),
+        (True, "record", r"r00001 \(the folder gained a generation\.json\)"),
+    ],
+    ids=["state-gone", "record-gone", "folder-linked", "link-inside", "legacy-gains-state", "legacy-gains-record"],
+)
+def test_a_rollout_that_changes_class_after_listing_is_not_encoded(
+    tmp_path: Path,
+    thin_room: Any,
+    proxy_artifact: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    legacy: bool,
+    change: str,
+    problem: str,
+) -> None:
+    """Round 4, finding 4: the features stage lists its rollouts once, and the private copy a latent is made from
+    is held to that listing: the folder's class (recorded or from before records), its generation and the
+    rollout's file list. A recorded rollout that loses its state or its folder's record after the listing, one
+    replaced by a link or given a link, and a rollout of a legacy folder that gains a state or a record are
+    refused when their copy is taken; no latent of them is written and nothing is deleted."""
+    from world2.jepa import features
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    ro, away = _ro_dir(a), tmp_path / "away"
+    if legacy:
+        _legacy(ro, away)
+    else:
+        away.mkdir()
+
+    def alter() -> None:
+        r = ro / "r00001"
+        if change == "state" and legacy:
+            shutil.copy2(away / "r00001.json", r / "rollout_state.json")
+        elif change == "record" and legacy:
+            shutil.copy2(away / "generation.json", ro / "generation.json")
+        elif change == "state":
+            shutil.move(str(r / "rollout_state.json"), away / "r00001.json")
+        elif change == "record":
+            shutil.move(str(ro / "generation.json"), away / "generation.json")
+        elif change == "folder":
+            shutil.move(str(r), away / "r00001")
+            os.symlink(away / "r00001", r)
+        else:
+            (away / "extra.bin").write_bytes(b"not a file of this rollout")
+            os.symlink(away / "extra.bin", r / "extra.bin")
+
+    real, seen = features.snapshot, []
+
+    def snapshot_after_the_change(rdir: Any, *args: Any, **kw: Any) -> Any:
+        if Path(rdir).name == "r00001" and not seen:
+            seen.append(Path(rdir).name)
+            alter()
+            seen.append(_hashes(ro))
+        return real(rdir, *args, **kw)
+
+    monkeypatch.setattr(features, "snapshot", snapshot_after_the_change)
+    with pytest.raises(RuntimeError, match=problem + r".*changed after this run listed it.*Nothing was deleted"):
+        _features(a)
+    assert sorted(p.name for p in _latents(a).glob("*.npz")) == ["r00000.npz"]
+    assert _hashes(ro) == seen[1] and _status(a, "jepa_features") == "failed"
+
+
+@pytest.mark.slow
+def test_legacy_latents_take_no_labels_from_an_unfinished_rollout(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any
+) -> None:
+    """Round 4, finding 6: latents with no source record are read with a warning, and their readers take labels
+    and trajectories from the rollouts input by name. Beside a recorded rollouts input every latent must be of a
+    finished rollout of that input: a latent of a rollout that is there but not finished (or not there) stops
+    training, plan evaluation and blocked motion before a latent is read; nothing is changed. With every rollout
+    finished the same latents are read, unverified, as before."""
+    from world2.jepa import features
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, **LONG)
+    _features(a)
+    latents, ro = _latents(a), _ro_dir(a)
+    for p in latents.glob("*.npz"):
+        _set_record(p, None)
+    out = _train(a)
+    assert out["latents_verified"] is False and out["complete"]
+    plan = stages.load_stage_config("jepa_plan_eval", "simroom", ["n_goals=2", "max_steps=6", "image=[64,48]"])
+    refusal = r"the latents in .* are not all of finished rollouts of the rollouts input \(r00002\).*Nothing was"
+    for unfinished in (True, False):
+        if unfinished:  # there, with its files, and no finished state
+            shutil.move(str(ro / "r00002" / "rollout_state.json"), tmp_path / "state.json")
+        else:  # not there at all
+            shutil.move(str(tmp_path / "state.json"), ro / "r00002" / "rollout_state.json")
+            shutil.move(str(ro / "r00002"), tmp_path / "r00002")
+        before = _hashes(latents), _hashes(ro)
+        with pytest.raises(RuntimeError, match=r"jepa_train: " + refusal):
+            _train(a)
+        with pytest.raises(RuntimeError, match=r"jepa_plan_eval: " + refusal):
+            stages.run("jepa_plan_eval", "simroom", plan, a, TimeBudget.unlimited())
+        with pytest.raises(RuntimeError, match=r"blocked_motion: " + refusal):
+            features.verify_latents(latents, gen.listed_rollouts(ro), "blocked_motion")
+        assert (_hashes(latents), _hashes(ro)) == before
+    shutil.move(str(tmp_path / "r00002"), ro / "r00002")
+    verified, reason = features.verify_latents(latents, gen.listed_rollouts(ro), "jepa_train")
+    assert verified is False and "no source record" in reason
 
 
 def test_simroom_trajectory_tripwire(tmp_path: Path, simroom: Any, proxy_artifact: Any) -> None:

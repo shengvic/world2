@@ -28,8 +28,10 @@ own name, exactly the files the state lists, and no symbolic link in it. A write
 any other non-empty folder under a rollout's name: no state, an unfinished or malformed state, another digest,
 files that differ from the list, a symbolic link in place of the folder or inside it. A folder whose rollouts
 carry states but that has no record is not a legacy folder: a reader stops there. A reader that makes something
-from a rollout's files (the latents of ``jepa_features``) reads a private copy of them checked against the state
-(``snapshot``), so what it makes describes one version of those files. State ``world2.rollout-state/1`` (no file
+from a rollout's files (the latents of ``jepa_features``) lists the folder once (``listed_rollouts``) and reads a
+private copy of each rollout held to what that listing saw (``snapshot``): the folder's class (recorded or
+legacy), its digest and the rollout's file list. A rollout that changed since the listing stops the reader, so
+what it makes describes one version of those files. State ``world2.rollout-state/1`` (no file
 list) and a ``/2`` state with ``complete: false`` (written only by unmerged revisions of this module) read as no
 finished state; there is no migration.
 
@@ -622,13 +624,25 @@ def copy_rollout(src: Path, dst: Path, digest: str) -> bool:
         drop(bdir)
 
 
-def finished_rollouts(folder: Path) -> list[Path]:
-    """The rollouts a stage may read as its input from the rollouts folder ``folder``. In a recorded folder, those
-    finished under its record (rollouts of another generation, with no state or unfinished are skipped with a
-    warning); a finished rollout of the record whose files differ from its state's list stops the reader
-    (``RuntimeError``), which reads, writes and deletes nothing. In a legacy folder (no record and no rollout
-    state), those with an RGB video or frame folder, as before records existed; rollout states without a record
-    stop the reader."""
+@dataclass(frozen=True)
+class Listing:
+    """What one reader saw when it listed a rollouts folder: the class of the folder and, for a recorded folder,
+    what each finished rollout held. ``snapshot`` holds a rollout to it, so a rollout that changes class or
+    content after the listing is not read as the one that was listed."""
+
+    folder: Path
+    dirs: list[Path]  # the finished rollouts, in name order
+    digest: str | None  # the digest of the folder's record; None for a folder from before records
+    files: dict[str, dict[str, str]]  # rollout name -> the file list of its state (empty for a legacy folder)
+
+
+def listed_rollouts(folder: Path) -> Listing:
+    """The rollouts a stage may read as its input from the rollouts folder ``folder``, with what the listing
+    saw. In a recorded folder, those finished under its record (rollouts of another generation, with no state or
+    unfinished are skipped with a warning); a finished rollout of the record whose files differ from its state's
+    list stops the reader (``RuntimeError``), which reads, writes and deletes nothing. In a legacy folder (no
+    record and no rollout state), those with an RGB video or frame folder, as before records existed; rollout
+    states without a record stop the reader."""
     dirs = _rollout_dirs(folder)
     if not (folder / GENERATION_FILE).is_file():
         stated = [d.name for d in dirs if os.path.lexists(d / STATE_FILE)]
@@ -639,9 +653,10 @@ def finished_rollouts(folder: Path) -> list[Path]:
                 f"generation those states name. Nothing was read, written or deleted. Restore its {GENERATION_FILE} "
                 "(pull that run again into a fresh folder) or read a run that holds one."
             )
-        return [d for d in dirs if (d / "rgb.mp4").exists() or (d / "rgb").exists()]
+        return Listing(folder, [d for d in dirs if (d / "rgb.mp4").exists() or (d / "rgb").exists()], None, {})
     digest = generation_digest(load_json(folder / GENERATION_FILE))
     out: list[Path] = []
+    files: dict[str, dict[str, str]] = {}
     bad: list[str] = []
     skipped: list[str] = []
     for d in dirs:
@@ -650,6 +665,7 @@ def finished_rollouts(folder: Path) -> list[Path]:
             finished, problem = _verdict(d, digest)
             if finished:
                 out.append(d)
+                files[d.name] = dict(s["files"])
             else:
                 bad.append(str(problem))
         elif not blank(d):
@@ -668,43 +684,78 @@ def finished_rollouts(folder: Path) -> list[Path]:
             GENERATION_FILE,
             _fields(skipped),
         )
-    return out
+    return Listing(folder, out, digest, files)
 
 
-def snapshot(rdir: Path, dest: Path, names: Iterable[str], *, reader: str) -> Path:
-    """A private copy of the entries ``names`` of rollout ``rdir`` (those it has) in ``dest/<rdir.name>``, for a
-    reader that must read one version of them: whatever happens to ``rdir`` afterwards, the copy holds what was
-    checked. A rollout with a state must be finished, its own and, in a recorded folder, of the record's
-    generation, and the copy must hold what its state lists for those entries; otherwise ``RuntimeError`` naming
-    the rollout and the files, and the copy is removed. A rollout with no state (a legacy folder, made before
-    states existed) is copied unchecked."""
-    out = dest / rdir.name
-    out.mkdir(parents=True)
-    wanted = set(names)
-    for n in sorted(wanted):
-        p = rdir / n
-        if p.is_dir() and not p.is_symlink():
-            shutil.copytree(p, out / n)
-        elif p.is_file():
-            shutil.copy2(p, out / n)
-    if not (rdir / STATE_FILE).exists():
-        return out
+def finished_rollouts(folder: Path) -> list[Path]:
+    """The finished rollouts of ``listed_rollouts(folder)``, for a reader that makes nothing from their files."""
+    return listed_rollouts(folder).dirs
+
+
+def _since_listing(rdir: Path, listing: Listing) -> str:
+    """Why rollout ``rdir`` is no longer the rollout ``listing`` saw ("" when it still is): the folder's class,
+    its generation, and the rollout's own state and file list. File contents are compared on the copy."""
+    record, state = listing.folder / GENERATION_FILE, rdir / STATE_FILE
+    if rdir.is_symlink() or not rdir.is_dir():
+        return "no longer an ordinary folder"
+    if listing.digest is None:  # listed as a folder from before records: it must still be one
+        if os.path.lexists(record):
+            return f"the folder gained a {GENERATION_FILE}"
+        return f"it gained a {STATE_FILE}" if os.path.lexists(state) else ""
+    if rdir.name not in listing.files:
+        return "not a rollout this run listed as finished"
+    try:
+        digest = generation_digest(load_json(record)) if record.is_file() and not record.is_symlink() else None
+    except (OSError, ValueError, TypeError):
+        digest = None
+    if digest is None:
+        return f"the folder's {GENERATION_FILE} is gone or cannot be read"
+    if digest != listing.digest:
+        return f"the folder's {GENERATION_FILE} names another generation"
+    links = _links(rdir)
+    if links:
+        return f"symbolic links: {_fields(links)}"
     s = _state(rdir)
-    record = rdir.parent / GENERATION_FILE
-    digest = generation_digest(load_json(record)) if record.is_file() else None
-    if s is None or s["complete"] is not True or s["name"] != rdir.name:
-        problem = f"{rdir.name} (not a finished {STATE_SCHEMA} rollout of its own)"
-    elif digest is not None and s["generation_sha256"] != digest:
-        problem = f"{rdir.name} (another generation)"
-    else:
-        listed = {k: v for k, v in s["files"].items() if k.split("/", 1)[0] in wanted}
-        diff = _differences(listed, inventory(out))
-        problem = f"{rdir.name} ({diff})" if diff else ""
+    if s is None or s["name"] != rdir.name:
+        return f"no finished {STATE_SCHEMA} state of its own"
+    if s["generation_sha256"] != digest:
+        return "a state of another generation"
+    return "" if dict(s["files"]) == listing.files[rdir.name] else "its state lists other files"
+
+
+def snapshot(rdir: Path, dest: Path, names: Iterable[str], *, reader: str, listing: Listing) -> Path:
+    """Copy the entries ``names`` of rollout ``rdir`` into ``dest / rdir.name`` and return that folder, for a
+    reader that makes something from a rollout and records what it was made from: both then come from this one
+    copy, so files replaced in the rollout while the reader works cannot give a product of one version under
+    the record of another.
+
+    The copy is held to ``listing``, what the reader saw when it chose its rollouts. A rollout of a recorded
+    folder must still stand under the same record with the same finished state and no symbolic link, and the
+    copied entries must be what that state listed; a rollout of a folder from before records must still have
+    neither a record nor a state, and is copied unchecked (nothing lists its files). Anything else raises
+    ``RuntimeError`` (``reader`` names the stage) with the copy removed: the rollout changed after it was
+    listed. Nothing in the rollouts folder is written or deleted."""
+    wanted = set(names)
+    problem = _since_listing(rdir, listing)
+    out = dest / rdir.name
+    if not problem:
+        out.mkdir(parents=True)
+        for n in sorted(wanted):
+            p = rdir / n
+            if p.is_dir() and not p.is_symlink():
+                shutil.copytree(p, out / n)
+            elif p.is_file() and not p.is_symlink():
+                shutil.copy2(p, out / n)
+        if listing.digest is not None:
+            listed = {k: v for k, v in listing.files[rdir.name].items() if k.split("/", 1)[0] in wanted}
+            problem = _differences(listed, inventory(out))
+            if problem:
+                shutil.rmtree(out)
     if problem:
-        shutil.rmtree(out)
         raise RuntimeError(
-            f"{reader}: a rollout of {rdir.parent} does not hold what its state lists: {problem}. It changed after "
-            "this run listed it (files swapped in, removed or added), so nothing made from it was written. Nothing "
-            "was deleted. Pull that run again into a fresh folder, or make the rollouts again in a fresh workspace."
+            f"{reader}: a rollout of {rdir.parent} is not what this run listed: {rdir.name} ({problem}). It changed "
+            "after this run listed it (a record or state removed or added, files swapped in, removed or added, or "
+            "a link put there), so nothing made from it was written. Nothing was deleted. Pull that run again into "
+            "a fresh folder, or make the rollouts again in a fresh workspace."
         )
     return out
