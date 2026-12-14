@@ -11,9 +11,12 @@ the first measurement.
 Layout under ``out_dir``: ``<index:02d>/{possible,impossible}/{rollout.npz,cameras.json,rgb.mp4,latents.npz}``,
 ``<index:02d>/pair.json`` (written last, atomically), ``energies.json`` (one row per try, rewritten after
 each pair) and ``objects.json`` (the pair objects and their source: ``ranked_file``, ``scan`` or
-``fallback``). A ``pair.json`` is reused on a rerun only when its four binding values match the current run
-(``pair_id``, ``clip_sha256``, ``predictor_sha256``, ``encoder_config_sha256``); latents without a valid
-``pair.json`` are re-encoded.
+``fallback``). A ``pair.json`` is reused on a rerun only when its five binding values match the current run
+(``pair_id``, ``clip_sha256``, ``predictor_sha256``, ``encoder_config_sha256`` and ``pair_config_sha256``: the
+pair clips' rollout config, the settle time and gate, the clip length and the unedited program); latents without
+a valid ``pair.json`` are re-encoded. A ``pair.json`` with no ``pair_config_sha256`` (written before 2026-12-15)
+says nothing about the config it was made with and is made again. The splat content and the renderer are not
+bound: a rerun on another splat set of the same program wants a fresh output folder.
 """
 
 from __future__ import annotations
@@ -424,8 +427,19 @@ def _clip_shas(d: Path) -> dict[str, dict[str, str]]:
     return {side: {f: sha256_file(d / side / f) for f in CLIP_FILES} for side in SIDES}
 
 
-def _reusable(d: Path, spec: PairSpec, pred_sha: str, enc_sha: str) -> dict[str, Any] | None:
-    """The saved record of ``spec`` when every binding value matches the current run, else ``None``."""
+def pair_config_sha(program: SceneProgram, rcfg: Any, gate_m: float, clip_len: int) -> str:
+    """What a pair's clips are made from besides its ``PairSpec``, the predictor and the encoder: the pair clips'
+    rollout config (fps, size, duration, seed and the settle time), the settle gate, the clip length and the
+    unedited program."""
+    from dataclasses import asdict
+
+    conf = {"rollout": asdict(rcfg), "settle_gate_m": float(gate_m), "clip_len": int(clip_len)}
+    return sha256_json({**conf, "program_sha": program.sha()})
+
+
+def _reusable(d: Path, spec: PairSpec, pred_sha: str, enc_sha: str, cfg_sha: str) -> dict[str, Any] | None:
+    """The saved record of ``spec`` when every binding value matches the current run, else ``None``. A record
+    with no ``pair_config_sha256`` (written before pairs recorded it) matches no run."""
     p = d / "pair.json"
     if not p.is_file():
         return None
@@ -436,6 +450,8 @@ def _reusable(d: Path, spec: PairSpec, pred_sha: str, enc_sha: str) -> dict[str,
     if not isinstance(rec, dict) or any(f not in rec for f in PAIR_FIELDS):
         return None
     if rec["pair_id"] != spec.pair_id or rec["predictor_sha256"] != pred_sha or rec["encoder_config_sha256"] != enc_sha:
+        return None
+    if rec.get("pair_config_sha256") != cfg_sha:  # not in PAIR_FIELDS: ``recompute`` still reads an older record
         return None
     shas = rec["clip_sha256"]
     if shas is None:
@@ -465,6 +481,7 @@ class _Run:
     norm: dict[str, Any] | None
     pred_sha: str
     enc_sha: str
+    cfg_sha: str
 
 
 def _render_splats(run: _Run, prog: SceneProgram) -> Any:
@@ -557,6 +574,7 @@ def _run_pair(run: _Run, spec: PairSpec, d: Path) -> dict[str, Any]:
         "clip_sha256": None,
         "predictor_sha256": run.pred_sha,
         "encoder_config_sha256": run.enc_sha,
+        "pair_config_sha256": run.cfg_sha,
     }
     plan = plan_pair(run.program, spec, run.rcfg, run.settle_s, run.gate_m)
     pp = plan.pp
@@ -630,6 +648,7 @@ def run_pairs(
         raise ValueError("critic: no object is eligible for a pair")
     n_slots = int(cfg.get("critic_pairs", 24))
     slots = pair_specs(n_slots, int(cfg.get("critic_max_tries", 3 * n_slots)), objects)
+    gate_m, clip_len = float(cfg.get("settle_gate_m", SETTLE_GATE_M)), int(cfg.get("clip_len", 16))
     run = _Run(
         program=program,
         splats=splats,
@@ -638,14 +657,15 @@ def run_pairs(
         encoder=encoder,
         rcfg=rcfg,
         settle_s=float(cfg.get("settle_s", 2.0)),
-        gate_m=float(cfg.get("settle_gate_m", SETTLE_GATE_M)),
-        clip_len=int(cfg.get("clip_len", 16)),
+        gate_m=gate_m,
+        clip_len=clip_len,
         device=str(cfg.get("device", "cpu")),
         context=context,
         horizon=horizon,
         norm=ck.get("norm"),
         pred_sha=sha256_file(cfg["predictor_path"]),
         enc_sha=encoder_config_sha(encoder, dict(cfg.get("encoder_config") or {})),
+        cfg_sha=pair_config_sha(program, rcfg, gate_m, clip_len),
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     save_json(out_dir / "objects.json", chosen)  # read back by ``recompute``
@@ -657,7 +677,7 @@ def run_pairs(
                 stopped = True
                 break
             d = out_dir / f"{spec.index:02d}"
-            rec = _reusable(d, spec, run.pred_sha, run.enc_sha) or _run_pair(run, spec, d)
+            rec = _reusable(d, spec, run.pred_sha, run.enc_sha, run.cfg_sha) or _run_pair(run, spec, d)
             rows.append(rec)
             save_json(out_dir / "energies.json", rows)
             if rec["valid"]:

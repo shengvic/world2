@@ -2890,7 +2890,8 @@ def _finalise_edit(
 def _critic_inputs(ctx: StageContext, program: Any) -> dict[str, Any]:
     """The critic's upstreams and its object list, checked before the edit writes anything (S3 §5.6).
 
-    Raises ``ValueError`` on a missing ``rollouts``, ``jepa_features`` or ``jepa_train``, and on a
+    Raises ``ValueError`` on a missing ``rollouts``, ``jepa_features`` or ``jepa_train``, on a rollouts manifest
+    whose config is not the one its rollouts were made with (``rollouts_config_from_manifest``), and on a
     ``critic_ranked`` sidecar that is missing, has the wrong schema or was made on another program, and on a
     ``critic_objects_ids`` entry that is not an object of ``program``. The object source is ``config``
     (``critic_objects_ids``: the list as given, not filtered), else ``ranked_file`` (the sidecar), else ``scan``
@@ -2898,6 +2899,7 @@ def _critic_inputs(ctx: StageContext, program: Any) -> dict[str, Any]:
     from world2.common.paths import repo_root
     from world2.eval.edit_critic import config_object_ids
     from world2.eval.edit_pick import load_ranked
+    from world2.eval.edit_plan import rollouts_config_from_manifest
 
     ups: dict[str, Path] = {}
     for name in ("rollouts", "jepa_features", "jepa_train"):
@@ -2907,6 +2909,7 @@ def _critic_inputs(ctx: StageContext, program: Any) -> dict[str, Any]:
         ups[name] = p
     pre: dict[str, Any] = {
         "ups": ups,
+        "rollouts_config": rollouts_config_from_manifest(ups["rollouts"]),
         "scan": None,
         "objects_source": "fallback",
         "scan_sha256": None,
@@ -2937,14 +2940,14 @@ def _edit_critic(
 ) -> dict[str, Any]:
     """The critic pairs of S3 §5.6 on the unedited program: rollouts config, encoder and predictor from upstream."""
     from world2.eval.edit_critic import run_pairs
-    from world2.eval.edit_plan import rollouts_config_from_manifest, rollouts_config_sha256
+    from world2.eval.edit_plan import rollouts_config_sha256
     from world2.jepa.encoder import get_encoder
     from world2.jepa.train import load_predictor
 
     ups: dict[str, Path] = pre["ups"]
     for name in ups:
         inputs[name] = _input_record(ctx, name)
-    ro_cfg = rollouts_config_from_manifest(ups["rollouts"])
+    ro_cfg: dict[str, Any] = pre["rollouts_config"]
     feat_cfg = dict((read_manifest(ups["jepa_features"]) or {}).get("config") or {})
     kind, kw = str(feat_cfg.get("encoder", "auto")), dict(feat_cfg.get("encoder_kwargs") or {})
     clip_len = int(feat_cfg.get("clip_len", 16))

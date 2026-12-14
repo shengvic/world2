@@ -519,6 +519,47 @@ def test_resume_recomputes_on_changed_clip(env: Env, tmp_path: Path, spy: Spy) -
 
 
 @pytest.mark.slow
+def test_resume_recomputes_on_changed_rollouts_config(env: Env, tmp_path: Path, spy: Spy) -> None:
+    """Whole-branch review, finding 1: a pair's clips are made from the rollouts config, so a saved pair made with
+    another one (here a longer rollout) is not this run's pair. Before, the saved three-second clips were reused
+    while the result named the new config."""
+    out = _copy(env, tmp_path)
+    longer = {**ROLLOUT_CFG, "duration_s": 4.0}
+    ec.run_pairs(
+        env.program, env.splats, env.renderer, env.model, env.ck, env.encoder, longer, out, env.cfg,
+        TimeBudget.unlimited(),
+    )  # fmt: skip
+    assert spy.encoded, "the saved clips of the three-second config were reused"
+    base, new = _pair_bytes(env.base), _pair_bytes(out)
+    assert all(new[k] != base[k] for k in base if k in new)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("over", [{"settle_s": 0.75}, {"settle_gate_m": 0.05}, {"clip_len": 8}])
+def test_resume_recomputes_on_changed_pair_settings(env: Env, tmp_path: Path, over: dict[str, Any]) -> None:
+    """Whole-branch review, finding 1: the settle time, the settle gate and the clip length decide a pair too."""
+    out = _copy(env, tmp_path)
+    env.run(out, **over)
+    base, new = _pair_bytes(env.base), _pair_bytes(out)
+    assert all(new[k] != base[k] for k in base if k in new)
+
+
+@pytest.mark.slow
+def test_resume_recomputes_a_pair_saved_before_the_config_binding(env: Env, tmp_path: Path, spy: Spy) -> None:
+    """A ``pair.json`` written before pairs recorded their config (no ``pair_config_sha256``) says nothing about the
+    config it was made with: it is made again, in the stage's own working folder."""
+    out = _copy(env, tmp_path)
+    target = _valid(env.base)[0]
+    name = f"{target['index']:02d}"
+    rec = load_json(out / name / "pair.json")
+    del rec["pair_config_sha256"]
+    save_json(out / name / "pair.json", rec)
+    env.run(out)
+    assert set(spy.encoded) == {name}
+    assert _pair_bytes(out) == _pair_bytes(env.base)
+
+
+@pytest.mark.slow
 def test_crash_between_latents_and_scores(env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Ruling 2: latents without a valid pair.json are re-encoded, never reused."""
     valid = [f"{r['index']:02d}" for r in _valid(env.base)]
@@ -688,3 +729,50 @@ def test_stage_critic_ranked_file_checked_early(env: Env, tmp_path: Path, proxy_
         assert not (tmp_path / "artifacts" / "edit" / SCENE / "c").exists()
     with pytest.raises(ValueError, match="critic_ranked"):
         _stage(tmp_path, {**cfg, "critic_ranked": str(tmp_path / "absent.ranked.json")})
+
+
+@pytest.mark.slow
+def test_stage_critic_refuses_a_manifest_that_is_not_the_folders_rollouts(
+    env: Env, tmp_path: Path, proxy_artifact: Any, spy: Spy
+) -> None:
+    """Whole-branch review, finding 1, through the stage lifecycle: a three-second rollouts run finishes and the
+    critic makes its pairs; a six-second rerun is refused (the folder holds another generation), which leaves a
+    manifest that reads ``failed`` with the six-second config beside the three-second rollouts. Before, the edit
+    read with ``accept_failed_rollouts`` reported done with the six-second config hash on the saved three-second
+    pairs. The same holds for a manifest left ``running`` by an interrupted rerun."""
+    from world2 import stages
+    from world2.common.paths import Workspace
+    from world2.eval import edit_plan as eplan
+    from world2.kaggle.artifacts import write_manifest
+
+    cfg = _critic_ws(tmp_path, env, proxy_artifact, upstreams=("jepa_features", "jepa_train"))
+    ws = Workspace(tmp_path)
+    ro = {**ROLLOUT_CFG, "n_rollouts": 2, "renderer": "cpu", "modes": ["rgb"], "n_gpus": 1, "settle_s": 0.2}
+
+    def rollouts(**over: Any) -> dict[str, Any]:
+        return stages.run("rollouts", SCENE, {**ro, **over}, ws, TimeBudget.unlimited())
+
+    assert rollouts()["complete"]
+    _stage(tmp_path, cfg)
+    d = tmp_path / "artifacts" / "edit" / SCENE / "c"
+    first, n_enc = _pair_bytes(d / "critic"), len(spy.encoded)
+    c = load_json(d / "metrics.json")["critic"]
+    assert n_enc > 0 and c["rollouts_config_sha256"] == eplan.rollouts_config_sha256(ro)
+
+    with pytest.raises(RuntimeError, match="duration_s"):
+        rollouts(duration_s=6.0)
+    ro_dir = ws.stage_dir("rollouts", SCENE, create=False)
+    assert load_json(ro_dir / "manifest.json")["status"] == "failed"
+    with pytest.raises(RuntimeError, match="failed"):
+        _stage(tmp_path, cfg)
+    with pytest.raises(ValueError, match=r"manifest.*duration_s"):
+        _stage(tmp_path, {**cfg, "accept_failed_rollouts": True})
+    write_manifest(ro_dir, "rollouts", SCENE, "running", {**ro, "duration_s": 6.0}, [])  # an interrupted rerun
+    with pytest.raises(ValueError, match=r"manifest.*duration_s"):
+        _stage(tmp_path, cfg)
+    assert len(spy.encoded) == n_enc and _pair_bytes(d / "critic") == first  # no pair was made or replaced
+
+    # the rollouts stage run again with the folder's own settings finishes, and the critic reuses its pairs
+    assert rollouts()["complete"]
+    _stage(tmp_path, cfg)
+    assert len(spy.encoded) == n_enc and _pair_bytes(d / "critic") == first

@@ -410,6 +410,59 @@ def test_edit_plan_bad_rollouts_manifest_exits_2(
     assert man.name in res.output and not (tmp_path / "plan.json").exists()
 
 
+def _generation_record(folder: Path, config: dict[str, Any]) -> Path:
+    """A rollouts stage folder as a run of ``config`` leaves it: only the record's ``settings`` are read here."""
+    from world2.sim.generation import GENERATION_FILE, RolloutSettings
+
+    (folder / "rollouts").mkdir(parents=True)
+    rec = {"proxy": {}, "renderer": {}, "settings": RolloutSettings.from_cfg(config).identity()}
+    (folder / "rollouts" / GENERATION_FILE).write_text(json.dumps(rec), encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize("as_folder", [True, False])
+def test_rollouts_manifest_is_held_to_the_generation_record(tmp_path: Path, as_folder: bool) -> None:
+    """A manifest beside a generation record is read only when its config is the one the rollouts were made
+    with; a refused rerun's config (the manifest of a later run, the rollouts of the run before) is refused by
+    the name of what differs. Given as the stage folder or as the file."""
+    from world2.eval import edit_plan as eplan
+
+    made = {"fps": 8, "duration_s": 3.0, "image_w": 64, "image_h": 64, "seed": 3}
+    d = _generation_record(tmp_path / "ro", made)
+    man = _rollouts_manifest(d / "manifest.json", dict(made))
+    arg = d if as_folder else man
+    assert eplan.rollouts_config_from_manifest(arg) == made
+    _rollouts_manifest(man, {**made, "duration_s": 6.0, "fps": 12})
+    with pytest.raises(ValueError, match=r"manifest\.json.*duration_s") as e:
+        eplan.rollouts_config_from_manifest(arg)
+    assert "fps" in str(e.value) and "6.0" not in str(e.value)  # names, never values
+    _rollouts_manifest(man, {**made, "n_gpus": 2, "time_budget_s": 10.0})  # keys no rollout is made from
+    assert eplan.rollouts_config_from_manifest(arg)["n_gpus"] == 2
+
+
+def test_rollouts_manifest_without_a_record_is_read_as_it_is(tmp_path: Path) -> None:
+    """A lone manifest file, or a folder made before records existed, has nothing to be held to."""
+    from world2.eval import edit_plan as eplan
+
+    conf = {"fps": 8, "duration_s": 6.0}
+    assert eplan.rollouts_config_from_manifest(_rollouts_manifest(tmp_path / "manifest.json", conf)) == conf
+    (tmp_path / "rollouts").mkdir()  # a legacy folder: rollouts, no record
+    assert eplan.rollouts_config_from_manifest(tmp_path) == conf
+
+
+@pytest.mark.parametrize("text", ["{not json", "[]", '{"proxy": {}}'])
+def test_rollouts_manifest_beside_an_unreadable_record_is_refused(tmp_path: Path, text: str) -> None:
+    from world2.eval import edit_plan as eplan
+    from world2.sim.generation import GENERATION_FILE
+
+    conf = {"fps": 8, "duration_s": 3.0}
+    d = _generation_record(tmp_path / "ro", conf)
+    _rollouts_manifest(d / "manifest.json", conf)
+    (d / "rollouts" / GENERATION_FILE).write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"manifest\.json.*{GENERATION_FILE}"):
+        eplan.rollouts_config_from_manifest(d)
+
+
 # ---- stage resilience ------------------------------------------------------------------------------------------
 
 
@@ -424,7 +477,8 @@ def test_metrics_written_before_critic(
     ws = Workspace(tmp_path)
     proxy_artifact(tmp_path, program, splats, SCENE)
     for name in ("rollouts", "jepa_features", "jepa_train"):
-        write_manifest(ws.stage_dir(name, SCENE), name, SCENE, "done", {}, [])
+        # the rollouts config is read before any edit output (2026-12-15), so the stand-in manifest carries one
+        write_manifest(ws.stage_dir(name, SCENE), name, SCENE, "done", {"fps": 8} if name == "rollouts" else {}, [])
     edits = tmp_path / "c.json"
     _edits(program, [{"op": "move", "id": 7, "by": {"dpos": [0.6, -0.6]}}], name="c").save(edits)
 
