@@ -230,13 +230,49 @@ def read_image(path: Path | str) -> np.ndarray:
     return img.astype(np.float32) / 255.0
 
 
+_MP4_FAMILY = (".mp4", ".m4v", ".mov")
+
+
+def _video_is_whole(path: Path) -> bool:
+    """Whether an encoder left a finished video at ``path``: the file exists, is not empty and, for the MP4
+    family, holds a top-level ``moov`` box that ends inside the file. ffmpeg writes that index last, so a video
+    it did not finish has none. It reads box headers only and says nothing about the frames."""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return False
+    if size == 0:
+        return False
+    if path.suffix.lower() not in _MP4_FAMILY:
+        return True
+    with path.open("rb") as f:
+        pos = 0
+        while pos + 8 <= size:
+            f.seek(pos)
+            head = f.read(8)
+            n, least = int.from_bytes(head[:4], "big"), 8
+            if n == 1:  # a 64-bit size follows the type
+                n, least = int.from_bytes(f.read(8), "big"), 16
+            elif n == 0:  # the box runs to the end of the file
+                n = size - pos
+            if n < least or pos + n > size:
+                return False
+            if head[4:] == b"moov":
+                return True
+            pos += n
+    return False
+
+
 def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> Path:
     """Write frames (HxWx3, float [0,1] or uint8) as H.264 mp4; falls back to a PNG folder, and then leaves no
     video at ``path`` (a cut-off one, or an earlier one, would be read in place of the frames).
 
     Both are made beside ``path`` under a temporary name and put in place whole: the video appears at ``path``
-    only complete, the PNG folder holds this call's frames only, and an earlier video is removed only once the
-    frames that replace it are in place. A call that can write neither changes nothing at ``path``."""
+    only complete (``_video_is_whole``; an encoder that returns is not taken at its word, and a staged file left
+    by an interrupted call is removed first), the PNG folder holds this call's frames only (it replaces a folder
+    of that name whole, whatever it held), and an earlier video is removed only once the frames that replace it
+    are in place. A call that can write neither changes nothing at ``path``; an earlier PNG folder that an
+    interrupted call left under its aside name is put back before anything else."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     frames_u8 = [to_uint8(f) for f in frames]
@@ -252,6 +288,7 @@ def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> 
     try:
         import imageio.v2 as iio2
 
+        part.unlink(missing_ok=True)
         writer = iio2.get_writer(
             str(part), fps=fps, codec="libx264", quality=8, pixelformat="yuv420p", macro_block_size=1
         )
@@ -260,24 +297,32 @@ def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> 
                 writer.append_data(f)
         finally:
             writer.close()
+        if not _video_is_whole(part):
+            raise OSError(f"write_mp4: the encoder left no finished video for {path.name}")
         os.replace(part, path)
         return path
     except Exception:  # ffmpeg missing or codec failure: keep the frames anyway
         part.unlink(missing_ok=True)
     folder = path.with_suffix("")
     stage, old = folder.with_name(f".{folder.name}.part"), folder.with_name(f".{folder.name}.old")
+    if old.is_dir() and not folder.exists():
+        os.replace(old, folder)  # a call that stopped between its two moves: the earlier frames go back first
+    moved = False
     try:
         for d in (stage, old):
             shutil.rmtree(d, ignore_errors=True)
         stage.mkdir(parents=True)
         for i, f in enumerate(frames_u8):
             write_image(stage / f"{i:05d}.png", f)
+        if folder.is_dir():
+            os.replace(folder, old)
+            moved = True
+        os.replace(stage, folder)
     except BaseException:
+        if moved and not folder.exists():
+            os.replace(old, folder)
         shutil.rmtree(stage, ignore_errors=True)
         raise
-    if folder.is_dir():
-        os.replace(folder, old)
-    os.replace(stage, folder)
     shutil.rmtree(old, ignore_errors=True)
     path.unlink(missing_ok=True)
     return folder

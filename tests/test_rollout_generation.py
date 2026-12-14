@@ -1528,6 +1528,116 @@ def test_a_png_fallback_replaces_an_earlier_frames_folder_whole(
     assert int(io.read_mp4(folder).max()) == 0
 
 
+def test_a_video_that_the_encoder_did_not_finish_is_not_put_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-review of the fix wave, P2 #4: a writer whose ``close`` returns is not proof of a video. An encoder
+    that writes nothing leaves the staged file of an interrupted earlier call, and one that stops before its
+    index leaves a cut file; neither is put at the path. The frames go to the PNG folder as for any failed video."""
+    import imageio.v2 as iio
+
+    from world2.common import io
+
+    class Silent:
+        def __init__(self, path: str, body: bytes | None) -> None:
+            if body is not None:
+                Path(path).write_bytes(body)
+
+        def append_data(self, frame: Any) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    frames = [np.zeros((4, 4, 3), np.uint8)] * 2
+    ftyp = (16).to_bytes(4, "big") + b"ftypisom" + bytes(4)
+    cut = ftyp + (1 << 20).to_bytes(4, "big") + b"mdat" + bytes(32)  # the data box runs past the end, no index
+    for name, body in (("stale", None), ("empty", b""), ("cut", cut), ("no_index", ftyp)):
+        d = tmp_path / name
+        d.mkdir()
+        video = d / "rgb.mp4"
+        video.write_bytes(b"an earlier video")
+        (d / ".rgb.part.mp4").write_bytes(b"left by an interrupted call")
+        monkeypatch.setattr(iio, "get_writer", lambda path, body=body, **kw: Silent(path, body))
+        out = io.write_mp4(video, frames, fps=4)
+        assert out == d / "rgb", name
+        assert sorted(q.name for q in d.iterdir()) == ["rgb"], name
+        assert sorted(q.name for q in out.iterdir()) == ["00000.png", "00001.png"], name
+
+    whole = ftyp + (8).to_bytes(4, "big") + b"mdat" + (8).to_bytes(4, "big") + b"moov"
+    wide = (1).to_bytes(4, "big") + b"mdat" + (24).to_bytes(8, "big") + bytes(8)
+    long = ftyp + wide + (8).to_bytes(4, "big") + b"moov"
+    for name, body in (("whole", whole), ("long_box", long)):
+        video = tmp_path / name / "rgb.mp4"
+        monkeypatch.setattr(iio, "get_writer", lambda path, body=body, **kw: Silent(path, body))
+        assert io.write_mp4(video, frames, fps=4) == video and video.read_bytes() == body, name
+        assert sorted(q.name for q in video.parent.iterdir()) == ["rgb.mp4"], name
+
+
+def test_a_png_fallback_that_fails_keeps_the_earlier_frames(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Re-review of the fix wave, P2 #3: the fallback moves the earlier folder aside before it puts the new one
+    in place. A call that stopped between the two left the earlier frames only under the aside name, and the next
+    call deleted them before it had frames of its own. The earlier folder is put back first, and a failed second
+    move puts it back too."""
+    import imageio.v2 as iio
+
+    from world2.common import io
+
+    def no_writer(path: str, **kw: Any) -> Any:
+        raise OSError("no ffmpeg")
+
+    def no_image(path: Any, img: Any) -> None:
+        raise OSError("the disk is full")
+
+    def names(d: Path) -> list[str]:
+        return sorted(q.name for q in d.iterdir())
+
+    frames = [np.zeros((4, 4, 3), np.uint8)] * 2
+    monkeypatch.setattr(iio, "get_writer", no_writer)
+
+    # 1. an earlier call stopped after the first move: the only copy is `.rgb.old`
+    a = tmp_path / "a"
+    (a / ".rgb.old").mkdir(parents=True)
+    for i in range(3):
+        io.write_image(a / ".rgb.old" / f"{i:05d}.png", np.full((4, 4, 3), 255, np.uint8))
+    (a / ".rgb.part").mkdir()
+    with monkeypatch.context() as m:
+        m.setattr(io, "write_image", no_image)
+        with pytest.raises(OSError, match="the disk is full"):
+            io.write_mp4(a / "rgb.mp4", frames, fps=4)
+    assert names(a) == ["rgb"] and names(a / "rgb") == ["00000.png", "00001.png", "00002.png"]
+    assert int(io.read_mp4(a / "rgb").min()) == 255
+    assert io.write_mp4(a / "rgb.mp4", frames, fps=4) == a / "rgb"  # and a call that works replaces them whole
+    assert names(a) == ["rgb"] and names(a / "rgb") == ["00000.png", "00001.png"]
+
+    # 2. the second move fails: the earlier folder is back, and nothing of this call is left
+    b = tmp_path / "b"
+    (b / "rgb").mkdir(parents=True)
+    io.write_image(b / "rgb" / "00000.png", np.full((4, 4, 3), 255, np.uint8))
+    real = os.replace
+
+    def replace(src: Any, dst: Any) -> None:
+        if Path(src).name == ".rgb.part":
+            raise OSError("the move failed")
+        real(src, dst)
+
+    with monkeypatch.context() as m:
+        m.setattr(io.os, "replace", replace)
+        with pytest.raises(OSError, match="the move failed"):
+            io.write_mp4(b / "rgb.mp4", frames, fps=4)
+    assert names(b) == ["rgb"] and names(b / "rgb") == ["00000.png"]
+    assert int(io.read_mp4(b / "rgb").min()) == 255
+
+    # 3. a leftover aside folder beside a folder in place is a finished call's rest: it is removed, not restored
+    c = tmp_path / "c"
+    (c / "rgb").mkdir(parents=True)
+    (c / ".rgb.old").mkdir()
+    io.write_image(c / ".rgb.old" / "00000.png", np.full((4, 4, 3), 255, np.uint8))
+    assert io.write_mp4(c / "rgb.mp4", frames, fps=4) == c / "rgb"
+    assert names(c) == ["rgb"] and names(c / "rgb") == ["00000.png", "00001.png"]
+    assert int(io.read_mp4(c / "rgb").max()) == 0
+
+
 @pytest.mark.slow
 def test_a_rollout_missing_an_output_is_not_installed(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch

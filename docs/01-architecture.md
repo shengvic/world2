@@ -484,8 +484,8 @@ again. The index records no identity of an edit's run, so an edit run again to t
   `robot_qpos`, `cam_K`, `cam_T`, `events` in the `.npz`, an `actions.json`, `dt` and `seed` in `meta.json`, and
   `seg` as uint8; the code writes none of those (rollout `i`'s seed is the key's `seed + i`).
 - Rendered (`render_rollout`, the configured `modes`): `rgb.mp4`, `proxy.mp4` (flat palette colours; either video
-  becomes a folder of PNG frames of the same name when the video writer fails, and the video file it left is
-  removed, so a rollout holds one of the two, never both), `depth.npz` (fp16 `[T,H,W]`),
+  becomes a folder of PNG frames of the same name when the video writer fails or leaves no finished file, and
+  the video file it left is removed, so a rollout holds one of the two, never both), `depth.npz` (fp16 `[T,H,W]`),
   `seg.npz` (int16 `[T,H,W]` object ids; the robot is `-2`), `render_meta.json {fps, w, h, n_frames, modes}`.
 - `rollouts/generation.json` (2026-12-13, `world2.rollout-generation/1`, `sim/generation.py`): the generation key,
   every input that decides what rollout `rNNNNN` holds. `proxy`: `program_sha` (`SceneProgram.sha()`) and
@@ -650,13 +650,19 @@ again. The index records no identity of an edit's run, so an edit run again to t
   that holds an empty `r00000` is refused by the writer as a folder of rollouts with no record, where the same
   empty folder in an input root is passed over; the refiner lists only rollouts with both videos, so a rollout
   stored as PNG frames is left out there; and a features parent that recovers after its children writes the
-  normalization twice (same numbers). One item the review listed is the intended behaviour: `write_mp4` puts
-  the frames at `path` in either form, so when its video writer fails it removes a video already at the target
-  before it writes the PNG folder (added by this change: a cut-off or earlier video would be read in place of
-  the frames). The rollouts stage calls it inside a build folder, where nothing is there before; the other
-  callers (the refiner's evaluation) write into their own output folder, where a second run replaces the first
-  run's clip, as a successful write does. A PNG folder left there by a longer earlier run keeps its surplus
-  frames, as on `main`.
+  normalization twice (same numbers). `write_mp4` puts the frames at `path` in one of two forms, each made
+  beside it under a temporary name and put in place whole (2026-12-15). The video takes the path only when the
+  encoder left a finished file: not empty, and for `.mp4`, `.m4v` and `.mov` with its top-level `moov` box
+  inside the file (ffmpeg writes that index last); a staged file left by an interrupted call is removed before
+  the encoder starts. Otherwise the frames go to a PNG folder of the same stem, which replaces a folder of that
+  name whole (surplus frames of a longer earlier run and any other file in it are gone), and only then is an
+  earlier video at the path removed (it would be read in place of the frames). The earlier folder is moved aside
+  for the swap and put back when the swap fails; one that an interrupted call left under the aside name is put
+  back at the next call before anything is deleted. A call that can write neither form leaves the path as it
+  was. The rollouts stage calls it inside a build folder, where nothing is there before; the other callers (the
+  refiner's evaluation) write into their own output folder, where a second run replaces the first run's clip.
+  Not covered: the check reads box headers, not frames, and imageio-ffmpeg does not report the encoder's exit
+  status, so a video with its index and damaged frames passes.
 
 ### 6.5 jepa / eval
 - `latents/<rollout_id>.npz {z[T',N_tok,D] fp16, action[T',A], pose[T',3], blocked[T']}`,
