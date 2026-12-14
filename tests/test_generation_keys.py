@@ -514,3 +514,86 @@ def test_orphan_and_unrecorded_latents_are_refused(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match=r"no source record.*\(r00000\)"):
         check_latents(out, dirs, 4, TINY)
     assert (out / "r00000.npz").exists()
+
+
+def test_numpy_scalars_in_the_settings_read_as_the_values_they_hold() -> None:
+    """Round 4, finding 11: a setting given as a NumPy scalar (a config built in code) goes through
+    ``RolloutSettings.from_cfg`` and gives the key of the Python value it holds. Before, ``identity`` stopped in
+    ``json.dumps`` with a ``TypeError`` before the canonical form was reached."""
+    plain = {"fps": 4, "turn_frac": 0.125, "random_heading": True, "coverage_min_frac": 0.25, "seed": 3}
+    scalars = {
+        "fps": np.int64(4),
+        "turn_frac": np.float32(0.125),
+        "random_heading": np.bool_(True),
+        "coverage_min_frac": np.float64(0.25),
+        "seed": np.int32(3),
+    }
+    want = gen.RolloutSettings.from_cfg(plain).identity()
+    got = gen.RolloutSettings.from_cfg(scalars).identity()
+    assert got == want
+    assert sha256_json(got) == sha256_json(want)
+    assert [type(got[k]) for k in ("fps", "turn_frac", "random_heading")] == [int, float, bool]
+
+
+def test_a_non_finite_numpy_setting_is_refused_by_its_name() -> None:
+    """Round 4, finding 11: the refusal names the field; it is not a serialization error."""
+    with pytest.raises(RuntimeError, match=r"settings\.turn_frac is nan, a non-finite number"):
+        gen.RolloutSettings.from_cfg({"turn_frac": np.float32("nan")}).identity()
+
+
+def test_a_null_coverage_cut_reads_as_the_default() -> None:
+    """Round 4, finding 11: ``coverage_min_frac: null`` is the default cut in every stage that reads it (one
+    rule, ``occupancy.coverage_cut``), as ``blocked_motion._run_config`` already reads a recorded null."""
+    from world2.sim.occupancy import coverage_cut
+
+    assert coverage_cut({}) == coverage_cut({"coverage_min_frac": None}) == 0.1
+    assert coverage_cut({"coverage_min_frac": "0.005"}) == 0.005
+    assert gen.RolloutSettings.from_cfg({"coverage_min_frac": None}).coverage_min_frac == 0.1
+
+
+def _old_npz_sha256(path: Path) -> str:
+    """``npz_sha256`` as rounds 1 to 3 wrote it (the hash in every rollout state and latent record so far)."""
+    import hashlib
+
+    from world2.common.io import load_npz
+
+    h = hashlib.sha256()
+    for name, a in sorted(load_npz(path).items()):
+        a = np.ascontiguousarray(a)
+        h.update(json.dumps([name, a.dtype.str, list(a.shape)]).encode())
+        h.update(a.data)
+    return h.hexdigest()
+
+
+def test_the_npz_hash_tells_a_scalar_from_a_one_element_array(tmp_path: Path) -> None:
+    """Round 4, finding 12: ``object_ids=np.array(4)`` is not ``np.array([4])`` (``Rollout.load`` cannot iterate
+    the first); the hash read both as shape ``(1,)``."""
+    save_npz(tmp_path / "a.npz", object_ids=np.array([4], dtype=np.int64))
+    save_npz(tmp_path / "b.npz", object_ids=np.array(4, dtype=np.int64))
+    assert gen.npz_sha256(tmp_path / "a.npz") != gen.npz_sha256(tmp_path / "b.npz")
+
+
+def test_the_npz_hash_tells_structured_dtypes_apart(tmp_path: Path) -> None:
+    """Round 4, finding 12: two record dtypes of the same size share ``dtype.str`` (``|V8``); with the same bytes
+    they hashed alike."""
+    a = np.zeros(3, dtype=[("x", "<i4"), ("y", "<i4")])
+    save_npz(tmp_path / "a.npz", rec=a)
+    save_npz(tmp_path / "b.npz", rec=a.view([("y", "<i4"), ("z", "<f4")]))
+    assert gen.npz_sha256(tmp_path / "a.npz") != gen.npz_sha256(tmp_path / "b.npz")
+
+
+def test_the_npz_hash_of_ordinary_arrays_is_unchanged(tmp_path: Path) -> None:
+    """Round 4, finding 12: the arrays a rollout holds (one or more dimensions, plain dtypes, also empty and
+    non-contiguous as given) hash as before, so no state or latent record written so far changes."""
+    rng = np.random.default_rng(0)
+    save_npz(
+        tmp_path / "r.npz",
+        t=np.arange(5, dtype=np.float64),
+        obj_pose=rng.normal(size=(5, 2, 7)),
+        robot_base=rng.normal(size=(5, 3)).astype(np.float32),
+        action=np.asfortranarray(rng.normal(size=(5, 2))),
+        object_ids=np.array([4, 9], dtype=np.int64),
+        none=np.zeros((0,), dtype=np.int64),
+        blocked=np.array([True, False, True, False, False]),
+    )
+    assert gen.npz_sha256(tmp_path / "r.npz") == _old_npz_sha256(tmp_path / "r.npz")

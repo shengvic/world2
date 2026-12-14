@@ -534,6 +534,15 @@ def test_zero_budget_skips_every_arm_and_writes_every_file(upstream: Path, tmp_p
 
 
 @pytest.mark.slow
+def test_a_null_coverage_cut_reads_as_the_default(upstream: Path, tmp_path: Path) -> None:
+    """``coverage_min_frac: null`` is the default cut here as in the rollouts stage (round 4, finding 11); before,
+    the stage stopped in ``float(None)`` when it built its grid. Zero budget: the grid is built, no arm runs."""
+    metrics, d = _run(upstream, tmp_path / "ws", ["budget_s=0", "coverage_min_frac=null"])
+    assert metrics["complete"] is False and metrics["fix_b"] == {"skipped": "time_budget"}
+    _assert_every_file(d)
+
+
+@pytest.mark.slow
 def test_the_checkpoints_rollouts_must_be_finished(upstream: Path, tmp_path: Path) -> None:
     """Round 3 (P2-3): tuning opens the rollouts the checkpoint names for training and validation by name, so
     those names go through the finished-rollout check. Latents with no source record (read unverified) and the

@@ -1670,3 +1670,99 @@ def test_simroom_trajectory_tripwire(tmp_path: Path, simroom: Any, proxy_artifac
                 atol=1e-6,
                 err_msg=f"{name} {k} moved: bump {GENERATION_SCHEMA} (GENERATION_SCHEMA) and record the new values",
             )
+
+
+@pytest.mark.slow
+def test_a_run_given_a_shard_by_hand_claims_its_folder(tmp_path: Path, thin_room: Any, proxy_artifact: Any) -> None:
+    """Round 4, finding 10 a: ``n_shards`` and ``shard`` given by hand (no launcher, ``shard_child`` unset) is a
+    run like any other: it takes the empty folder, makes its share and is recorded. Before, it was read as a
+    child and stopped because no parent had written ``generation.json``. A launcher's child on a folder no parent
+    claimed is still refused and writes nothing."""
+    a, b = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "b", thin_room, proxy_artifact)
+    cfg = {**CFG, "coverage_min_frac": 0.1, "n_shards": 2, "shard": 0}
+    out = stages.run("rollouts", "simroom", cfg, a, TimeBudget.unlimited())
+    assert (out["n_rollouts"], out["requested"], out["complete"], out["leftover_builds"]) == (2, 3, True, 0)
+    assert (_ro_dir(a) / "generation.json").exists()
+    assert sorted(d.name for d in _ro_dir(a).iterdir() if d.is_dir()) == ["r00000", "r00002"]
+    assert _status(a) == "done"
+    rest = stages.run("rollouts", "simroom", {**cfg, "shard": 1}, a, TimeBudget.unlimited())
+    assert rest["n_rollouts"] == 1 and rest["complete"]
+    whole = _rollouts(a, 0.1)
+    assert whole["n_rollouts"] == 3 and whole["complete"]
+    with pytest.raises(RuntimeError, match=r"no generation record"):
+        stages.run("rollouts", "simroom", {**cfg, stages.SHARD_CHILD: True}, b, TimeBudget.unlimited())
+    assert not any(_ro_dir(b).iterdir())
+
+
+@pytest.mark.slow
+def test_a_run_that_lacks_nothing_consults_no_seed_source(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4, finding 10 b: a workspace that holds every rollout it asks for needs no seed, so a mounted root
+    of another generation does not stop it; nothing is copied and nothing changes. A run that still lacks a
+    rollout reads the same root and is refused, as before."""
+    a, b = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "b", thin_room, proxy_artifact)
+    _rollouts(a, 0.1)
+    _rollouts(b, 0.005)
+    before = _hashes(_ro_dir(a))
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(b.artifacts))
+    out = _rollouts(a, 0.1)
+    assert out["complete"] and out["n_rollouts"] == 3 and out["n_seeded"] == 0
+    assert _hashes(_ro_dir(a)) == before
+    with pytest.raises(RuntimeError, match="coverage_min_frac"):
+        _rollouts(a, 0.1, n_rollouts=4)
+    assert _hashes(_ro_dir(a)) == before
+
+
+@pytest.mark.slow
+def test_a_parent_that_recovers_every_latent_keeps_its_metrics(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4, finding 13: every shard dies before it writes a latent and the parent encodes them all. Its
+    metrics keep ``latent_dim`` and ``finite``; before, both were dropped because "what is missing" was read
+    before the recovery."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    monkeypatch.setattr(stages, "_launch_shards", lambda ctx, n_gpus: [1] * n_gpus)
+    out = _features(a, n_gpus=2)
+    assert out["complete"] and out["n_rollouts"] == 2
+    z = load_npz(_latents(a) / "r00000.npz")["z"]
+    assert out["latent_dim"] == z.shape[-1] and out["finite"] is True
+    assert load_json(_latents(a) / "norm.json")["latent_dim"] == z.shape[-1]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("n_gpus", [1, 2])
+def test_features_stop_on_an_empty_rollouts_input_on_one_device_and_on_two(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch, n_gpus: int
+) -> None:
+    """Round 4 (review note): the stop on a rollouts input with no finished rollout comes before any child is
+    launched, on one device and on two."""
+    from world2.render import compositor
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    with monkeypatch.context() as m:
+        m.setattr(compositor, "render_rollout", _killed_render("r00000"))
+        with pytest.raises(RuntimeError, match="killed while r00000 renders"):
+            _rollouts(a, 0.1, n_rollouts=1)
+    launched: list[int] = []
+    monkeypatch.setattr(stages, "_launch_shards", lambda ctx, n: launched.append(n) or [0] * n)
+    with pytest.raises(RuntimeError, match=r"no finished rollout"):
+        _features(a, n_gpus=n_gpus)
+    assert not launched and _status(a, "jepa_features") == "failed"
+
+
+@pytest.mark.slow
+def test_planning_reads_a_null_coverage_cut_as_the_default(tmp_path: Path, thin_room: Any, proxy_artifact: Any) -> None:
+    """Round 4, finding 11: ``coverage_min_frac: null`` in the planning config is the default cut, as in the
+    rollouts stage; before, the stage stopped in ``float(None)``."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, **LONG)
+    _features(a)
+    _train(a)
+    over = ["n_goals=2", "max_steps=6", "image=[64,48]"]
+    plan = stages.load_stage_config("jepa_plan_eval", "simroom", over)
+    default = stages.run("jepa_plan_eval", "simroom", {**plan, "coverage_min_frac": 0.1}, a, TimeBudget.unlimited())
+    null = stages.run("jepa_plan_eval", "simroom", {**plan, "coverage_min_frac": None}, a, TimeBudget.unlimited())
+    assert null["planning"]["n_goals"] == default["planning"]["n_goals"]
+    assert null["success_rate"] == default["success_rate"]

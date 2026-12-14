@@ -908,12 +908,16 @@ def _polygon_area(poly: list[list[float]]) -> float:
     return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2)
 
 
-def _seed_rollouts(ctx: StageContext, done_dir: Path, key: dict[str, Any], states: dict[str, bool], n: int) -> int:
+def _seed_rollouts(
+    ctx: StageContext, done_dir: Path, key: dict[str, Any], states: dict[str, bool], wanted: list[str]
+) -> int:
     """Resume: copy finished rollouts of an earlier (partial) run of this stage found under an input root (a
     promoted ``world2-artifacts-rollouts`` dataset, a mounted kernel output or ``WORLD2_INPUT_ROOTS``) into this
     run, so only the missing ones are simulated and rendered. ``states`` is this run's folder as
-    ``rollout_states`` read it; ``n`` is the run's count, so the wanted rollouts are ``r00000`` to ``r{n-1}``.
-    The source is the first root (other than this run's folder) that holds any non-blank rollout in that range,
+    ``rollout_states`` read it; ``wanted`` names the rollouts this run makes (``r00000`` to ``r{n-1}``, or the
+    share of a run given a shard by hand). A run that has every one of them finished needs no seed: no root is
+    consulted, so a mounted root of another generation does not stop a run with nothing left to make.
+    Otherwise the source is the first root (other than this run's folder) that holds any non-blank wanted rollout,
     whether or not this run has it already, and it is the only one: no later root is consulted, so a run that
     has used its source up does not take another. Its folder must record this run's generation ``key`` and hold
     no rollout of another generation, without state, or whose files differ from its state
@@ -924,7 +928,8 @@ def _seed_rollouts(ctx: StageContext, done_dir: Path, key: dict[str, Any], state
     from world2.sim.generation import blank, check_source, copy_rollout, generation_digest, rollout_states
 
     digest = generation_digest(key)
-    wanted = [f"r{i:05d}" for i in range(n)]
+    if all(states.get(name) for name in wanted):
+        return 0
     for root in input_roots(ctx.ws):
         prev = root / ctx.stage / ctx.scene / "rollouts"
         if not prev.is_dir() or prev.resolve() == done_dir.resolve():
@@ -995,7 +1000,8 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
     done_dir.mkdir(exist_ok=True)
     claim(done_dir, key)
     # every rollout here is read before anything is copied or launched, so a refusal leaves the folder as it was
-    n_seeded = _seed_rollouts(ctx, done_dir, key, rollout_states(done_dir, digest), n)
+    wanted = [f"r{i:05d}" for i in range(n)]
+    n_seeded = _seed_rollouts(ctx, done_dir, key, rollout_states(done_dir, digest), wanted)
     t0 = time.time()
     if torch.cuda.is_available():
         # gsplat without a compiled wheel JIT-builds its extension on first import and wipes the
@@ -1058,7 +1064,10 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
     """This process simulates and renders every rollout of its shard that is not finished yet. The
     rollouts folder must record this run's generation key (a shard child) or take it (``claim``), and every
     rollout this process would count as finished must carry this generation's state; that is read before
-    anything is written. ``seed=False``: the sharded parent finishing after its shards, which seeded already."""
+    anything is written. A shard child is a process the sharded parent launched (``shard_child``); a run given
+    ``shard`` and ``n_shards`` by hand is a run like any other that makes only its share: it takes the folder,
+    seeds its share and counts leftover builds, and ``complete`` is read against that share (``requested`` stays
+    the whole count). ``seed=False``: the sharded parent finishing after its shards, which seeded already."""
     from world2.proxy.program import SceneProgram
     from world2.recon.gaussians import GaussianSet
     from world2.render.compositor import SceneAssets, render_rollout
@@ -1104,16 +1113,18 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
     done_dir = ctx.out / "rollouts"
     done_dir.mkdir(exist_ok=True)
     shard, n_shards = int(ctx.cfg.get("shard", 0)), int(ctx.cfg.get("n_shards", 1))
+    share = [f"r{i:05d}" for i in range(shard, n, n_shards)]
+    child = ctx.cfg.get(SHARD_CHILD) is True  # launched by the sharded parent, not a shard given by hand
     n_seeded = 0
-    if n_shards == 1:
+    if child:
+        check_shard(done_dir, key)  # the parent wrote the record before it launched this child
+        # this shard's rollouts only: the other shards write theirs meanwhile
+        rollout_states(done_dir, digest, names=share)
+    else:
         claim(done_dir, key)
         states = rollout_states(done_dir, digest)  # the whole folder, before anything is copied or rendered
         if seed:
-            n_seeded = _seed_rollouts(ctx, done_dir, key, states, n)
-    else:
-        check_shard(done_dir, key)  # the parent wrote the record before it launched this child
-        # this shard's rollouts only: the other shards write theirs meanwhile
-        rollout_states(done_dir, digest, names=[f"r{i:05d}" for i in range(shard, n, n_shards)])
+            n_seeded = _seed_rollouts(ctx, done_dir, key, states, share)
 
     def finished(name: str) -> bool:
         # read again at each rollout: a refusal here names a rollout written after this run started
@@ -1199,8 +1210,8 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
         "sim_sanity": sim_sanity(program, 2.0),  # docs/03 M3 gate: 2 s settle
         "actions": actions,
         # a shard child does not count them: the other shards' builds are at work beside it
-        **({"leftover_builds": _leftover_builds(done_dir)} if n_shards == 1 else {}),
-        "complete": n_done >= len(range(shard, n, n_shards)),
+        **({} if child else {"leftover_builds": _leftover_builds(done_dir)}),
+        "complete": n_done >= len(share),
     }
 
 
@@ -1328,6 +1339,8 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
             )
             info.update({k: v for k, v in rest.items() if k not in ("latent_dim", "finite")})
             info["encoder"] = type(enc).__name__
+            # read again: the normalization below is over what exists now, the parent's latents included
+            missing = [d for d in dirs if not (out / f"{d.name}.npz").exists()]
         else:
             n_present = len(dirs) - len(missing)
             info.update({"n_rollouts": n_present, "requested": len(dirs), "complete": not missing})
@@ -1664,11 +1677,9 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     blocked = None
     if ctx.cfg.get("coverage_mask", True):
         # same mask as the rollouts stage: goals and starts stay where the splat has Gaussians
-        from world2.sim.occupancy import coverage_grid
+        from world2.sim.occupancy import coverage_cut, coverage_grid
 
-        blocked = coverage_grid(
-            program, splats.means.cpu().numpy(), min_frac=float(ctx.cfg.get("coverage_min_frac", 0.1))
-        )
+        blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=coverage_cut(ctx.cfg))
     renderer, encoder = ctx.renderer(), _encoder(ctx)
     verified, latents_reason = _latents_read_with(
         ctx, encoder, feats / "latents", verified, latents_reason, "jepa_plan_eval"
@@ -1895,9 +1906,9 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
     blocked = None
     if cfg.get("coverage_mask", True):
-        from world2.sim.occupancy import coverage_grid
+        from world2.sim.occupancy import coverage_cut, coverage_grid
 
-        blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=float(cfg.get("coverage_min_frac", 0.1)))
+        blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=coverage_cut(cfg))
     grid = planning_grid(program, blocked)
     yaw_noise = stage_policy(cfg)["yaw_noise"]
     eval_bytes: bytes | None = None

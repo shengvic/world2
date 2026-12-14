@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-12-14 (§4, Resume, rollout reuse round 4: a rollout is made in a private build folder and renamed into place when whole, leftover builds are counted; the latent's source record is inside the latent file; §4, Resume and Both T4s, rollout reuse round 3: the rollout state names its own folder and lists its files, one seed source per run, finished-only counts, features encode from a checked private copy on the encoder's device, `latents_reason`; §2 step 2: the source goes to a new folder of the run's own and nothing that exists is removed, the tarball must name the commit in `COMMIT`, where `COMMIT` is looked for, the pax comment and `COMMIT` catch a mistake and are no proof, `--source git` without a token clones anonymously, the recorded commit is git's `HEAD` or the dataset's declaration, rendering at a commit pins the source only with `world2-src` pinned; §3: `git_url` from `kaggle.yaml`, a stage file overriding it, git runs without the session's `GIT_*` variables and with no user or system configuration, the helper answers the git URL's host only, a token goes over https only, git's stderr is logged with the token masked, what the offline tests measure and what stays unverified; §4, round 3: shard summaries move to `_history`, a kill during the move, the lock lives while any shard child runs, `shard_child` set by the launcher only, a merged promotion keeps a downloaded `_history`; earlier that day: what a killed rerun can leave and who refuses it, one run per folder under a lock, a promotion leaves `_history` out, a shard child writes no record; §4, Resume and Both T4s: rollouts reused only when finished under the key (`rollout_state.json`), seeding from the first root with a missing rollout only, the latent checks of the multi-GPU features children and of the stages that read latents, dead-shard recovery without a second seeding); 2026-12-13 (§2 step 2: the stage records the commit of the source it ran, the `COMMIT` file is required, a failed or other git checkout stops the kernel; §3: `world2-src` holds `COMMIT`, the git path's token goes through a credential helper only; §4: reruns keep the run before them in `_history/<NNNN>`; a shard child moves nothing; §4, Resume and Both T4s: `rollouts` and `jepa-features` reuse only what their generation and latent source records match, `docs/01` §6.4 and §6.5); 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
+- **Last updated:** 2026-12-14 (§4, Resume and Both T4s, rollout reuse round 4: which refusals copy nothing, a run that lacks nothing consults no seed source, a shard given by hand, the features parent's recovery within the budget left and its normalization metrics; §4, Resume, rollout reuse round 4: a rollout is made in a private build folder and renamed into place when whole, leftover builds are counted; the latent's source record is inside the latent file; §4, Resume and Both T4s, rollout reuse round 3: the rollout state names its own folder and lists its files, one seed source per run, finished-only counts, features encode from a checked private copy on the encoder's device, `latents_reason`; §2 step 2: the source goes to a new folder of the run's own and nothing that exists is removed, the tarball must name the commit in `COMMIT`, where `COMMIT` is looked for, the pax comment and `COMMIT` catch a mistake and are no proof, `--source git` without a token clones anonymously, the recorded commit is git's `HEAD` or the dataset's declaration, rendering at a commit pins the source only with `world2-src` pinned; §3: `git_url` from `kaggle.yaml`, a stage file overriding it, git runs without the session's `GIT_*` variables and with no user or system configuration, the helper answers the git URL's host only, a token goes over https only, git's stderr is logged with the token masked, what the offline tests measure and what stays unverified; §4, round 3: shard summaries move to `_history`, a kill during the move, the lock lives while any shard child runs, `shard_child` set by the launcher only, a merged promotion keeps a downloaded `_history`; earlier that day: what a killed rerun can leave and who refuses it, one run per folder under a lock, a promotion leaves `_history` out, a shard child writes no record; §4, Resume and Both T4s: rollouts reused only when finished under the key (`rollout_state.json`), seeding from the first root with a missing rollout only, the latent checks of the multi-GPU features children and of the stages that read latents, dead-shard recovery without a second seeding); 2026-12-13 (§2 step 2: the stage records the commit of the source it ran, the `COMMIT` file is required, a failed or other git checkout stops the kernel; §3: `world2-src` holds `COMMIT`, the git path's token goes through a credential helper only; §4: reruns keep the run before them in `_history/<NNNN>`; a shard child moves nothing; §4, Resume and Both T4s: `rollouts` and `jepa-features` reuse only what their generation and latent source records match, `docs/01` §6.4 and §6.5); 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -204,12 +204,16 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
   `r00000` to `r{n_rollouts-1}`, whether or not the run has that rollout already, reads that root
   whole before it copies anything, and copies only finished rollouts among those names that the run
   lacks. A root before the source is looked at only for those names, a later root is not looked at,
-  and no other root is copied from, so a run that has used up its source does not take another.
+  and no other root is copied from, so a run that has used up its source does not take another. A run
+  whose own folder already holds every rollout it is to make consults no root at all (round 4).
   `jepa-features` encodes each rollout from a private copy checked against its state, and reuses a
   latent only when the source record inside it (the array `source_record`, since 2026-12-14) matches the
   rollout files, `clip_len` and encoder
-  (`docs/01` §6.5). Otherwise the stage stops before it renders, copies or encodes and names the
-  rollouts and the differing inputs; no rollout or latent is deleted, overwritten or copied. A run made before
+  (`docs/01` §6.5). Otherwise the stage stops and names the
+  rollouts and the differing inputs; no rollout or latent is deleted or overwritten. A difference the
+  checks at the start can see stops the stage before it renders, copies or encodes anything. One found
+  later (a build that fails its check, a rollout or latent that changed or arrived while the run was at
+  work) stops it there, and the rollouts and latents installed before that stay, each whole. A run made before
   2026-12-13 has no record, so its rollouts are refused as a source to seed or top up from and its
   latents are refused as a cache (a features run into a fresh folder encodes them again); its
   rollouts are still read as a features input (since 2026-12-13). `jepa-train`, `jepa-plan-eval` and
@@ -240,7 +244,9 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
   writes its part, no manifest or `metrics.json`, moves nothing to `_history` and takes no lock of its
   own; it inherits the parent's locked folder descriptor (`pass_fds`), so the folder stays held until
   the parent and every child have exited. A run with `n_shards` > 1 and no `shard_child` is an
-  ordinary run, recorded and locked.
+  ordinary run, recorded and locked; in `rollouts` it writes or checks the generation record itself,
+  seeds and makes only its share, and its `complete` and status speak of that share (`requested` stays
+  `n_rollouts`; round 4).
   The `rollouts` parent records the generation key and reads every rollout folder against it before
   it launches the children; each child checks the key, never writes it, and reads its own rollouts
   by their state (since 2026-12-13 and 2026-12-14). When a child dies, the parent makes the missing
@@ -250,7 +256,9 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
   `latents/`, after it checks every latent of the folder with its own encoder's class; the parent
   checks the folder before and after the children, runs the single-process path with the class check
   when a child exits non-zero or rollouts are left, on the encoder's device, and writes `norm.json`;
-  since 2026-12-14). No
+  since 2026-12-14). That recovery runs in the time budget left, so it can end `partial`; `norm.json`,
+  `latent_dim` and `finite` are written over the latents that exist when it ends, also when it encoded
+  every one that was missing (round 4; before, a full recovery left the three out). No
   DataParallel. The refiner may split its model across both cards with
   `device_map`.
 - **Quota is wall time**: every push passes `-t`, stages honour `--max-minutes`, outputs are fp16

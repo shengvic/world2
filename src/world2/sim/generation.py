@@ -117,16 +117,16 @@ class RolloutSettings:
 
     @classmethod
     def from_cfg(cls, cfg: Mapping[str, Any]) -> RolloutSettings:
+        from world2.sim.occupancy import coverage_cut
         from world2.sim.rollout import RolloutConfig
 
         fields = RolloutConfig.__dataclass_fields__
-        min_frac = cfg.get("coverage_min_frac")
         return cls(
             seed=int(cfg.get("seed", 0)),
             cameras=tuple(str(c) for c in cfg.get("cameras", DEFAULT_CAMERAS)),
             modes=tuple(cfg.get("modes", DEFAULT_MODES)),
             coverage_mask=bool(cfg.get("coverage_mask", True)),
-            coverage_min_frac=0.1 if min_frac is None else float(min_frac),
+            coverage_min_frac=coverage_cut(cfg),
             rollout={k: v for k, v in cfg.items() if k in fields and k not in ("camera", "seed")},
         )
 
@@ -148,7 +148,8 @@ class RolloutSettings:
         }
         if self.coverage_mask:
             out["coverage_min_frac"] = self.coverage_min_frac
-        return dict(json.loads(json.dumps(out)))
+        # canonical first: a NumPy scalar reads as the value it holds, and a non-finite one is refused by its name
+        return dict(json.loads(json.dumps(_canonical(out, "settings"))))
 
 
 def splats_content_sha256(splats: GaussianSet) -> str:
@@ -294,12 +295,14 @@ def check_source(prev: Path, key: Mapping[str, Any]) -> None:
 def npz_sha256(path: Path) -> str:
     """Hash of an ``.npz`` by its arrays (names, dtypes, shapes, values), not by the zip container's bytes, so the
     container (stored or deflated, the zlib that wrote it) does not enter it. The latent source record hashes
-    ``rollout.npz`` by the same rule."""
+    ``rollout.npz`` by the same rule. The shape is the array's own (a scalar is ``[]``, not the ``[1]`` a
+    contiguous copy has) and the dtype is its full description (the fields of a record dtype, not only its size);
+    for an array of one or more dimensions with a plain dtype, which is all a rollout holds, both read as before."""
     h = hashlib.sha256()
     for name, a in sorted(load_npz(path).items()):
-        a = np.ascontiguousarray(a)
-        h.update(json.dumps([name, a.dtype.str, list(a.shape)]).encode())
-        h.update(a.data)
+        dtype = np.lib.format.dtype_to_descr(a.dtype)
+        h.update(json.dumps([name, dtype, list(a.shape)]).encode())
+        h.update(np.ascontiguousarray(a).tobytes())
     return h.hexdigest()
 
 
