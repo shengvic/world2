@@ -602,6 +602,95 @@ def test_crash_between_latents_and_scores(env: Env, tmp_path: Path, monkeypatch:
     assert _pair_bytes(out) == _pair_bytes(env.base)
 
 
+def _files(d: Path) -> dict[str, bytes]:
+    return {p.relative_to(d).as_posix(): p.read_bytes() for p in sorted(d.rglob("*")) if p.is_file()}
+
+
+@pytest.mark.slow
+def test_recompute_reads_only_the_pairs_of_the_last_run(
+    env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of the fix wave, P2 1: a rerun with another setting makes its pairs again and stops a slot at its
+    first valid one, so a later try of the earlier run can stay on disk unvisited. The recompute reads the run's
+    own list (``energies.json``), not every ``pair.json`` in the folder. Before, it counted both and read as a
+    success with two valid pairs where the run reported one."""
+    real = ec.settle_report
+    calls: list[int] = []
+
+    def settle(program: SceneProgram, settle_s: float) -> Any:
+        calls.append(1)
+        return _settle(0.03) if len(calls) == 1 else real(program, settle_s)
+
+    monkeypatch.setattr(ec, "settle_report", settle)
+    out = tmp_path / "c"
+    env.run(out, critic_pairs=1, critic_max_tries=3)  # gate 0.02: try 0 fails the settle, try 1 is valid
+    assert [r["valid"] for r in load_json(out / "energies.json")] == [False, True]
+    calls.clear()
+    s = env.run(out, critic_pairs=1, critic_max_tries=3, settle_gate_m=0.05)  # try 0 passes now; try 1 not visited
+    assert (s["n_tries"], s["n_pairs_valid"]) == (1, 1)
+    assert load_json(out / "01" / "pair.json")["valid"]  # the earlier run's pair is still on disk
+    summary, bad = ec.recompute(out, env.pred)
+    assert bad == []
+    assert (summary["n_tries"], summary["n_pairs_valid"]) == (1, 1)
+    assert summary["auroc"] == s["auroc"]
+
+
+@pytest.mark.slow
+def test_superseded_pair_is_kept_when_its_replacement_fails(
+    env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of the fix wave, P2 2: a finished pair that the current run cannot reuse is moved aside whole, never
+    deleted, so a replacement that fails midway costs nothing of record. Before, its folder was removed first."""
+    out = _copy(env, tmp_path)
+    names = [f"{r['index']:02d}" for r in load_json(env.base / "energies.json")]
+    first = names[0]
+    before = {n: _files(out / n) for n in names}
+    real = ec.score_clip
+
+    def crash(*a: Any, **k: Any) -> float:
+        raise RuntimeError("crash")
+
+    monkeypatch.setattr(ec, "score_clip", crash)
+    with pytest.raises(RuntimeError, match="crash"):
+        env.run(out, settle_gate_m=0.05)
+    kept = out / "_superseded" / "0001"
+    assert _files(kept / first) == before[first]
+    assert (out / first).is_dir() and not (out / first / "pair.json").exists()  # the unfinished replacement
+    monkeypatch.setattr(ec, "score_clip", real)
+    s = env.run(out, settle_gate_m=0.05)
+    assert {n: _files(kept / n) for n in names} == before  # every earlier pair, whole, under one number
+    assert sorted(p.name for p in (out / "_superseded").iterdir()) == ["0001"]  # the unfinished try was removed
+    summary, bad = ec.recompute(out, env.pred)
+    assert bad == [] and summary["auroc"] == s["auroc"]
+    assert (summary["n_tries"], summary["n_pairs_valid"]) == (s["n_tries"], s["n_pairs_valid"])
+    env.run(out)  # back to the first setting: the pairs of the second run are moved aside under the next number
+    assert sorted(p.name for p in (out / "_superseded").iterdir()) == ["0001", "0002"]
+    assert _pair_bytes(out) == _pair_bytes(env.base)
+
+
+@pytest.mark.slow
+def test_recompute_refuses_a_listed_pair_that_is_not_the_runs_record(env: Env, tmp_path: Path) -> None:
+    """The recompute names a pair of the run's list whose record is missing, or is not the one the run listed
+    (another binding value), instead of scoring what it finds. A folder with no list is read as before."""
+    rec = _valid(env.base)[0]
+    name = f"{rec['index']:02d}"
+    gone = _copy(env, tmp_path / "gone")
+    (gone / name / "pair.json").unlink()
+    _, bad = ec.recompute(gone, env.pred)
+    assert len(bad) == 1 and rec["pair_id"] in bad[0] and "no record" in bad[0]
+    other = _copy(env, tmp_path / "other")
+    save_json(other / name / "pair.json", {**rec, "pair_config_sha256": "0" * 64})
+    _, bad = ec.recompute(other, env.pred)
+    assert len(bad) == 1 and rec["pair_id"] in bad[0] and "pair_config_sha256" in bad[0]
+    res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(other), "--predictor", str(env.pred),
+                              "--out", str(tmp_path / "local")])  # fmt: skip
+    assert res.exit_code == 1 and rec["pair_id"] in res.output and not (tmp_path / "local").exists()
+    legacy = _copy(env, tmp_path / "legacy")
+    (legacy / "energies.json").unlink()
+    summary, bad = ec.recompute(legacy, env.pred)
+    assert bad == [] and summary["auroc"] == env.summary["auroc"]
+
+
 # ---- the stage's critic branch (fix round 1: A, B, gap #23, minor 2) -------------------------------------------
 
 SCENE = "simroom"

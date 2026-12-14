@@ -15,13 +15,17 @@ each pair) and ``objects.json`` (the pair objects and their source: ``ranked_fil
 (``pair_id``, ``clip_sha256``, ``predictor_sha256``, ``encoder_config_sha256`` and ``pair_config_sha256``: the
 pair clips' rollout config, the settle time and gate, the clip length and the unedited program); latents without
 a valid ``pair.json`` are re-encoded. A ``pair.json`` with no ``pair_config_sha256`` (written before 2026-12-15)
-says nothing about the config it was made with and is made again. The splat content and the renderer are not
-bound: a rerun on another splat set of the same program wants a fresh output folder.
+says nothing about the config it was made with and is made again. A finished pair that is made again is first
+moved, whole, to ``_superseded/<n>/<index:02d>`` (the first free ``n``): nothing of record is deleted, and the
+owner clears that folder by hand. ``energies.json`` is the run's list of its pairs: ``recompute`` reads the
+pairs it names and no other. The splat content and the renderer are not bound: a rerun on another splat set of
+the same program wants a fresh output folder.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -66,6 +70,10 @@ PAIR_FIELDS = (
     "predictor_sha256",
     "encoder_config_sha256",
 )
+# what ties a record to the run that listed it: a record that differs from its ``energies.json`` row in one of
+# these was written by another run
+BINDING = ("pair_config_sha256", "predictor_sha256", "encoder_config_sha256", "clip_sha256")
+SUPERSEDED = "_superseded"  # finished pairs that a later run made again, kept whole
 
 
 @dataclass(frozen=True)
@@ -548,12 +556,28 @@ def plan_pair(
     return plan
 
 
+def _set_aside(d: Path) -> None:
+    """Clear ``d`` for a new try. A folder with a ``pair.json`` is a finished pair that this run does not reuse:
+    it is moved, whole, to ``_superseded/<n>/<name>`` beside it (the first free ``n``) and never deleted, so a
+    replacement that fails costs nothing of record. A folder without one is an unfinished try and is removed."""
+    if not d.exists():
+        return
+    if not (d / "pair.json").is_file():
+        shutil.rmtree(d)
+        return
+    root, n = d.parent / SUPERSEDED, 1
+    while (root / f"{n:04d}" / d.name).exists():
+        n += 1
+    dest = root / f"{n:04d}" / d.name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(d, dest)
+
+
 def _run_pair(run: _Run, spec: PairSpec, d: Path) -> dict[str, Any]:
     from world2.jepa.features import encode_rollout
     from world2.render.compositor import SceneAssets, render_rollout
 
-    if d.exists():
-        shutil.rmtree(d)  # stale clips or latents of an earlier try are never reused
+    _set_aside(d)  # the clips or latents of an earlier try are never reused
     d.mkdir(parents=True)
     rec: dict[str, Any] = {
         "pair_id": spec.pair_id,
@@ -700,17 +724,42 @@ def _pair_records(critic_dir: Path) -> list[Path]:
     return sorted(critic_dir.glob("*/pair.json"), key=key)
 
 
+def _run_records(critic_dir: Path) -> tuple[list[Path], list[str]]:
+    """The records of the run's own pairs, in its order, and what is wrong with the rest. ``energies.json`` is the
+    run's list (one row per try): a pair folder it does not name belongs to an earlier run and is not read; a row
+    whose record is missing, or differs from the row in a binding value, is named instead of read. A folder with
+    no ``energies.json`` is read whole, as before."""
+    listing = critic_dir / "energies.json"
+    if not listing.is_file():
+        return _pair_records(critic_dir), []
+    paths: list[Path] = []
+    bad: list[str] = []
+    for row in load_json(listing):
+        p = critic_dir / f"{int(row['index']):02d}" / "pair.json"
+        if not p.is_file():
+            bad.append(f"{row['pair_id']}: the run lists this pair and it has no record ({p.parent.name}/pair.json)")
+            continue
+        rec = load_json(p)
+        diff = [k for k in ("pair_id", *BINDING) if rec.get(k) != row.get(k)]
+        if diff:
+            bad.append(f"{row['pair_id']}: the record is not the one the run listed ({', '.join(diff)} differ)")
+            continue
+        paths.append(p)
+    return paths, bad
+
+
 def recompute(critic_dir: Path, predictor_path: Path, tol: float = 1e-4) -> tuple[dict[str, Any], list[str]]:
-    """Re-score every valid pair's saved latents on CPU; ``(summary, mismatches)``. The summary is
-    ``summarise(rows)`` plus the run's ``objects.json`` (object source and IDs), carried through unchanged."""
+    """Re-score every valid pair's saved latents on CPU; ``(summary, mismatches)``. The pairs are the ones the
+    run's ``energies.json`` names (``_run_records``). The summary is ``summarise(rows)`` plus the run's
+    ``objects.json`` (object source and IDs), carried through unchanged."""
     from world2.jepa.train import load_predictor
 
     model, ck = load_predictor(predictor_path, "cpu")
     context, horizon = train_window(ck)
     norm = ck.get("norm")
     rows: list[dict[str, Any]] = []
-    bad: list[str] = []
-    for p in _pair_records(critic_dir):
+    paths, bad = _run_records(critic_dir)
+    for p in paths:
         rec = load_json(p)
         if rec.get("valid"):
             for side in SIDES:

@@ -385,6 +385,11 @@ The question: does prediction energy rise when the video shows something that ca
     *Note of 2026-12-15 (build record; no threshold or gate changes; ADR-052, proposed):* a `pair.json` also
     carries `pair_config_sha256` (the pair clips' rollout config, the settle time and gate, the clip length and
     the unedited program's hash) and is reused only when it matches the run; a record without it is made again.
+    A finished pair that is made again is first moved, whole, to `critic/_superseded/<n>/<index>` (the first
+    free `n`), so a replacement that fails loses no earlier record; an unfinished try is removed. `recompute`
+    reads the pairs that the run's `energies.json` names and no other pair folder, and reports a listed pair
+    whose record is missing or is not the one the run listed (`pair_id`, `pair_config_sha256`, the predictor
+    and encoder-config SHAs, `clip_sha256`) as a mismatch; with no `energies.json` it reads every `pair.json`.
     The rollouts manifest `config` is read only when it equals the settings of the folder's generation record
     (`rollouts/generation.json`), where there is one: the config of a rerun that made no rollout is refused, in
     the stage before any edit output and in `edit-plan --rollouts-manifest` with exit 2.

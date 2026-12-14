@@ -961,16 +961,25 @@ again. The index records no identity of an edit's run, so an edit run again to t
   file's SHA on disk match (a record with no `pair_config_sha256` matches no run; the splat content and the
   renderer are not in it);
   any other pair, including one whose latents were written before a crash, is rendered, encoded and scored
-  again. The edit's `metrics.json` `critic` holds counts per class, `a11_met` (at least 20 *distinct* valid pairs)
+  again. A finished pair (a folder with a `pair.json`) that is made again is first moved, whole, to
+  `critic/_superseded/<n>/<index>` (the first free number `n`): a replacement that fails costs no earlier
+  record, nothing there is read by the stage or the recompute, the folder grows with every changed rerun and
+  travels with the output, and the owner clears it by hand. An unfinished try (no `pair.json`) is removed. The
+  edit's `metrics.json` `critic` holds counts per class, `a11_met` (at least 20 *distinct* valid pairs)
   and `bootstrap_auroc` (`world2.jepa.critic`, impossible positive) overall and per class, with `threshold: null`.
   The interval is paired (`paired=True`): a resample draws pairs, and a pair's two energies go together; unpaired
   lists, equal in length or not, are resampled each on its own, and `paired=True` refuses lists of unequal length.
   `n_pairs_valid`, `valid_per_class` and `auroc` cover every valid pair; `n_pairs_distinct`, `distinct_per_class`
   and `auroc_distinct` cover the distinct ones (two valid rows with equal `clip_sha256` are one pair; the first in
-  row order is kept; a row without `clip_sha256` is distinct). The recompute reads the pair records in ascending
-  `index`, the run's row order, so the seeded bootstrap interval reproduces the run's.
+  row order is kept; a row without `clip_sha256` is distinct). The recompute reads the pairs that the run's
+  `energies.json` names, in its row order (ascending `index`), so the seeded bootstrap interval reproduces the
+  run's and a pair folder left by an earlier run with other settings is not counted. A listed pair whose
+  `pair.json` is missing, or differs from its row in `pair_id`, `pair_config_sha256`, `predictor_sha256`,
+  `encoder_config_sha256` or `clip_sha256`, is a mismatch and is not scored. A folder with no `energies.json`
+  is read whole, every `*/pair.json` in ascending `index`, as before 2026-12-15.
   `world2 edit-critic-recompute --dir … --predictor … --out NEW` re-scores the saved latents on CPU, exits 1 on
-  any energy off by more than 1e-4, and writes `NEW/recomputed.json`.
+  any such mismatch or any energy off by more than 1e-4 (and writes nothing), and otherwise writes
+  `NEW/recomputed.json`.
   A rerun of the stage with the critic on keeps `<edits.name>/critic/` (every other entry of the edit folder is
   removed) and checks the three upstreams and `critic_ranked` before writing anything. The pair objects come from
   `critic_ranked` (config key, default `null`, repo-relative): the sidecar `<edit stem>.ranked.json` that

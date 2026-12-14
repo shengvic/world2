@@ -1147,7 +1147,7 @@ def edit_critic_recompute(
     predictor: Annotated[Path, typer.Option("--predictor", help="predictor.pt the pairs were scored with")],
     out: Annotated[Path, typer.Option("--out", help="new folder for recomputed.json (not inside --dir)")],
 ) -> None:
-    """Re-score the saved pair latents on CPU and compare with the remote energies (S3-A11)."""
+    """Re-score the run's listed pairs on CPU and compare with the remote energies and records (S3-A11)."""
     from world2.common.io import save_json
     from world2.eval.edit_critic import recompute
 
@@ -1161,7 +1161,7 @@ def edit_critic_recompute(
         typer.echo(f"world2 edit-critic-recompute: {e}")
         raise typer.Exit(2) from None
     if bad:
-        typer.echo(f"{len(bad)} energy mismatch(es):")
+        typer.echo(f"{len(bad)} mismatch(es) with the run's records:")
         for line in bad:
             typer.echo(f"  {line}")
         raise typer.Exit(1)
