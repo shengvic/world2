@@ -269,6 +269,11 @@ def test_features_encode_legacy_rollouts(tmp_path: Path, thin_room: Any, proxy_a
         p.unlink()
     out = _features(a)
     assert out["complete"] and out["n_rollouts"] == 2
+    # the new latents record the rollout files they were made from, so a reader verifies them against this
+    # folder although nothing records how its rollouts were generated
+    from world2.jepa.features import VERIFIED, verify_latents
+
+    assert verify_latents(_latents(a), gen.listed_rollouts(_ro_dir(a)), "jepa_train") == (True, VERIFIED)
 
 
 # ---- round 2 (2026-12-14): per-rollout state, latent checks at every reader, shard recovery --------------------
