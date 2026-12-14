@@ -2016,3 +2016,46 @@ def test_planning_reads_a_null_coverage_cut_as_the_default(tmp_path: Path, thin_
     null = stages.run("jepa_plan_eval", "simroom", {**plan, "coverage_min_frac": None}, a, TimeBudget.unlimited())
     assert null["planning"]["n_goals"] == default["planning"]["n_goals"]
     assert null["success_rate"] == default["success_rate"]
+
+
+@pytest.mark.slow
+def test_planning_refuses_rollouts_of_another_proxy(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whole-branch review, P2-4: rollouts, features and a checkpoint made from one proxy were read by a plan
+    evaluation whose own proxy had the same scene program and other splats; it finished with
+    ``latents_verified: true``. The rollouts folder's generation record names the proxy it was made from, so the
+    evaluation is held to it before any metric: another proxy stops the stage and changes nothing, the same proxy
+    reads ``rollouts_proxy_verified: true``, and a folder with no record (or no rollouts input) reads false with
+    the reason. ``blocked_motion`` takes the same check."""
+    program, splats = thin_room
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, **LONG)
+    _features(a)
+    _train(a)
+    plan = stages.load_stage_config("jepa_plan_eval", "simroom", ["n_goals=2", "max_steps=6", "image=[64,48]"])
+    same = stages.run("jepa_plan_eval", "simroom", plan, a, TimeBudget.unlimited())
+    assert same["rollouts_proxy_verified"] is True and same["rollouts_proxy_reason"] == ""
+
+    moved = splats.subset(torch.arange(len(splats)))
+    moved.means = moved.means + 0.01
+    moved.meta = dict(splats.meta)
+    b = Workspace(tmp_path / "b")
+    proxy_artifact(b.root, program, moved)
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(a.artifacts))
+    before = _hashes(a.artifacts)
+    refusal = r"the rollouts input .* was made from another proxy .*proxy\.splats_content_sha256.*Nothing was changed"
+    with pytest.raises(RuntimeError, match=r"jepa_plan_eval: " + refusal):
+        stages.run("jepa_plan_eval", "simroom", plan, b, TimeBudget.unlimited())
+    assert _status(b, "jepa_plan_eval") == "failed"
+    assert _hashes(a.artifacts) == before
+
+    ro = a.stage_dir("rollouts", "simroom", create=False)
+    with pytest.raises(RuntimeError, match=r"blocked_motion: " + refusal):
+        stages._rollouts_proxy(ro, program, moved, "blocked_motion")
+    assert stages._rollouts_proxy(ro, program, splats, "blocked_motion") == (True, "")
+    assert stages._rollouts_proxy(None, program, moved, "jepa_plan_eval") == (False, "no rollouts input")
+    legacy = tmp_path / "legacy"  # a rollouts artifact from before generation records: nothing names its proxy
+    (legacy / "rollouts").mkdir(parents=True)
+    verified, reason = stages._rollouts_proxy(legacy, program, moved, "jepa_plan_eval")
+    assert verified is False and "no generation record" in reason

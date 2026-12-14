@@ -30,8 +30,12 @@ NEW_PLANNING = {
 }  # fmt: skip
 # `replay_inputs` (2026-12-12, ADR-048 C3 B) is additive too: what the drive breakdown replays a run with;
 # so are `latents_verified` and `latents_reason` (2026-12-14): whether the features' latents were checked against the
-# rollouts input and read with their own clip_len and encoder, and why not
-NEW_STAGE = {"planning_status", "complete", "replay_inputs", "latents_verified", "latents_reason"}
+# rollouts input and read with their own clip_len and encoder, and why not; and `rollouts_proxy_verified` and
+# `rollouts_proxy_reason` (2026-12-15): whether the rollouts input was made from the proxy this stage reads
+NEW_STAGE = {
+    "planning_status", "complete", "replay_inputs", "latents_verified", "latents_reason",
+    "rollouts_proxy_verified", "rollouts_proxy_reason",
+}  # fmt: skip
 
 
 def _new_keys_only_per_goal(old: Any, new: Any) -> None:

@@ -244,6 +244,31 @@ def recorded_differences(folder: Path, key: Mapping[str, Any]) -> list[str] | No
     return key_differences(load_json(path), key)
 
 
+def made_from_proxy(folder: Path, program: SceneProgram, splats: GaussianSet, stage: str) -> tuple[bool, str]:
+    """Hold a reader of the rollouts folder ``folder`` to the proxy the rollouts were made from: ``(True, "")``
+    when the folder's generation record names this proxy (scene program and splat content), ``(False, reason)``
+    when the folder has no record (made before 2026-12-14: nothing names its proxy), and ``RuntimeError`` naming
+    the fields (never values) when the record names another. The renderer and the rollout settings are not
+    compared: a reader does not make the rollouts again."""
+    from world2.eval.relocalize_real import key_differences
+
+    path = folder / GENERATION_FILE
+    if not path.is_file():
+        return False, f"the rollouts input has no generation record ({GENERATION_FILE}), so nothing names its proxy"
+    rec = load_json(path)
+    recorded = rec.get("proxy") if isinstance(rec, Mapping) else None
+    own = {"program_sha": program.sha(), "splats_content_sha256": splats_content_sha256(splats)}
+    diffs = key_differences({"proxy": recorded}, {"proxy": own})
+    if diffs:
+        raise RuntimeError(
+            f"{stage}: the rollouts input {folder} was made from another proxy than this stage's ({_fields(diffs)}), "
+            "so its rollouts, and the latents and checkpoint made from them, describe another world than the one "
+            "this stage would evaluate in. The stage stopped before any metric. Nothing was changed. Run with the "
+            "proxy the rollouts were made from, or make rollouts, features and a checkpoint from this proxy."
+        )
+    return True, ""
+
+
 def _fields(diffs: list[str], limit: int = 8) -> str:
     more = f" and {len(diffs) - limit} more" if len(diffs) > limit else ""
     return ", ".join(diffs[:limit]) + more

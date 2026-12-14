@@ -1291,6 +1291,21 @@ def _rollouts_listing(ro: Path) -> Listing:
     return listed_rollouts(ro / "rollouts")
 
 
+def _rollouts_proxy(ro: Path | None, program: Any, splats: Any, stage: str) -> tuple[bool, str]:
+    """``rollouts_proxy_verified`` and ``rollouts_proxy_reason`` of a stage that evaluates in its own proxy beside
+    rollouts (and the latents and checkpoint made from them): the rollouts input ``ro`` must have been made from
+    this proxy, else the stage stops; with no rollouts input, or one with no generation record, nothing can be
+    compared and the reason says so."""
+    from world2.sim.generation import made_from_proxy
+
+    if ro is None:
+        return False, "no rollouts input"
+    verified, reason = made_from_proxy(ro / "rollouts", program, splats, stage)
+    if not verified:
+        log.warning("%s: %s", stage, reason)
+    return verified, reason
+
+
 def _latents_read_with(
     ctx: StageContext, enc: Any, latent_dir: Path, verified: bool, reason: str, stage: str
 ) -> tuple[bool, str]:
@@ -1577,6 +1592,10 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     trained = ctx.input("jepa_train")
     ro = ctx.input("rollouts", required=False)
     assert prox is not None and feats is not None and trained is not None
+    program = SceneProgram.load(prox / "scene_program.json")
+    splats = GaussianSet.load_pt(prox / "splats.pt")
+    # the rollouts (and the latents and checkpoint made from them) must be of the proxy the episodes run in
+    proxy_verified, proxy_reason = _rollouts_proxy(ro, program, splats, "jepa_plan_eval")
     verified, latents_reason = verify_latents(
         feats / "latents", _rollouts_listing(ro) if ro else None, "jepa_plan_eval"
     )
@@ -1689,8 +1708,6 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         )
     else:
         log.warning("blocked head not evaluated: %s", out["blocked"].get("reason"))
-    program = SceneProgram.load(prox / "scene_program.json")
-    splats = GaussianSet.load_pt(prox / "splats.pt")
     assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
     blocked = None
     if ctx.cfg.get("coverage_mask", True):
@@ -1774,6 +1791,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         budget_cut = budget_cut or out[f"planning_{name}"]["n_budget_unexecuted_goals"] > 0
     out["auroc_mean"] = out["critic"]["auroc_mean"]
     out["latents_verified"], out["latents_reason"] = verified, latents_reason
+    out["rollouts_proxy_verified"], out["rollouts_proxy_reason"] = proxy_verified, proxy_reason
     out["complete"] = not budget_cut
     return out
 
@@ -1867,6 +1885,9 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     feats = ctx.input("jepa_features")  # the checkpoint's features (eval: their fingerprint is checked)
     assert prox is not None and ro is not None and trained is not None and feats is not None
     # both modes: the features the checkpoint was trained on must come from the rollouts read beside them
+    program = SceneProgram.load(prox / "scene_program.json")
+    splats = GaussianSet.load_pt(prox / "splats.pt")
+    proxy_verified, proxy_reason = _rollouts_proxy(ro, program, splats, "blocked_motion")
     listing = _rollouts_listing(ro)
     finished = listing.dirs
     verified, latents_reason = verify_latents(feats / "latents", listing, "blocked_motion")
@@ -1919,8 +1940,6 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
 
     run_ctx.cfg = {**cfg, "backoff_speed": speed}  # the arms' config: fix D's speed, never written into ``cfg``
 
-    program = SceneProgram.load(prox / "scene_program.json")
-    splats = GaussianSet.load_pt(prox / "splats.pt")
     assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
     blocked = None
     if cfg.get("coverage_mask", True):
@@ -2144,6 +2163,8 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
         "retire_candidate": candidate,
         "latents_verified": verified,
         "latents_reason": latents_reason,
+        "rollouts_proxy_verified": proxy_verified,
+        "rollouts_proxy_reason": proxy_reason,
         "complete": complete,
     }
     if prof is not None:
