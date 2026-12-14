@@ -45,6 +45,7 @@ def is_sha(text: str) -> bool:
 def dataset_commit(folder: str) -> str:
     """The commit the COMMIT file `world2 kaggle src` writes beside world2-src.tgz declares (looked for in ``folder``,
     then upward below /kaggle/input). Without one the source is of unknown commit, and the kernel stops."""
+    start = folder
     while folder.startswith("/kaggle/input/"):
         path = os.path.join(folder, "COMMIT")
         if os.path.isfile(path):
@@ -55,7 +56,7 @@ def dataset_commit(folder: str) -> str:
             return commit
         folder = os.path.dirname(folder)
     fail(
-        "the world2 source dataset has no COMMIT file, so the commit of its source is unknown. Re-run "
+        f"the world2 source dataset at {start} has no COMMIT file, so the commit of its source is unknown. Re-run "
         "`make kaggle-src` (every version it makes has one) or pin such a version, then push again."
     )
 
@@ -114,6 +115,20 @@ for mount in sorted(glob.glob("/kaggle/input/*")):
 # world2-src version can differ from the commit this kernel was rendered at.
 tgz = sorted(glob.glob("/kaggle/input/**/world2-src.tgz", recursive=True))
 extracted = sorted(glob.glob("/kaggle/input/**/world2/pyproject.toml", recursive=True))
+if SOURCE == "dataset":
+    # The first match by name is taken below, and the kernel's dataset pin does not reach this script. So when the
+    # mounted sources name more than one commit, which one runs would hang on mount names: stop. One dataset seen
+    # under two paths, or two that name one commit, is one source.
+    folders = [os.path.dirname(p) for p in tgz] + [os.path.dirname(os.path.dirname(p)) for p in extracted]
+    mounted = {os.path.realpath(f): f for f in sorted(folders, reverse=True)}
+    named = {f: dataset_commit(f) for f in sorted(mounted.values())}
+    if len(set(named.values())) > 1:
+        fail(
+            "more than one world2 source is mounted under /kaggle/input, and they name different commits ("
+            + ", ".join(f"{f} names {c}" for f, c in named.items())
+            + "), so which one this run would take hangs on mount names, not on the kernel's dataset pin. Attach "
+            "one world2-src dataset, then push again."
+        )
 if SOURCE == "dataset" and tgz:
     print("[run] source dataset files:", sorted(os.listdir(os.path.dirname(tgz[0]))), flush=True)
     source_commit = dataset_commit(os.path.dirname(tgz[0]))

@@ -119,13 +119,14 @@ def put_dataset(
     archived: str | None = "",
     files: dict[str, bytes] | None = None,
     unnamed: tuple[str, ...] = (),
+    slug: str = "world2-src",
 ) -> Path:
     """A world2-src dataset as `world2 kaggle src` writes it: world2-src.tgz with COMMIT beside it.
 
     ``archived`` is the commit the archive names in every member's pax ``comment``, as `git archive` writes it
     (`None`: no name; by default the one in COMMIT); ``files`` are the archived files under world2/ and
-    ``unnamed`` adds files that name no commit."""
-    ds = root / "kaggle" / "input" / "datasets" / "tester" / "world2-src"
+    ``unnamed`` adds files that name no commit; ``slug`` is the dataset's name under Kaggle's input folder."""
+    ds = root / "kaggle" / "input" / "datasets" / "tester" / slug
     ds.mkdir(parents=True)
     if isinstance(commit, bytes):
         (ds / "COMMIT").write_bytes(commit)
@@ -290,6 +291,56 @@ def test_dataset_source_never_reads_the_token(
     assert run.repo.parent.parent == root / "kaggle" / "tmp" and (run.repo / "pyproject.toml").is_file()
     assert run.ran("pip install") and run.recorded_commit == RENDERED
     assert_token_never_shown(run)
+
+
+@pytest.mark.parametrize("second", ["tgz", "extracted"])
+def test_two_mounted_sources_stop_before_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], second: str
+) -> None:
+    """Whole-branch review, P2-2: the kernel took the first world2 source it found under Kaggle's input folder, in
+    the order of the mount names, so a second mounted dataset that holds a source could run in place of the pinned
+    world2-src. Mounted sources that name different commits stop the kernel before anything is unpacked or
+    installed, and the log names both."""
+    script = render(tmp_path, monkeypatch)
+    root = kaggle_root(tmp_path)
+    pinned = put_dataset(root, RENDERED)
+    other = put_dataset(root, OTHER, extracted=second == "extracted", slug="another-src")
+    run = run_kernel(script, root, monkeypatch, capfd)
+    assert run.exit_code == 2 and not run.error, (run.exit_code, run.error, run.out)
+    assert "more than one world2 source" in run.out and str(pinned) in run.out and str(other) in run.out
+    assert not run.ran("pip install") and run.recorded_commit is None and unpacked(root) == []
+    assert run.secret_reads == [] and not any(c.is_git for c in run.calls)
+
+
+def test_two_mounts_of_one_commit_are_one_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal is for sources that name different commits. One dataset that Kaggle shows under a second path
+    (here a link), or a second dataset of the same commit, is one source: the kernel runs and records it."""
+    script = render(tmp_path, monkeypatch)
+    root = kaggle_root(tmp_path)
+    pinned = put_dataset(root, OTHER)
+    (pinned.parent / "linked-src").symlink_to(pinned, target_is_directory=True)
+    put_dataset(root, OTHER, slug="copy-src")
+    run = run_kernel(script, root, monkeypatch, capfd, through_stage=True)
+    assert run.exit_code == 0 and not run.error, (run.exit_code, run.error, run.out)
+    assert "more than one world2 source" not in run.out
+    assert run.recorded_commit == OTHER and run.secret_reads == []
+
+
+def test_a_second_source_of_no_named_commit_stops_the_kernel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every mounted source is asked for its commit, so one without a COMMIT file stops the kernel even when the
+    pinned dataset comes first by name (before, only the first was read). The log names the folder that lacks it."""
+    script = render(tmp_path, monkeypatch)
+    root = kaggle_root(tmp_path)
+    put_dataset(root, RENDERED)
+    nameless = put_dataset(root, None, slug="zz-src")
+    run = run_kernel(script, root, monkeypatch, capfd)
+    assert run.exit_code == 2 and not run.error, (run.exit_code, run.error, run.out)
+    assert f"{nameless} has no COMMIT file" in run.out
+    assert not run.ran("pip install") and run.recorded_commit is None and unpacked(root) == []
 
 
 def test_dataset_of_another_commit_records_that_commit(
@@ -476,7 +527,7 @@ def test_a_token_goes_to_git_only_over_https(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     script = render(tmp_path, monkeypatch, source="git")
-    script = script.replace(f'GIT_URL = "{GIT_URL}"', 'GIT_URL = "http://github.com/shengvic/world2"')
+    script = script.replace(f'GIT_URL = "{GIT_URL}"', f'GIT_URL = "{GIT_URL.replace("https://", "http://")}"')
     run = run_kernel(script, kaggle_root(tmp_path), monkeypatch, capfd)
     assert run.exit_code == 2 and not run.error, (run.exit_code, run.error, run.out)
     assert not any(c.is_git for c in run.calls) and not run.ran("pip install")
