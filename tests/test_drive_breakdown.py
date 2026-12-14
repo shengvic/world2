@@ -502,7 +502,10 @@ def test_out_may_not_lie_in_a_history_folder_of_any_case(tmp_path: Path, capsys:
 def test_out_may_not_be_a_link_or_another_name_of_an_input(tmp_path: Path, capsys: Any) -> None:
     """Codex round 2, P1: an ``--out`` that is a symbolic link (to a file elsewhere, to nothing, to an input or to
     the run folder), one under a linked folder, and one that is a hard link to a file the breakdown reads: exit 2,
-    every file and link as it was."""
+    every file and link as it was.
+
+    Review of the second wave, P2 4: the same links spelled through a folder that does not exist
+    (``missing/../to_file.json``). As spelled nothing is there, and the disk leads to the link all the same."""
     run, proxy = _artifacts(tmp_path / "in", {"planning": _block(ON_DEFAULT)})
     side = tmp_path / "side"
     side.mkdir()
@@ -515,10 +518,24 @@ def test_out_may_not_be_a_link_or_another_name_of_an_input(tmp_path: Path, capsy
     os.link(proxy / "scene_program.json", side / "same_as_program.json")
     before = _tree(tmp_path)
     outs = [*(side / f"to_{name}.json" for name in links), side / "linked" / "breakdown.json"]
-    for out in [*outs, side / "same_as_metrics.json", side / "same_as_program.json"]:
+    outs += [side / "same_as_metrics.json", side / "same_as_program.json"]
+    for out in [*outs, *(side / "missing" / ".." / out.relative_to(side) for out in outs)]:
         _out_refused(run, proxy, out, capsys)
         assert _tree(tmp_path) == before
-    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(side / "fresh.json")]) == 0
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(side / "missing" / ".." / "fresh.json")]) == 0
+    assert (side / "fresh.json").is_file() and not (side / "missing").exists()
+
+
+def test_out_that_names_a_folder_is_refused(tmp_path: Path, capsys: Any) -> None:
+    """An ``--out`` that is a folder, as spelled or through ``..``, is refused like any other: exit 2, a reason, and
+    nothing written (before, the write failed with an uncaught error after the whole replay)."""
+    run, proxy = _artifacts(tmp_path / "in", {"planning": _block(ON_DEFAULT)})
+    side = tmp_path / "side"
+    (side / "sub").mkdir(parents=True)
+    before = _tree(tmp_path)
+    for out in (side, side / "sub", side / "sub" / "..", side / "missing" / ".." / "sub"):
+        _out_refused(run, proxy, out, capsys)
+        assert _tree(tmp_path) == before
 
 
 @pytest.mark.parametrize("name", ["splats.pt", "scene_program.json", "manifest.json"])

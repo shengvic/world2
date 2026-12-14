@@ -59,13 +59,13 @@ class Env:
     base: Path
     summary: dict[str, Any]
 
-    def run(self, out: Path, **over: Any) -> dict[str, Any]:
+    def run(self, out: Path, budget: TimeBudget | None = None, **over: Any) -> dict[str, Any]:
         cfg = {**self.cfg, **over}
         same = cfg["predictor_path"] == self.pred
         model, ck = (self.model, self.ck) if same else load_predictor(cfg["predictor_path"])
         return ec.run_pairs(
             self.program, self.splats, self.renderer, model, ck, self.encoder, ROLLOUT_CFG, out, cfg,
-            TimeBudget.unlimited(),
+            budget or TimeBudget.unlimited(),
         )  # fmt: skip
 
 
@@ -581,6 +581,9 @@ def test_crash_between_latents_and_scores(env: Env, tmp_path: Path, monkeypatch:
         env.run(out)
     assert (out / valid[1] / "possible" / "latents.npz").is_file() and not (out / valid[1] / "pair.json").exists()
     monkeypatch.setattr(ec, "score_clip", real)
+    # review of the second wave, P2 2: the recompute names the pair the run stopped on, it does not leave it out
+    _, bad = ec.recompute(out, env.pred)
+    assert len(bad) == 1 and _valid(env.base)[1]["pair_id"] in bad[0] and "stopped" in bad[0]
     import world2.jepa.features as features
 
     enc = features.encode_rollout
@@ -691,6 +694,104 @@ def test_recompute_refuses_a_listed_pair_that_is_not_the_runs_record(env: Env, t
     (legacy / "energies.json").unlink()
     summary, bad = ec.recompute(legacy, env.pred)
     assert bad == [] and summary["auroc"] == env.summary["auroc"]
+
+
+def _strip_config(d: Path) -> None:
+    """Make a critic folder the one an earlier version wrote: no record and no row names a pair config."""
+    for p in d.glob("*/pair.json"):
+        save_json(p, {k: v for k, v in load_json(p).items() if k != "pair_config_sha256"})
+    rows = [{k: v for k, v in r.items() if k != "pair_config_sha256"} for r in load_json(d / "energies.json")]
+    save_json(d / "energies.json", rows)
+
+
+@pytest.mark.slow
+def test_recompute_reads_a_folder_an_earlier_version_wrote(env: Env, tmp_path: Path) -> None:
+    """Review of the second wave, test gap: a stored critic folder has no ``pair_config_sha256`` in its records or
+    its list. It recomputes as it did, with its list and without one."""
+    listed = _copy(env, tmp_path / "listed")
+    _strip_config(listed)
+    assert all("pair_config_sha256" not in r for r in load_json(listed / "energies.json"))
+    summary, bad = ec.recompute(listed, env.pred)
+    assert bad == [] and summary["auroc"] == env.summary["auroc"]
+    assert (summary["n_tries"], summary["n_pairs_valid"]) == (env.summary["n_tries"], env.summary["n_pairs_valid"])
+    bare = _copy(env, tmp_path / "bare")
+    _strip_config(bare)
+    (bare / "energies.json").unlink()
+    summary, bad = ec.recompute(bare, env.pred)
+    assert bad == [] and summary["auroc"] == env.summary["auroc"]
+
+
+@pytest.mark.slow
+def test_a_run_that_stops_before_its_first_try_lists_no_pair(env: Env, tmp_path: Path) -> None:
+    """Review of the second wave, P2 1: a run whose budget is spent before its first try wrote its own
+    ``objects.json`` and left the earlier run's ``energies.json``, so the recompute gave the earlier run's scores
+    under the new run's objects. The list is the run's from its first write: empty until a pair is made."""
+    out = _copy(env, tmp_path)
+    before = _pair_bytes(out)
+    s = env.run(out, budget=TimeBudget(deadline=0.0), scan={"ranked": [6, 7, 6]})
+    assert s["stopped"] and s["n_tries"] == 0
+    assert s["objects"] != env.summary["objects"]
+    assert load_json(out / "energies.json") == []
+    assert load_json(out / "objects.json")["objects"] == s["objects"]
+    assert _pair_bytes(out) == before  # the earlier run's pairs stay on disk, unlisted
+    summary, bad = ec.recompute(out, env.pred)
+    assert bad == []
+    assert (summary["n_tries"], summary["n_pairs_valid"], summary["objects"]) == (0, 0, s["objects"])
+
+
+@pytest.mark.slow
+def test_recompute_names_a_pair_whose_listing_the_run_did_not_finish(
+    env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of the second wave, P2 2: a run that stops after a pair's ``pair.json`` and before the list names it
+    left a finished pair the recompute did not read and did not mention. The list names a pair before the pair is
+    made, so the recompute reports the stop (exit 1, nothing written); the next run reuses the pair and lists it."""
+    rows = load_json(env.base / "energies.json")
+    second = rows[1]
+    out = tmp_path / "c"
+    real = ec.save_json
+
+    def crash(path: Path, obj: Any, *a: Any, **k: Any) -> None:
+        if Path(path).name == "energies.json" and len([r for r in obj if not r.get("pending")]) == 2:
+            raise RuntimeError("crash")
+        real(path, obj, *a, **k)
+
+    monkeypatch.setattr(ec, "save_json", crash)
+    with pytest.raises(RuntimeError, match="crash"):
+        env.run(out)
+    monkeypatch.setattr(ec, "save_json", real)
+    name = f"{second['index']:02d}"
+    assert (out / name / "pair.json").read_bytes() == (env.base / name / "pair.json").read_bytes()
+    _, bad = ec.recompute(out, env.pred)
+    assert len(bad) == 1 and second["pair_id"] in bad[0] and "stopped" in bad[0]
+    res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(out), "--predictor", str(env.pred),
+                              "--out", str(tmp_path / "local")])  # fmt: skip
+    assert res.exit_code == 1 and second["pair_id"] in res.output and not (tmp_path / "local").exists()
+    env.run(out)
+    assert load_json(out / "energies.json") == rows
+    summary, bad = ec.recompute(out, env.pred)
+    assert bad == [] and summary["auroc"] == env.summary["auroc"]
+    assert _pair_bytes(out) == _pair_bytes(env.base)
+
+
+@pytest.mark.slow
+def test_recompute_refuses_the_folder_of_superseded_pairs(env: Env, tmp_path: Path) -> None:
+    """Review of the second wave, P3: a numbered folder under ``_superseded`` holds pairs set aside one index at a
+    time, so it can hold pairs of more than one run and has no list. Read whole it would pass for a run. It is
+    refused, and so is ``_superseded`` itself (exit 2)."""
+    out = _copy(env, tmp_path)
+    name = f"{_valid(env.base)[0]['index']:02d}"
+    kept = out / "_superseded" / "0001"
+    kept.mkdir(parents=True)
+    shutil.copytree(out / name, kept / name)
+    for root in (kept, kept.parent):
+        with pytest.raises(ValueError, match="_superseded"):
+            ec.recompute(root, env.pred)
+        res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(root), "--predictor", str(env.pred),
+                                  "--out", str(tmp_path / "local")])  # fmt: skip
+        assert res.exit_code == 2 and not (tmp_path / "local").exists()
+    summary, bad = ec.recompute(out, env.pred)  # the run's own folder reads as before, the set-aside pairs unread
+    assert bad == [] and summary["n_tries"] == env.summary["n_tries"]
 
 
 # ---- the stage's critic branch (fix round 1: A, B, gap #23, minor 2) -------------------------------------------

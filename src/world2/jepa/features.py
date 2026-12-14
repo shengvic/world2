@@ -19,7 +19,17 @@ import numpy as np
 import torch
 
 from world2.common.budget import TimeBudget
-from world2.common.io import load_json, load_npz, read_mp4, save_json, save_npz, save_npz_new, sha256_file, sha256_json
+from world2.common.io import (
+    as_json,
+    load_json,
+    load_npz,
+    read_mp4,
+    save_json,
+    save_npz,
+    save_npz_new,
+    sha256_file,
+    sha256_json,
+)
 from world2.common.log import get_logger
 from world2.jepa.encoder import VideoEncoder
 from world2.sim.generation import Listing, npz_sha256, snapshot
@@ -54,7 +64,7 @@ def latent_source(rollout_dir: Path, clip_len: int, encoding: Mapping[str, Any])
         "clip_len": int(clip_len),
         "encoder": dict(encoding),
     }
-    return dict(json.loads(json.dumps(src)))
+    return dict(as_json(src))  # as the record holds it
 
 
 def _listed(items: list[str], limit: int = 8) -> str:
@@ -444,7 +454,7 @@ def encoding_differences(latent_dir: Path, clip_len: int, encoding: Mapping[str,
         diffs.append(f"clip_len {int(rec['clip_len'])} in the latents' records, {int(clip_len)} here")
     from world2.eval.relocalize_real import key_differences
 
-    here = json.loads(json.dumps(dict(encoding)))  # as a record holds it: a tuple is the list it was written as
+    here = as_json(dict(encoding))  # as a record holds it: a tuple is the list it was written as
     if key_differences(rec["encoder"], here):
         made, mine = json.dumps(rec["encoder"], sort_keys=True), json.dumps(here, sort_keys=True)
         diffs.append(f"encoder {made} in the latents' records, {mine} here")

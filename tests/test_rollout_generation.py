@@ -1000,6 +1000,30 @@ def test_a_reader_setting_given_as_a_tuple_is_the_list_the_record_holds(tmp_path
     assert encoding_differences(d, 4, {**made, "kwargs": {"seed": 7, "grid": (4, 5)}}, "jepa_train") != []
 
 
+def test_a_setting_given_as_a_numpy_value_is_the_number_the_record_holds(tmp_path: Path) -> None:
+    """Review of the second wave, P3: a setting that reaches the reader or the writer as a NumPy scalar or array
+    (``np.int64(7)``, a grid from ``np.array``) raised ``TypeError`` in the JSON round trip that stands for the
+    record. It is the plain number or list ``save_json`` would have written."""
+    from world2.jepa.features import SOURCE_SCHEMA, encoding_differences, latent_source
+
+    d = tmp_path / "latents"
+    d.mkdir()
+    made = {"kind": "tiny", "kwargs": {"seed": 7, "grid": [4, 4]}, "class": "TinyEncoder"}
+    save_npz(d / "r00000.npz", z=np.zeros((2, 1, 3), np.float16))
+    files = {"rollout.npz": "0" * 64, "rgb.mp4": "1" * 64}
+    _set_record(d / "r00000.npz", {"schema": SOURCE_SCHEMA, "clip_len": 4, "encoder": made, "rollout_files": files})
+    given = {**made, "kwargs": {"seed": np.int64(7), "grid": np.array([4, 4])}}
+    assert encoding_differences(d, np.int64(4), given, "jepa_train") == []
+    assert encoding_differences(d, np.int64(5), given, "jepa_train") != []
+    assert encoding_differences(d, 4, {**made, "kwargs": {"seed": np.int64(8), "grid": [4, 4]}}, "jepa_train") != []
+    rollout = tmp_path / "r00000"
+    rollout.mkdir()
+    save_npz(rollout / "rollout.npz", t=np.zeros(2))
+    (rollout / "rgb.mp4").write_bytes(b"b")
+    src = latent_source(rollout, np.int64(4), given)
+    assert src["clip_len"] == 4 and type(src["clip_len"]) is int and src["encoder"] == made
+
+
 def test_every_latent_record_is_validated(tmp_path: Path) -> None:
     """P2-4, round 4 (finding 14): each source record is checked, not the first only, by one reader with one
     message on reuse (``check_latents``) and on consumption (``verify_latents``, with or without a rollouts
@@ -1551,7 +1575,11 @@ def test_a_video_that_the_encoder_did_not_finish_is_not_put_in_place(
 ) -> None:
     """Re-review of the fix wave, P2 #4: a writer whose ``close`` returns is not proof of a video. An encoder
     that writes nothing leaves the staged file of an interrupted earlier call, and one that stops before its
-    index leaves a cut file; neither is put at the path. The frames go to the PNG folder as for any failed video."""
+    index leaves a cut file; neither is put at the path. The frames go to the PNG folder as for any failed video.
+
+    Review of the second wave, P2 3: an index box of size 0 ("to the end of the file") was taken for a finished
+    one, and a file with no ``ftyp`` or no ``mdat`` passed. The staged file an interrupted call left is a whole
+    video here, so only its removal keeps it from the path."""
     import imageio.v2 as iio
 
     from world2.common import io
@@ -1570,21 +1598,26 @@ def test_a_video_that_the_encoder_did_not_finish_is_not_put_in_place(
     frames = [np.zeros((4, 4, 3), np.uint8)] * 2
     ftyp = (16).to_bytes(4, "big") + b"ftypisom" + bytes(4)
     cut = ftyp + (1 << 20).to_bytes(4, "big") + b"mdat" + bytes(32)  # the data box runs past the end, no index
-    for name, body in (("stale", None), ("empty", b""), ("cut", cut), ("no_index", ftyp)):
+    mdat, moov = (8).to_bytes(4, "big") + b"mdat", (8).to_bytes(4, "big") + b"moov"
+    whole = ftyp + mdat + moov
+    open_data = ftyp + bytes(4) + b"mdat" + bytes(32)  # what ffmpeg leaves when it stops: the data box never sized
+    open_index = ftyp + mdat + bytes(4) + b"moov" + bytes(16)
+    bodies = {"stale": None, "empty": b"", "cut": cut, "no_index": ftyp, "open_data": open_data,
+              "open_index": open_index, "no_ftyp": mdat + moov, "no_data": ftyp + moov}  # fmt: skip
+    for name, body in bodies.items():
         d = tmp_path / name
         d.mkdir()
         video = d / "rgb.mp4"
         video.write_bytes(b"an earlier video")
-        (d / ".rgb.part.mp4").write_bytes(b"left by an interrupted call")
+        (d / ".rgb.part.mp4").write_bytes(whole)  # left by an interrupted call, and a whole video by its boxes
         monkeypatch.setattr(iio, "get_writer", lambda path, body=body, **kw: Silent(path, body))
         out = io.write_mp4(video, frames, fps=4)
         assert out == d / "rgb", name
         assert sorted(q.name for q in d.iterdir()) == ["rgb"], name
         assert sorted(q.name for q in out.iterdir()) == ["00000.png", "00001.png"], name
 
-    whole = ftyp + (8).to_bytes(4, "big") + b"mdat" + (8).to_bytes(4, "big") + b"moov"
     wide = (1).to_bytes(4, "big") + b"mdat" + (24).to_bytes(8, "big") + bytes(8)
-    long = ftyp + wide + (8).to_bytes(4, "big") + b"moov"
+    long = ftyp + wide + moov
     for name, body in (("whole", whole), ("long_box", long)):
         video = tmp_path / name / "rgb.mp4"
         monkeypatch.setattr(iio, "get_writer", lambda path, body=body, **kw: Silent(path, body))

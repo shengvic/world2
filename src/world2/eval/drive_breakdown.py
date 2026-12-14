@@ -546,31 +546,42 @@ def _identity(path: Path) -> tuple[int, int] | None:
     return st.st_dev, st.st_ino
 
 
-def _check_out(out: Path, run_dir: Path, proxy_dir: Path) -> None:
-    """``--out`` may not be a symbolic link, may not lie in a folder the breakdown reads (the run's, the proxy's, and
-    the stage folder above a run read from ``_history``) nor in a ``_history`` folder, and may not be another name
-    of a file the breakdown reads: the report would land beside a record or replace an input. Folders and files are
-    compared by what they are on disk (device and inode), not by spelling, so another case on a case-insensitive
-    volume, a linked folder or a hard link names the same folder or file; ``_history`` is matched in any case. The
-    path is read twice, as spelled with its ``..`` steps folded and as the disk resolves it, so ``run/../b.json`` is
-    the file beside the run folder and not one inside it."""
-    if out.is_symlink():
+def _check_out(out: Path, run_dir: Path, proxy_dir: Path) -> Path:
+    """The file ``--out`` names, or a refusal. It may not be a folder or a symbolic link, may not lie in a folder the
+    breakdown reads (the run's, the proxy's, and the stage folder above a run read from ``_history``) nor in a
+    ``_history`` folder, and may not be another name of a file the breakdown reads: the report would land beside a
+    record or replace an input. Folders and files are compared by what they are on disk (device and inode), not by
+    spelling, so another case on a case-insensitive volume, a linked folder or a hard link names the same folder or
+    file; ``_history`` is matched in any case.
+
+    The path is read twice, as spelled with its ``..`` steps folded and as the disk resolves its folder, so
+    ``run/../b.json`` is the file beside the run folder and not one inside it. What is returned is the second
+    reading: the folder as the disk resolves it and the name as given, the name itself not followed. Every probe of
+    the file runs on it as well as on the spelling, so a link reached through a folder that does not exist
+    (``missing/../link.json``, where the spelling finds nothing) is still seen, and the caller writes the path that
+    was judged."""
+    dest = out.parent.resolve() / out.name
+    if out.name in ("", "..") or dest.is_dir():
+        raise BreakdownRefusedError(f"--out {out} names a folder, not a file")
+    if out.is_symlink() or dest.is_symlink():
         raise BreakdownRefusedError(
             f"--out {out} is a symbolic link: the report would replace the link or land where it leads"
         )
     run = run_dir.resolve()
     held = [run_dir, proxy_dir, *([run.parent.parent] if run.parent.name.casefold() == HISTORY else [])]
     folders = {key: d for d in held if (key := _identity(d)) is not None}
-    target, real = Path(os.path.normpath(out.absolute())), out.resolve()
-    for p in (target, *target.parents, real, *real.parents):
+    target = Path(os.path.normpath(out.absolute()))
+    for p in (target, *target.parents, dest, *dest.parents):
         if (key := _identity(p)) is not None and key in folders:
             raise BreakdownRefusedError(f"--out {out} lies inside {folders[key]}, which the breakdown reads")
-    if any(part.casefold() == HISTORY for part in (*target.parts, *real.parts)):
+    if any(part.casefold() == HISTORY for part in (*target.parts, *dest.parts)):
         raise BreakdownRefusedError(f"--out {out} lies inside a {HISTORY} folder")
     inputs = [*(run_dir / name for name in RECORD), proxy_dir / "manifest.json"]
     inputs += [proxy_dir / name for name in PROXY_FILES.values()]
-    if (key := _identity(out)) is not None and (same := [f for f in inputs if _identity(f) == key]):
+    keys = {key for f in (out, dest) if (key := _identity(f)) is not None}
+    if same := [f for f in inputs if _identity(f) in keys]:
         raise BreakdownRefusedError(f"--out {out} is another name of {same[0]}, which the breakdown reads")
+    return dest
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -589,14 +600,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     from world2.common.io import finite_report, save_json_strict
 
     try:
-        if args.out:
-            _check_out(args.out, args.run, args.proxy)
+        dest = _check_out(args.out, args.run, args.proxy) if args.out else None
         report = finite_report(breakdown_dirs(args.run, args.proxy, tubelet=args.tubelet))
     except BreakdownRefusedError as exc:
         print(f"refused: {exc}; nothing was written", file=sys.stderr)
         return 2
-    if args.out:
-        dest = args.out.resolve()  # the place _check_out judged: no folder of the spelling is made on the way
+    if dest:  # the path _check_out judged: no folder of the spelling is made on the way
         save_json_strict(dest, report)
         print(f"{dest}")
     else:

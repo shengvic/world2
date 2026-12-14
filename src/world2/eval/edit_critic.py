@@ -18,8 +18,11 @@ a valid ``pair.json`` are re-encoded. A ``pair.json`` with no ``pair_config_sha2
 says nothing about the config it was made with and is made again. A finished pair that is made again is first
 moved, whole, to ``_superseded/<n>/<index:02d>`` (the first free ``n``): nothing of record is deleted, and the
 owner clears that folder by hand. ``energies.json`` is the run's list of its pairs: ``recompute`` reads the
-pairs it names and no other. The splat content and the renderer are not bound: a rerun on another splat set of
-the same program wants a fresh output folder.
+pairs it names and no other. A run writes the list empty before its ``objects.json``, and names a pair in it
+(a row marked ``pending``) before it makes or reuses the pair, so a run that stops before its first try lists no
+pair, and a run that stops on a pair leaves a row that ``recompute`` reports. ``_superseded`` and its numbered
+folders are not runs: ``recompute`` refuses them. The splat content and the renderer are not bound: a rerun on
+another splat set of the same program wants a fresh output folder.
 """
 
 from __future__ import annotations
@@ -74,6 +77,7 @@ PAIR_FIELDS = (
 # these was written by another run
 BINDING = ("pair_config_sha256", "predictor_sha256", "encoder_config_sha256", "clip_sha256")
 SUPERSEDED = "_superseded"  # finished pairs that a later run made again, kept whole
+PENDING = "pending"  # a row of ``energies.json`` for a pair the run has named and not finished
 
 
 @dataclass(frozen=True)
@@ -659,7 +663,12 @@ def run_pairs(
     cfg: dict[str, Any],
     budget: TimeBudget,
 ) -> dict[str, Any]:
-    """Every slot's tries until its first valid pair; ``{**summarise(rows), "stopped": bool}``."""
+    """Every slot's tries until its first valid pair; ``{**summarise(rows), "stopped": bool}``.
+
+    ``energies.json`` is this run's from its first write: empty before ``objects.json`` is written, then one row
+    per try. A try is named in it (``pending``) before its pair is made or reused, and the row becomes the pair's
+    record when the pair is done, so what a stopped run leaves is either a list of finished pairs or a list that
+    says which pair it stopped on."""
     rcfg = pair_rollout_config(rollout_cfg, cfg)
     context, horizon = train_window(ck)
     counts: dict[int, int] = {}
@@ -692,8 +701,10 @@ def run_pairs(
         cfg_sha=pair_config_sha(program, rcfg, gate_m, clip_len),
     )
     out_dir.mkdir(parents=True, exist_ok=True)
-    save_json(out_dir / "objects.json", chosen)  # read back by ``recompute``
+    listing = out_dir / "energies.json"
     rows: list[dict[str, Any]] = []
+    save_json(listing, rows)  # first: an earlier run's list never stands beside this run's objects
+    save_json(out_dir / "objects.json", chosen)  # read back by ``recompute``
     stopped = False
     for tries in slots:
         for spec in tries:
@@ -701,9 +712,10 @@ def run_pairs(
                 stopped = True
                 break
             d = out_dir / f"{spec.index:02d}"
+            save_json(listing, [*rows, {"pair_id": spec.pair_id, "index": spec.index, PENDING: True}])
             rec = _reusable(d, spec, run.pred_sha, run.enc_sha, run.cfg_sha) or _run_pair(run, spec, d)
             rows.append(rec)
-            save_json(out_dir / "energies.json", rows)
+            save_json(listing, rows)
             if rec["valid"]:
                 break
         if stopped:
@@ -727,14 +739,18 @@ def _pair_records(critic_dir: Path) -> list[Path]:
 def _run_records(critic_dir: Path) -> tuple[list[Path], list[str]]:
     """The records of the run's own pairs, in its order, and what is wrong with the rest. ``energies.json`` is the
     run's list (one row per try): a pair folder it does not name belongs to an earlier run and is not read; a row
-    whose record is missing, or differs from the row in a binding value, is named instead of read. A folder with
-    no ``energies.json`` is read whole, as before."""
+    whose record is missing, or differs from the row in a binding value, is named instead of read, and so is a
+    ``pending`` row (the run stopped on that pair, whatever of it is on disk). A folder with no ``energies.json``
+    is read whole, as before."""
     listing = critic_dir / "energies.json"
     if not listing.is_file():
         return _pair_records(critic_dir), []
     paths: list[Path] = []
     bad: list[str] = []
     for row in load_json(listing):
+        if row.get(PENDING):
+            bad.append(f"{row['pair_id']}: the run stopped while it made this pair; run the critic again to finish")
+            continue
         p = critic_dir / f"{int(row['index']):02d}" / "pair.json"
         if not p.is_file():
             bad.append(f"{row['pair_id']}: the run lists this pair and it has no record ({p.parent.name}/pair.json)")
@@ -751,9 +767,14 @@ def _run_records(critic_dir: Path) -> tuple[list[Path], list[str]]:
 def recompute(critic_dir: Path, predictor_path: Path, tol: float = 1e-4) -> tuple[dict[str, Any], list[str]]:
     """Re-score every valid pair's saved latents on CPU; ``(summary, mismatches)``. The pairs are the ones the
     run's ``energies.json`` names (``_run_records``). The summary is ``summarise(rows)`` plus the run's
-    ``objects.json`` (object source and IDs), carried through unchanged."""
+    ``objects.json`` (object source and IDs), carried through unchanged. ``_superseded`` and a numbered folder
+    under it hold pairs set aside one at a time, not a run: ``ValueError``."""
     from world2.jepa.train import load_predictor
 
+    if SUPERSEDED in (critic_dir.name, critic_dir.parent.name):
+        raise ValueError(
+            f"{critic_dir}: {SUPERSEDED} holds pairs that were set aside, not a run; give the run's folder"
+        )
     model, ck = load_predictor(predictor_path, "cpu")
     context, horizon = train_window(ck)
     norm = ck.get("norm")

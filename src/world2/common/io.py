@@ -122,6 +122,12 @@ def _json_default(o: Any) -> Any:
     raise TypeError(f"not JSON serialisable: {type(o)!r}")
 
 
+def as_json(obj: Any) -> Any:
+    """``obj`` as ``load_json`` reads it after ``save_json`` wrote it: a tuple or an array is a list, a NumPy
+    scalar a number, a path a string. For comparing a value in hand with one a file holds."""
+    return json.loads(json.dumps(obj, default=_json_default))
+
+
 def save_npz(path: Path | str, **arrays: np.ndarray) -> None:
     def _w(p: Path) -> None:
         with open(p, "wb") as f:
@@ -235,8 +241,11 @@ _MP4_FAMILY = (".mp4", ".m4v", ".mov")
 
 def _video_is_whole(path: Path) -> bool:
     """Whether an encoder left a finished video at ``path``: the file exists, is not empty and, for the MP4
-    family, holds a top-level ``moov`` box that ends inside the file. ffmpeg writes that index last, so a video
-    it did not finish has none. It reads box headers only and says nothing about the frames."""
+    family, is a run of top-level boxes that each say their size and end inside the file, with an ``ftyp``, an
+    ``mdat`` and a ``moov`` among them. ffmpeg writes the index (``moov``) last and sizes the data box
+    (``mdat``) only then, so a video it did not finish has no index and a data box of size 0; a box of size 0
+    ("to the end of the file") is never taken for a finished one. It reads box headers only and says nothing
+    about the frames."""
     try:
         size = path.stat().st_size
     except OSError:
@@ -245,6 +254,7 @@ def _video_is_whole(path: Path) -> bool:
         return False
     if path.suffix.lower() not in _MP4_FAMILY:
         return True
+    seen: set[bytes] = set()
     with path.open("rb") as f:
         pos = 0
         while pos + 8 <= size:
@@ -253,14 +263,11 @@ def _video_is_whole(path: Path) -> bool:
             n, least = int.from_bytes(head[:4], "big"), 8
             if n == 1:  # a 64-bit size follows the type
                 n, least = int.from_bytes(f.read(8), "big"), 16
-            elif n == 0:  # the box runs to the end of the file
-                n = size - pos
-            if n < least or pos + n > size:
+            if n < least or pos + n > size:  # size 0 too: a box that was never closed
                 return False
-            if head[4:] == b"moov":
-                return True
+            seen.add(head[4:])
             pos += n
-    return False
+    return {b"ftyp", b"mdat", b"moov"} <= seen
 
 
 def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> Path:
