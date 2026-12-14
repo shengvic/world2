@@ -69,7 +69,16 @@ class StageContext:
             if stage == "rollouts" and m.get("status") == "failed":
                 # a refused or broken rollouts run leaves the folder with what was there before, which is not what
                 # that run was asked for: reading it is the reader's explicit word, kept in its manifest's config
-                if not self.cfg.get("accept_failed_rollouts", False):
+                word = self.cfg.get("accept_failed_rollouts", False)
+                if not isinstance(word, bool):
+                    # a quoted "false" is a true string: only the boolean is the word, so the manifest's config
+                    # never records a word that reads no beside an input that was read
+                    raise ValueError(
+                        f"stage {self.stage}: accept_failed_rollouts must be true or false, got the "
+                        f"{type(word).__name__} {word!r}. Nothing was read. Give it as -o accept_failed_rollouts=true "
+                        "or as a YAML boolean."
+                    )
+                if not word:
                     raise RuntimeError(
                         f"stage {self.stage}: the rollouts input {d} is the output of a failed run (its manifest "
                         "reads status 'failed'), so the folder may not hold the rollouts that run was asked for. "

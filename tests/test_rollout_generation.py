@@ -2084,3 +2084,26 @@ def test_a_spent_run_does_not_certify_latents_of_another_encoder_class(
     with pytest.raises(RuntimeError, match=r"encoder\.class"):
         stages.run("jepa_features", "simroom", {**FEATS, "n_gpus": n_gpus}, a, _spent(kind))
     assert not cmds and _hashes(latents) == before and _status(a, "jepa_features") == "failed"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("word", ["false", "true", 1, "no"])
+def test_only_the_boolean_true_reads_a_failed_rollouts_run(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, word: Any
+) -> None:
+    """Whole-branch review, P2-3: the word that reads a failed rollouts run was tested for truth, so the string
+    ``"false"`` (a quoted override) read it and the manifest recorded a word that says no. Only the boolean
+    ``true`` is the word; any other value stops the reader before it lists anything, naming the key."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, **LONG)
+    _features(a)
+    with pytest.raises(RuntimeError, match="coverage_min_frac"):
+        _rollouts(a, 0.005, **LONG)
+    assert _status(a) == "failed"
+    rollouts, latents = _hashes(_ro_dir(a)), _hashes(_latents(a))
+    with pytest.raises(ValueError, match=r"accept_failed_rollouts must be true or false"):
+        _features(a, accept_failed_rollouts=word)
+    assert _status(a, "jepa_features") == "failed"
+    assert _hashes(_ro_dir(a)) == rollouts and _hashes(_latents(a)) == latents
+    with pytest.raises(RuntimeError, match=FAILED_INPUT):
+        _features(a, accept_failed_rollouts=False)
