@@ -5,6 +5,7 @@ reuse checks refuse without writing, and the latent check names what differs."""
 from __future__ import annotations
 
 import inspect
+import json
 import re
 import shutil
 from collections.abc import Callable
@@ -17,8 +18,8 @@ import torch
 
 from world2 import stages
 from world2.common.config import load_yaml
-from world2.common.io import load_json, save_json, sha256_json
-from world2.jepa.features import check_latents, latent_source, source_path
+from world2.common.io import load_json, save_json, save_npz, sha256_json
+from world2.jepa.features import RECORD, check_latents, latent_source
 from world2.proxy.program import SceneProgram
 from world2.recon.gaussians import GaussianSet
 from world2.render.backend import get_renderer
@@ -206,54 +207,202 @@ def test_a_non_finite_key_value_is_refused(value: float) -> None:
         _key(coverage_min_frac=value)
 
 
-def _state_folder(tmp_path: Path, digest: str) -> Path:
-    """A recorded folder: r00000 finished, r00001 unfinished, r00002 blank (empty)."""
+def test_a_numpy_scalar_is_one_value_with_its_python_number() -> None:
+    """Round 3 (P3-12): a NumPy scalar in a key digests as the Python value it holds, a non-finite one is refused
+    like a float, and ``coverage_min_frac: null`` reads as its default. A key of Python values keeps the digest it
+    had before (recorded at b8d05fb), so no folder recorded then reads as another generation."""
+    assert gen.generation_digest(
+        {"a": np.float32(1), "b": np.int64(2), "c": np.bool_(True), "d": np.float64(0.25)}
+    ) == (gen.generation_digest({"a": 1, "b": 2, "c": True, "d": 0.25}))
+    canon = gen.canonical({"a": np.float32(1), "b": np.int64(2), "c": np.bool_(True), "d": [np.float32(0.5)]})
+    assert canon == {"a": 1, "b": 2, "c": True, "d": [0.5]}
+    assert [type(canon[k]) for k in "abc"] == [int, int, bool]
+    for bad in (np.float32("inf"), np.float64("nan")):
+        with pytest.raises(RuntimeError, match=r"settings\.x is .*non-finite"):
+            gen.canonical({"settings": {"x": bad}})
+    assert gen.RolloutSettings.from_cfg({"coverage_min_frac": None}) == gen.RolloutSettings.from_cfg({})
+    off = gen.RolloutSettings.from_cfg({"coverage_mask": False, "coverage_min_frac": None})
+    assert off.identity() == gen.RolloutSettings.from_cfg({"coverage_mask": False}).identity()
+    python = {
+        "schema": "world2.rollout-generation/1",
+        "proxy": {"program_sha": "a" * 64},
+        "settings": {
+            "fps": 4,
+            "duration_s": 1.0,
+            "coverage_min_frac": 0.1,
+            "modes": ["rgb", "depth"],
+            "coverage_mask": True,
+            "k": [2.0, 0.25, -0.0],
+        },
+    }
+    assert gen.generation_digest(python) == "e58a7384298eda092a36701d696cb20c8a5fb526e8f7255237a9dd853b773127"
+
+
+def test_a_numpy_setting_runs_as_the_value_its_key_records(tmp_path: Path) -> None:
+    """Round 5 (Codex pass 4, finding 5): a setting given as a NumPy scalar is run as the Python value its key
+    records, so the process that got the config in memory and a shard child that got it through JSON make the
+    same rollout. ``np.float32(0.85)`` at 10 fps was 8 frames in ``float32`` arithmetic and 9 as the child read
+    it, under one generation digest."""
+    cfg = {"fps": 10, "duration_s": np.float32(0.85), "press_frames": (np.int64(6), np.int64(18))}
+    save_json(tmp_path / "shard0_config.json", cfg)
+    here = gen.RolloutSettings.from_cfg(cfg)
+    child = gen.RolloutSettings.from_cfg(load_json(tmp_path / "shard0_config.json"))
+    assert here.identity() == child.identity()  # the premise: one generation
+    assert here.config(0).n_frames == child.config(0).n_frames == 9
+    assert type(here.config(0).duration_s) is float
+    assert [type(v) for v in here.config(0).press_frames] == [int, int]
+    assert here.identity()["duration_s"] == float(np.float32(0.85))
+
+
+def test_only_a_writers_build_folder_counts_as_a_leftover(tmp_path: Path) -> None:
+    """Codex pass 4 (P3): the count the stage reports is of builds a writer left, named as a writer names them
+    (``.rNNNNN.<16 hex>.tmp``). Another hidden folder that ends in ``.tmp`` is not a killed build."""
     d = tmp_path / "rollouts"
-    for name in ("r00000", "r00001", "r00002"):
+    real = d / ".r00002.0123456789abcdef.tmp"
+    for name in (real.name, ".manual.tmp", ".r00002.tmp", ".r2.0123456789abcdef.tmp", ".r00004.0123456789ABCDEF.tmp"):
         (d / name).mkdir(parents=True)
-    gen.mark(d / "r00000", digest, complete=True)
-    gen.mark(d / "r00001", digest, complete=False)
+    (d / ".r00003.fedcba9876543210.tmp").write_text("a file, not a build folder")
+    assert gen.leftovers(d) == [real]
+
+
+def test_an_npz_is_read_by_its_arrays(tmp_path: Path) -> None:
+    """Round 3: a rollout's inventory hashes an ``.npz`` by its arrays, as the latent source record does, so the
+    zip container (stored or deflated) does not enter it: the same arrays in other bytes read as one inventory, and
+    one value changed reads as another."""
+    from world2.common.io import save_npz
+
+    arrays = {"t": np.arange(4.0), "a": np.ones((2, 3), np.float32)}
+    d = tmp_path / "r00000"
+    d.mkdir()
+    save_npz(d / "rollout.npz", **arrays)
+    first_bytes, first = (d / "rollout.npz").read_bytes(), gen.inventory(d)
+    with open(d / "rollout.npz", "wb") as f:
+        np.savez(f, **arrays)
+    assert (d / "rollout.npz").read_bytes() != first_bytes
+    assert gen.inventory(d) == first
+    save_npz(d / "rollout.npz", **{**arrays, "t": np.array([0.0, 1.0, 2.0, 3.5])})
+    assert gen.inventory(d) != first
+
+
+def _state_folder(tmp_path: Path, digest: str) -> Path:
+    """A rollouts folder: r00000 finished, r00001 blank (empty), and a build some writer left. A finished state
+    lists the rollout's files, so they are in place before the state is written."""
+    d = tmp_path / "rollouts"
+    for name in ("r00000", "r00001", ".r00001.0123456789abcdef.tmp"):
+        (d / name).mkdir(parents=True)
     (d / "r00000" / "rgb.mp4").write_bytes(b"video")
-    (d / "r00001" / "rgb.mp4").write_bytes(b"half")
+    (d / ".r00001.0123456789abcdef.tmp" / "rgb.mp4").write_bytes(b"half")
+    gen.mark(d / "r00000", digest)
     return d
+
+
+def _unfinished(rdir: Path, digest: str) -> None:
+    """What an unmerged revision of the writer left under a rollout's name: files and an unfinished state."""
+    rdir.mkdir()
+    (rdir / "rgb.mp4").write_bytes(b"half")
+    save_json(
+        rdir / gen.STATE_FILE,
+        {"schema": gen.STATE_SCHEMA, "generation_sha256": digest, "name": rdir.name, "complete": False},
+    )
+
+
+def test_save_npz_new_never_replaces_a_file_where_there_are_no_hard_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 5 (Codex pass 4, finding 2): on a file system that refuses hard links two ``save_npz_new`` calls for
+    one name never both report that they wrote it. The second call is made here from inside the first one's
+    rename (the latest moment another writer can come): it returns False and writes nothing, the first call's
+    arrays are the file, a later call returns False with the file as it was, a rename that fails leaves no file
+    under the name, and nothing temporary is left behind."""
+    from world2.common import io
+
+    target = tmp_path / "r00000.npz"
+    real_replace = io.os.replace
+    second: list[bool] = []
+
+    def no_links(src: Any, dst: Any, **kw: Any) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    def replace(src: Any, dst: Any, **kw: Any) -> None:
+        if not second:
+            second.append(True)  # before the call below, so that its own rename does not come here again
+            second[0] = io.save_npz_new(target, z=np.full(3, 7.0))
+        real_replace(src, dst, **kw)
+
+    monkeypatch.setattr(io.os, "link", no_links)
+    monkeypatch.setattr(io.os, "replace", replace)
+    assert io.save_npz_new(target, z=np.arange(3)) is True
+    assert second == [False]
+    np.testing.assert_array_equal(io.load_npz(target)["z"], np.arange(3))
+    assert io.save_npz_new(target, z=np.zeros(3)) is False
+    np.testing.assert_array_equal(io.load_npz(target)["z"], np.arange(3))
+    assert sorted(q.name for q in tmp_path.iterdir()) == ["r00000.npz"]
+
+    def failing(src: Any, dst: Any, **kw: Any) -> None:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(io.os, "replace", failing)
+    other = tmp_path / "r00001.npz"
+    with pytest.raises(OSError, match="Input/output error"):
+        io.save_npz_new(other, z=np.zeros(3))
+    assert sorted(q.name for q in tmp_path.iterdir()) == ["r00000.npz"]
 
 
 def test_rollout_states_read_each_rollout_against_the_digest(tmp_path: Path) -> None:
     d = _state_folder(tmp_path, "abc")
-    assert gen.rollout_states(d, "abc") == {"r00000": True, "r00001": False, "r00002": False}
+    assert gen.rollout_states(d, "abc") == {"r00000": True, "r00001": False}  # the build is not a rollout
     assert gen.rollout_states(d, "abc", names=["r00001", "r00009"]) == {"r00001": False}
     (d / "r00003").mkdir()
     (d / "r00003" / "rgb.mp4").write_bytes(b"legacy")
     (d / "r00004").mkdir()
-    gen.mark(d / "r00004", "other", complete=True)
+    gen.mark(d / "r00004", "other")
+    _unfinished(d / "r00005", "abc")
+    (d / "r00006").mkdir()
+    (d / "r00006" / "rgb.mp4").write_bytes(b"video")
+    gen.mark(d / "r00006", "abc", name="r00000")
     before = sorted(p.relative_to(d) for p in d.rglob("*"))
-    with pytest.raises(RuntimeError, match=r"r00003 \(no rollout_state\.json\), r00004 \(another generation\)"):
+    with pytest.raises(
+        RuntimeError,
+        match=r"r00003 \(no rollout_state\.json\), r00004 \(another generation\), "
+        r"r00005 \(rollout_state\.json is not a finished world2\.rollout-state/2 state\), "
+        r"r00006 \(its state is r00000's\).*No rollout was deleted or overwritten",
+    ):
         gen.rollout_states(d, "abc")
     with pytest.raises(RuntimeError, match="Nothing was copied"):
         gen.rollout_states(d, "abc", source=True)
     assert sorted(p.relative_to(d) for p in d.rglob("*")) == before
     assert gen.rollout_states(d, "abc", names=["r00000"]) == {"r00000": True}  # a shard reads its own only
+    assert gen.leftovers(d) == [d / ".r00001.0123456789abcdef.tmp"]
 
 
 def test_only_finished_rollouts_of_the_record_are_read(tmp_path: Path) -> None:
     d = _state_folder(tmp_path, "abc")
     save_json(d / gen.GENERATION_FILE, {"schema": gen.GENERATION_SCHEMA})
     digest = gen.generation_digest(load_json(d / gen.GENERATION_FILE))
-    assert gen.finished_rollouts(d) == []  # the states name another digest than the record's
-    for name in ("r00000", "r00001"):
-        gen.mark(d / name, digest, complete=name == "r00000")
-    assert gen.finished_rollouts(d) == [d / "r00000"]
-    (d / gen.GENERATION_FILE).unlink()  # a legacy folder: the RGB rule of before records
-    assert gen.finished_rollouts(d) == [d / "r00000", d / "r00001"]
+    assert gen.finished_rollouts(d) == []  # the state names another digest than the record's
+    gen.mark(d / "r00000", digest)
+    _unfinished(d / "r00002", digest)
+    assert gen.finished_rollouts(d) == [d / "r00000"]  # not the blank folder, the unfinished one or the build
+    (d / gen.GENERATION_FILE).unlink()  # states without a record: not a legacy folder, the reader stops
+    with pytest.raises(RuntimeError, match=r"rollout_state\.json.*generation\.json"):
+        gen.finished_rollouts(d)
+    for name in ("r00000", "r00002"):
+        (d / name / gen.STATE_FILE).unlink()  # a legacy folder: the RGB rule of before records
+    assert gen.finished_rollouts(d) == [d / "r00000", d / "r00002"]
 
 
-def test_a_copy_reads_unfinished_until_its_last_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_copy_gets_its_name_only_when_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     src = tmp_path / "src" / "r00000"
     src.mkdir(parents=True)
     for name in ("a.npz", "b.json", "rgb.mp4"):
         (src / name).write_bytes(name.encode())
-    gen.mark(src, "abc", complete=True)
+    gen.mark(src, "abc")
+    save_json(tmp_path / "dst" / gen.GENERATION_FILE, {"schema": gen.GENERATION_SCHEMA})
+    digest = gen.generation_digest(load_json(tmp_path / "dst" / gen.GENERATION_FILE))
     dst = tmp_path / "dst" / "r00000"
+    with pytest.raises(RuntimeError, match=r"not a finished rollout of this generation.*Nothing was copied"):
+        gen.copy_rollout(src, dst, digest)  # the source is another generation's
+    gen.mark(src, digest)
     real = shutil.copyfile
 
     def cut(a: Any, b: Any, *args: Any, **kw: Any) -> Any:
@@ -263,12 +412,56 @@ def test_a_copy_reads_unfinished_until_its_last_file(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr(shutil, "copyfile", cut)
     with pytest.raises(OSError, match="cut off"):
-        gen.copy_rollout(src, dst, "abc")
-    assert gen.read_state(dst) == ("abc", False)
+        gen.copy_rollout(src, dst, digest)
+    assert sorted(p.name for p in dst.parent.iterdir()) == [gen.GENERATION_FILE]  # no name taken, no build left
     monkeypatch.setattr(shutil, "copyfile", real)
-    gen.copy_rollout(src, dst, "abc")
-    assert gen.read_state(dst) == ("abc", True)
+    assert gen.copy_rollout(src, dst, digest) is True
+    assert gen.rollout_states(dst.parent, digest) == {"r00000": True}
     assert {p.name: p.read_bytes() for p in dst.iterdir()} == {p.name: p.read_bytes() for p in src.iterdir()}
+    inodes = {p.name: p.stat().st_ino for p in dst.iterdir()}
+    assert gen.copy_rollout(src, dst, digest) is False  # there already: kept as it is
+    assert {p.name: p.stat().st_ino for p in dst.iterdir()} == inodes
+    assert sorted(p.name for p in dst.parent.iterdir()) == [gen.GENERATION_FILE, "r00000"]
+
+
+def _built(done: Path, name: str, digest: str) -> Path:
+    b = gen.build(done, name)
+    (b / "rgb.mp4").write_bytes(b"video")
+    gen.mark(b, digest, name=name)
+    return b
+
+
+def test_install_takes_a_free_or_empty_name_and_nothing_else(tmp_path: Path) -> None:
+    """One rename gives a build its name. It takes a free name or an empty folder; a finished rollout of this
+    generation there is kept (``False``); anything else stops the writer, and neither side changes."""
+    done = tmp_path / "rollouts"
+    done.mkdir()
+    save_json(done / gen.GENERATION_FILE, {"schema": gen.GENERATION_SCHEMA})
+    digest = gen.generation_digest(load_json(done / gen.GENERATION_FILE))
+    assert gen.install(_built(done, "r00000", digest), done / "r00000", digest) is True
+    (done / "r00001").mkdir()  # an empty folder under the name
+    assert gen.install(_built(done, "r00001", digest), done / "r00001", digest) is True
+    assert gen.rollout_states(done, digest) == {"r00000": True, "r00001": True} and not gen.leftovers(done)
+    again = _built(done, "r00000", digest)
+    kept = (done / "r00000" / "rgb.mp4").stat().st_ino
+    assert gen.install(again, done / "r00000", digest) is False
+    assert (done / "r00000" / "rgb.mp4").stat().st_ino == kept and again.is_dir()
+    gen.drop(again)
+    (done / "r00002").mkdir()
+    (done / "r00002" / "notes.txt").write_text("the owner's notes")
+    mine = _built(done, "r00002", digest)
+    before = sorted((p.relative_to(done), p.read_bytes() if p.is_file() else b"") for p in done.rglob("*"))
+    with pytest.raises(RuntimeError, match=r"r00002 \(no rollout_state\.json\) holds the name.*not installed"):
+        gen.install(mine, done / "r00002", digest)
+    (done / "r00003").write_text("a file under a rollout's name")
+    with pytest.raises(RuntimeError, match="r00003 is a symbolic link or a file"):
+        gen.install(mine, done / "r00003", digest)
+    (done / "r00003").unlink()
+    assert sorted((p.relative_to(done), p.read_bytes() if p.is_file() else b"") for p in done.rglob("*")) == before
+    save_json(done / gen.GENERATION_FILE, {"schema": gen.GENERATION_SCHEMA, "seed": 1})  # another run took the folder
+    with pytest.raises(RuntimeError, match=r"record changed.*r00004 was not installed"):
+        gen.install(mine, done / "r00004", digest)
+    assert not (done / "r00004").exists() and mine.is_dir()
 
 
 def _rollouts(tmp_path: Path, key: dict[str, Any], record: bool = True) -> Path:
@@ -334,11 +527,18 @@ def _latents(tmp_path: Path, n: int = 2) -> tuple[Path, list[Path]]:
         (rd / "rgb.mp4").write_bytes(bytes([i]) * 8)
         dirs.append(rd)
     out = tmp_path / "latents"
-    out.mkdir()
     for rd in dirs:
-        (out / f"{rd.name}.npz").write_bytes(b"z")
-        save_json(source_path(out, rd.name), latent_source(rd, 4, {**TINY, "class": "TinyEncoder"}))
+        _save_latent(out, rd, {**TINY, "class": "TinyEncoder"})
     return out, dirs
+
+
+def _save_latent(out: Path, rd: Path, encoder: dict[str, Any] | None) -> None:
+    """A latent of ``rd`` with its source record inside (none when ``encoder`` is None), as ``encode_rollouts``
+    writes it."""
+    arrays: dict[str, Any] = {"z": np.zeros((1, 1, 1), np.float16)}
+    if encoder is not None:
+        arrays[RECORD] = np.array(json.dumps(latent_source(rd, 4, encoder), sort_keys=True))
+    save_npz(out / f"{rd.name}.npz", **arrays)
 
 
 def test_latents_of_the_same_sources_pass(tmp_path: Path) -> None:
@@ -350,10 +550,11 @@ def test_latents_of_the_same_sources_pass(tmp_path: Path) -> None:
 
 def test_latents_name_the_rollout_file_that_changed(tmp_path: Path) -> None:
     out, dirs = _latents(tmp_path)
+    before = (out / "r00001.npz").read_bytes()
     (dirs[1] / "rgb.mp4").write_bytes(b"another video")
     with pytest.raises(RuntimeError, match=r"r00001 \(rollout_files\.rgb\.mp4\)"):
         check_latents(out, dirs, 4, TINY)
-    assert (out / "r00001.npz").read_bytes() == b"z"
+    assert (out / "r00001.npz").read_bytes() == before
 
 
 def test_latents_refuse_another_clip_len_or_encoder(tmp_path: Path) -> None:
@@ -368,7 +569,7 @@ def test_latents_refuse_another_clip_len_or_encoder(tmp_path: Path) -> None:
 
 def test_latents_of_two_encoder_classes_are_refused(tmp_path: Path) -> None:
     out, dirs = _latents(tmp_path)
-    save_json(source_path(out, "r00001"), latent_source(dirs[1], 4, {**TINY, "class": "HfVjepa2Encoder"}))
+    _save_latent(out, dirs[1], {**TINY, "class": "HfVjepa2Encoder"})
     with pytest.raises(RuntimeError, match="2 encoder classes"):
         check_latents(out, dirs, 4, TINY)
 
@@ -378,7 +579,90 @@ def test_orphan_and_unrecorded_latents_are_refused(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match=r"r00001.*training reads every latent"):
         check_latents(out, dirs[:1], 4, TINY)
     check_latents(out, dirs[:1], 4, TINY, orphans=False)
-    source_path(out, "r00000").unlink()
+    _save_latent(out, dirs[0], None)
     with pytest.raises(RuntimeError, match=r"no source record.*\(r00000\)"):
         check_latents(out, dirs, 4, TINY)
     assert (out / "r00000.npz").exists()
+
+
+def test_numpy_scalars_in_the_settings_read_as_the_values_they_hold() -> None:
+    """Round 4, finding 11: a setting given as a NumPy scalar (a config built in code) goes through
+    ``RolloutSettings.from_cfg`` and gives the key of the Python value it holds. Before, ``identity`` stopped in
+    ``json.dumps`` with a ``TypeError`` before the canonical form was reached."""
+    plain = {"fps": 4, "turn_frac": 0.125, "random_heading": True, "coverage_min_frac": 0.25, "seed": 3}
+    scalars = {
+        "fps": np.int64(4),
+        "turn_frac": np.float32(0.125),
+        "random_heading": np.bool_(True),
+        "coverage_min_frac": np.float64(0.25),
+        "seed": np.int32(3),
+    }
+    want = gen.RolloutSettings.from_cfg(plain).identity()
+    got = gen.RolloutSettings.from_cfg(scalars).identity()
+    assert got == want
+    assert sha256_json(got) == sha256_json(want)
+    assert [type(got[k]) for k in ("fps", "turn_frac", "random_heading")] == [int, float, bool]
+
+
+def test_a_non_finite_numpy_setting_is_refused_by_its_name() -> None:
+    """Round 4, finding 11: the refusal names the field; it is not a serialization error."""
+    with pytest.raises(RuntimeError, match=r"settings\.turn_frac is nan, a non-finite number"):
+        gen.RolloutSettings.from_cfg({"turn_frac": np.float32("nan")}).identity()
+
+
+def test_a_null_coverage_cut_reads_as_the_default() -> None:
+    """Round 4, finding 11: ``coverage_min_frac: null`` is the default cut in every stage that reads it (one
+    rule, ``occupancy.coverage_cut``), as ``blocked_motion._run_config`` already reads a recorded null."""
+    from world2.sim.occupancy import coverage_cut
+
+    assert coverage_cut({}) == coverage_cut({"coverage_min_frac": None}) == 0.1
+    assert coverage_cut({"coverage_min_frac": "0.005"}) == 0.005
+    assert gen.RolloutSettings.from_cfg({"coverage_min_frac": None}).coverage_min_frac == 0.1
+
+
+def _old_npz_sha256(path: Path) -> str:
+    """``npz_sha256`` as rounds 1 to 3 wrote it (the hash in every rollout state and latent record so far)."""
+    import hashlib
+
+    from world2.common.io import load_npz
+
+    h = hashlib.sha256()
+    for name, a in sorted(load_npz(path).items()):
+        a = np.ascontiguousarray(a)
+        h.update(json.dumps([name, a.dtype.str, list(a.shape)]).encode())
+        h.update(a.data)
+    return h.hexdigest()
+
+
+def test_the_npz_hash_tells_a_scalar_from_a_one_element_array(tmp_path: Path) -> None:
+    """Round 4, finding 12: ``object_ids=np.array(4)`` is not ``np.array([4])`` (``Rollout.load`` cannot iterate
+    the first); the hash read both as shape ``(1,)``."""
+    save_npz(tmp_path / "a.npz", object_ids=np.array([4], dtype=np.int64))
+    save_npz(tmp_path / "b.npz", object_ids=np.array(4, dtype=np.int64))
+    assert gen.npz_sha256(tmp_path / "a.npz") != gen.npz_sha256(tmp_path / "b.npz")
+
+
+def test_the_npz_hash_tells_structured_dtypes_apart(tmp_path: Path) -> None:
+    """Round 4, finding 12: two record dtypes of the same size share ``dtype.str`` (``|V8``); with the same bytes
+    they hashed alike."""
+    a = np.zeros(3, dtype=[("x", "<i4"), ("y", "<i4")])
+    save_npz(tmp_path / "a.npz", rec=a)
+    save_npz(tmp_path / "b.npz", rec=a.view([("y", "<i4"), ("z", "<f4")]))
+    assert gen.npz_sha256(tmp_path / "a.npz") != gen.npz_sha256(tmp_path / "b.npz")
+
+
+def test_the_npz_hash_of_ordinary_arrays_is_unchanged(tmp_path: Path) -> None:
+    """Round 4, finding 12: the arrays a rollout holds (one or more dimensions, plain dtypes, also empty and
+    non-contiguous as given) hash as before, so no state or latent record written so far changes."""
+    rng = np.random.default_rng(0)
+    save_npz(
+        tmp_path / "r.npz",
+        t=np.arange(5, dtype=np.float64),
+        obj_pose=rng.normal(size=(5, 2, 7)),
+        robot_base=rng.normal(size=(5, 3)).astype(np.float32),
+        action=np.asfortranarray(rng.normal(size=(5, 2))),
+        object_ids=np.array([4, 9], dtype=np.int64),
+        none=np.zeros((0,), dtype=np.int64),
+        blocked=np.array([True, False, True, False, False]),
+    )
+    assert gen.npz_sha256(tmp_path / "r.npz") == _old_npz_sha256(tmp_path / "r.npz")

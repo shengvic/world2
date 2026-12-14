@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from world2.proxy.program import SceneProgram
     from world2.render.backend import SplatRenderer
     from world2.render.compositor import SceneAssets
+    from world2.sim.generation import Listing
     from world2.sim.occupancy import OccupancyGrid
 
 log = get_logger("world2.stages")
@@ -65,6 +66,17 @@ class StageContext:
             raise FileNotFoundError(f"stage {self.stage} needs artifacts of {stage}/{self.scene}; run that stage first")
         if d is not None:
             m = read_manifest(d) or {}
+            if stage == "rollouts" and m.get("status") == "failed":
+                # a refused or broken rollouts run leaves the folder with what was there before, which is not what
+                # that run was asked for: reading it is the reader's explicit word, kept in its manifest's config
+                if not self.cfg.get("accept_failed_rollouts", False):
+                    raise RuntimeError(
+                        f"stage {self.stage}: the rollouts input {d} is the output of a failed run (its manifest "
+                        "reads status 'failed'), so the folder may not hold the rollouts that run was asked for. "
+                        "Nothing there was changed. Run the rollouts stage again until it finishes (it resumes), "
+                        "or set accept_failed_rollouts=true to read the finished rollouts the folder holds."
+                    )
+                log.warning("stage %s: reading the rollouts of a failed run (accept_failed_rollouts)", self.stage)
             self.inputs.append(
                 {
                     "stage": stage,
@@ -907,33 +919,60 @@ def _polygon_area(poly: list[list[float]]) -> float:
     return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2)
 
 
-def _seed_rollouts(ctx: StageContext, done_dir: Path, key: dict[str, Any], states: dict[str, bool]) -> int:
+def _seed_rollouts(
+    ctx: StageContext, done_dir: Path, key: dict[str, Any], states: dict[str, bool], wanted: list[str]
+) -> int:
     """Resume: copy finished rollouts of an earlier (partial) run of this stage found under an input root (a
     promoted ``world2-artifacts-rollouts`` dataset, a mounted kernel output or ``WORLD2_INPUT_ROOTS``) into this
     run, so only the missing ones are simulated and rendered. ``states`` is this run's folder as
-    ``rollout_states`` read it. The first root with rollouts this run has not finished is the only source: its
-    folder must record this run's generation ``key`` and hold no rollout of another generation or without state
-    (``world2.sim.generation``), else nothing is copied and the run stops. Its unfinished rollouts are not
-    copied; a copy reads unfinished until its last file is in place."""
+    ``rollout_states`` read it; ``wanted`` names the rollouts this run makes (``r00000`` to ``r{n-1}``, or the
+    share of a run given a shard by hand). A run that has every one of them finished needs no seed: no root is
+    consulted, so a mounted root of another generation does not stop a run with nothing left to make.
+    Otherwise the source is the first root (other than this run's folder) that holds any non-blank wanted rollout,
+    whether or not this run has it already, and it is the only one: no later root is consulted, so a run that
+    has used its source up does not take another. Its folder must record this run's generation ``key`` and hold
+    no rollout of another generation, without state, or whose files differ from its state
+    (``world2.sim.generation``), else nothing is copied and the run stops. Only its finished rollouts in the
+    range that this run lacks are copied, each into a private build that gets its name only when it equals its
+    source's file list (``copy_rollout``); the count is of the copies installed."""
     from world2.kaggle.artifacts import input_roots
     from world2.sim.generation import blank, check_source, copy_rollout, generation_digest, rollout_states
 
     digest = generation_digest(key)
+    if all(states.get(name) for name in wanted):
+        return 0
     for root in input_roots(ctx.ws):
         prev = root / ctx.stage / ctx.scene / "rollouts"
         if not prev.is_dir() or prev.resolve() == done_dir.resolve():
             continue
-        todo = [src for src in sorted(prev.iterdir()) if src.is_dir() and not blank(src) and not states.get(src.name)]
-        if not todo:
+        if not any((prev / name).is_dir() and not blank(prev / name) for name in wanted):
             continue
         check_source(prev, key)
         finished = rollout_states(prev, digest, source=True)
-        todo = [src for src in todo if finished[src.name]]
-        for src in todo:
-            copy_rollout(src, done_dir / src.name, digest)
-        log.info("seeded %d finished rollouts from %s", len(todo), prev)
-        return len(todo)
+        todo = [name for name in wanted if finished.get(name) and not states.get(name)]
+        n_copied = sum(copy_rollout(prev / name, done_dir / name, digest) for name in todo)
+        log.info("seeded %d finished rollouts from %s (the run's only seed source)", n_copied, prev)
+        return n_copied
     return 0
+
+
+def _leftover_builds(done_dir: Path) -> int:
+    """How many private builds no writer finished are in the rollouts folder (a writer was killed before it could
+    remove its own). They are not rollouts and nothing reads them; no code deletes them, so the count goes into
+    the stage's metrics and the log names them for the operator."""
+    from world2.sim.generation import leftovers
+
+    left = leftovers(done_dir)
+    if left:
+        log.warning(
+            "%d unfinished build folder(s) in %s: %s. A writer was killed before it finished them; they are not "
+            "rollouts, nothing reads them and nothing deletes them. Remove them by hand when no run is at work "
+            "in that folder.",
+            len(left),
+            done_dir,
+            ", ".join(p.name for p in left[:8]) + (", ..." if len(left) > 8 else ""),
+        )
+    return len(left)
 
 
 def _generation(ctx: StageContext, program: Any, splats: Any, renderer: Any) -> dict[str, Any]:
@@ -972,7 +1011,8 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
     done_dir.mkdir(exist_ok=True)
     claim(done_dir, key)
     # every rollout here is read before anything is copied or launched, so a refusal leaves the folder as it was
-    n_seeded = _seed_rollouts(ctx, done_dir, key, rollout_states(done_dir, digest))
+    wanted = [f"r{i:05d}" for i in range(n)]
+    n_seeded = _seed_rollouts(ctx, done_dir, key, rollout_states(done_dir, digest), wanted)
     t0 = time.time()
     if torch.cuda.is_available():
         # gsplat without a compiled wheel JIT-builds its extension on first import and wipes the
@@ -1003,7 +1043,8 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
     from world2.eval.sim_sanity import sim_sanity
     from world2.sim.rollout import action_stats_for
 
-    actions = action_stats_for([done_dir / f"r{i:05d}" for i in range(n)])
+    # the rollouts counted above, finished ones only: an unfinished folder's files are not a rollout of this run
+    actions = action_stats_for([done_dir / f"r{i:05d}" for i in range(n) if states.get(f"r{i:05d}")])
     log.info(
         "actions over %d rollouts: %s", actions["n_rollouts"], {k: v for k, v in actions.items() if k != "speed_bins"}
     )
@@ -1017,6 +1058,7 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
         "generation_sha256": digest,
         "sim_sanity": sim_sanity(program, 2.0),  # docs/03 M3 gate: 2 s settle
         "actions": actions,
+        "leftover_builds": _leftover_builds(done_dir),
         "complete": n_done >= n,
     }
 
@@ -1033,16 +1075,22 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
     """This process simulates and renders every rollout of its shard that is not finished yet. The
     rollouts folder must record this run's generation key (a shard child) or take it (``claim``), and every
     rollout this process would count as finished must carry this generation's state; that is read before
-    anything is written. ``seed=False``: the sharded parent finishing after its shards, which seeded already."""
+    anything is written. A shard child is a process the sharded parent launched (``shard_child``); a run given
+    ``shard`` and ``n_shards`` by hand is a run like any other that makes only its share: it takes the folder,
+    seeds its share and counts leftover builds, and ``complete`` is read against that share (``requested`` stays
+    the whole count). ``seed=False``: the sharded parent finishing after its shards, which seeded already."""
     from world2.proxy.program import SceneProgram
     from world2.recon.gaussians import GaussianSet
     from world2.render.compositor import SceneAssets, render_rollout
     from world2.sim.generation import (
         RolloutSettings,
+        build,
+        check_build,
         check_shard,
         claim,
-        clear,
+        drop,
         generation_digest,
+        install,
         mark,
         rollout_states,
     )
@@ -1076,16 +1124,18 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
     done_dir = ctx.out / "rollouts"
     done_dir.mkdir(exist_ok=True)
     shard, n_shards = int(ctx.cfg.get("shard", 0)), int(ctx.cfg.get("n_shards", 1))
+    share = [f"r{i:05d}" for i in range(shard, n, n_shards)]
+    child = ctx.cfg.get(SHARD_CHILD) is True  # launched by the sharded parent, not a shard given by hand
     n_seeded = 0
-    if n_shards == 1:
+    if child:
+        check_shard(done_dir, key)  # the parent wrote the record before it launched this child
+        # this shard's rollouts only: the other shards write theirs meanwhile
+        rollout_states(done_dir, digest, names=share)
+    else:
         claim(done_dir, key)
         states = rollout_states(done_dir, digest)  # the whole folder, before anything is copied or rendered
         if seed:
-            n_seeded = _seed_rollouts(ctx, done_dir, key, states)
-    else:
-        check_shard(done_dir, key)  # the parent wrote the record before it launched this child
-        # this shard's rollouts only: the other shards write theirs meanwhile
-        rollout_states(done_dir, digest, names=[f"r{i:05d}" for i in range(shard, n, n_shards)])
+            n_seeded = _seed_rollouts(ctx, done_dir, key, states, share)
 
     def finished(name: str) -> bool:
         # read again at each rollout: a refusal here names a rollout written after this run started
@@ -1098,18 +1148,22 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
         blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=settings.coverage_min_frac)
         log.info("coverage mask: %.0f%% of the floor grid blocked (low splat density)", 100 * blocked.occupied.mean())
     grid = robot_grid(program, blocked)
-    n_done = 0
+    done: list[Path] = []  # this process's finished rollouts: the count and the action statistics read these
+    stopped = False
     t0 = time.time()
     for i in range(n):
         if i % n_shards != shard:
             continue
         rdir = done_dir / f"r{i:05d}"
         if finished(rdir.name):
-            n_done += 1
+            done.append(rdir)
             continue
-        if ctx.budget.should_stop():
-            log.warning("budget exhausted after %d rollouts", n_done)
-            break
+        if stopped or ctx.budget.should_stop():
+            # out of time: make nothing more, but go on counting the finished rollouts after this one
+            if not stopped:
+                log.warning("budget exhausted after %d rollouts", len(done))
+            stopped = True
+            continue
         rng = np.random.default_rng(settings.seed + i)
         cfg = settings.config(i)
         world = World.from_program(program)
@@ -1119,15 +1173,21 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
             world, tl, cfg, camera_fn_for(cfg, program, rng, blocked), meta={"index": i, **info}, grid=grid
         )
         if finished(rdir.name):  # made by another writer of this generation meanwhile
-            n_done += 1
+            done.append(rdir)
             continue
-        # unfinished (state false) until the last file is in place; an earlier unfinished try is cleared first
-        clear(rdir)
-        mark(rdir, digest, complete=False)
-        ro.save(rdir)
-        render_rollout(ro, assets, renderer, rdir, modes=settings.modes)
-        mark(rdir, digest, complete=True)
-        n_done += 1
+        # made in a private build, checked, given its finished state, then named by one rename: nothing
+        # unfinished is ever under a rollout's name, and nothing under one is deleted or overwritten
+        bdir = build(done_dir, rdir.name)
+        try:
+            ro.save(bdir)
+            render_rollout(ro, assets, renderer, bdir, modes=settings.modes)
+            check_build(bdir, settings.modes, rdir.name)
+            mark(bdir, digest, name=rdir.name)
+            install(bdir, rdir, digest)
+        finally:
+            drop(bdir)
+        done.append(rdir)
+        n_done = len(done)
         if n_done == 1 or n_done % 10 == 0:
             log.info(
                 "rollouts %d/%d (%.1fs, %.2f s/frame)",
@@ -1138,7 +1198,8 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
             )
     from world2.eval.sim_sanity import sim_sanity
 
-    actions = action_stats_for([done_dir / f"r{i:05d}" for i in range(n)])
+    n_done = len(done)
+    actions = action_stats_for(done)
     log.info(
         "actions over %d rollouts: turning %.0f%%, stopped %.0f%%, reverse %.0f%%, full speed %.0f%%, "
         "blocked %.1f%% of frames (%d rollouts with blocked steps), policies %s",
@@ -1159,7 +1220,9 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
         "generation_sha256": digest,
         "sim_sanity": sim_sanity(program, 2.0),  # docs/03 M3 gate: 2 s settle
         "actions": actions,
-        "complete": n_done >= len(range(shard, n, n_shards)),
+        # a shard child does not count them: the other shards' builds are at work beside it
+        **({} if child else {"leftover_builds": _leftover_builds(done_dir)}),
+        "complete": n_done >= len(share),
     }
 
 
@@ -1187,10 +1250,17 @@ def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
     ``shard=i, n_shards=n_gpus`` into the same output folder under this run's deadline; returns the
     exit codes once every child is done. Each child's config reads ``shard_child`` true, so it records nothing and
     takes no lock, and it inherits the run's locked descriptor (``ctx.lock_fd``), so the folder stays held while
-    any child runs, even past its parent. Without a lock (the warning of ``_sole_run``) children launch as before."""
+    any child runs, even past its parent. Without a lock (the warning of ``_sole_run``) children launch as before.
+
+    A child stops when its parent does: its whole budget is the time left before the parent's stop, with no margin
+    of its own (a margin is capped against the timeout it comes with, which let a child work past that stop). A
+    parent whose budget already says stop launches no child and returns no exit code."""
     import subprocess
     import sys
 
+    if ctx.budget.should_stop():
+        log.warning("%s: this run's budget says stop; no shard is launched", ctx.stage)
+        return []
     keep = () if ctx.lock_fd is None else (ctx.lock_fd,)
     procs: list[subprocess.Popen[bytes]] = []
     for i in range(n_gpus):
@@ -1198,9 +1268,9 @@ def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
         cfg_path = ctx.out / f"shard{i}_config.json"
         save_json(cfg_path, cfg_i)
         cmd = [sys.executable, "-m", "world2.kaggle.stage", "--stage", ctx.stage, "--scene", ctx.scene]
-        cmd += ["--workspace", str(ctx.ws.root), "--config-file", str(cfg_path), "--margin-s", str(ctx.budget.margin_s)]
+        cmd += ["--workspace", str(ctx.ws.root), "--config-file", str(cfg_path), "--margin-s", "0"]
         if ctx.budget.deadline is not None:
-            cmd += ["--timeout-s", str(max(1.0, ctx.budget.deadline - time.time()))]
+            cmd += ["--timeout-s", str(max(0.0, ctx.budget.remaining()))]  # never a negative number on a command line
         env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(i)}
         roots = [str(ctx.ws.artifacts), *filter(None, os.environ.get("WORLD2_INPUT_ROOTS", "").split(os.pathsep))]
         env["WORLD2_INPUT_ROOTS"] = os.pathsep.join(roots)
@@ -1213,10 +1283,29 @@ def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
     return codes
 
 
-def _rollout_dirs(ro: Path) -> list[Path]:
-    from world2.sim.generation import finished_rollouts
+def _rollouts_listing(ro: Path) -> Listing:
+    """The finished rollouts of the rollouts input ``ro`` with what the listing saw, taken once per stage: the
+    stage reads only these, and what it makes from a rollout's files is held to this listing."""
+    from world2.sim.generation import listed_rollouts
 
-    return finished_rollouts(ro / "rollouts")
+    return listed_rollouts(ro / "rollouts")
+
+
+def _latents_read_with(
+    ctx: StageContext, enc: Any, latent_dir: Path, verified: bool, reason: str, stage: str
+) -> tuple[bool, str]:
+    """``latents_verified`` and ``latents_reason`` of a stage that encodes its own clips beside the latents it
+    reads: a ``clip_len`` or encoder other than the latents' records is recorded (the latents do not read
+    verified), and the stage goes on."""
+    from world2.jepa.features import encoding_differences
+
+    own = {**_encoding(ctx), "class": type(enc).__name__}
+    diffs = encoding_differences(latent_dir, int(ctx.cfg.get("clip_len", 16)), own, stage)
+    if not diffs:
+        return verified, reason
+    note = "; ".join(diffs)
+    log.warning("%s: the latents were made with another encoding than this stage's (%s)", stage, note)
+    return False, note if verified else f"{reason}; {note}"
 
 
 @stage("jepa_features")
@@ -1231,7 +1320,13 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
 
     ro = ctx.input("rollouts")
     assert ro is not None
-    dirs = _rollout_dirs(ro)
+    listing = _rollouts_listing(ro)
+    dirs = listing.dirs
+    if not dirs:
+        raise RuntimeError(
+            "jepa_features: the rollouts input holds no finished rollout, so there is nothing to encode. Nothing was "
+            "written. Let the rollouts run finish (run it again in its workspace), then encode."
+        )
     out = ctx.out / "latents"
     clip_len = int(ctx.cfg.get("clip_len", 16))
     shard, n_shards = int(ctx.cfg.get("shard", 0)), int(ctx.cfg.get("n_shards", 1))
@@ -1251,10 +1346,19 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
             log.warning("%d rollouts left after the shards (exit codes %s); the parent goes on", len(missing), codes)
             enc = _encoder(ctx)
             rest = encode_rollouts(
-                enc, dirs, out, clip_len=clip_len, device=ctx.device(), budget=ctx.budget, encoding=encoding
+                enc,
+                dirs,
+                out,
+                clip_len=clip_len,
+                device=_encoder_device(ctx, enc),
+                budget=ctx.budget,
+                encoding=encoding,
+                listing=listing,
             )
             info.update({k: v for k, v in rest.items() if k not in ("latent_dim", "finite")})
             info["encoder"] = type(enc).__name__
+            # read again: the normalization below is over what exists now, the parent's latents included
+            missing = [d for d in dirs if not (out / f"{d.name}.npz").exists()]
         else:
             n_present = len(dirs) - len(missing)
             info.update({"n_rollouts": n_present, "requested": len(dirs), "complete": not missing})
@@ -1280,6 +1384,7 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
         budget=ctx.budget,
         write_norm_json=n_shards == 1,
         encoding=encoding,
+        listing=listing,
     )
     info["encoder"] = type(enc).__name__
     if n_shards > 1:
@@ -1300,7 +1405,7 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
     # pose-head labels: the latents' `pose` arrays, or the rollouts' rollout.npz when the features
     # artifact predates them (features v5 on mipnerf360_room is reused that way)
     ro = ctx.input("rollouts", required=False)
-    verified = verify_latents(feats / "latents", _rollout_dirs(ro) if ro else None, "jepa_train")
+    verified, latents_reason = verify_latents(feats / "latents", _rollouts_listing(ro) if ro else None, "jepa_train")
     tcfg = TrainConfig(
         **{k: v for k, v in ctx.cfg.get("train", {}).items() if k in TrainConfig.model_fields}, device=ctx.device()
     )
@@ -1318,7 +1423,7 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
     metrics["pose_err_deg"] = pose.get("yaw_deg_at_horizon")
     blocked = metrics.get("blocked", {})
     metrics["blocked_auroc"] = blocked.get("auroc") if blocked.get("available") else None
-    metrics["latents_verified"] = verified
+    metrics["latents_verified"], metrics["latents_reason"] = verified, latents_reason
     metrics.pop("history", None)
     return metrics
 
@@ -1472,7 +1577,9 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     trained = ctx.input("jepa_train")
     ro = ctx.input("rollouts", required=False)
     assert prox is not None and feats is not None and trained is not None
-    verified = verify_latents(feats / "latents", _rollout_dirs(ro) if ro else None, "jepa_plan_eval")
+    verified, latents_reason = verify_latents(
+        feats / "latents", _rollouts_listing(ro) if ro else None, "jepa_plan_eval"
+    )
     model, ck = load_predictor(trained / "predictor.pt", ctx.device())
     tcfg = ck.get("train_cfg", {})
     context, horizon = int(tcfg.get("context", 4)), int(tcfg.get("horizon", 4))
@@ -1588,12 +1695,13 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     blocked = None
     if ctx.cfg.get("coverage_mask", True):
         # same mask as the rollouts stage: goals and starts stay where the splat has Gaussians
-        from world2.sim.occupancy import coverage_grid
+        from world2.sim.occupancy import coverage_cut, coverage_grid
 
-        blocked = coverage_grid(
-            program, splats.means.cpu().numpy(), min_frac=float(ctx.cfg.get("coverage_min_frac", 0.1))
-        )
+        blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=coverage_cut(ctx.cfg))
     renderer, encoder = ctx.renderer(), _encoder(ctx)
+    verified, latents_reason = _latents_read_with(
+        ctx, encoder, feats / "latents", verified, latents_reason, "jepa_plan_eval"
+    )
     # what the drive breakdown replays the run with (world2.replay-inputs/1, docs/01): the executor's fps is
     # planning_success's default, since plan_protocol passes none; its tubelet is this encoder's; the proxy files are
     # the ones this run read. A protocol ablation changes neither number.
@@ -1665,7 +1773,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         out[f"success_rate_{name}"] = out[f"planning_{name}"]["success_rate"]
         budget_cut = budget_cut or out[f"planning_{name}"]["n_budget_unexecuted_goals"] > 0
     out["auroc_mean"] = out["critic"]["auroc_mean"]
-    out["latents_verified"] = verified
+    out["latents_verified"], out["latents_reason"] = verified, latents_reason
     out["complete"] = not budget_cut
     return out
 
@@ -1759,11 +1867,22 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     feats = ctx.input("jepa_features")  # the checkpoint's features (eval: their fingerprint is checked)
     assert prox is not None and ro is not None and trained is not None and feats is not None
     # both modes: the features the checkpoint was trained on must come from the rollouts read beside them
-    verified = verify_latents(feats / "latents", _rollout_dirs(ro), "blocked_motion")
+    listing = _rollouts_listing(ro)
+    finished = listing.dirs
+    verified, latents_reason = verify_latents(feats / "latents", listing, "blocked_motion")
     model, ck = load_predictor(trained / "predictor.pt", ctx.device())
     prov, norm = ck.get("split_provenance"), ck.get("norm")
     if not prov or not prov.get("train_rollouts") or not prov.get("val_rollouts"):
         raise ValueError("blocked_motion needs a checkpoint with split_provenance (train_rollouts, val_rollouts)")
+    # tuning and fix D open the rollouts the checkpoint names by name: each must be a finished rollout of the input
+    unfinished = sorted({str(n) for n in (*prov["train_rollouts"], *prov["val_rollouts"])} - {d.name for d in finished})
+    if unfinished:
+        shown = ", ".join(unfinished[:8]) + (f" and {len(unfinished) - 8} more" if len(unfinished) > 8 else "")
+        raise RuntimeError(
+            f"blocked_motion: the checkpoint's train and validation rollouts are not all finished rollouts of this "
+            f"run's input ({shown}). The stage stopped before any episode. Use the rollouts artifact the checkpoint "
+            "was trained on, with every rollout finished, or train again on this one."
+        )
     t_ctx = int(ck.get("train_cfg", {}).get("context", 4))
     context = t_ctx if cfg.get("context", "auto") in ("auto", None) else int(cfg["context"])
     identity = {
@@ -1805,9 +1924,9 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
     assets = SceneAssets.from_program(program, splats, spacing=float(splats.meta.get("spacing", 0.1)))
     blocked = None
     if cfg.get("coverage_mask", True):
-        from world2.sim.occupancy import coverage_grid
+        from world2.sim.occupancy import coverage_cut, coverage_grid
 
-        blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=float(cfg.get("coverage_min_frac", 0.1)))
+        blocked = coverage_grid(program, splats.means.cpu().numpy(), min_frac=coverage_cut(cfg))
     grid = planning_grid(program, blocked)
     yaw_noise = stage_policy(cfg)["yaw_noise"]
     eval_bytes: bytes | None = None
@@ -1829,6 +1948,9 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
         bm.check_disjoint(tuning_eps, episodes)
         eval_bytes = bm.episodes_json(episodes)
     renderer, encoder = run_ctx.renderer(), _encoder(run_ctx)
+    verified, latents_reason = _latents_read_with(
+        run_ctx, encoder, feats / "latents", verified, latents_reason, "blocked_motion"
+    )
 
     # fix B (S2 §6.4 B, plan D8): the posterior arm's margin, calibrated causally on the validation rollouts
     fix_b: dict[str, Any]
@@ -2021,6 +2143,7 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
         "pairing": pairing,
         "retire_candidate": candidate,
         "latents_verified": verified,
+        "latents_reason": latents_reason,
         "complete": complete,
     }
     if prof is not None:

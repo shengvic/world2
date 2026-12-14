@@ -130,6 +130,41 @@ def save_npz(path: Path | str, **arrays: np.ndarray) -> None:
     _atomic_write(Path(path), _w)
 
 
+def save_npz_new(path: Path | str, **arrays: np.ndarray) -> bool:
+    """`save_npz` that never replaces a file: the arrays are written to a temporary file beside ``path`` and put
+    in place with a hard link, which fails when ``path`` exists. Returns False, with ``path`` untouched, when a
+    file was there (one that arrived while the arrays were made). Where the file system refuses the link, the
+    name is first taken with an empty file made exclusively (which fails when ``path`` exists) and the temporary
+    file is then renamed over that empty file, so two calls for one name never both write it. Two limits of that
+    path: a process killed between the two steps leaves the empty file, which no reader takes for a latent, and
+    a writer that does not go through this function and writes ``path`` between them is replaced."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    os.close(fd)
+    try:
+        with open(tmp, "wb") as f:
+            np.savez_compressed(f, **arrays)  # type: ignore[arg-type]
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            return False
+        except OSError:  # no hard links here
+            try:
+                os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            except FileExistsError:
+                return False
+            try:
+                os.replace(tmp, path)
+            except BaseException:
+                os.unlink(path)  # this call's own empty file
+                raise
+        return True
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 def load_npz(path: Path | str) -> dict[str, np.ndarray]:
     with np.load(Path(path), allow_pickle=False) as z:
         return {k: z[k] for k in z.files}
@@ -196,7 +231,8 @@ def read_image(path: Path | str) -> np.ndarray:
 
 
 def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> Path:
-    """Write frames (HxWx3, float [0,1] or uint8) as H.264 mp4; falls back to a PNG folder."""
+    """Write frames (HxWx3, float [0,1] or uint8) as H.264 mp4; falls back to a PNG folder, and then leaves no
+    video at ``path`` (a cut-off one, or an earlier one, would be read in place of the frames)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     frames_u8 = [to_uint8(f) for f in frames]
@@ -219,6 +255,7 @@ def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> 
             writer.close()
         return path
     except Exception:  # ffmpeg missing or codec failure: keep the frames anyway
+        path.unlink(missing_ok=True)
         folder = path.with_suffix("")
         folder.mkdir(parents=True, exist_ok=True)
         for i, f in enumerate(frames_u8):
