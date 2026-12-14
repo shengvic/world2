@@ -7,6 +7,7 @@ new setting."""
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 from pathlib import Path
@@ -18,7 +19,7 @@ import torch
 
 from world2 import stages
 from world2.common.budget import TimeBudget
-from world2.common.io import load_json, load_npz, save_json, sha256_file, sha256_json
+from world2.common.io import load_json, load_npz, save_npz, sha256_file, sha256_json
 from world2.common.paths import Workspace
 
 # 3 short rollouts on a 16x12 CPU render: about half a second
@@ -240,8 +241,8 @@ def test_features_refuse_legacy_and_orphan_latents(tmp_path: Path, thin_room: An
     with pytest.raises(RuntimeError, match="r00099"):
         _features(a)
     (latents / "r00099.npz").unlink()
-    for p in latents.glob("*.source.json"):
-        p.unlink()
+    for p in latents.glob("*.npz"):
+        _set_record(p, None)
     with pytest.raises(RuntimeError, match="source record"):
         _features(a)
     assert (latents / "r00000.npz").exists() and (latents / "r00001.npz").exists()
@@ -583,6 +584,19 @@ def _latents(ws: Workspace) -> Path:
     return ws.stage_dir("jepa_features", "simroom", create=False) / "latents"
 
 
+def _record(path: Path) -> Any:
+    """The source record inside a latent."""
+    return json.loads(str(load_npz(path)["source_record"]))
+
+
+def _set_record(path: Path, record: Any) -> None:
+    """Rewrite a latent with ``record`` as its source record, or with none (a legacy latent) when it is None."""
+    arrays = {k: v for k, v in load_npz(path).items() if k != "source_record"}
+    if record is not None:
+        arrays["source_record"] = np.array(json.dumps(record, sort_keys=True))
+    save_npz(path, **arrays)
+
+
 @pytest.mark.slow
 def test_training_and_planning_refuse_stale_mounted_features(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
@@ -611,8 +625,6 @@ def test_training_checks_its_latents_against_its_rollouts(tmp_path: Path, thin_r
     """F1: training stops on a latent whose rollout is not in the rollouts input, and on a mix of recorded and
     legacy latents; latents with no record at all (features made before records) are read with
     ``latents_verified: false``."""
-    from world2.jepa.features import source_path
-
     a = _ws(tmp_path, "a", thin_room, proxy_artifact)
     _rollouts(a, 0.1, **LONG)
     _features(a)
@@ -622,14 +634,14 @@ def test_training_checks_its_latents_against_its_rollouts(tmp_path: Path, thin_r
     with pytest.raises(RuntimeError, match=r"not in this run's input \(r00002\)"):
         _train(a)
     shutil.move(tmp_path / "r00002", ro / "r00002")
-    record = source_path(latents, "r00001")
-    shutil.move(record, tmp_path / record.name)
+    assert _hashes(latents) == before
+    _set_record(latents / "r00001.npz", None)
+    mixed = _hashes(latents)
     with pytest.raises(RuntimeError, match=r"mix latents with and without source records \(no record: r00001\)"):
         _train(a)
-    shutil.move(tmp_path / record.name, record)
-    assert _hashes(latents) == before
-    for p in latents.glob("*.source.json"):
-        p.unlink()
+    assert _hashes(latents) == mixed
+    for p in latents.glob("*.npz"):
+        _set_record(p, None)
     out = _train(a)
     assert out["latents_verified"] is False and out["complete"]
 
@@ -639,23 +651,20 @@ def test_sharded_features_stop_when_the_children_refuse(tmp_path: Path, thin_roo
     """F3: latents recorded under another encoder class (an ``auto`` run that fell back to TinyEncoder, then a
     run where V-JEPA 2 loads; simulated by rewriting the records' class). Each child refuses; the parent then
     checks the class itself and fails the stage, and no latent is written."""
-    from world2.jepa.features import source_path
-
     a = _ws(tmp_path, "a", thin_room, proxy_artifact)
     _rollouts(a, 0.1)
     _features(a)
     latents = _latents(a)
-    for p in latents.glob("*.source.json"):
-        record = load_json(p)
+    for p in latents.glob("*.npz"):
+        record = _record(p)
         record["encoder"]["class"] = "HfVjepa2Encoder"
-        save_json(p, record)
+        _set_record(p, record)
     before = _hashes(latents)
     with pytest.raises(RuntimeError, match=r"encoder\.class"):
         _features(a, n_gpus=2)
     assert _hashes(latents) == before
     for name in ("r00001", "r00002"):  # partial: one child has nothing of its own to reuse, and still refuses
         (latents / f"{name}.npz").unlink()
-        source_path(latents, name).unlink()
     before = _hashes(latents)
     with pytest.raises(RuntimeError, match=r"encoder\.class"):
         _features(a, n_gpus=2)
@@ -695,8 +704,8 @@ def test_a_rollout_replaced_while_it_is_encoded_is_not_reused(
     with monkeypatch.context() as m:
         m.setattr(features, "encode_rollout", replace_during)
         _features(a)
-    got, want = load_npz(_latents(a) / "r00001.npz")["z"], load_npz(_latents(clean) / "r00001.npz")["z"]
-    np.testing.assert_array_equal(got, want)
+    got, want = _arrays(_latents(a) / "r00001.npz"), _arrays(_latents(clean) / "r00001.npz")
+    assert "source_record" in got and got == want  # every array, the record among them
     if restore:
         again = _features(a)
         assert again["complete"] and again["encoded"] == 0
@@ -710,7 +719,7 @@ def test_a_rollout_changed_before_its_encode_publishes_nothing(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any
 ) -> None:
     """Round 3 (P1-2): a rollout whose files no longer match its state when its private copy is taken (changed
-    after the stage listed it) is refused; neither a latent nor a source record of it is written."""
+    after the stage listed it) is refused; no latent of it is written."""
     from world2.jepa import features
     from world2.jepa.encoder import get_encoder
 
@@ -726,55 +735,7 @@ def test_a_rollout_changed_before_its_encode_publishes_nothing(
             clip_len=4,
             encoding={"kind": "tiny", "kwargs": {}},
         )
-    assert not (out / "r00001.npz").exists() and not features.source_path(out, "r00001").exists()
-
-
-@pytest.mark.slow
-def test_an_overwrite_cut_off_leaves_no_old_latent_under_a_new_record(
-    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """F7, round 3 (P2-8 c): ``encode_rollouts(skip_existing=False)`` encodes first and replaces after, so an
-    encode that fails keeps the old latent and its record, and a cut-off between the new record and the new
-    latent leaves the new record with no latent, never a latent beside a record that does not describe it."""
-    from world2.jepa import features
-    from world2.jepa.encoder import get_encoder
-
-    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
-    _rollouts(a, 0.1, n_rollouts=2)
-    _features(a)
-    ro, latents = _ro_dir(a), _latents(a)
-    before = _hashes(latents)
-
-    def overwrite() -> None:  # clip_len 2: a record that differs from the stored one
-        features.encode_rollouts(
-            get_encoder("tiny"),
-            [ro / "r00000"],
-            latents,
-            clip_len=2,
-            skip_existing=False,
-            write_norm_json=False,
-            encoding={"kind": "tiny", "kwargs": {}},
-        )
-
-    def failed(*args: Any, **kw: Any) -> Any:
-        raise RuntimeError("the encode failed")
-
-    def killed(path: Any, **arrays: Any) -> None:
-        raise RuntimeError("killed before the latent")
-
-    with monkeypatch.context() as m:
-        m.setattr(features, "encode_rollout", failed)
-        with pytest.raises(RuntimeError, match="the encode failed"):
-            overwrite()
-    assert _hashes(latents) == before
-    with monkeypatch.context() as m:
-        m.setattr(features, "save_npz", killed)
-        with pytest.raises(RuntimeError, match="killed before the latent"):
-            overwrite()
-    assert not (latents / "r00000.npz").exists()
-    assert load_json(features.source_path(latents, "r00000"))["clip_len"] == 2
-    out = _features(a)
-    assert out["complete"] and out["encoded"] == 1
+    assert sorted(p.name for p in out.iterdir()) == ["r00000.npz"]
 
 
 # ---- round 3 (2026-12-14): a state vouches only for its own files; one seed source; latents from a snapshot ----
@@ -974,12 +935,19 @@ def test_no_latent_is_not_verified(tmp_path: Path) -> None:
 
 
 def test_every_latent_record_is_validated(tmp_path: Path) -> None:
-    """P2-4: each source record is checked, not the first only; with no rollouts input a folder that mixes
-    clip lengths or encoder classes is refused."""
-    from world2.jepa.features import SOURCE_SCHEMA, source_path, verify_latents
+    """P2-4, round 4 (finding 14): each source record is checked, not the first only, by one reader with one
+    message on reuse (``check_latents``) and on consumption (``verify_latents``, with or without a rollouts
+    input): a float or bool ``clip_len``, an encoder without its fields, ``rollout_files`` that are not one
+    rollout's files with digests, and a record that is not a JSON string are refused, and nothing is changed.
+    With no rollouts input a folder that mixes clip lengths or encoder classes is refused."""
+    from world2.jepa.features import SOURCE_SCHEMA, check_latents, verify_latents
 
-    d = tmp_path / "latents"
+    d, ro = tmp_path / "latents", tmp_path / "rollouts"
     d.mkdir()
+    for name in ("r00000", "r00001"):  # rollouts the records' digests do not need to match: a record is read first
+        (ro / name).mkdir(parents=True)
+        np.savez(ro / name / "rollout.npz", t=np.arange(2))
+        (ro / name / "rgb.mp4").write_bytes(b"video")
     good = {
         "schema": SOURCE_SCHEMA,
         "clip_len": 4,
@@ -987,18 +955,38 @@ def test_every_latent_record_is_validated(tmp_path: Path) -> None:
         "rollout_files": {"rollout.npz": "0" * 64, "rgb.mp4": "1" * 64},
     }
     for name in ("r00000", "r00001"):
-        np.savez(d / f"{name}.npz", z=np.zeros((2, 1, 3), np.float16))
-        save_json(source_path(d, name), good)
+        save_npz(d / f"{name}.npz", z=np.zeros((2, 1, 3), np.float16))
+        _set_record(d / f"{name}.npz", good)
     verified, reason = verify_latents(d, None, "jepa_train")
     assert verified is False and "no rollouts input" in reason
-    for bad in ({"clip_len": 0}, {"clip_len": True}, {"encoder": {"kind": "tiny"}}, {"rollout_files": {"a": 1}}):
-        save_json(source_path(d, "r00001"), {**good, **bad})
-        with pytest.raises(RuntimeError, match=r"r00001\.source\.json is not a world2\.latent-source/1 record"):
-            verify_latents(d, None, "jepa_train")
-    save_json(source_path(d, "r00001"), {**good, "clip_len": 8})
+    rollouts = [ro / "r00000", ro / "r00001"]
+    for bad in (
+        {"clip_len": 0},
+        {"clip_len": True},
+        {"clip_len": 4.0},
+        {"encoder": {"kind": "tiny"}},
+        {"rollout_files": {"a": 1}},
+        {"rollout_files": {"oops": "wrong"}},
+        {"rollout_files": {"rollout.npz": "0" * 64, "rgb.mp4": "x"}},
+        {"extra": 1},
+    ):
+        _set_record(d / "r00001.npz", {**good, **bad})
+        before = _hashes(d)
+        whole = r"the source record in .*r00001\.npz is not a whole world2\.latent-source/2 record"
+        with pytest.raises(RuntimeError, match=r"jepa_features: " + whole):
+            check_latents(d, rollouts, 4, good["encoder"])
+        for given in (None, rollouts):
+            with pytest.raises(RuntimeError, match=r"jepa_train: " + whole):
+                verify_latents(d, given, "jepa_train")
+        assert _hashes(d) == before
+    arrays = load_npz(d / "r00001.npz")
+    save_npz(d / "r00001.npz", **{**arrays, "source_record": np.frombuffer(b"{}", np.uint8)})
+    with pytest.raises(RuntimeError, match=r"r00001\.npz is not a whole .* not a JSON string"):
+        verify_latents(d, None, "jepa_train")
+    _set_record(d / "r00001.npz", {**good, "clip_len": 8})
     with pytest.raises(RuntimeError, match=r"clip_len"):
         verify_latents(d, None, "jepa_train")
-    save_json(source_path(d, "r00001"), {**good, "encoder": {**good["encoder"], "class": "HfVjepa2Encoder"}})
+    _set_record(d / "r00001.npz", {**good, "encoder": {**good["encoder"], "class": "HfVjepa2Encoder"}})
     with pytest.raises(RuntimeError, match=r"encoder"):
         verify_latents(d, None, "jepa_train")
 
@@ -1071,7 +1059,6 @@ def test_latent_dim_comes_from_a_latent_that_exists(tmp_path: Path, thin_room: A
     _features(a)
     latents, ro = _latents(a), _ro_dir(a)
     (latents / "r00000.npz").unlink()
-    features.source_path(latents, "r00000").unlink()
     info = features.encode_rollouts(
         get_encoder("tiny"),
         [ro / "r00000", ro / "r00001"],
@@ -1082,6 +1069,180 @@ def test_latent_dim_comes_from_a_latent_that_exists(tmp_path: Path, thin_room: A
         encoding={"kind": "tiny", "kwargs": {}},
     )
     assert info["n_rollouts"] == 1 and info["latent_dim"] == load_npz(latents / "r00001.npz")["z"].shape[-1]
+
+
+# ---- round 4 (2026-12-14): the source record travels inside the latent; a latent is never deleted ------------
+
+
+def _arrays(path: Path) -> dict[str, Any]:
+    """Every array of an ``.npz``, by name: dtype, shape and the hash of its bytes."""
+    return {k: (v.dtype.str, v.shape, hashlib.sha256(v.tobytes()).hexdigest()) for k, v in load_npz(path).items()}
+
+
+@pytest.mark.slow
+def test_a_latent_from_another_run_is_refused_by_reuse_and_by_training(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any
+) -> None:
+    """Round 4 (finding 1): the latent file of another run (coverage 0.1) left in place of this run's (0.005),
+    as an interrupted download or a copy leaves it. Its record goes with it, so features reuse refuses it, and
+    training refuses it before reading a latent; nothing is deleted or encoded again."""
+    a, b = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "b", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, **LONG)
+    _features(a)
+    _rollouts(b, 0.005, **LONG)
+    _features(b)
+    old, new = _latents(a) / "r00000.npz", _latents(b) / "r00000.npz"
+    assert not np.array_equal(load_npz(old)["z"], load_npz(new)["z"])  # the premise: another trajectory
+    shutil.copy2(old, new)
+    before = _hashes(_latents(b))
+    with pytest.raises(RuntimeError, match=r"made from other rollouts or settings \(r00000 \(rollout_files"):
+        _features(b)
+    assert _hashes(_latents(b)) == before
+    with pytest.raises(RuntimeError, match=r"jepa_train: the latents .* do not match.*r00000 \(rollout_files"):
+        _train(b)
+    assert _hashes(_latents(b)) == before
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("arrival", ["same", "other", "save-failed"])
+def test_a_latent_that_arrives_during_an_encode_is_not_deleted(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch, arrival: str
+) -> None:
+    """Round 4 (finding 9): r00001's latent is missing, so the run encodes it, and a latent of r00001 arrives in
+    the folder while it does (another process, a download). It is never deleted or overwritten: one made from
+    the same rollout and settings is kept and counted (``same``); one from elsewhere (``other``: no record)
+    stops the run; and when this run's own save fails (``save-failed``) the error is raised with the arrival
+    whole."""
+    from world2.jepa import features
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    _features(a)
+    latents = _latents(a)
+    target = latents / "r00001.npz"
+    made = load_npz(target)
+    arrived = {**made, "z": made["z"] + np.float16(1)} if arrival != "other" else {"z": made["z"] + np.float16(1)}
+    target.unlink()
+    real_encode, real_save = features.encode_rollout, np.savez_compressed
+    failing = [False]
+
+    def arrive(encoder: Any, rollout_dir: Any, *args: Any, **kw: Any) -> Any:  # only r00001 is encoded
+        d = real_encode(encoder, rollout_dir, *args, **kw)
+        real_save(target, **arrived)
+        failing[0] = arrival == "save-failed"
+        return d
+
+    def save(file: Any, *args: Any, **kw: Any) -> None:
+        if failing[0]:
+            raise OSError("the save failed")
+        real_save(file, *args, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(features, "encode_rollout", arrive)
+        m.setattr(np, "savez_compressed", save)
+        if arrival == "same":
+            out = _features(a)
+            assert out["complete"] and out["n_rollouts"] == 2
+        else:
+            with pytest.raises((RuntimeError, OSError), match=r"the save failed|Nothing was deleted or overwritten"):
+                _features(a)
+    got = load_npz(target)
+    assert set(got) == set(arrived)
+    for k, v in arrived.items():
+        np.testing.assert_array_equal(got[k], v)
+
+
+@pytest.mark.slow
+def test_an_overwrite_that_fails_keeps_the_old_latent_whole(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4 (finding 9), in place of round 3's ``test_an_overwrite_cut_off_leaves_no_old_latent_under_a_new_
+    record``: ``encode_rollouts(skip_existing=False)`` replaces a latent with one atomic save after the encode. An
+    encode that fails and a save that fails both leave the old latent as it was, readable and verified against
+    its own record; a reuse run then encodes nothing."""
+    from world2.jepa import features
+    from world2.jepa.encoder import get_encoder
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    _features(a)
+    ro, latents = _ro_dir(a), _latents(a)
+    before = _hashes(latents)
+
+    def overwrite() -> None:  # clip_len 2: a record that differs from the stored one
+        features.encode_rollouts(
+            get_encoder("tiny"),
+            [ro / "r00000"],
+            latents,
+            clip_len=2,
+            skip_existing=False,
+            write_norm_json=False,
+            encoding={"kind": "tiny", "kwargs": {}},
+        )
+
+    def failed(*args: Any, **kw: Any) -> Any:
+        raise RuntimeError("the encode failed")
+
+    def killed(*args: Any, **kw: Any) -> None:
+        raise OSError("killed during the save")
+
+    with monkeypatch.context() as m:
+        m.setattr(features, "encode_rollout", failed)
+        with pytest.raises(RuntimeError, match="the encode failed"):
+            overwrite()
+    assert _hashes(latents) == before
+    with monkeypatch.context() as m:
+        m.setattr(np, "savez_compressed", killed)
+        with pytest.raises(OSError, match="killed during the save"):
+            overwrite()
+    assert _hashes(latents) == before
+    assert features.verify_latents(latents, [ro / "r00000", ro / "r00001"], "jepa_train") == (True, features.VERIFIED)
+    out = _features(a)
+    assert out["complete"] and out["encoded"] == 0
+
+
+def test_every_latent_reader_reads_a_recorded_latent_as_a_legacy_one(tmp_path: Path) -> None:
+    """Round 4 (finding 1): the record is one more array of the latent file. Every reader of latents reads the
+    same numbers from a latent with it and from the same latent without it: the training windows
+    (``LatentWindowDataset``), the normaliser (``write_norm``) and the cached blocked-motion calibration."""
+    from world2.eval import blocked_motion as bm
+    from world2.jepa.data import LatentWindowDataset
+    from world2.jepa.features import RECORD, write_norm
+    from world2.jepa.predictor import ActionConditionedPredictor, PredictorConfig
+
+    g = torch.Generator().manual_seed(5)
+    arrays = {
+        "z": torch.randn(8, 16, 64, generator=g).numpy().astype(np.float16),
+        "action": np.linspace(-1, 1, 16, dtype=np.float32).reshape(8, 2),
+        "pose": np.linspace(0, 1, 24, dtype=np.float32).reshape(8, 3),
+        "blocked": np.array([0.0, 1.0, 0.5, 0.0, 1.0, 0.0, 0.0, 1.0], np.float32),
+    }
+    record = np.array(json.dumps({"schema": "world2.latent-source/2", "clip_len": 4}, sort_keys=True))
+    recorded, legacy = tmp_path / "recorded", tmp_path / "legacy"
+    for d, extra in ((recorded, {RECORD: record}), (legacy, {})):
+        for name in ("r00000", "r00001"):
+            save_npz(d / f"{name}.npz", **arrays, **extra)
+    norms = [write_norm(d, ["r00000", "r00001"]) for d in (recorded, legacy)]
+    assert norms[0] == norms[1]
+    sets = [LatentWindowDataset(d, context=2, horizon=2) for d in (recorded, legacy)]
+    assert (sets[0].names, sets[0].has_pose, sets[0].has_blocked) == (sets[1].names, True, True)
+    assert (sets[0].n_tokens, sets[0].latent_dim, sets[0].action_dim, len(sets[0])) == (
+        sets[1].n_tokens,
+        sets[1].latent_dim,
+        sets[1].action_dim,
+        len(sets[1]),
+    )
+    for i in range(len(sets[0])):
+        for x, y in zip(sets[0][i], sets[1][i], strict=True):
+            assert torch.equal(x, y)
+    torch.manual_seed(0)
+    model = ActionConditionedPredictor(PredictorConfig(d_model=32, n_layers=1, n_heads=4)).eval()
+    runs = [
+        bm.calibrate_posterior_cached(model, d, ["r00000", "r00001"], norms[0], 2, None, 0) for d in (recorded, legacy)
+    ]
+    for out in runs:
+        out.pop("seconds", None)
+    assert runs[0] == runs[1] and runs[0]["n_steps"] > 0
 
 
 def test_simroom_trajectory_tripwire(tmp_path: Path, simroom: Any, proxy_artifact: Any) -> None:

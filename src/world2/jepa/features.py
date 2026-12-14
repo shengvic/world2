@@ -1,13 +1,16 @@
 """Encode rendered rollouts into latent clips: latents/<rollout>.npz {z (T', N, D) fp16, action (T', A),
 pose (T', 3) world-frame robot (x, y, yaw) at the first frame of each tubelet, blocked (T',) fraction of
-the tubelet's frames whose move the executor refused}, each with its source record
-latents/<rollout>.source.json (the rollout files, ``clip_len`` and the encoder it was made from)."""
+the tubelet's frames whose move the executor refused, source_record (a JSON string: the rollout files,
+``clip_len`` and the encoder it was made from)}. The record is one more array of the same file, written in
+the same save, so a latent and its record are never apart."""
 
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import time
+import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -16,18 +19,18 @@ import numpy as np
 import torch
 
 from world2.common.budget import TimeBudget
-from world2.common.io import load_json, load_npz, read_mp4, save_json, save_npz, sha256_file, sha256_json
+from world2.common.io import load_json, load_npz, read_mp4, save_json, save_npz, save_npz_new, sha256_file, sha256_json
 from world2.common.log import get_logger
 from world2.jepa.encoder import VideoEncoder
 from world2.sim.generation import npz_sha256, snapshot
 
 log = get_logger("world2.jepa")
 
-SOURCE_SCHEMA = "world2.latent-source/1"
-
-
-def source_path(out_dir: Path, name: str) -> Path:
-    return out_dir / f"{name}.source.json"
+SOURCE_SCHEMA = "world2.latent-source/2"
+RECORD = "source_record"  # the array of a latent's .npz that holds its source record
+_FIELDS = {"schema", "rollout_files", "clip_len", "encoder"}
+_ROLLOUT_FILES = ({"rollout.npz", "rgb.mp4"}, {"rollout.npz", "rgb"})
+_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def rollout_files(rollout_dir: Path) -> dict[str, str]:
@@ -58,6 +61,67 @@ def _listed(items: list[str], limit: int = 8) -> str:
     return ", ".join(items[:limit]) + (f" and {len(items) - limit} more" if len(items) > limit else "")
 
 
+def _whole(rec: Any) -> str | None:
+    """Why ``rec`` is not a whole source record, or None when it is: exactly the fields of one, the schema,
+    ``clip_len`` a positive int (not a bool or a float), ``encoder`` a mapping of ``kind`` (a string), ``kwargs``
+    (a mapping) and ``class`` (a string), and ``rollout_files`` the files of one rollout (``rollout.npz`` with
+    ``rgb.mp4`` or ``rgb``) each with a sha256 hex digest."""
+    if not isinstance(rec, Mapping) or set(rec) != _FIELDS:
+        return "not a mapping of schema, rollout_files, clip_len and encoder"
+    if rec["schema"] != SOURCE_SCHEMA:
+        return f"schema {rec['schema']!r}"
+    clip = rec["clip_len"]
+    if type(clip) is not int or clip <= 0:
+        return f"clip_len {clip!r} is not a positive integer"
+    enc = rec["encoder"]
+    if not (
+        isinstance(enc, Mapping)
+        and set(enc) == {"kind", "kwargs", "class"}
+        and isinstance(enc["kind"], str)
+        and isinstance(enc["kwargs"], Mapping)
+        and isinstance(enc["class"], str)
+    ):
+        return "encoder is not a mapping of kind, kwargs and class"
+    files = rec["rollout_files"]
+    if not (
+        isinstance(files, Mapping)
+        and set(files) in _ROLLOUT_FILES
+        and all(isinstance(v, str) and _DIGEST.fullmatch(v) for v in files.values())
+    ):
+        return "rollout_files is not rollout.npz and rgb.mp4 (or rgb), each with a sha256 digest"
+    return None
+
+
+def read_record(path: Path, stage: str) -> dict[str, Any] | None:
+    """The source record inside the latent ``path`` (its ``source_record`` array), or None when it has none (a
+    legacy latent, made before records existed). ``RuntimeError`` when the file cannot be read as an ``.npz`` or
+    its record is not a whole record (``_whole``); the message is the same for every stage that reads one."""
+
+    def refuse(why: str) -> RuntimeError:
+        return RuntimeError(
+            f"{stage}: the source record in {path} is not a whole {SOURCE_SCHEMA} record ({why}). Nothing was read "
+            "or changed. Run jepa_features again in a fresh workspace."
+        )
+
+    try:
+        with np.load(path, allow_pickle=False) as f:
+            if RECORD not in f.files:
+                return None
+            arr = f[RECORD]
+    except (OSError, ValueError, EOFError, zipfile.BadZipFile) as e:
+        raise refuse(f"the latent cannot be read: {type(e).__name__}") from e
+    if arr.shape != () or arr.dtype.kind != "U":
+        raise refuse(f"a {arr.dtype} array of shape {arr.shape}, not a JSON string")
+    try:
+        rec = json.loads(str(arr))
+    except ValueError as e:
+        raise refuse("not JSON") from e
+    why = _whole(rec)
+    if why is not None:
+        raise refuse(why)
+    return dict(rec)
+
+
 def check_latents(
     out_dir: Path, rollout_dirs: list[Path], clip_len: int, encoding: Mapping[str, Any], *, orphans: bool = True
 ) -> None:
@@ -82,26 +146,25 @@ def check_latents(
     differ: list[str] = []
     classes: set[str] = set()
     for rd in rollout_dirs:
-        if not (out_dir / f"{rd.name}.npz").exists():
+        target = out_dir / f"{rd.name}.npz"
+        if not target.exists():
             continue
-        path = source_path(out_dir, rd.name)
-        if not path.is_file():
+        prev = read_record(target, "jepa_features")
+        if prev is None:
             legacy.append(rd.name)
             continue
-        prev = load_json(path)
-        enc = prev.get("encoder") if isinstance(prev, Mapping) else None
-        if isinstance(enc, Mapping):
-            classes.add(str(enc.get("class")))
-            if "class" not in encoding:
-                prev = {**prev, "encoder": {k: v for k, v in enc.items() if k != "class"}}
+        enc = prev["encoder"]
+        classes.add(enc["class"])
+        if "class" not in encoding:
+            prev = {**prev, "encoder": {k: v for k, v in enc.items() if k != "class"}}
         diffs = key_differences(prev, latent_source(rd, clip_len, encoding))
         if diffs:
             differ.append(f"{rd.name} ({', '.join(diffs)})")
     if legacy:
         raise RuntimeError(
-            f"jepa_features: latents in {out_dir} have no source record (<rollout>.source.json), so nothing shows "
-            f"they were made from this run's rollouts and encoder ({_listed(legacy)}). No latent was deleted or "
-            "overwritten. Run in a fresh workspace or move that folder aside."
+            f"jepa_features: latents in {out_dir} have no source record inside them, so nothing shows they were "
+            f"made from this run's rollouts and encoder ({_listed(legacy)}). No latent was deleted or overwritten. "
+            "Run in a fresh workspace or move that folder aside."
         )
     if differ:
         raise RuntimeError(
@@ -194,15 +257,17 @@ def encode_rollouts(
 ) -> dict[str, Any]:
     """Encode every rollout in ``rollout_dirs`` (skipping those whose ``.npz`` exists) and write
     ``norm.json`` over all of them. Stops early (``complete: false``) when ``budget`` says so.
-    ``encoding`` is the requested encoder (``kind``, ``kwargs``): each latent's source record is written
-    before the latent, and an existing latent is skipped only when its record matches this run's
-    (``check_latents``, done before anything is encoded). Each rollout is encoded from a private copy of the
-    files it is read from (``generation.snapshot``), checked against the rollout's state, and its record is
-    hashed from that copy, so the record describes the files the latent was made from even when the rollout's
-    folder changes meanwhile; a rollout whose files no longer match its state is refused (``RuntimeError``) and
-    neither a latent nor a record of it is written. A latent is replaced only after the new one is encoded: the
-    old latent goes, then the new record is written, then the new latent, so an encode that fails keeps the old
-    latent and its record, and a cut-off overwrite never leaves an old latent under a new record."""
+    ``encoding`` is the requested encoder (``kind``, ``kwargs``): each latent carries its source record as one
+    more array (``source_record``) of the same file, written in one save, and an existing latent is skipped only
+    when its record matches this run's (``check_latents``, done before anything is encoded). Each rollout is
+    encoded from a private copy of the files it is read from (``generation.snapshot``), checked against the
+    rollout's state, and its record is hashed from that copy, so the record describes the files the latent was
+    made from even when the rollout's folder changes meanwhile; a rollout whose files no longer match its state
+    is refused (``RuntimeError``) and no latent of it is written. No latent is ever deleted. With
+    ``skip_existing`` a latent is put in place only where none is (``io.save_npz_new``): one that arrived while
+    this run encoded is kept when its record equals this run's and stops the run otherwise. Without it a latent
+    is replaced by one atomic rename after the new one is encoded and written, so an encode or a save that fails
+    leaves the old latent whole."""
     budget = budget or TimeBudget.unlimited()
     out_dir.mkdir(parents=True, exist_ok=True)
     full = {**encoding, "class": type(encoder).__name__}
@@ -233,9 +298,18 @@ def encode_rollouts(
         if not np.isfinite(d["z"].astype(np.float32)).all():
             n_nonfinite += 1
             log.warning("non-finite latents in %s", rd.name)
-        target.unlink(missing_ok=True)  # an overwrite: the old latent goes before the new record
-        save_json(source_path(out_dir, rd.name), source)
-        save_npz(target, **d)
+        arrays = {**d, RECORD: np.array(json.dumps(source, sort_keys=True))}
+        if not skip_existing:
+            save_npz(target, **arrays)  # an overwrite: one atomic rename, after the encode and the write
+        elif not save_npz_new(target, **arrays):
+            if read_record(target, "jepa_features") != source:
+                raise RuntimeError(
+                    f"jepa_features: a latent of {rd.name} arrived in {out_dir} while it was encoded, and it was "
+                    "not made from this run's rollout and settings. Nothing was deleted or overwritten. Run in a "
+                    "fresh workspace or move that folder aside."
+                )
+            log.warning("a latent of %s arrived while it was encoded, made from the same inputs: kept", rd.name)
+            continue
         done += 1
         if done == 1 or done % 25 == 0:
             log.info(
@@ -270,32 +344,6 @@ def encode_rollouts(
 VERIFIED = "every latent's source record matches a finished rollout of the rollouts input"
 
 
-def _record(latent_dir: Path, name: str, stage: str) -> dict[str, Any]:
-    """The source record of latent ``name``, with every field of a record: ``RuntimeError`` when it is not one."""
-    path = source_path(latent_dir, name)
-    try:
-        rec = load_json(path)
-    except ValueError:
-        rec = None
-    ok = isinstance(rec, Mapping) and rec.get("schema") == SOURCE_SCHEMA
-    clip = rec.get("clip_len") if ok else None
-    enc = rec.get("encoder") if ok else None
-    files = rec.get("rollout_files") if ok else None
-    ok = ok and isinstance(clip, int) and not isinstance(clip, bool) and clip > 0
-    ok = ok and isinstance(enc, Mapping) and isinstance(enc.get("kind"), str)
-    ok = (
-        ok and isinstance(enc, Mapping) and isinstance(enc.get("kwargs"), Mapping) and isinstance(enc.get("class"), str)
-    )
-    ok = ok and isinstance(files, Mapping) and bool(files)
-    ok = ok and isinstance(files, Mapping) and all(isinstance(k, str) and isinstance(v, str) for k, v in files.items())
-    if not ok:
-        raise RuntimeError(
-            f"{stage}: {path} is not a {SOURCE_SCHEMA} record. Nothing was read or changed. Run jepa_features again "
-            "in a fresh workspace."
-        )
-    return dict(rec)
-
-
 def verify_latents(latent_dir: Path, rollout_dirs: list[Path] | None, stage: str) -> tuple[bool, str]:
     """The check of a stage that reads the latents of a ``jepa_features`` input: every latent there must have
     a source record matching a finished rollout of the ``rollouts`` input it reads beside them (``check_latents``,
@@ -311,7 +359,9 @@ def verify_latents(latent_dir: Path, rollout_dirs: list[Path] | None, stage: str
         reason = "no latent in the jepa_features input, so none was checked"
         log.warning("%s: %s", stage, reason)
         return False, reason
-    recorded = [n for n in names if source_path(latent_dir, n).is_file()]
+    found = {n: read_record(latent_dir / f"{n}.npz", stage) for n in names}  # every record is checked
+    records = {n: r for n, r in found.items() if r is not None}
+    recorded = sorted(records)
     if not recorded:
         reason = f"the {len(names)} latents have no source record (legacy features, made before records existed)"
         log.warning("%s: %s; they are read unverified", stage, reason)
@@ -323,7 +373,6 @@ def verify_latents(latent_dir: Path, rollout_dirs: list[Path] | None, stage: str
             f"{_listed(bare)}), so some come from another run. Nothing was read or changed. Use features made in "
             "one run, or run jepa_features again in a fresh workspace."
         )
-    records = {n: _record(latent_dir, n, stage) for n in recorded}
     clip_lens = sorted({int(r["clip_len"]) for r in records.values()})
     if len(clip_lens) > 1:
         raise RuntimeError(
@@ -353,16 +402,15 @@ def verify_latents(latent_dir: Path, rollout_dirs: list[Path] | None, stage: str
     return True, VERIFIED
 
 
-def encoding_differences(latent_dir: Path, clip_len: int, encoding: Mapping[str, Any]) -> list[str]:
+def encoding_differences(latent_dir: Path, clip_len: int, encoding: Mapping[str, Any], stage: str) -> list[str]:
     """How the ``clip_len`` and encoder the latents were made with (their source records, one of each as
     ``verify_latents`` checked) differ from a reader's own ``clip_len`` and ``encoding`` (``kind``, ``kwargs``,
     ``class``): the comparison ``check_latents`` makes between runs of ``jepa_features``. Empty when they agree or
     no latent has a record."""
     names = sorted(p.stem for p in latent_dir.glob("*.npz")) if latent_dir.is_dir() else []
-    first = next((n for n in names if source_path(latent_dir, n).is_file()), None)
-    if first is None:
+    rec = next((r for n in names if (r := read_record(latent_dir / f"{n}.npz", stage)) is not None), None)
+    if rec is None:
         return []
-    rec = load_json(source_path(latent_dir, first))
     diffs: list[str] = []
     if int(rec["clip_len"]) != int(clip_len):
         diffs.append(f"clip_len {int(rec['clip_len'])} in the latents' records, {int(clip_len)} here")

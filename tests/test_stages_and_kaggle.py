@@ -236,8 +236,7 @@ def _features_parent(tmp_path: Path) -> tuple[Workspace, Path]:
     """A workspace where ``jepa_features`` runs as the parent of two shard children over a finished rollouts stage
     whose one rollout is encoded already (the parent's own encoding has nothing to do). A rollouts input with no
     finished rollout stops the stage before it launches anything (Codex round 3)."""
-    from world2.common.io import save_json
-    from world2.jepa.features import latent_source, source_path
+    from world2.jepa.features import RECORD, latent_source
 
     ws = Workspace(tmp_path)
     ro = ws.stage_dir("rollouts", "s")
@@ -249,8 +248,8 @@ def _features_parent(tmp_path: Path) -> tuple[Workspace, Path]:
     d = ws.stage_dir("jepa_features", "s", create=False)
     latents = d / "latents"
     latents.mkdir(parents=True)
-    np.savez(latents / "r00000.npz", z=np.zeros((2, 4), np.float32))
-    save_json(source_path(latents, "r00000"), latent_source(rd, 16, {"kind": "auto", "kwargs": {}, "class": "X"}))
+    source = latent_source(rd, 16, {"kind": "auto", "kwargs": {}, "class": "X"})
+    np.savez(latents / "r00000.npz", z=np.zeros((2, 4), np.float32), **{RECORD: np.array(json.dumps(source))})
     return ws, d
 
 

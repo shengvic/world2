@@ -130,6 +130,33 @@ def save_npz(path: Path | str, **arrays: np.ndarray) -> None:
     _atomic_write(Path(path), _w)
 
 
+def save_npz_new(path: Path | str, **arrays: np.ndarray) -> bool:
+    """`save_npz` that never replaces a file: the arrays are written to a temporary file beside ``path`` and put
+    in place with a hard link, which fails when ``path`` exists. Returns False, with ``path`` untouched, when a
+    file was there (one that arrived while the arrays were made). Where the file system has no hard links the
+    file is put in place with a rename after a check that ``path`` is absent, and a file that arrives between
+    the check and the rename is replaced."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    os.close(fd)
+    try:
+        with open(tmp, "wb") as f:
+            np.savez_compressed(f, **arrays)  # type: ignore[arg-type]
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            return False
+        except OSError:  # no hard links here
+            if path.exists():
+                return False
+            os.replace(tmp, path)
+        return True
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 def load_npz(path: Path | str) -> dict[str, np.ndarray]:
     with np.load(Path(path), allow_pickle=False) as z:
         return {k: z[k] for k in z.files}

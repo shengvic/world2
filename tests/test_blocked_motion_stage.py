@@ -538,13 +538,13 @@ def test_the_checkpoints_rollouts_must_be_finished(upstream: Path, tmp_path: Pat
     """Round 3 (P2-3): tuning opens the rollouts the checkpoint names for training and validation by name, so
     those names go through the finished-rollout check. Latents with no source record (read unverified) and the
     validation rollout r00002 left unfinished: the stage stops and names it."""
-    from world2.common.io import load_json
+    from world2.common.io import load_json, load_npz, save_npz
     from world2.sim import generation as gen
 
     prep = tmp_path / "prep"
     shutil.copytree(upstream, prep)
-    for p in (prep / "artifacts" / "jepa_features" / SCENE / "latents").glob("*.source.json"):
-        p.unlink()
+    for p in (prep / "artifacts" / "jepa_features" / SCENE / "latents").glob("*.npz"):
+        save_npz(p, **{k: v for k, v in load_npz(p).items() if k != "source_record"})
     ro = prep / "artifacts" / "rollouts" / SCENE / "rollouts"
     gen.mark(ro / "r00002", gen.generation_digest(load_json(ro / gen.GENERATION_FILE)), complete=False)
     with pytest.raises(RuntimeError, match=r"not all finished rollouts of this run's input \(r00002\)"):

@@ -5,6 +5,7 @@ reuse checks refuse without writing, and the latent check names what differs."""
 from __future__ import annotations
 
 import inspect
+import json
 import re
 import shutil
 from collections.abc import Callable
@@ -17,8 +18,8 @@ import torch
 
 from world2 import stages
 from world2.common.config import load_yaml
-from world2.common.io import load_json, save_json, sha256_json
-from world2.jepa.features import check_latents, latent_source, source_path
+from world2.common.io import load_json, save_json, save_npz, sha256_json
+from world2.jepa.features import RECORD, check_latents, latent_source
 from world2.proxy.program import SceneProgram
 from world2.recon.gaussians import GaussianSet
 from world2.render.backend import get_renderer
@@ -389,11 +390,18 @@ def _latents(tmp_path: Path, n: int = 2) -> tuple[Path, list[Path]]:
         (rd / "rgb.mp4").write_bytes(bytes([i]) * 8)
         dirs.append(rd)
     out = tmp_path / "latents"
-    out.mkdir()
     for rd in dirs:
-        (out / f"{rd.name}.npz").write_bytes(b"z")
-        save_json(source_path(out, rd.name), latent_source(rd, 4, {**TINY, "class": "TinyEncoder"}))
+        _save_latent(out, rd, {**TINY, "class": "TinyEncoder"})
     return out, dirs
+
+
+def _save_latent(out: Path, rd: Path, encoder: dict[str, Any] | None) -> None:
+    """A latent of ``rd`` with its source record inside (none when ``encoder`` is None), as ``encode_rollouts``
+    writes it."""
+    arrays: dict[str, Any] = {"z": np.zeros((1, 1, 1), np.float16)}
+    if encoder is not None:
+        arrays[RECORD] = np.array(json.dumps(latent_source(rd, 4, encoder), sort_keys=True))
+    save_npz(out / f"{rd.name}.npz", **arrays)
 
 
 def test_latents_of_the_same_sources_pass(tmp_path: Path) -> None:
@@ -405,10 +413,11 @@ def test_latents_of_the_same_sources_pass(tmp_path: Path) -> None:
 
 def test_latents_name_the_rollout_file_that_changed(tmp_path: Path) -> None:
     out, dirs = _latents(tmp_path)
+    before = (out / "r00001.npz").read_bytes()
     (dirs[1] / "rgb.mp4").write_bytes(b"another video")
     with pytest.raises(RuntimeError, match=r"r00001 \(rollout_files\.rgb\.mp4\)"):
         check_latents(out, dirs, 4, TINY)
-    assert (out / "r00001.npz").read_bytes() == b"z"
+    assert (out / "r00001.npz").read_bytes() == before
 
 
 def test_latents_refuse_another_clip_len_or_encoder(tmp_path: Path) -> None:
@@ -423,7 +432,7 @@ def test_latents_refuse_another_clip_len_or_encoder(tmp_path: Path) -> None:
 
 def test_latents_of_two_encoder_classes_are_refused(tmp_path: Path) -> None:
     out, dirs = _latents(tmp_path)
-    save_json(source_path(out, "r00001"), latent_source(dirs[1], 4, {**TINY, "class": "HfVjepa2Encoder"}))
+    _save_latent(out, dirs[1], {**TINY, "class": "HfVjepa2Encoder"})
     with pytest.raises(RuntimeError, match="2 encoder classes"):
         check_latents(out, dirs, 4, TINY)
 
@@ -433,7 +442,7 @@ def test_orphan_and_unrecorded_latents_are_refused(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match=r"r00001.*training reads every latent"):
         check_latents(out, dirs[:1], 4, TINY)
     check_latents(out, dirs[:1], 4, TINY, orphans=False)
-    source_path(out, "r00000").unlink()
+    _save_latent(out, dirs[0], None)
     with pytest.raises(RuntimeError, match=r"no source record.*\(r00000\)"):
         check_latents(out, dirs, 4, TINY)
     assert (out / "r00000.npz").exists()

@@ -1238,7 +1238,7 @@ def _latents_read_with(
     from world2.jepa.features import encoding_differences
 
     own = {**_encoding(ctx), "class": type(enc).__name__}
-    diffs = encoding_differences(latent_dir, int(ctx.cfg.get("clip_len", 16)), own)
+    diffs = encoding_differences(latent_dir, int(ctx.cfg.get("clip_len", 16)), own, stage)
     if not diffs:
         return verified, reason
     note = "; ".join(diffs)
