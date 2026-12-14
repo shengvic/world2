@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-12-14 (§2 step 2: the source goes to a new folder of the run's own and nothing that exists is removed, the tarball must name the commit in `COMMIT`, where `COMMIT` is looked for, the pax comment and `COMMIT` catch a mistake and are no proof, `--source git` without a token clones anonymously, the recorded commit is git's `HEAD` or the dataset's declaration, rendering at a commit pins the source only with `world2-src` pinned; §3: `git_url` from `kaggle.yaml`, a stage file overriding it, git runs without the session's `GIT_*` variables and with no user or system configuration, the helper answers the git URL's host only, a token goes over https only, git's stderr is logged with the token masked, what the offline tests measure and what stays unverified); 2026-12-13 (§2 step 2: the stage records the commit of the source it ran, the `COMMIT` file is required, a failed or other git checkout stops the kernel; §3: `world2-src` holds `COMMIT`, the git path's token goes through a credential helper only); 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
+- **Last updated:** 2026-12-28 (§2: mounted sources that name different commits stop the kernel), 2026-12-14 (§2 step 2: the source goes to a new folder of the run's own and nothing that exists is removed, the tarball must name the commit in `COMMIT`, where `COMMIT` is looked for, the pax comment and `COMMIT` catch a mistake and are no proof, `--source git` without a token clones anonymously, the recorded commit is git's `HEAD` or the dataset's declaration, rendering at a commit pins the source only with `world2-src` pinned; §3: `git_url` from `kaggle.yaml`, a stage file overriding it, git runs without the session's `GIT_*` variables and with no user or system configuration, the helper answers the git URL's host only, a token goes over https only, git's stderr is logged with the token masked, what the offline tests measure and what stays unverified); 2026-12-13 (§2 step 2: the stage records the commit of the source it ran, the `COMMIT` file is required, a failed or other git checkout stops the kernel; §3: `world2-src` holds `COMMIT`, the git path's token goes through a credential helper only); 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -51,7 +51,16 @@ hand.
    (`WORLD2_COMMIT`, then the manifest's `commit`). `COMMIT` is looked for beside `world2-src.tgz`
    (or beside the extracted `world2/` folder), then in each folder above it up to the mounted
    dataset. A dataset without a `COMMIT` file, or with one
-   that is not a 40-character SHA, stops the kernel with exit 2 before the install. `git archive`
+   that is not a 40-character SHA, stops the kernel with exit 2 before the install.
+   The script takes the first source by name and never sees the kernel's dataset pin, so it asks
+   every mounted source for its commit (2026-12-15): when they name different commits the kernel
+   stops with exit 2 and the log names each folder with its commit, before anything is unpacked.
+   One dataset seen under two paths (compared by real path), or two datasets that name the same
+   commit, count as one source, and their content is not compared. A second mounted source with
+   no valid `COMMIT` now stops the kernel as well (before, only the first by name was read). The
+   stored logs show two mount layouts, `/kaggle/input/<slug>/` and
+   `/kaggle/input/datasets/<user>/<slug>/`; whether one session can show a dataset under both is
+   not known `[verify]`, which is why the rule compares commits and not path counts. `git archive`
    names the commit it archived on every file of the tarball (the pax `comment`); a tarball that
    names another commit than `COMMIT`, or none on some file, stops the kernel with exit 2 before it
    is unpacked. An extracted `world2/` folder carries no such name, so there the commit rests on
