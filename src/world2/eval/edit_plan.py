@@ -410,10 +410,10 @@ def _check_generation(path: Path, conf: dict[str, Any]) -> None:
     try:
         made = json.loads(record.read_text(encoding="utf-8"))["settings"]
         diffs = key_differences(made, RolloutSettings.from_cfg(conf).identity())
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as e:
-        raise ValueError(
+    except (OSError, ValueError, LookupError, TypeError, ArithmeticError, AttributeError, RuntimeError) as e:
+        raise ValueError(  # the kind of error only: its text can repeat a value of the config
             f"rollouts manifest {path}: its config cannot be compared with the generation record {record} "
-            f"({type(e).__name__}: {e})"
+            f"({type(e).__name__})"
         ) from None
     if diffs:
         more = f" and {len(diffs) - 8} more" if len(diffs) > 8 else ""

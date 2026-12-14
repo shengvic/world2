@@ -463,6 +463,24 @@ def test_rollouts_manifest_beside_an_unreadable_record_is_refused(tmp_path: Path
         eplan.rollouts_config_from_manifest(d)
 
 
+@pytest.mark.parametrize("bad", [{"cameras": []}, {"seed": "s3cr3t"}])
+def test_rollouts_manifest_with_settings_that_cannot_be_compared_is_refused(
+    tmp_path: Path, bad: dict[str, Any]
+) -> None:
+    """Review of the fix wave, P3: a failed rerun leaves a manifest with its own config, which may be one no
+    rollout can be made from. An empty camera list ended in ``ZeroDivisionError``, past the refusal ``world2
+    edit-plan`` turns into exit 2, and a bad value was repeated in the message. Every such config is the one
+    refusal, which names the kind of error and no value."""
+    from world2.eval import edit_plan as eplan
+
+    made = {"fps": 8, "duration_s": 3.0, "image_w": 64, "image_h": 64, "seed": 3}
+    d = _generation_record(tmp_path / "ro", made)
+    _rollouts_manifest(d / "manifest.json", {**made, **bad})
+    with pytest.raises(ValueError, match=r"manifest\.json.*cannot be compared") as e:
+        eplan.rollouts_config_from_manifest(d)
+    assert "s3cr3t" not in str(e.value)
+
+
 # ---- stage resilience ------------------------------------------------------------------------------------------
 
 

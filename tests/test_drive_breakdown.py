@@ -445,6 +445,12 @@ def test_out_spelled_through_the_run_folder_lands_where_it_points(tmp_path: Path
     assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
     assert (run.parent / "breakdown.json").is_file()
     assert {k: v for k, v in _tree(tmp_path).items() if not k.endswith("/breakdown.json")} == before
+    # review of the fix wave, P3: a spelling through folders that do not exist made them, inside the run folder
+    (run.parent / "breakdown.json").unlink()
+    out = run / "_history" / "0777" / ".." / ".." / ".." / "breakdown.json"
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
+    assert (run.parent / "breakdown.json").is_file()
+    assert {k: v for k, v in _tree(tmp_path).items() if not k.endswith("/breakdown.json")} == before
 
 
 def _tree(root: Path) -> dict[str, object]:

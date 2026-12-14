@@ -951,9 +951,11 @@ def test_no_latent_is_not_verified(tmp_path: Path) -> None:
 
 
 def test_readers_compare_encoders_as_features_does(tmp_path: Path) -> None:
-    """``jepa_features`` tops up latents made with ``seed: 7`` under ``seed: 7.0`` (equal values), so the stages that
-    read them take the folder as one encoder's and a reader configured either way finds no difference. A boolean is
-    never a number: ``seed: true`` beside ``seed: 1`` is two encoders."""
+    """Two records that spell one value two ways (``seed: 7`` and ``seed: 7.0``, as two config files can) are one
+    encoder's to ``check_latents``, so the stages that read them take the folder as one encoder's and a reader
+    configured either way finds no difference. The records here are written by hand: no run of ``TinyEncoder``
+    made them (it takes an integer seed). A boolean is never a number: ``seed: true`` beside ``seed: 1`` is two
+    encoders."""
     from world2.jepa.features import SOURCE_SCHEMA, encoding_differences, verify_latents
 
     d = tmp_path / "latents"
@@ -980,6 +982,22 @@ def test_readers_compare_encoders_as_features_does(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match=r"more than one encoder"):
         verify_latents(d, None, "jepa_train")
     assert encoding_differences(d, 4, record(True)["encoder"], "jepa_train") != []
+
+
+def test_a_reader_setting_given_as_a_tuple_is_the_list_the_record_holds(tmp_path: Path) -> None:
+    """Review of the fix wave, P3: a record is JSON, so ``grid: (4, 4)`` given in code is saved as ``[4, 4]``. The
+    reader compared its own tuple with that list, reported a difference between two equal spellings and the stage
+    wrote ``latents_verified: false``. A reader's setting is read as the record would hold it."""
+    from world2.jepa.features import SOURCE_SCHEMA, encoding_differences
+
+    d = tmp_path / "latents"
+    d.mkdir()
+    made = {"kind": "tiny", "kwargs": {"seed": 7, "grid": [4, 4]}, "class": "TinyEncoder"}
+    save_npz(d / "r00000.npz", z=np.zeros((2, 1, 3), np.float16))
+    files = {"rollout.npz": "0" * 64, "rgb.mp4": "1" * 64}
+    _set_record(d / "r00000.npz", {"schema": SOURCE_SCHEMA, "clip_len": 4, "encoder": made, "rollout_files": files})
+    assert encoding_differences(d, 4, {**made, "kwargs": {"seed": 7, "grid": (4, 4)}}, "jepa_train") == []
+    assert encoding_differences(d, 4, {**made, "kwargs": {"seed": 7, "grid": (4, 5)}}, "jepa_train") != []
 
 
 def test_every_latent_record_is_validated(tmp_path: Path) -> None:

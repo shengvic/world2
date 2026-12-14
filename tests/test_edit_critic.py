@@ -531,6 +531,7 @@ def test_resume_recomputes_on_changed_rollouts_config(env: Env, tmp_path: Path, 
     )  # fmt: skip
     assert spy.encoded, "the saved clips of the three-second config were reused"
     base, new = _pair_bytes(env.base), _pair_bytes(out)
+    assert set(new) & set(base), "no pair was made again under a name the saved run used"
     assert all(new[k] != base[k] for k in base if k in new)
 
 
@@ -541,6 +542,7 @@ def test_resume_recomputes_on_changed_pair_settings(env: Env, tmp_path: Path, ov
     out = _copy(env, tmp_path)
     env.run(out, **over)
     base, new = _pair_bytes(env.base), _pair_bytes(out)
+    assert set(new) & set(base), "no pair was made again under a name the saved run used"
     assert all(new[k] != base[k] for k in base if k in new)
 
 

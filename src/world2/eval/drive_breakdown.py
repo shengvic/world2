@@ -596,8 +596,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"refused: {exc}; nothing was written", file=sys.stderr)
         return 2
     if args.out:
-        save_json_strict(args.out, report)
-        print(f"{args.out}")
+        dest = args.out.resolve()  # the place _check_out judged: no folder of the spelling is made on the way
+        save_json_strict(dest, report)
+        print(f"{dest}")
     else:
         print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
     return 0

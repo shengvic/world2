@@ -444,7 +444,8 @@ def encoding_differences(latent_dir: Path, clip_len: int, encoding: Mapping[str,
         diffs.append(f"clip_len {int(rec['clip_len'])} in the latents' records, {int(clip_len)} here")
     from world2.eval.relocalize_real import key_differences
 
-    if key_differences(rec["encoder"], dict(encoding)):
-        made, mine = json.dumps(rec["encoder"], sort_keys=True), json.dumps(dict(encoding), sort_keys=True)
+    here = json.loads(json.dumps(dict(encoding)))  # as a record holds it: a tuple is the list it was written as
+    if key_differences(rec["encoder"], here):
+        made, mine = json.dumps(rec["encoder"], sort_keys=True), json.dumps(here, sort_keys=True)
         diffs.append(f"encoder {made} in the latents' records, {mine} here")
     return diffs
