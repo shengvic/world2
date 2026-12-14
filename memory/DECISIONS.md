@@ -1856,6 +1856,14 @@ The owner's instruction of 2026-12-07 decides the contract; this ADR records it.
   the added keys. Tests: `tests/test_planning_validity.py`, `tests/test_relocalize_real_resume.py`,
   `tests/test_report_correctness.py`.
 
+> Note 2026-12-14 (proposed; the owner has not ruled): `jepa_plan_eval` now asks its time budget before every
+> episode of the headline and of each ablation (`should_stop` passed to `plan_protocol`; review finding of
+> 2026-12-13 on `1f834eb`). This lifts the entry of "Limits, as built" that the headline had no stop check between
+> goals. An episode and its executed A* baseline are never cut. Under Decision 1, goals left unexecuted make the
+> manifest `partial`, and a headline with none completed is `not_measurable`; a complete headline with an ablation
+> the budget skipped is also `partial`. Thresholds, binding flags and `M4.planning`'s count are unchanged. Not
+> measured on a GPU. Rollback: revert `37be0a0` and `b606581`. The text above is unchanged.
+
 ## ADR-044 — ADR-042 restated: the S4 contract changes with their reach, failure modes, complete rollback and a recommendation each (proposed, 2026-12-07)
 
 **Context.** ADR-042 holds the decisions ADR-039 left open. A review of it on 2026-12-07 found eight gaps:
@@ -2947,6 +2955,15 @@ stay with its unit tests or be reverted with them. No stored report needs a migr
 > with an accepted ADR (rule 3). Rollback: delete the two keys, and the breakdown's module and test with them. The
 > text above is unchanged.
 
+> Note 2026-12-14: the note of 2026-12-12 says the drive breakdown "reads a pulled `jepa_plan_eval` run by where
+> the robot drove". On `living_room` that says more than the breakdown can show. Measured on the CPU (seed 0, proxy
+> v3): the default floor is 72 cells in 7 pieces, the largest 0.43 m² and 1.03 m across; of 293,192 admissible
+> start and goal pairs, 0.113 % admit a success that stays on the default floor, and 83.4 % start below the default
+> cut. So the `default_floor` and `added_floor` rates of one run cannot be compared, and the breakdown reports where
+> the robot drove, not whether the added floor carried the plan (`docs/03` §4.8). `M4.planning` on this place stays
+> "20 completed goals of seed 0 on the 0.005 grid" and is not comparable with the room or the garden. No ruling,
+> threshold, seed or setting changes. The text above is unchanged.
+
 ## ADR-049 — ADR-033 accepted: the browser viewer renders with Spark (accepted, 2026-12-12)
 
 **Context.** ADR-033 (proposed, 2026-11-17) chose Spark as the browser viewer's splat library from a bake-off of
@@ -2986,3 +3003,318 @@ confirms no threshold.
 - A change of library from here is a new ADR that supersedes this one. Its cost is as ADR-033 states it: one
   adapter file rewritten against `RenderBackend`, and the bake-off run again.
 - Rollback: that superseding ADR. This ADR changes no code, no config, no gate and no stored report.
+
+## ADR-050 — The review of `1f834eb`: kernel source and token, rollout and latent reuse, run records, and what the C3 B run on `living_room` can show (proposed, 2026-12-14)
+
+**Context.** On 2026-12-13 an independent review of `main` at `1f834eb` (ADR-048 C3 B, the planning evaluation, the
+drive breakdown and the four generated C3 B kernels) reported one P1, four P2 and one limit of the experiment. The
+owner asked for each to be reproduced, classified, fixed with a failing test first, and reviewed. All five were
+reproduced on the CPU and are confirmed:
+1. P1: a kernel's git fallback put `GH_TOKEN` in the clone URL and printed the command.
+2. P2: a failed fetch or checkout did not stop the kernel, and the stage recorded the requested commit whatever
+   source ran.
+3. P2: a rollouts run resumed or seeded from rollouts made with another coverage cut or another proxy and read
+   `done`; cached latents followed.
+4. P2: `jepa_plan_eval` did not ask its time budget between the goals of the headline.
+5. P2: the drive breakdown read the `metrics.json` of an earlier run beside the manifest of a failed rerun.
+The fixes are on the local branch `fix/review-1f834eb` (six merges and one commit on top of `1f834eb`; not pushed,
+no PR). Finding 4 changes no contract and is the note of 2026-12-14 under ADR-043. The other four change what a
+kernel, a rollouts folder, a latents folder and a stage folder promise, so they are written here for the owner's
+ruling, with the limit of the experiment (part D). Nothing here was run on a GPU, and nothing here accepts S4, a
+threshold or a gate.
+
+**Decision (proposed).** The code of parts A, B and C is built and tested on the CPU; it is not accepted, and a
+revert takes it out (Consequences). Part D is a proposal and is not built.
+
+**Part A — what a stage kernel guarantees about its source and the GitHub token (findings 1 and 2).**
+Built on `fix/kernel-source-identity` (`f150d56`, `cf790db`, `e9ffa55`); measured offline with a dummy token and local
+git, no token sent to any host.
+
+1. **The commit of the source is known, per source type.** Tarball (`world2-src.tgz`): the `COMMIT` file must hold a
+   40-character SHA and every member of the tarball must name that SHA in its pax `comment` (`git archive` of a commit
+   writes it), otherwise exit 2 before unpacking. Extracted folder (`world2/`): `COMMIT` alone. Git: clone, fetch and
+   checkout of the rendered commit, then `git rev-parse HEAD` must equal it. The stage records the commit of the
+   source it ran (`WORLD2_COMMIT`), with a `WARNING` line when it differs from the commit the kernel was rendered at
+   (a pinned or older `world2-src`).
+2. **The source folder is a new folder of the run's own** (`tempfile.mkdtemp`, under `/kaggle/tmp` when it exists,
+   otherwise the system temp folder): nothing that exists is removed and no earlier run's source mixes in; the git
+   path always clones. `git_url` comes from `configs/kaggle/kaggle.yaml`, a stage file overrides it.
+3. **The token** is read only on the git path, reaches git only in git's own environment through a credential helper
+   set for the git URL's host after an empty helper, and only over https (another scheme with a token exits 2). git
+   runs without the session's `GIT_*` variables, `SSH_ASKPASS`, and user or system configuration. git's stderr reaches
+   the log with the token replaced by `<GH_TOKEN>`.
+4. **Not guaranteed.** That GitHub accepts the user name `x-access-token` with a personal access token `[verify]`;
+   that Kaggle's git is 2.32 or newer, which `GIT_CONFIG_GLOBAL` needs `[verify]`; masking covers the token as
+   written, not a transformed form; an extracted `world2/` folder is trusted on its `COMMIT` file.
+5. **Migration.** A `world2-src` version whose tarball does not name its `COMMIT` commit on every member now stops the
+   kernel. Versions made by `make kaggle-src` archive a commit SHA and are inferred to pass; version 68 was not
+   downloaded to check. Kernels in `kaggle/kernels/` are kept as pushed and are not regenerated; a kernel rendered
+   before this change must be rendered again before a push. The fix reaches Kaggle only with a new `world2-src`
+   version (`make kaggle-src`, the owner's word) and its pin.
+
+Rollback: `git revert` of the three commits; nothing stored changes.
+
+**Part B — rollout and latent reuse (finding 3).**
+Built on `fix/rollout-compat` (`a387652`, `350b2d5`, `b41adca`, `5e35248`), merged as `b8d05fb`; round 3 on
+`fix/rollout-compat-r3` up to `46f6317`; round 4 there as `dc09209` (the latent's record inside the latent), `487b7f8`
+(a rollout made in a private build and installed by one rename), `90bdbf4` (one listing per stage; record-less latents
+held to finished names) and `5fca25e` (hand-given shards, the null coverage cut, NumPy settings, the `.npz` hash);
+round 5 as `980bfac` (a failed rollouts run is no input without a word, a shard child stops with its parent, late
+latents, a leftover's name, and what the checks are for). Measured on the CPU with SimRoom and the `thin_room`
+fixture. No GPU or multi-GPU run was made, so no GPU or multi-GPU behaviour is claimed. The fix changes no rollout's
+content: against `b8d05fb`, 10 SimRoom rollouts in 4 configurations give 92 hashed entries on each side, 82 byte for
+byte equal, and the 10 that differ are each rollout's `rollout_state.json` (measured at `5fca25e` and again at
+`980bfac`, 2026-12-14, where all 92 equal round 4's; every payload file and latent equal). The file list costs a hash
+of every file of a rollout at each check: 0.021 s for one rollout of 64 frames at 256x192 (6.35 MB) on an Apple M1
+Pro, about 21 s per pass over 1,000 rollouts there (measured for one, estimated for 1,000); the Kaggle CPU is not
+measured.
+
+1. **A rollouts folder has one generation.** Rollout `i` is a function of the proxy (scene program and splats by
+   content), the renderer and the content settings (seed, cameras, modes, the coverage mask and `coverage_min_frac`
+   when the mask is on, the `RolloutConfig` fields), and of the generator version `world2.rollout-generation/1`.
+   `rollouts/generation.json` records the key before the first rollout. The count, the sharding, the device count and
+   the time limit are operational and are not in the key. A resume and a top-up with the same key reuse the folder.
+   Any other key is refused. A NumPy scalar in the key reads as the value it holds, the run uses that same plain value
+   (round 5), and a non-finite number is refused. `coverage_min_frac` absent or null is the default 0.1, by one helper
+   in the rollouts, planning and blocked-motion stages. Nothing is deleted, overwritten or copied on a refusal made at
+   the checks before the first copy or render.
+2. **A rollout appears under its name whole, or not at all.** A writer (rendering and seed copy alike) makes the
+   rollout in a private build folder beside the rollouts (`rollouts/.rNNNNN.<16 hex>.tmp`), checks it, writes its
+   finished state into it (`rNNNNN/rollout_state.json`, `world2.rollout-state/2`: the folder's generation digest, the
+   rollout's own name, and every file with its hash; a `.npz` by its arrays with full dtype and own shape, any other
+   file by its bytes) and gives it its name with one rename onto a free name or an empty folder. No code writes an
+   unfinished state, and no code deletes or overwrites anything under a rollout's name. A name already held by a
+   finished rollout of this generation is kept and the build dropped; anything else there stops the writer. A rollout
+   is finished only when its state is finished, names the folder, carries this generation's digest, and the files on
+   disk equal the list; in a recorded folder every other non-empty rollout folder stops the run and names the rollout
+   and the files. A killed writer leaves its build: no reader lists it, no code deletes it, the stage counts it
+   (`leftover_builds`; only a folder with a build's name) and logs it. No shipped artifact carries a state file, so no
+   migration is owed.
+3. **One rule for every path.** Local resume, seeding from an input root, shard children and the parent that finishes
+   after them check the same key and the same states. A run that already holds every rollout it is to make consults no
+   input root. Otherwise seeding has one source per run: the first input root, other than the run's own folder, that
+   holds a non-blank rollout folder in the range the run wants. That root must record the same key and hold no rollout
+   of another generation, without a state, or whose files differ from its list; it is read whole before the first
+   copy. Only the finished rollouts the run lacks, in its range, are copied, each through a build checked against its
+   source's list. A child launched by the sharded parent (`shard_child`) checks the record and its own rollouts and
+   never writes the record. A run given `shard` and `n_shards` by hand is an ordinary run of its share: it claims the
+   folder, seeds and makes only that share, and reads `complete` against it, while `requested` stays the whole count.
+   A rollout cut off by the time limit is not counted, and the action statistics read finished rollouts only. A shard
+   child stops when its parent does (round 5): its budget is the parent's remaining working time with no margin of its
+   own, and a parent whose budget says stop launches no child. Before, on `main` too, a child could start a rollout or
+   a latent after the parent's stop, which the single-device path never did.
+4. **Latents carry their source, and are made from what they name.** The record is the array `source_record` inside
+   `latents/<rollout>.npz` (`world2.latent-source/2`): the encoder (`kind`, `kwargs`, `class`), the clip length and
+   the hashes of the rollout files encoded. Latent and record are one file from one atomic save; the round-3 sidecar
+   is neither written nor read. `jepa_features` lists its rollouts input once, encodes each rollout from a private
+   copy held to that listing (the folder's class, the record's digest, the rollout's listed files), and takes both the
+   record and the latent from the copy. A recorded rollout that loses its state or its folder's record after the
+   listing stops the stage; it is not read as legacy. No latent is ever deleted: with `skip_existing` a latent is put
+   in place only where none is, and an overwrite is one atomic replace after the encode. A cached latent is reused
+   only when its record equals the one the rollout on disk gives; one that arrives during the run for a rollout not
+   yet reached is held to the same check before it is skipped (round 5). A rollouts input with no finished rollout
+   stops `jepa_features` before it writes anything, on one device and on several. The parent of a multi-device run
+   that recovers latents itself writes the normalization and its metrics as a single-device run does.
+5. **Consumers say what they checked.** `jepa_train`, `jepa_plan_eval` and `blocked_motion` read every record whole
+   with one strict reader (the schema, exactly the four fields, a positive integer `clip_len`, the encoder fields,
+   `rollout_files` naming `rollout.npz` and the RGB with sha256 digests) and refuse a folder whose records name more
+   than one `clip_len` or encoder. They record `latents_verified` and `latents_reason`. `latents_verified` is true
+   only when every latent was checked against a finished rollout of the rollouts input. It is false, with the reason,
+   when there is no latent, no record on any latent (legacy features), or no rollouts input. Planning and blocked
+   motion also compare the records' `clip_len` and encoder with the ones they encode with; a difference makes
+   `latents_verified` false with the reason and the stage goes on, because a committed configuration differs today
+   (SimRoom: features at `clip_len` 8, planning at 16). `blocked_motion` stops when a rollout its checkpoint names is
+   not a finished rollout of its rollouts input. The refiner lists finished rollouts only. A rollouts input whose
+   manifest reads `failed` is refused by every stage that reads rollouts (round 5): a refused or broken rerun keeps
+   the files of the run before under a manifest that is not theirs, and before this `jepa_features` and `jepa_train`
+   went on and read `done`. The word `accept_failed_rollouts: true` reads the finished rollouts the folder holds; the
+   reader's own checks still run and its manifest records the input's status and the setting. `running` and `partial`
+   inputs are read as before. Stages other than rollouts are not covered (part C names the wider work).
+6. **Legacy policy (the owner rules).** A rollouts folder with no `generation.json` and no state file (every folder
+   stored before this change) is read as legacy by its consumers, and is never extended: a resume, a top-up or a seed
+   copy into or from it is refused. A folder with state files and no `generation.json` is not legacy and stops the
+   writer and every reader that lists its input. Legacy latents (no record inside any latent, which is every features
+   run stored today) are read with `latents_verified` false; beside a recorded rollouts input each must still bear the
+   name of a finished rollout of that input, else the stage stops; beside a legacy rollouts input the old rule stays.
+   `jepa_features` does not reuse a legacy latent: it stops and names it. A folder that mixes latents with and without
+   records is refused. No stored artifact is rewritten.
+7. **What the checks are for, and their limits.** The checks stop one actor's stale reuse across runs: a changed
+   setting, a changed proxy, a half-made rollout, a latent of another rollout. They are not a defence against another
+   process that changes a folder while a stage works in it; the stage lock covers that where the filesystem locks, and
+   Kaggle inputs are read-only mounts. Four review rounds each found more ways for a concurrent or hostile actor to
+   pass, and that premise is not attainable on a filesystem without locks, so the items of the fourth review that need
+   such an actor are recorded here and in `docs/01` §6.4, not fixed. Not in the key and not checked:
+   - Runtime dependencies. Whether ffmpeg is present switches the videos between H.264 and PNG frames. The MuJoCo,
+     OpenCV, Torch and NumPy versions can move poses and pixels. None of these is in the key. A run on another runtime
+     that makes the same file names with other content, into a fresh folder, is not detected.
+   - Encoder weights. The record names the encoder's configuration and class, not its weights.
+   - `latents/norm.json` has no source binding. A checkpoint is not bound to the features it was trained on.
+   - Readers by name do not read a rollout's state: the window dataset's label fallback (`jepa/data.py`), the
+     blocked-motion calibration and named rollouts (`eval/blocked_motion.py`), the planning stage's critic and
+     held-out reads, `eval/jepa_metrics.py`, and the viewer's track export (`viewer/tracks.py`, which reads any folder
+     with `rollout.npz`, `cameras.json` and `meta.json` and matches it by `program_sha` only). They run inside a stage
+     that listed its rollouts input at its start when it has one; a rollout changed after that listing is not seen.
+   - An input changed while a stage runs is not locked and not read again, apart from the per-rollout check that
+     `jepa_features` makes against its listing.
+   - Two writers in one folder at once are not locked out where the filesystem takes no lock. A rollout is then still
+     whole and of one generation, but a writer of generation A that read the record just before a run of generation B
+     replaced it can install a whole rollout of A under B's record; B's writer then stops on it and readers skip it
+     with a warning.
+   - Not measured on Kaggle `[verify]`: the rename of a folder onto a free or empty name, the hard link that puts a
+     latent in place (the fallback where no hard link is taken has a check-then-replace window), `flock`.
+   - Leftover builds travel with a kernel's output and with a promoted dataset until someone deletes them. Any file
+     added to a finished rollout (a Finder `.DS_Store` among them) reads as extra and stops the run; it is not
+     removed. An empty folder inside a rollout is not listed.
+   - `splats_content_sha256` keeps its earlier dtype and shape pattern; the full-dtype rule is the `.npz` hash's.
+   - The features stage still reads a hand-given shard as a child (it checks latents, encodes its share and writes its
+     shard metrics); the round-4 rule for a hand-given shard is the rollouts stage's.
+   - The private copy that `jepa_features` encodes from is made in the system's temporary folder; its free space on
+     Kaggle is not measured.
+   - From the fourth review, left as they are: the build check runs when a rollout is made, not when a finished one is
+     resumed, seeded or read (those are held to their file lists); a frame folder passes with any entry and a video
+     with any non-zero size; symbolic links are refused only where the writer meets them in a recorded folder; the
+     sharded features children list their input independently; a consumer opens a latent again after `verify_latents`;
+     a latent whose arrays are replaced while its record is kept passes; the refiner's `LatentCache` is an unsigned
+     local cache; the refiner lists only rollouts with both videos; the features parent writes the normalization twice
+     after a recovery. `write_mp4` removing a video at its target before it writes PNG frames is intended (added by
+     this change; it runs inside a build folder).
+   - Where no hard link is taken, a latent is put by an exclusive create of the name and one replace; a crash between
+     the two leaves an empty file under the name, which no reader takes for a latent (opening it fails).
+
+Migration: no stored artifact changes. The rollouts kernel pushed on 2026-12-12 ran source `1f834eb` and its output is
+(inferred, not downloaded) a legacy folder: readable by its consumers, never extended. A C3 B run that is to carry a
+generation record needs a new `world2-src` version and re-rendered kernels.
+
+Rollback: `git revert -m 1` of the merges. Folders written meanwhile carry `generation.json`, state files and possibly
+leftover build folders that older code ignores (inferred; check before relying on it). Latents written meanwhile carry
+a `source_record` array that the code before `b8d05fb` ignores when it opens arrays by name (measured for the readers
+on this branch; inferred for older code).
+
+**Part C — run records in a stage folder (finding 5).**
+Built on `fix/drive-breakdown-integrity` (`6597935`, `7e710ce`, `0906060`); measured on the CPU with synthetic stages
+and on the stored `living_room` planning run of 2026-12-04, read only.
+
+1. **A record is a manifest and the metrics it names.** A stage that ends writes `metrics_sha256` (the SHA-256 of
+   `metrics.json` as written) into `manifest.json`. `read_run_record` is the one reader that ties the two. It refuses:
+   a manifest that is not a JSON object; a manifest whose `metrics` is present and not an object; a status other than
+   `done` or `partial`; a missing `metrics.json`; a `metrics_sha256` that is not 64 lowercase hex characters or does
+   not match the file; a copied scalar that differs from the file; and a status that contradicts the file's `complete`
+   (a run writes `partial` exactly when `complete` is false).
+2. **Legacy records** (no `metrics_sha256`: every record stored before this change) are read only when at least one
+   scalar copied into the manifest matches `metrics.json`. The reader says so: tied by scalars, not by digest. Copied
+   scalars do not prove that the per-goal records or the manifest's `config` belong to the same run, and a consumer
+   must carry that into what it writes (the drive breakdown writes `verified.metrics_sha256: false` and a caveat). A
+   legacy record with no copied scalar is refused.
+3. **A kill can leave `metrics.json` beside a `running` or `failed` manifest.** That is not a record; readers that use
+   `read_run_record` refuse it. `partial` is a record and is read with its incompleteness stated.
+4. **History.** Before a run writes, the folder's last record moves to `_history/<NNNN>/`: `manifest.json`,
+   `metrics.json` and the shard summaries `shard<N>_metrics.json`, so a rerun's parent reads no summary of the run
+   before. Moves only; nothing there is deleted or rewritten; `find_input` and resume do not see it; `world2 kaggle
+   promote` leaves it out. A move cut short leaves `_history/.incoming`, which the next run files.
+5. **One run per stage folder.** A run holds an exclusive, non-blocking lock on the stage folder; a second run on the
+   same folder stops before it moves or writes anything. The launcher passes the locked descriptor to each shard
+   child, so the folder stays held while any child runs, past its parent too. Where the folder cannot be opened or
+   takes no lock the run goes on with a warning. A shard child is a run of `rollouts` or `jepa_features` whose config
+   reads `shard_child: true`, a key only `_launch_shards` sets: it writes no record and moves nothing. Any other run,
+   `n_shards` given by hand or not, is an ordinary locked, recorded run. Nothing stops a hand-set `shard_child=true`.
+6. **The edit index** carries an earlier entry only when its `complete`, `source_unchanged` and `gates` equal the
+   entry's `metrics.json` on disk; otherwise the stage stops before any write. The entry carries no digest of the
+   edit's identity (not built).
+7. **The drive breakdown** reads a run only through `read_run_record` and refuses a run manifest whose `config` is
+   missing or not an object. It loads the proxy program and splats from the bytes it hashed and hashes both files and
+   the proxy manifest again after the load; a change refuses the run. It states under `verified` what was checked
+   (`metrics_sha256`, `metrics_scalars`, `proxy_content`, `timing`) and lists a caveat for each thing it could not
+   check. `--out` is refused when it is a symbolic link, when it lies in the run folder, the proxy folder, the stage
+   folder above a `_history` entry or any `_history` folder (compared by device and inode, so a case alias or a linked
+   folder counts), or when it is another name of an input file. A refusal exits 2 and writes nothing.
+8. **Not covered (wider work, not built).** These readers still read `metrics.json` or `manifest.json` without
+   `read_run_record`: `world2.eval.report.collect`, `world2 report --add-artifacts`, the capture and GPU-hour
+   collection in `report.py`, the eval stage's own report, the blocked-motion replay, the viewer's edited export, the
+   carried scan summary of the edit stage, the merge path of `kaggle output` (which copies `_history` back), and
+   `find_input`, which returns a folder of any status. Acceptance evidence is hashed by path in the evidence map, so a
+   report names the bytes it read; it does not check that the manifest beside them is of the same run. A shard child
+   that exits nonzero does not fail the parent: the parent encodes or renders what is left and its record shows the
+   failure only in `shard_exit_codes`.
+9. **Not measured.** Real multi-GPU shard children under `_launch_shards`; `flock` and `pass_fds` on Kaggle's
+   `/kaggle/working`; power-loss durability of the moves.
+
+Migration: no stored record changes. Of 298 records under `out/` (the worker's scan, the same at `7e710ce` and
+`0906060`), 214 read as legacy with at least one matching scalar, none is hash-bound, and 84 are refused under the old
+rules and the new alike (77 done, 5 failed and 2 running, each with no `metrics.json`).
+
+Rollback: `git revert` of the branch's three commits; `_history` folders written meanwhile stay and are ignored by the
+older code's `find_input` (inferred from the folder name not being a stage output; check before relying on it).
+
+**Part D — a density-stratified diagnostic for `living_room`, exploratory, never gate evidence (not built).**
+What the review measured and this work reproduced (CPU, seed 0, proxy v3): at the default cut the place keeps 0.72 m²
+of free floor in 7 pieces and seed 0 samples 0 of 20 goals; at 0.005 it keeps 20.52 m² and samples 20 of 20, with
+executed A* 20 of 20. One of the 20 episodes starts on default floor, and 0.113 % of the 293,192 admissible pairs
+admit a success that stays on it. So one C3 B run cannot compare default floor with added floor
+(`docs/03` §4.8, the note of 2026-12-14 under ADR-048). `M4.planning` stays valid as "20 completed goals of seed 0
+on the 0.005 grid", and is not comparable with the room or the garden. A diagnostic that could say more:
+- Question: does the plan succeed less often where the splat is sparse?
+- Design: two strata by the executed A* path, dense (at least 80 % of the path in bands A or B) and sparse (at most 20
+  %), matched on route length within 0.1 m; the 20 frozen pairs excluded; a new seed; headline and `gt` only; n = 50
+  per stratum; Wilson interval per stratum and Newcombe for the difference.
+- Power (computed): 0.8 vs 0.55 gives 0.77; 0.9 vs 0.6 gives 0.95; 0.9 vs 0.7 gives 0.72; 0.7 vs 0.4 gives 0.88.
+- Limits: on the CPU pilot the strata differ in clearance (0.137 m dense, 0.17 m sparse) and executed A* reads 43/50
+  dense against 48/50 sparse, so density is confounded with clearance; one place, one proxy; no result of it enters a
+  gate, a report verdict or a threshold.
+- Cost: 1.5 to 3.0 GPU hours `[estimate]`. `S4.gpu_hours` reads 2.254 of 6; C3 B takes about 2.1 h `[estimate]`, which
+  leaves about 1.6 h, so the diagnostic may not fit under the ceiling after C3 B.
+- To build (not built): a config key for a fixed pair list passed as `episodes=` to `plan_protocol`, a committed
+  generator of the list, one test.
+- Rollback: delete the key, the generator and the test; no stored evidence is touched.
+- Recommendation: run C3 B first as ruled; decide on the diagnostic after reading its drive breakdown.
+
+**What the owner rules.**
+1. **Part A.** Whether a `world2-src` tarball that does not name its `COMMIT` commit on every member stops the
+   kernel, and the new source folder per run. Recommended: yes.
+2. **Part B, item 6.** The legacy policy: a rollouts folder with no record is read and never extended, and
+   `jepa_features` does not reuse a latent with no record. Recommended: yes.
+3. **Part B, item 5.** The refusal of a rollouts input whose manifest reads `failed`, and the key
+   `accept_failed_rollouts`. Recommended: yes.
+4. **Part B, item 3.** A shard child's budget is its parent's remaining working time. This changes behaviour that
+   `main` has today on two T4s and was not measured on a GPU. Recommended: yes, and read the first two-GPU run's
+   log for it.
+5. **Part C.** The run-record rules, `_history` and one run per stage folder. Recommended: yes; the readers of
+   item 8 are later work.
+6. **Part D.** Whether to build and run the diagnostic. Recommended: decide after reading the C3 B drive breakdown.
+7. **The rollouts kernel already run.** `world2-rollouts-living-room-c3b-v1` (pushed 2026-12-12 on the owner's
+   word) reads complete; it ran the source of `1f834eb` (pin 68) and mounted the proxy output only, so it resumed
+   and seeded from nothing (inferred from its metadata; its output was not downloaded). Its folder is legacy under
+   item 6. Either the chain goes on from it, and every later stage reads `latents_verified` false, or the rollouts
+   run again from the fixed source, and the chain carries its records. Recommended: run them again; the cost is one
+   more rollouts session on the free T4, not measured here.
+
+**Alternatives.**
+- **Fix only the P1 and leave the rest as documented limits:** not taken; findings 2, 3 and 5 each let a run read
+  `done` on inputs it did not have.
+- **Finding 3 by deleting or regenerating whatever does not match:** not taken; no stored artifact is deleted or
+  rewritten to pass a check, a refusal names the files and changes nothing.
+- **A config hash over the whole stage config in place of a generation key:** not taken; the count, the sharding,
+  the device count and the time limit would then refuse every resume and top-up.
+- **Defend rollout and latent folders against a concurrent or hostile writer:** not taken. Four review rounds each
+  found another way past, and the premise does not hold on a filesystem without locks. The checks are for one
+  actor's stale reuse across runs (part B, item 7).
+- **Change the seed, the goal sampling or the coverage cut so the C3 B run can compare floors:** not taken; the
+  protocol is frozen and the cut is the owner's ruling (ADR-048). Part D is a separate, exploratory run.
+- **Regenerate the committed kernels under `kaggle/kernels/`:** not taken; they are kept as pushed. A kernel is
+  rendered again when it is pushed.
+
+**Consequences.**
+- The fix reaches Kaggle only with a new `world2-src` version (`make kaggle-src`) and kernels rendered again, both
+  on the owner's word. Until then a pushed kernel runs the old template and the old source.
+- Stored artifacts: none is changed. Every stored rollouts folder, latents folder and stage record is legacy under
+  parts B and C and is read as the parts say.
+- A local `out/e2e` made before this change is a legacy rollouts folder, so `make e2e-cpu` on it stops at the
+  rollouts stage; it runs in a new output folder.
+- Not verified: any GPU or multi-GPU path, Kaggle's filesystem (`flock`, a folder rename onto a free name, hard
+  links, `/kaggle/tmp`), Kaggle's git version, and GitHub's acceptance of the credential helper's user name. Each
+  is marked in its part.
+- The review rounds are in the session log entry of 2026-12-14; what they left open is part B item 7 and part C
+  item 8.
+- Rollback: `git revert -m 1` of the merges on `fix/review-1f834eb`, part by part (`b616bd6` A, `cad16f1` the
+  budget, `51636cf` C, `b8d05fb` and `aac411d` B, `70a3c57` the docs of part D) and of `3e3f96a`. Folders written
+  meanwhile keep `generation.json`, state files, `_history` and latents with a `source_record`; the older code
+  ignores them (inferred, as parts B and C say).
