@@ -54,6 +54,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import shutil
 import zipfile
@@ -127,7 +128,7 @@ class RolloutSettings:
             modes=tuple(cfg.get("modes", DEFAULT_MODES)),
             coverage_mask=bool(cfg.get("coverage_mask", True)),
             coverage_min_frac=coverage_cut(cfg),
-            rollout={k: v for k, v in cfg.items() if k in fields and k not in ("camera", "seed")},
+            rollout=_plain({k: v for k, v in cfg.items() if k in fields and k not in ("camera", "seed")}),
         )
 
     def config(self, i: int) -> RolloutConfig:
@@ -191,6 +192,22 @@ def canonical(key: Mapping[str, Any]) -> dict[str, Any]:
     number is refused (``RuntimeError`` naming the field): NaN equals nothing, not even itself, so a key holding
     one could neither be resumed nor refused."""
     return dict(_canonical(key, ""))
+
+
+def _plain(obj: Any) -> Any:
+    """A setting as the plain Python value its key records, which is also what a shard child reads from its JSON
+    config. A setting may arrive as a NumPy scalar, and the rollout has to be made from the number in the key:
+    ``np.float32(0.85)`` at 10 fps is 8 frames in ``float32`` arithmetic and 9 as a child reads it. Nothing else
+    changes: a Python value, an integral float included, stays as it is."""
+    if isinstance(obj, np.generic):
+        return obj.item()
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    if isinstance(obj, Mapping):
+        return {k: _plain(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(_plain(v) for v in obj)
+    return obj
 
 
 def _canonical(obj: Any, path: str) -> Any:
@@ -334,6 +351,9 @@ def inventory(rdir: Path) -> dict[str, str]:
     return out
 
 
+_BUILD_NAME = re.compile(r"\.r\d{5}\.[0-9a-f]{16}\.tmp")  # the name ``build`` gives
+
+
 def build(done_dir: Path, name: str) -> Path:
     """A new private folder in ``done_dir`` in which one writer makes rollout ``name``: hidden, so no reader lists
     it, and with a random part, so no two writers share one. It gets its name from ``install``; the process that
@@ -352,14 +372,11 @@ def drop(bdir: Path) -> None:
 def leftovers(done_dir: Path) -> list[Path]:
     """The builds in ``done_dir`` that no writer finished (a writer was killed before it could remove its own).
     They are not rollouts, no reader lists them and no code deletes them; the stage counts them and the operator
-    may delete them when no run is at work in the folder."""
+    may delete them when no run is at work in the folder. Only a folder named as ``build`` names one counts: another
+    hidden folder is not a writer's."""
     if not done_dir.is_dir():
         return []
-    return sorted(
-        p
-        for p in done_dir.iterdir()
-        if p.name.startswith(".") and p.name.endswith(".tmp") and p.is_dir() and not p.is_symlink()
-    )
+    return sorted(p for p in done_dir.iterdir() if _BUILD_NAME.fullmatch(p.name) and p.is_dir() and not p.is_symlink())
 
 
 def check_build(bdir: Path, modes: Iterable[str], name: str) -> None:

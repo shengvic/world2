@@ -260,7 +260,8 @@ def encode_rollouts(
     ``norm.json`` over all of them. Stops early (``complete: false``) when ``budget`` says so.
     ``encoding`` is the requested encoder (``kind``, ``kwargs``): each latent carries its source record as one
     more array (``source_record``) of the same file, written in one save, and an existing latent is skipped only
-    when its record matches this run's (``check_latents``, done before anything is encoded). Each rollout is
+    when its record matches this run's (``check_latents``, done before anything is encoded, and again for a
+    latent that was not there then). Each rollout is
     encoded from a private copy of the files it is read from (``generation.snapshot``), held to ``listing`` (what
     the caller saw when it listed the rollouts folder, ``generation.listed_rollouts``), and its record is hashed
     from that copy, so the record describes the files the latent was made from even when the rollout's folder
@@ -274,7 +275,9 @@ def encode_rollouts(
     budget = budget or TimeBudget.unlimited()
     out_dir.mkdir(parents=True, exist_ok=True)
     full = {**encoding, "class": type(encoder).__name__}
+    checked: set[str] = set()
     if skip_existing:
+        checked = {rd.name for rd in rollout_dirs if (out_dir / f"{rd.name}.npz").exists()}
         check_latents(out_dir, rollout_dirs, clip_len, full, orphans=False)
     done = 0
     n_nonfinite = 0
@@ -285,6 +288,8 @@ def encode_rollouts(
     for rd in rollout_dirs:
         target = out_dir / f"{rd.name}.npz"
         if skip_existing and target.exists():
+            if rd.name not in checked:  # it arrived after the check of the folder
+                check_latents(out_dir, [rd], clip_len, full, orphans=False)
             continue
         if budget.should_stop():
             log.warning("budget exhausted after %d rollouts", done)

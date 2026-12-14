@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-14 (§3, rollout reuse round 4: a rerun that lacks nothing reads no seed root, a null `coverage_min_frac`, a shard given by hand, the readers that open a rollout by name; §3, rollout reuse round 4: a rollout is made in a hidden build folder and renamed into place when whole, a cut-off rollout leaves nothing under its name, leftover builds, symbolic links stop a run; the latent's source record is inside the latent file, legacy features are those made before 2026-12-14; §3, rollout reuse round 3: the state's name and file list, which files stop a run (a `.DS_Store` too), one seed source per run, the stages that stop on a changed rollout, `latents_reason` and the encoding comparison; §5: a tarball that does not name the `COMMIT` commit, where `COMMIT` is looked for, a git URL that is not https with a token and where `git_url` is set, git's stderr in the log with the token masked, `--source git` without a secret clones anonymously; §3: each rollout carries `rollout_state.json` and only finished rollouts of the run's key are reused, seeded or read; a refusal touches no rollout; one local folder per pulled suffix (`--dest`), and an earlier pull moved away before `promote`; `jepa_train`, `jepa_plan_eval` and `blocked_motion` check the latents of their features input); 2026-12-13 (§5: the kernel's source messages, a missing or invalid `COMMIT`, the commit `WARNING`, a failed or other git checkout; §3: `rollouts` seeds and resumes only from a folder with the same generation key, `jepa_features` reuses only latents with the same source record; runs made before that date are refused as seed sources); 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-14 (§3, rollout reuse round 5: a rollouts output of a failed run is refused as an input without `accept_failed_rollouts=true`, which settings keep the key, a switched-off coverage cut, an empty folder with no record, what a late refusal leaves, a leftover build's name; §3, rollout reuse round 4: a rerun that lacks nothing reads no seed root, a null `coverage_min_frac`, a shard given by hand, the readers that open a rollout by name; §3, rollout reuse round 4: a rollout is made in a hidden build folder and renamed into place when whole, a cut-off rollout leaves nothing under its name, leftover builds, symbolic links stop a run; the latent's source record is inside the latent file, legacy features are those made before 2026-12-14; §3, rollout reuse round 3: the state's name and file list, which files stop a run (a `.DS_Store` too), one seed source per run, the stages that stop on a changed rollout, `latents_reason` and the encoding comparison; §5: a tarball that does not name the `COMMIT` commit, where `COMMIT` is looked for, a git URL that is not https with a token and where `git_url` is set, git's stderr in the log with the token masked, `--source git` without a secret clones anonymously; §3: each rollout carries `rollout_state.json` and only finished rollouts of the run's key are reused, seeded or read; a refusal touches no rollout; one local folder per pulled suffix (`--dest`), and an earlier pull moved away before `promote`; `jepa_train`, `jepa_plan_eval` and `blocked_motion` check the latents of their features input); 2026-12-13 (§5: the kernel's source messages, a missing or invalid `COMMIT`, the commit `WARNING`, a failed or other git checkout; §3: `rollouts` seeds and resumes only from a folder with the same generation key, `jepa_features` reuses only latents with the same source record; runs made before that date are refused as seed sources); 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## 0. Prerequisites
@@ -123,24 +123,37 @@ in a hidden build folder beside the others (`rollouts/.rNNNNN.<16 hex>.tmp`), an
 therefore nothing under its name, and the next run makes it from the start; the same holds for a seed
 copy. No run deletes or overwrites anything under a rollout's name. A run that was killed can leave
 its build folder behind: it is not a rollout, no stage reads it, the next run reports it
-(`leftover_builds` in `metrics.json`, and a log line), and you may delete it when no run is at work
-in that folder. Raising
+(`leftover_builds` in `metrics.json`, and a log line; only a folder with exactly that kind of name
+is counted), and you may delete it when no run is at work in that folder. Raising
 `n_rollouts` or changing the time budget keeps the key, so a top-up of a recorded run works as
-before (the stage's metrics count the copied rollouts in `n_seeded`). Any other difference, such as a
+before (the stage's metrics count the copied rollouts in `n_seeded`). So do `n_gpus`, `shard` and
+`n_shards`: they say which process makes a rollout, not what is in it. Any other difference, such as a
 new `coverage_min_frac` or a proxy made again with other content, stops the run before it renders,
 with the differing fields named (names, not values; for example `settings.coverage_min_frac`;
-`coverage_min_frac: null` is the default 0.1 in every stage that reads it, not another key). So
+`coverage_min_frac: null` is the default 0.1 in every stage that reads it, not another key; with
+`coverage_mask: false` no cut is applied and none is in the key, so only switching the mask on or
+off changes it). So
 does a rollout in the folder, or in the root it seeds from, that has no state, the state of another
 key or of another rollout, files other than its state lists (a file changed, missing or added;
 a Finder `.DS_Store` counts), or a symbolic link in it or in its place: the message names it and
 the files. A file put by hand under the name of a rollout that is not made yet stops the run the
-same way; an empty folder there does not. Seeding reads only the first input
+same way; an empty folder there does not, in a folder that has its `generation.json` (with no record,
+an empty `r00000` reads as a folder of rollouts made before records and stops the run: remove it).
+Seeding reads only the first input
 root that holds a non-blank rollout folder among `r00000` to `r{n_rollouts-1}`, even when that root
 has nothing left that the run lacks, and copies only those of its finished rollouts in that range
 that the run lacks. A rerun whose folder already holds every rollout it asks for reads no seed root
-at all, so a root of another key left in `WORLD2_INPUT_ROOTS` does not stop it. A refusal copies, deletes and overwrites no rollout; the refused run writes its own
+at all, so a root of another key left in `WORLD2_INPUT_ROOTS` does not stop it. No refusal deletes or
+overwrites a rollout. One made by the checks at the start copies nothing either; one found later (a
+seed copy that lands short, a build that fails its check) leaves the rollouts installed before it,
+each whole, and the next run goes on from them. The refused run writes its own
 `manifest.json` (status `failed`), and the folder's earlier record is kept whole under
-`_history/<NNNN>/` (`docs/02` §4, Reruns). A rollouts output or promoted
+`_history/<NNNN>/` (`docs/02` §4, Reruns). While that manifest reads `failed`, the stages that read
+rollouts (`jepa-features`, `jepa-train`, `jepa-plan-eval`, `blocked-motion` and the three refiner
+stages) stop on the folder, because its files are those of the run before, not of the
+run that was asked for. Run the rollouts stage again with the folder's own settings until it reads
+`done` (it resumes), or, to read the finished rollouts the folder holds as they are, push the reading
+stage with `-o accept_failed_rollouts=true`; its manifest then records that it did. A rollouts output or promoted
 dataset made before 2026-12-13 has no record and is refused as a seed source: leave it out of
 `dataset_sources` (and `WORLD2_INPUT_ROOTS`) and make the rollouts again under a new suffix. Stages
 that read rollouts as an input read only finished rollouts of a recorded folder, and every rollout

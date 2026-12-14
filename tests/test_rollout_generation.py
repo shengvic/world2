@@ -65,6 +65,10 @@ def _rollouts(ws: Workspace, frac: float, **over: Any) -> dict[str, Any]:
     return stages.run("rollouts", "simroom", cfg, ws, TimeBudget.unlimited())
 
 
+# round 5: a rollouts folder whose manifest reads failed is refused as an input (``StageContext.input``)
+FAILED_INPUT = r"is the output of a failed run.*Nothing there was changed"
+
+
 def _features(ws: Workspace, **over: Any) -> dict[str, Any]:
     return stages.run("jepa_features", "simroom", {**FEATS, **over}, ws, TimeBudget.unlimited())
 
@@ -753,11 +757,15 @@ def test_a_state_vouches_only_for_its_own_files(
     for f in ("rgb.mp4", "rollout.npz"):
         shutil.copy2(ro / "r00001" / f, ro / "r00000" / f)
     before = _hashes(ro)
+    with pytest.raises(RuntimeError, match=r"r00000 \(changed: rgb\.mp4, rollout\.npz\)"):
+        _features(a)  # the folder's manifest still reads done: the reader's own check stops it
     with pytest.raises(RuntimeError, match=r"r00000 \(changed: rgb\.mp4, rollout\.npz\).*No rollout was deleted"):
         _rollouts(a, 0.1, n_rollouts=2)
     assert _hashes(ro) == before
+    with pytest.raises(RuntimeError, match=FAILED_INPUT):
+        _features(a)  # round 5: the refused rerun's folder is no input without a word
     with pytest.raises(RuntimeError, match=r"r00000 \(changed: rgb\.mp4, rollout\.npz\)"):
-        _features(a)
+        _features(a, accept_failed_rollouts=True)  # and the word does not pass the reader's check
     assert not _latents(a).exists() or not list(_latents(a).glob("*.npz"))
     monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(a.artifacts))
     with pytest.raises(RuntimeError, match=r"r00000 \(changed: rgb\.mp4, rollout\.npz\).*Nothing was copied"):
@@ -918,8 +926,11 @@ def test_features_stop_on_a_rollouts_input_with_no_finished_rollout(
         m.setattr(compositor, "render_rollout", _killed_render("r00000"))
         with pytest.raises(RuntimeError, match="killed while r00000 renders"):
             _rollouts(a, 0.1, n_rollouts=1)
+    with pytest.raises(RuntimeError, match=FAILED_INPUT):
+        _features(a)  # round 5: the killed run's manifest reads failed, which stops the reader first
+    assert _status(a, "jepa_features") == "failed"
     with pytest.raises(RuntimeError, match=r"no finished rollout"):
-        _features(a)
+        _features(a, accept_failed_rollouts=True)
     assert _status(a, "jepa_features") == "failed"
 
 
@@ -1014,7 +1025,8 @@ def test_refiner_lists_finished_rollouts_only(
 ) -> None:
     """P2-7: the refiner's rollout list goes through the finished-rollout check; a rollout cut off after its
     videos (before its depth) is not listed. The writer is killed outright here (it does not get to remove its
-    build), so the videos stay on disk, in a build no reader lists."""
+    build), so the videos stay on disk, in a build no reader lists. The same videos under the rollout's name
+    with no state (Codex pass 4: the visible case) are not listed either."""
     from world2.refiner.data import list_rollouts
     from world2.render import compositor
 
@@ -1033,6 +1045,10 @@ def test_refiner_lists_finished_rollouts_only(
             _rollouts(a, 0.1, n_rollouts=2, modes=["rgb", "proxy", "depth"])
     (left,) = _builds(_ro_dir(a))
     assert (left / "proxy.mp4").exists() and (left / "rgb.mp4").exists()
+    assert list_rollouts(_ro_dir(a).parent) == [_ro_dir(a) / "r00000"]
+    # the same videos under the rollout's own name, with no state: visible, in a recorded folder, and not finished
+    shutil.copytree(left, _ro_dir(a) / "r00001")
+    assert (_ro_dir(a) / "r00001" / "rgb.mp4").exists() and not (_ro_dir(a) / "r00001" / gen.STATE_FILE).exists()
     assert list_rollouts(_ro_dir(a).parent) == [_ro_dir(a) / "r00000"]
 
 
@@ -1151,6 +1167,50 @@ def test_a_latent_that_arrives_during_an_encode_is_not_deleted(
             with pytest.raises((RuntimeError, OSError), match=r"the save failed|Nothing was deleted or overwritten"):
                 _features(a)
     got = load_npz(target)
+    assert set(got) == set(arrived)
+    for k, v in arrived.items():
+        np.testing.assert_array_equal(got[k], v)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("arrival", ["same", "other"])
+def test_a_latent_that_arrives_for_a_later_rollout_is_checked_before_it_is_skipped(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch, arrival: str
+) -> None:
+    """Round 5 (Codex pass 4, finding 1): the latents of r00001 and r00002 are missing, and a latent of r00002
+    arrives while r00001 is encoded, after the check of the folder. It is not skipped unread: one made from the
+    same rollout and settings is kept and counted (``same``); one from elsewhere (``other``: no record) stops the
+    run before ``norm.json`` is written over it. It is never deleted or overwritten."""
+    from world2.jepa import features
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=3)
+    _features(a)
+    latents = _latents(a)
+    later = latents / "r00002.npz"
+    made = load_npz(later)
+    arrived = {**made, "z": made["z"] + np.float16(1)} if arrival == "same" else {"z": made["z"] + np.float16(1)}
+    (latents / "r00001.npz").unlink()
+    later.unlink()
+    norm_before = sha256_file(latents / "norm.json")
+    real_encode = features.encode_rollout
+
+    def arrive(encoder: Any, rollout_dir: Any, *args: Any, **kw: Any) -> Any:  # only r00001 is encoded
+        d = real_encode(encoder, rollout_dir, *args, **kw)
+        if not later.exists():
+            np.savez_compressed(later, **arrived)
+        return d
+
+    with monkeypatch.context() as m:
+        m.setattr(features, "encode_rollout", arrive)
+        if arrival == "same":
+            out = _features(a)
+            assert out["complete"] and out["n_rollouts"] == 3 and out["encoded"] == 1
+        else:
+            with pytest.raises(RuntimeError, match=r"no source record inside them.*r00002.*No latent was deleted"):
+                _features(a)
+            assert sha256_file(latents / "norm.json") == norm_before
+    got = load_npz(later)
     assert set(got) == set(arrived)
     for k, v in arrived.items():
         np.testing.assert_array_equal(got[k], v)
@@ -1404,10 +1464,14 @@ def test_a_symlinked_rollout_folder_stops_writers_and_readers(
     shutil.move(str(ro / "r00001"), away)
     os.symlink(away, ro / "r00001")
     before = _hashes(ro), _hashes(away)
+    with pytest.raises(RuntimeError, match="r00001 is a symbolic link"):
+        _features(a)  # the folder's manifest still reads done: the reader's own check stops it
     with pytest.raises(RuntimeError, match=r"r00001 is a symbolic link.*No rollout was deleted"):
         _rollouts(a, 0.1, n_rollouts=2)
+    with pytest.raises(RuntimeError, match=FAILED_INPUT):
+        _features(a)  # round 5: the refused rerun's folder is no input without a word
     with pytest.raises(RuntimeError, match="r00001 is a symbolic link"):
-        _features(a)
+        _features(a, accept_failed_rollouts=True)
     assert (_hashes(ro), _hashes(away)) == before and (ro / "r00001").is_symlink()
 
 
@@ -1747,9 +1811,132 @@ def test_features_stop_on_an_empty_rollouts_input_on_one_device_and_on_two(
             _rollouts(a, 0.1, n_rollouts=1)
     launched: list[int] = []
     monkeypatch.setattr(stages, "_launch_shards", lambda ctx, n: launched.append(n) or [0] * n)
-    with pytest.raises(RuntimeError, match=r"no finished rollout"):
-        _features(a, n_gpus=n_gpus)
+    with pytest.raises(RuntimeError, match=FAILED_INPUT):
+        _features(a, n_gpus=n_gpus)  # round 5: the killed run's manifest reads failed
     assert not launched and _status(a, "jepa_features") == "failed"
+    with pytest.raises(RuntimeError, match=r"no finished rollout"):
+        _features(a, n_gpus=n_gpus, accept_failed_rollouts=True)
+    assert not launched and _status(a, "jepa_features") == "failed"
+
+
+def _inline_children(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Shard children run in this process from the launcher's own command line (no stand-in for
+    ``_launch_shards``); returns the command lines as they are launched."""
+    import subprocess
+
+    from world2.kaggle import stage as entry
+
+    cmds: list[list[str]] = []
+    real = subprocess.Popen
+
+    class Inline:
+        def __init__(self, cmd: list[str]) -> None:
+            self.code = entry.main(cmd[cmd.index("world2.kaggle.stage") + 1 :])
+
+        def wait(self) -> int:
+            return self.code
+
+    def popen(cmd: Any, *args: Any, **kw: Any) -> Any:
+        if "world2.kaggle.stage" not in cmd:
+            return real(cmd, *args, **kw)
+        cmds.append(cmd)
+        return Inline(cmd)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    return cmds
+
+
+def _spent(kind: str) -> TimeBudget:
+    import time
+
+    now = time.time()
+    return TimeBudget(0.0) if kind == "past" else TimeBudget(now + 50.0, 600.0, now)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind", ["past", "in_margin"])
+@pytest.mark.parametrize("n_gpus", [1, 2])
+def test_no_rollout_is_made_after_the_runs_stop_on_one_device_and_on_two(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch, kind: str, n_gpus: int
+) -> None:
+    """Round 5 (Codex pass 4, finding 8): a run whose budget says stop makes no rollout, on one device and on two.
+    Before, each child got at least a second and a margin capped against that second, so two children made every
+    rollout where one process made none."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    cmds = _inline_children(monkeypatch)
+    cfg = {**CFG, "coverage_min_frac": 0.1, "n_rollouts": 2, "n_gpus": n_gpus}
+    out = stages.run("rollouts", "simroom", cfg, a, _spent(kind))
+    assert out["n_rollouts"] == 0 and not out["complete"] and _status(a) == "partial"
+    assert not cmds and not gen.rollout_states(_ro_dir(a), out["generation_sha256"])
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind", ["past", "in_margin"])
+@pytest.mark.parametrize("n_gpus", [1, 2])
+def test_no_latent_is_made_after_the_runs_stop_on_one_device_and_on_two(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch, kind: str, n_gpus: int
+) -> None:
+    """Round 5 (Codex pass 4, finding 8), the features stage: no latent after the run's stop, on one device and
+    on two."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    cmds = _inline_children(monkeypatch)
+    out = stages.run("jepa_features", "simroom", {**FEATS, "n_gpus": n_gpus}, a, _spent(kind))
+    assert not out["complete"] and _status(a, "jepa_features") == "partial"
+    assert not cmds and not list(_latents(a).glob("r*.npz"))
+
+
+@pytest.mark.slow
+def test_a_shard_child_stops_when_its_parent_does(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 5 (Codex pass 4, finding 8): a child's whole budget is the time left before its parent's stop, with
+    no margin of its own, so the two stop at one instant; with time left, two devices make what one makes."""
+    import time
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    cmds = _inline_children(monkeypatch)
+    now = time.time()
+    budget = TimeBudget(now + 4000.0, 600.0, now)
+    cfg = {**CFG, "coverage_min_frac": 0.1, "n_rollouts": 2, "n_gpus": 2}
+    out = stages.run("rollouts", "simroom", cfg, a, budget)
+    assert out["n_rollouts"] == 2 and out["complete"] and out["shard_exit_codes"] == [0, 0]
+    assert len(cmds) == 2
+    for cmd in cmds:
+        timeout = float(cmd[cmd.index("--timeout-s") + 1])
+        assert cmd[cmd.index("--margin-s") + 1] == "0"
+        assert 3000.0 < timeout <= 3400.0  # the parent's stop is 3400 s after its start
+
+
+@pytest.mark.slow
+def test_a_failed_rollouts_run_is_no_input_without_a_word(tmp_path: Path, thin_room: Any, proxy_artifact: Any) -> None:
+    """Round 5 (Codex pass 4, finding 9): a rollouts run that was refused leaves the folder as it was and a manifest
+    that reads ``failed``. The stages that read rollouts stop on that input, where before they went on with the old
+    files and reported success with ``latents_verified`` true, as if the refused run had been made. The reader's
+    explicit ``accept_failed_rollouts`` reads the finished rollouts the folder holds, and its manifest says what
+    it read. Nothing is deleted on either path."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, **LONG)
+    _features(a)
+    _train(a)
+    with pytest.raises(RuntimeError, match="coverage_min_frac"):
+        _rollouts(a, 0.005, **LONG)
+    assert _status(a) == "failed"
+    rollouts, latents = _hashes(_ro_dir(a)), _hashes(_latents(a))
+    with pytest.raises(RuntimeError, match=r"jepa_features.*rollouts.*failed run.*accept_failed_rollouts"):
+        _features(a)
+    with pytest.raises(RuntimeError, match=r"jepa_train.*rollouts.*failed run.*accept_failed_rollouts"):
+        _train(a)
+    assert _status(a, "jepa_features") == "failed" and _status(a, "jepa_train") == "failed"
+    assert _hashes(_ro_dir(a)) == rollouts and _hashes(_latents(a)) == latents
+    out = _features(a, accept_failed_rollouts=True)
+    assert out["complete"] and out["n_rollouts"] == 3 and _hashes(_latents(a)) == latents
+    manifest = load_json(a.stage_dir("jepa_features", "simroom", create=False) / "manifest.json")
+    assert [i["status"] for i in manifest["inputs"] if i["stage"] == "rollouts"] == ["failed"]
+    assert manifest["config"]["accept_failed_rollouts"] is True
+    # the rollouts stage run again with the folder's own settings finishes, and the folder is an input again
+    assert _rollouts(a, 0.1, **LONG)["complete"] and _status(a) == "done"
+    assert _features(a)["complete"]
 
 
 @pytest.mark.slow

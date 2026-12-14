@@ -238,6 +238,33 @@ def test_a_numpy_scalar_is_one_value_with_its_python_number() -> None:
     assert gen.generation_digest(python) == "e58a7384298eda092a36701d696cb20c8a5fb526e8f7255237a9dd853b773127"
 
 
+def test_a_numpy_setting_runs_as_the_value_its_key_records(tmp_path: Path) -> None:
+    """Round 5 (Codex pass 4, finding 5): a setting given as a NumPy scalar is run as the Python value its key
+    records, so the process that got the config in memory and a shard child that got it through JSON make the
+    same rollout. ``np.float32(0.85)`` at 10 fps was 8 frames in ``float32`` arithmetic and 9 as the child read
+    it, under one generation digest."""
+    cfg = {"fps": 10, "duration_s": np.float32(0.85), "press_frames": (np.int64(6), np.int64(18))}
+    save_json(tmp_path / "shard0_config.json", cfg)
+    here = gen.RolloutSettings.from_cfg(cfg)
+    child = gen.RolloutSettings.from_cfg(load_json(tmp_path / "shard0_config.json"))
+    assert here.identity() == child.identity()  # the premise: one generation
+    assert here.config(0).n_frames == child.config(0).n_frames == 9
+    assert type(here.config(0).duration_s) is float
+    assert [type(v) for v in here.config(0).press_frames] == [int, int]
+    assert here.identity()["duration_s"] == float(np.float32(0.85))
+
+
+def test_only_a_writers_build_folder_counts_as_a_leftover(tmp_path: Path) -> None:
+    """Codex pass 4 (P3): the count the stage reports is of builds a writer left, named as a writer names them
+    (``.rNNNNN.<16 hex>.tmp``). Another hidden folder that ends in ``.tmp`` is not a killed build."""
+    d = tmp_path / "rollouts"
+    real = d / ".r00002.0123456789abcdef.tmp"
+    for name in (real.name, ".manual.tmp", ".r00002.tmp", ".r2.0123456789abcdef.tmp", ".r00004.0123456789ABCDEF.tmp"):
+        (d / name).mkdir(parents=True)
+    (d / ".r00003.fedcba9876543210.tmp").write_text("a file, not a build folder")
+    assert gen.leftovers(d) == [real]
+
+
 def test_an_npz_is_read_by_its_arrays(tmp_path: Path) -> None:
     """Round 3: a rollout's inventory hashes an ``.npz`` by its arrays, as the latent source record does, so the
     zip container (stored or deflated) does not enter it: the same arrays in other bytes read as one inventory, and
@@ -277,6 +304,48 @@ def _unfinished(rdir: Path, digest: str) -> None:
         rdir / gen.STATE_FILE,
         {"schema": gen.STATE_SCHEMA, "generation_sha256": digest, "name": rdir.name, "complete": False},
     )
+
+
+def test_save_npz_new_never_replaces_a_file_where_there_are_no_hard_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 5 (Codex pass 4, finding 2): on a file system that refuses hard links two ``save_npz_new`` calls for
+    one name never both report that they wrote it. The second call is made here from inside the first one's
+    rename (the latest moment another writer can come): it returns False and writes nothing, the first call's
+    arrays are the file, a later call returns False with the file as it was, a rename that fails leaves no file
+    under the name, and nothing temporary is left behind."""
+    from world2.common import io
+
+    target = tmp_path / "r00000.npz"
+    real_replace = io.os.replace
+    second: list[bool] = []
+
+    def no_links(src: Any, dst: Any, **kw: Any) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    def replace(src: Any, dst: Any, **kw: Any) -> None:
+        if not second:
+            second.append(True)  # before the call below, so that its own rename does not come here again
+            second[0] = io.save_npz_new(target, z=np.full(3, 7.0))
+        real_replace(src, dst, **kw)
+
+    monkeypatch.setattr(io.os, "link", no_links)
+    monkeypatch.setattr(io.os, "replace", replace)
+    assert io.save_npz_new(target, z=np.arange(3)) is True
+    assert second == [False]
+    np.testing.assert_array_equal(io.load_npz(target)["z"], np.arange(3))
+    assert io.save_npz_new(target, z=np.zeros(3)) is False
+    np.testing.assert_array_equal(io.load_npz(target)["z"], np.arange(3))
+    assert sorted(q.name for q in tmp_path.iterdir()) == ["r00000.npz"]
+
+    def failing(src: Any, dst: Any, **kw: Any) -> None:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(io.os, "replace", failing)
+    other = tmp_path / "r00001.npz"
+    with pytest.raises(OSError, match="Input/output error"):
+        io.save_npz_new(other, z=np.zeros(3))
+    assert sorted(q.name for q in tmp_path.iterdir()) == ["r00000.npz"]
 
 
 def test_rollout_states_read_each_rollout_against_the_digest(tmp_path: Path) -> None:

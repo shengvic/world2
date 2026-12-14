@@ -66,6 +66,17 @@ class StageContext:
             raise FileNotFoundError(f"stage {self.stage} needs artifacts of {stage}/{self.scene}; run that stage first")
         if d is not None:
             m = read_manifest(d) or {}
+            if stage == "rollouts" and m.get("status") == "failed":
+                # a refused or broken rollouts run leaves the folder with what was there before, which is not what
+                # that run was asked for: reading it is the reader's explicit word, kept in its manifest's config
+                if not self.cfg.get("accept_failed_rollouts", False):
+                    raise RuntimeError(
+                        f"stage {self.stage}: the rollouts input {d} is the output of a failed run (its manifest "
+                        "reads status 'failed'), so the folder may not hold the rollouts that run was asked for. "
+                        "Nothing there was changed. Run the rollouts stage again until it finishes (it resumes), "
+                        "or set accept_failed_rollouts=true to read the finished rollouts the folder holds."
+                    )
+                log.warning("stage %s: reading the rollouts of a failed run (accept_failed_rollouts)", self.stage)
             self.inputs.append(
                 {
                     "stage": stage,
@@ -1239,10 +1250,17 @@ def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
     ``shard=i, n_shards=n_gpus`` into the same output folder under this run's deadline; returns the
     exit codes once every child is done. Each child's config reads ``shard_child`` true, so it records nothing and
     takes no lock, and it inherits the run's locked descriptor (``ctx.lock_fd``), so the folder stays held while
-    any child runs, even past its parent. Without a lock (the warning of ``_sole_run``) children launch as before."""
+    any child runs, even past its parent. Without a lock (the warning of ``_sole_run``) children launch as before.
+
+    A child stops when its parent does: its whole budget is the time left before the parent's stop, with no margin
+    of its own (a margin is capped against the timeout it comes with, which let a child work past that stop). A
+    parent whose budget already says stop launches no child and returns no exit code."""
     import subprocess
     import sys
 
+    if ctx.budget.should_stop():
+        log.warning("%s: this run's budget says stop; no shard is launched", ctx.stage)
+        return []
     keep = () if ctx.lock_fd is None else (ctx.lock_fd,)
     procs: list[subprocess.Popen[bytes]] = []
     for i in range(n_gpus):
@@ -1250,9 +1268,9 @@ def _launch_shards(ctx: StageContext, n_gpus: int) -> list[int]:
         cfg_path = ctx.out / f"shard{i}_config.json"
         save_json(cfg_path, cfg_i)
         cmd = [sys.executable, "-m", "world2.kaggle.stage", "--stage", ctx.stage, "--scene", ctx.scene]
-        cmd += ["--workspace", str(ctx.ws.root), "--config-file", str(cfg_path), "--margin-s", str(ctx.budget.margin_s)]
+        cmd += ["--workspace", str(ctx.ws.root), "--config-file", str(cfg_path), "--margin-s", "0"]
         if ctx.budget.deadline is not None:
-            cmd += ["--timeout-s", str(max(1.0, ctx.budget.deadline - time.time()))]
+            cmd += ["--timeout-s", str(max(0.0, ctx.budget.remaining()))]  # never a negative number on a command line
         env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(i)}
         roots = [str(ctx.ws.artifacts), *filter(None, os.environ.get("WORLD2_INPUT_ROOTS", "").split(os.pathsep))]
         env["WORLD2_INPUT_ROOTS"] = os.pathsep.join(roots)

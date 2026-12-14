@@ -133,9 +133,11 @@ def save_npz(path: Path | str, **arrays: np.ndarray) -> None:
 def save_npz_new(path: Path | str, **arrays: np.ndarray) -> bool:
     """`save_npz` that never replaces a file: the arrays are written to a temporary file beside ``path`` and put
     in place with a hard link, which fails when ``path`` exists. Returns False, with ``path`` untouched, when a
-    file was there (one that arrived while the arrays were made). Where the file system has no hard links the
-    file is put in place with a rename after a check that ``path`` is absent, and a file that arrives between
-    the check and the rename is replaced."""
+    file was there (one that arrived while the arrays were made). Where the file system refuses the link, the
+    name is first taken with an empty file made exclusively (which fails when ``path`` exists) and the temporary
+    file is then renamed over that empty file, so two calls for one name never both write it. Two limits of that
+    path: a process killed between the two steps leaves the empty file, which no reader takes for a latent, and
+    a writer that does not go through this function and writes ``path`` between them is replaced."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
@@ -148,9 +150,15 @@ def save_npz_new(path: Path | str, **arrays: np.ndarray) -> bool:
         except FileExistsError:
             return False
         except OSError:  # no hard links here
-            if path.exists():
+            try:
+                os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            except FileExistsError:
                 return False
-            os.replace(tmp, path)
+            try:
+                os.replace(tmp, path)
+            except BaseException:
+                os.unlink(path)  # this call's own empty file
+                raise
         return True
     finally:
         if os.path.exists(tmp):
