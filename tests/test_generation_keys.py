@@ -258,58 +258,82 @@ def test_an_npz_is_read_by_its_arrays(tmp_path: Path) -> None:
 
 
 def _state_folder(tmp_path: Path, digest: str) -> Path:
-    """A recorded folder: r00000 finished, r00001 unfinished, r00002 blank (empty). A finished state lists the
-    rollout's files, so each rollout's files are in place before its state is written."""
+    """A rollouts folder: r00000 finished, r00001 blank (empty), and a build some writer left. A finished state
+    lists the rollout's files, so they are in place before the state is written."""
     d = tmp_path / "rollouts"
-    for name in ("r00000", "r00001", "r00002"):
+    for name in ("r00000", "r00001", ".r00001.0123456789abcdef.tmp"):
         (d / name).mkdir(parents=True)
     (d / "r00000" / "rgb.mp4").write_bytes(b"video")
-    (d / "r00001" / "rgb.mp4").write_bytes(b"half")
-    gen.mark(d / "r00000", digest, complete=True)
-    gen.mark(d / "r00001", digest, complete=False)
+    (d / ".r00001.0123456789abcdef.tmp" / "rgb.mp4").write_bytes(b"half")
+    gen.mark(d / "r00000", digest)
     return d
+
+
+def _unfinished(rdir: Path, digest: str) -> None:
+    """What an unmerged revision of the writer left under a rollout's name: files and an unfinished state."""
+    rdir.mkdir()
+    (rdir / "rgb.mp4").write_bytes(b"half")
+    save_json(
+        rdir / gen.STATE_FILE,
+        {"schema": gen.STATE_SCHEMA, "generation_sha256": digest, "name": rdir.name, "complete": False},
+    )
 
 
 def test_rollout_states_read_each_rollout_against_the_digest(tmp_path: Path) -> None:
     d = _state_folder(tmp_path, "abc")
-    assert gen.rollout_states(d, "abc") == {"r00000": True, "r00001": False, "r00002": False}
+    assert gen.rollout_states(d, "abc") == {"r00000": True, "r00001": False}  # the build is not a rollout
     assert gen.rollout_states(d, "abc", names=["r00001", "r00009"]) == {"r00001": False}
     (d / "r00003").mkdir()
     (d / "r00003" / "rgb.mp4").write_bytes(b"legacy")
     (d / "r00004").mkdir()
-    gen.mark(d / "r00004", "other", complete=True)
+    gen.mark(d / "r00004", "other")
+    _unfinished(d / "r00005", "abc")
+    (d / "r00006").mkdir()
+    (d / "r00006" / "rgb.mp4").write_bytes(b"video")
+    gen.mark(d / "r00006", "abc", name="r00000")
     before = sorted(p.relative_to(d) for p in d.rglob("*"))
-    with pytest.raises(RuntimeError, match=r"r00003 \(no rollout_state\.json\), r00004 \(another generation\)"):
+    with pytest.raises(
+        RuntimeError,
+        match=r"r00003 \(no rollout_state\.json\), r00004 \(another generation\), "
+        r"r00005 \(rollout_state\.json is not a finished world2\.rollout-state/2 state\), "
+        r"r00006 \(its state is r00000's\).*No rollout was deleted or overwritten",
+    ):
         gen.rollout_states(d, "abc")
     with pytest.raises(RuntimeError, match="Nothing was copied"):
         gen.rollout_states(d, "abc", source=True)
     assert sorted(p.relative_to(d) for p in d.rglob("*")) == before
     assert gen.rollout_states(d, "abc", names=["r00000"]) == {"r00000": True}  # a shard reads its own only
+    assert gen.leftovers(d) == [d / ".r00001.0123456789abcdef.tmp"]
 
 
 def test_only_finished_rollouts_of_the_record_are_read(tmp_path: Path) -> None:
     d = _state_folder(tmp_path, "abc")
     save_json(d / gen.GENERATION_FILE, {"schema": gen.GENERATION_SCHEMA})
     digest = gen.generation_digest(load_json(d / gen.GENERATION_FILE))
-    assert gen.finished_rollouts(d) == []  # the states name another digest than the record's
-    for name in ("r00000", "r00001"):
-        gen.mark(d / name, digest, complete=name == "r00000")
-    assert gen.finished_rollouts(d) == [d / "r00000"]
+    assert gen.finished_rollouts(d) == []  # the state names another digest than the record's
+    gen.mark(d / "r00000", digest)
+    _unfinished(d / "r00002", digest)
+    assert gen.finished_rollouts(d) == [d / "r00000"]  # not the blank folder, the unfinished one or the build
     (d / gen.GENERATION_FILE).unlink()  # states without a record: not a legacy folder, the reader stops
     with pytest.raises(RuntimeError, match=r"rollout_state\.json.*generation\.json"):
         gen.finished_rollouts(d)
-    for name in ("r00000", "r00001"):
+    for name in ("r00000", "r00002"):
         (d / name / gen.STATE_FILE).unlink()  # a legacy folder: the RGB rule of before records
-    assert gen.finished_rollouts(d) == [d / "r00000", d / "r00001"]
+    assert gen.finished_rollouts(d) == [d / "r00000", d / "r00002"]
 
 
-def test_a_copy_reads_unfinished_until_its_last_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_copy_gets_its_name_only_when_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     src = tmp_path / "src" / "r00000"
     src.mkdir(parents=True)
     for name in ("a.npz", "b.json", "rgb.mp4"):
         (src / name).write_bytes(name.encode())
-    gen.mark(src, "abc", complete=True)
+    gen.mark(src, "abc")
+    save_json(tmp_path / "dst" / gen.GENERATION_FILE, {"schema": gen.GENERATION_SCHEMA})
+    digest = gen.generation_digest(load_json(tmp_path / "dst" / gen.GENERATION_FILE))
     dst = tmp_path / "dst" / "r00000"
+    with pytest.raises(RuntimeError, match=r"not a finished rollout of this generation.*Nothing was copied"):
+        gen.copy_rollout(src, dst, digest)  # the source is another generation's
+    gen.mark(src, digest)
     real = shutil.copyfile
 
     def cut(a: Any, b: Any, *args: Any, **kw: Any) -> Any:
@@ -319,12 +343,56 @@ def test_a_copy_reads_unfinished_until_its_last_file(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr(shutil, "copyfile", cut)
     with pytest.raises(OSError, match="cut off"):
-        gen.copy_rollout(src, dst, "abc")
-    assert gen.read_state(dst) == ("abc", False)
+        gen.copy_rollout(src, dst, digest)
+    assert sorted(p.name for p in dst.parent.iterdir()) == [gen.GENERATION_FILE]  # no name taken, no build left
     monkeypatch.setattr(shutil, "copyfile", real)
-    gen.copy_rollout(src, dst, "abc")
-    assert gen.read_state(dst) == ("abc", True)
+    assert gen.copy_rollout(src, dst, digest) is True
+    assert gen.rollout_states(dst.parent, digest) == {"r00000": True}
     assert {p.name: p.read_bytes() for p in dst.iterdir()} == {p.name: p.read_bytes() for p in src.iterdir()}
+    inodes = {p.name: p.stat().st_ino for p in dst.iterdir()}
+    assert gen.copy_rollout(src, dst, digest) is False  # there already: kept as it is
+    assert {p.name: p.stat().st_ino for p in dst.iterdir()} == inodes
+    assert sorted(p.name for p in dst.parent.iterdir()) == [gen.GENERATION_FILE, "r00000"]
+
+
+def _built(done: Path, name: str, digest: str) -> Path:
+    b = gen.build(done, name)
+    (b / "rgb.mp4").write_bytes(b"video")
+    gen.mark(b, digest, name=name)
+    return b
+
+
+def test_install_takes_a_free_or_empty_name_and_nothing_else(tmp_path: Path) -> None:
+    """One rename gives a build its name. It takes a free name or an empty folder; a finished rollout of this
+    generation there is kept (``False``); anything else stops the writer, and neither side changes."""
+    done = tmp_path / "rollouts"
+    done.mkdir()
+    save_json(done / gen.GENERATION_FILE, {"schema": gen.GENERATION_SCHEMA})
+    digest = gen.generation_digest(load_json(done / gen.GENERATION_FILE))
+    assert gen.install(_built(done, "r00000", digest), done / "r00000", digest) is True
+    (done / "r00001").mkdir()  # an empty folder under the name
+    assert gen.install(_built(done, "r00001", digest), done / "r00001", digest) is True
+    assert gen.rollout_states(done, digest) == {"r00000": True, "r00001": True} and not gen.leftovers(done)
+    again = _built(done, "r00000", digest)
+    kept = (done / "r00000" / "rgb.mp4").stat().st_ino
+    assert gen.install(again, done / "r00000", digest) is False
+    assert (done / "r00000" / "rgb.mp4").stat().st_ino == kept and again.is_dir()
+    gen.drop(again)
+    (done / "r00002").mkdir()
+    (done / "r00002" / "notes.txt").write_text("the owner's notes")
+    mine = _built(done, "r00002", digest)
+    before = sorted((p.relative_to(done), p.read_bytes() if p.is_file() else b"") for p in done.rglob("*"))
+    with pytest.raises(RuntimeError, match=r"r00002 \(no rollout_state\.json\) holds the name.*not installed"):
+        gen.install(mine, done / "r00002", digest)
+    (done / "r00003").write_text("a file under a rollout's name")
+    with pytest.raises(RuntimeError, match="r00003 is a symbolic link or a file"):
+        gen.install(mine, done / "r00003", digest)
+    (done / "r00003").unlink()
+    assert sorted((p.relative_to(done), p.read_bytes() if p.is_file() else b"") for p in done.rglob("*")) == before
+    save_json(done / gen.GENERATION_FILE, {"schema": gen.GENERATION_SCHEMA, "seed": 1})  # another run took the folder
+    with pytest.raises(RuntimeError, match=r"record changed.*r00004 was not installed"):
+        gen.install(mine, done / "r00004", digest)
+    assert not (done / "r00004").exists() and mine.is_dir()
 
 
 def _rollouts(tmp_path: Path, key: dict[str, Any], record: bool = True) -> Path:

@@ -170,19 +170,25 @@ def test_legacy_rollouts_are_refused_and_kept(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Rollouts written before the record existed are neither resumed nor seeded, and nothing of them is
-    deleted or overwritten."""
+    deleted or overwritten: a folder whose record alone is gone, then the folder as the code before records
+    wrote it (no record and no rollout state)."""
     a, b = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "b", thin_room, proxy_artifact)
     _rollouts(a, 0.1)
-    (_ro_dir(a) / "generation.json").unlink(missing_ok=True)
-    before = _hashes(_ro_dir(a))
-    with pytest.raises(RuntimeError, match="generation record"):
-        _rollouts(a, 0.1)
-    assert _hashes(_ro_dir(a)) == before
-    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(a.artifacts))
-    with pytest.raises(RuntimeError, match="generation record"):
-        _rollouts(b, 0.1)
-    assert not any(d.is_dir() for d in _ro_dir(b).iterdir())
-    assert _hashes(_ro_dir(a)) == before
+    (_ro_dir(a) / "generation.json").unlink()
+    for as_before_records in (False, True):
+        if as_before_records:
+            for p in _ro_dir(a).glob("r*/rollout_state.json"):
+                p.unlink()
+        before = _hashes(_ro_dir(a))
+        with pytest.raises(RuntimeError, match="generation record"):
+            _rollouts(a, 0.1)
+        assert _hashes(_ro_dir(a)) == before
+        with monkeypatch.context() as m:
+            m.setenv("WORLD2_INPUT_ROOTS", str(a.artifacts))
+            with pytest.raises(RuntimeError, match="generation record"):
+                _rollouts(b, 0.1)
+        assert not any(d.is_dir() for d in _ro_dir(b).iterdir())
+        assert _hashes(_ro_dir(a)) == before
 
 
 @pytest.mark.slow
@@ -333,16 +339,18 @@ def test_a_rollout_cut_off_after_its_video_is_made_again(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """F4: the RGB video is written before the other modes. A run killed between them left a rollout the next
-    run counted as finished; its state now reads unfinished, and the next run makes it again, equal to a clean
-    run's."""
+    run counted as finished. The rollout is made in a private build, so the cut leaves nothing under its name
+    (the video was in the build, which its writer removes); the next run makes it, equal to a clean run's."""
     from world2.render import compositor
 
     a, clean = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "clean", thin_room, proxy_artifact)
     modes = ["rgb", "depth"]
     real = compositor.save_npz
+    had_video: list[bool] = []
 
     def killed(path: Any, **arrays: Any) -> None:
-        if Path(path).parent.name == "r00001":
+        if Path(path).parent.name.startswith(".r00001."):  # r00001's build
+            had_video.append((Path(path).parent / "rgb.mp4").exists())
             raise RuntimeError("killed after the video")
         real(path, **arrays)
 
@@ -350,14 +358,12 @@ def test_a_rollout_cut_off_after_its_video_is_made_again(
         m.setattr(compositor, "save_npz", killed)
         with pytest.raises(RuntimeError, match="killed after the video"):
             _rollouts(a, 0.1, modes=modes)
-    cut = _ro_dir(a) / "r00001"
-    assert (cut / "rgb.mp4").exists() and not (cut / "depth.npz").exists()
-    state = _state(cut)
+    assert had_video == [True]
+    assert sorted(p.name for p in _ro_dir(a).iterdir()) == ["generation.json", "r00000"]
     out = _rollouts(a, 0.1, modes=modes)
     assert out["complete"] and out["n_rollouts"] == 3
     _rollouts(clean, 0.1, modes=modes)
     assert _content(_ro_dir(a)) == _content(_ro_dir(clean))
-    assert state is not None and state["complete"] is False
 
 
 @pytest.mark.slow
@@ -386,7 +392,8 @@ def test_a_seed_copy_cut_off_does_not_read_finished(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """F4: a copy from a mounted run cut off after part of a video left a rollout the next run counted as
-    finished. It reads unfinished, and the next run copies it again whole."""
+    finished. The copy is made in a private build, so nothing is under the rollout's name, and the next run
+    copies it again whole."""
     a, b = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "b", thin_room, proxy_artifact)
     _rollouts(a, 0.1, n_rollouts=2)
     monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(a.artifacts))
@@ -403,11 +410,10 @@ def test_a_seed_copy_cut_off_does_not_read_finished(
         m.setattr(shutil, "copyfile", cut)
         with pytest.raises(OSError, match="cut off mid-copy"):
             _rollouts(b, 0.1, n_rollouts=2)
-    state = _state(_ro_dir(b) / "r00001")
+    assert sorted(p.name for p in _ro_dir(b).iterdir()) == ["generation.json", "r00000"]
     out = _rollouts(b, 0.1, n_rollouts=2)
-    assert out["complete"] and out["n_rollouts"] == 2
+    assert out["complete"] and out["n_rollouts"] == 2 and out["n_seeded"] == 1
     assert _hashes(_ro_dir(b)) == _hashes(_ro_dir(a))
-    assert state is not None and state["complete"] is False
 
 
 def _second_writer(ws: Workspace, frac: float, n: int, real: Any, seen: list[dict[str, str]]) -> Any:
@@ -488,24 +494,13 @@ def test_a_stale_writer_stops_at_another_generations_rollout(
 
 
 @pytest.mark.slow
-def test_a_stale_writers_rollout_is_refused_on_the_next_run(
-    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """F8, the window left on a folder that takes no lock: a 0.005 writer finishes between the 0.1 writer's last
-    check of r00000 and its clear there. The clear refuses the other generation's finished rollout and deletes
-    nothing (round 3, P2-8). A finished state whose payload is gone (what a stale writer that cleared and died
-    left before) is refused by the next run, not counted (P2-8 b)."""
-    from world2.sim import generation as gen
-
+def test_a_finished_state_whose_payload_is_gone_is_refused(tmp_path: Path, thin_room: Any, proxy_artifact: Any) -> None:
+    """Round 3, P2-8 b: a finished state whose payload is gone is refused by the next run, not counted. (The
+    window it came from, a writer at work under another generation's rollout on a folder that takes no lock, is
+    closed by the private build: ``test_a_writer_installs_nothing_under_another_generations_record``.)"""
     a, fresh = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "fresh", thin_room, proxy_artifact)
-    seen: list[dict[str, str]] = []
-    _no_locks(monkeypatch)
-    monkeypatch.setattr(gen, "clear", _second_writer(a, 0.005, 2, gen.clear, seen))
-    with pytest.raises(RuntimeError, match=r"r00000 \(another generation\).*Nothing in it was deleted"):
-        _rollouts(a, 0.1)
-    monkeypatch.undo()
+    _rollouts(a, 0.005, n_rollouts=2)
     ro = _ro_dir(a)
-    assert seen[0] and _hashes(ro) == seen[0]  # the first writer deleted and wrote nothing
     shutil.copytree(ro / "r00000", tmp_path / "kept")
     for p in (ro / "r00000").iterdir():
         if p.name != "rollout_state.json":
@@ -799,7 +794,7 @@ def test_a_seed_copy_that_lands_short_is_not_finished(
         m.setattr(shutil, "copyfile", short)
         with pytest.raises(RuntimeError, match=r"r00001 \(changed: rgb\.mp4\)"):
             _rollouts(b, 0.1, n_rollouts=2)
-    assert _state(_ro_dir(b) / "r00001")["complete"] is False
+    assert sorted(p.name for p in _ro_dir(b).iterdir()) == ["generation.json", "r00000"]
     out = _rollouts(b, 0.1, n_rollouts=2)
     assert out["complete"] and out["n_rollouts"] == 2
     assert _hashes(_ro_dir(b)) == _hashes(_ro_dir(a))
@@ -811,7 +806,7 @@ def _killed_render(name: str) -> Any:
     real = compositor.render_rollout
 
     def call(ro: Any, assets: Any, renderer: Any, out_dir: Any, *args: Any, **kw: Any) -> Any:
-        if Path(out_dir).name == name:
+        if Path(out_dir).name == name or Path(out_dir).name.startswith(f".{name}."):  # the name or its build
             raise RuntimeError(f"killed while {name} renders")
         return real(ro, assets, renderer, out_dir, *args, **kw)
 
@@ -819,12 +814,12 @@ def _killed_render(name: str) -> Any:
 
 
 @pytest.mark.slow
-def test_an_unfinished_rollout_with_foreign_files_stops_the_run(
+def test_files_put_under_an_unmade_rollouts_name_stop_the_run(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """P2-8 a: a run makes an unfinished rollout again only after removing what its writer can have written
-    there. A file no writer makes stops the run with nothing deleted; without it the rollout is made again,
-    equal to a clean run's."""
+    """P2-8 a, as the private build has it: a killed render leaves nothing under the rollout's name, and a run
+    never removes anything there. A file someone puts under that name stops the run with nothing deleted; an
+    empty folder there is taken, and the rollout is made, equal to a clean run's."""
     from world2.render import compositor
 
     a, clean = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "clean", thin_room, proxy_artifact)
@@ -833,12 +828,14 @@ def test_an_unfinished_rollout_with_foreign_files_stops_the_run(
         with pytest.raises(RuntimeError, match="killed while r00001 renders"):
             _rollouts(a, 0.1, n_rollouts=2)
     cut = _ro_dir(a) / "r00001"
+    assert sorted(p.name for p in _ro_dir(a).iterdir()) == ["generation.json", "r00000"]
+    cut.mkdir()
     (cut / "notes.txt").write_text("the owner's notes")
     before = _hashes(_ro_dir(a))
-    with pytest.raises(RuntimeError, match=r"r00001 \(unfinished, with files its writer does not make: notes\.txt\)"):
+    with pytest.raises(RuntimeError, match=r"r00001 \(no rollout_state\.json\).*No rollout was deleted"):
         _rollouts(a, 0.1, n_rollouts=2)
     assert _hashes(_ro_dir(a)) == before
-    (cut / "notes.txt").unlink()
+    (cut / "notes.txt").unlink()  # the empty folder stays: a blank name, which the rename takes
     out = _rollouts(a, 0.1, n_rollouts=2)
     assert out["complete"] and out["n_rollouts"] == 2
     _rollouts(clean, 0.1, n_rollouts=2)
@@ -1013,23 +1010,27 @@ def test_refiner_lists_finished_rollouts_only(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """P2-7: the refiner's rollout list goes through the finished-rollout check; a rollout cut off after its
-    videos (before its depth) is not listed."""
+    videos (before its depth) is not listed. The writer is killed outright here (it does not get to remove its
+    build), so the videos stay on disk, in a build no reader lists."""
     from world2.refiner.data import list_rollouts
     from world2.render import compositor
+    from world2.sim import generation as gen
 
     a = _ws(tmp_path, "a", thin_room, proxy_artifact)
     real = compositor.save_npz
 
     def killed(path: Any, **arrays: Any) -> None:
-        if Path(path).parent.name == "r00001":
+        if Path(path).parent.name.startswith(".r00001."):  # r00001's build
             raise RuntimeError("killed after the videos")
         real(path, **arrays)
 
     with monkeypatch.context() as m:
         m.setattr(compositor, "save_npz", killed)
+        m.setattr(gen, "drop", lambda bdir: None)
         with pytest.raises(RuntimeError, match="killed after the videos"):
             _rollouts(a, 0.1, n_rollouts=2, modes=["rgb", "proxy", "depth"])
-    assert (_ro_dir(a) / "r00001" / "proxy.mp4").exists()
+    (left,) = _builds(_ro_dir(a))
+    assert (left / "proxy.mp4").exists() and (left / "rgb.mp4").exists()
     assert list_rollouts(_ro_dir(a).parent) == [_ro_dir(a) / "r00000"]
 
 
@@ -1243,6 +1244,230 @@ def test_every_latent_reader_reads_a_recorded_latent_as_a_legacy_one(tmp_path: P
     for out in runs:
         out.pop("seconds", None)
     assert runs[0] == runs[1] and runs[0]["n_steps"] > 0
+
+
+# ---- round 4 Unit A (2026-12-14): a rollout is built in a private folder and installed by one rename -----------
+
+
+def _visible(files: dict[str, Any]) -> dict[str, Any]:
+    """``files`` without what lies in a private build folder (``.rNNNNN.<hex>.tmp``)."""
+    return {k: v for k, v in files.items() if not k.startswith(".")}
+
+
+def _builds(ro: Path) -> list[Path]:
+    return sorted(p for p in ro.iterdir() if p.name.startswith("."))
+
+
+@pytest.mark.slow
+def test_a_folder_under_a_rollouts_name_is_never_cleared(tmp_path: Path, thin_room: Any, proxy_artifact: Any) -> None:
+    """Round 4, finding 2: a folder under a rollout's name that is not a finished rollout of this generation
+    stops the run with nothing changed, whatever its state file says. The earlier writer took an unfinished
+    state as leave to remove the recorder's names under it, the owner's files in ``rgb/`` and ``proxy/``
+    included."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=1)
+    ro = _ro_dir(a)
+    cut = ro / "r00001"
+    (cut / "rgb").mkdir(parents=True)
+    (cut / "proxy").mkdir()
+    (cut / "rgb" / "review.txt").write_text("the owner's review notes")
+    (cut / "proxy" / ".DS_Store").write_bytes(b"\0")
+    shutil.copy(ro / "r00000" / "rollout.npz", cut / "rollout.npz")
+    writes = ["cameras.json", "depth.npz", "meta.json", "proxy", "proxy.mp4", "render_meta.json", "rgb", "rgb.mp4"]
+    state = {
+        "schema": "world2.rollout-state/2",
+        "generation_sha256": _state(ro / "r00000")["generation_sha256"],
+        "name": "r00001",
+        "complete": False,
+        "writes": [*writes, "rollout.npz", "seg.npz"],
+    }
+    (cut / "rollout_state.json").write_text(json.dumps(state))
+    before = _hashes(ro)
+    with pytest.raises(RuntimeError, match=r"r00001 \(rollout_state\.json is not a finished .*No rollout was deleted"):
+        _rollouts(a, 0.1, n_rollouts=2)
+    assert _hashes(ro) == before
+    assert _status(a) == "failed"
+
+
+@pytest.mark.slow
+def test_a_writer_installs_nothing_under_another_generations_record(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4, finding 3: with no lock, a 0.1 run stopped before its first rollout is in place and a 0.005 run
+    claims the folder, still empty of rollouts, and finishes. The 0.1 run then installs nothing: the folder's
+    record is no longer its own. The earlier writer wrote its files in place, over the other run's rollout."""
+    from world2.sim import generation as gen
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _no_locks(monkeypatch)
+    seen: list[dict[str, str]] = []
+    monkeypatch.setattr(gen, "mark", _second_writer(a, 0.005, 2, gen.mark, seen))
+    with pytest.raises(RuntimeError, match="record changed"):
+        _rollouts(a, 0.1)
+    ro = _ro_dir(a)
+    assert seen and _visible(seen[0])
+    assert _hashes(ro) == _visible(seen[0])  # the other run's rollouts, whole, and no build left behind
+    assert not _builds(ro)
+
+
+@pytest.mark.slow
+def test_two_writers_of_one_generation_keep_each_others_rollouts(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4, finding 3, the legitimate case: a second run of the same inputs finishes rollouts while the
+    first is still building its own. The first keeps them as they are (the same files, not rewritten), drops
+    its build and makes the rest; the folder equals a clean run's."""
+    from world2.sim import generation as gen
+
+    a, clean = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "clean", thin_room, proxy_artifact)
+    _no_locks(monkeypatch)
+    real, other = gen.mark, {}
+
+    def mark(*args: Any, **kw: Any) -> Any:
+        if not other:
+            other["running"] = True
+            _rollouts(a, 0.1, n_rollouts=2)
+            ro = _ro_dir(a)
+            other["inodes"] = {k: (ro / k).stat().st_ino for k in _visible(_hashes(ro))}
+        return real(*args, **kw)
+
+    monkeypatch.setattr(gen, "mark", mark)
+    out = _rollouts(a, 0.1)
+    ro = _ro_dir(a)
+    assert out["complete"] and out["n_rollouts"] == 3
+    assert {"r00000/rollout.npz", "r00001/rollout_state.json"} <= set(other["inodes"])
+    assert {k: (ro / k).stat().st_ino for k in other["inodes"]} == other["inodes"]
+    assert not _builds(ro)
+    monkeypatch.setattr(gen, "mark", real)
+    _rollouts(clean, 0.1)
+    assert _content(ro) == _content(_ro_dir(clean))
+
+
+def test_a_failed_video_leaves_no_partial_file_beside_its_png_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4, finding 7: an encoder that dies after it began the file left a cut ``rgb.mp4`` beside the PNG
+    folder, and a reader that prefers the video took the cut file."""
+    import imageio.v2 as iio
+
+    from world2.common.io import write_mp4
+
+    class Cut:
+        def __init__(self, path: str) -> None:
+            Path(path).write_bytes(b"a cut video")
+
+        def append_data(self, frame: Any) -> None:
+            raise OSError("the encoder died")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(iio, "get_writer", lambda path, **kw: Cut(path))
+    out = write_mp4(tmp_path / "rgb.mp4", [np.zeros((4, 4, 3), np.uint8)] * 2, fps=4)
+    assert out == tmp_path / "rgb" and sorted(p.name for p in out.iterdir()) == ["00000.png", "00001.png"]
+    assert not (tmp_path / "rgb.mp4").exists()
+
+
+@pytest.mark.slow
+def test_a_rollout_missing_an_output_is_not_installed(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4, finding 7: a video writer that returns without having written reads as success to the renderer.
+    The build is checked for the outputs of its modes before it gets a state, so nothing appears under the
+    rollout's name, and a rerun makes it, equal to a clean run's."""
+    from world2.render import compositor
+
+    a, clean = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "clean", thin_room, proxy_artifact)
+    with monkeypatch.context() as m:
+        m.setattr(compositor, "write_mp4", lambda path, frames, fps=24: Path(path))
+        with pytest.raises(RuntimeError, match=r"r00000 .*rgb"):
+            _rollouts(a, 0.1, n_rollouts=2)
+    assert sorted(p.name for p in _ro_dir(a).iterdir()) == ["generation.json"]
+    assert _status(a) == "failed"
+    out = _rollouts(a, 0.1, n_rollouts=2)
+    assert out["complete"] and out["n_rollouts"] == 2
+    _rollouts(clean, 0.1, n_rollouts=2)
+    assert _content(_ro_dir(a)) == _content(_ro_dir(clean))
+
+
+@pytest.mark.slow
+def test_a_symlinked_rollout_folder_stops_writers_and_readers(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any
+) -> None:
+    """Round 4, finding 8: a rollout folder is an ordinary directory. A link under a rollout's name (to a whole
+    finished rollout, so its state and inventory agree) stops the rollouts run and the readers; nothing is
+    changed on either side of the link."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    ro, away = _ro_dir(a), tmp_path / "away" / "r00001"
+    away.parent.mkdir()
+    shutil.move(str(ro / "r00001"), away)
+    os.symlink(away, ro / "r00001")
+    before = _hashes(ro), _hashes(away)
+    with pytest.raises(RuntimeError, match=r"r00001 is a symbolic link.*No rollout was deleted"):
+        _rollouts(a, 0.1, n_rollouts=2)
+    with pytest.raises(RuntimeError, match="r00001 is a symbolic link"):
+        _features(a)
+    assert (_hashes(ro), _hashes(away)) == before and (ro / "r00001").is_symlink()
+
+
+@pytest.mark.slow
+def test_a_symbolic_link_inside_a_rollout_stops_the_run(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4, finding 8: the inventory does not follow a linked folder and reads a linked file as the file, so
+    a state cannot vouch for a rollout with links in it. It is refused where it lies and as a seed source."""
+    a, b = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "b", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=1)
+    ro = _ro_dir(a)
+    r = ro / "r00000"
+    (tmp_path / "extra").mkdir()
+    (tmp_path / "extra" / "frame.png").write_bytes(b"not a frame of this rollout")
+    os.symlink(tmp_path / "extra", r / "extra")
+    with pytest.raises(RuntimeError, match=r"r00000 \(symbolic links: extra\).*No rollout was deleted"):
+        _rollouts(a, 0.1, n_rollouts=2)
+    (r / "extra").unlink()
+    shutil.move(str(r / "meta.json"), tmp_path / "meta.json")
+    os.symlink(tmp_path / "meta.json", r / "meta.json")
+    before = _hashes(ro)
+    with pytest.raises(RuntimeError, match=r"r00000 \(symbolic links: meta\.json\).*No rollout was deleted"):
+        _rollouts(a, 0.1, n_rollouts=2)
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(a.artifacts))
+    with pytest.raises(RuntimeError, match=r"r00000 \(symbolic links: meta\.json\).*Nothing was copied"):
+        _rollouts(b, 0.1, n_rollouts=1)
+    assert not any(d.is_dir() for d in _ro_dir(b).iterdir())
+    assert _hashes(ro) == before and (r / "meta.json").is_symlink()
+
+
+@pytest.mark.slow
+def test_a_killed_build_is_never_read_and_never_deleted(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4, findings 2 and 3: a run killed while it builds a rollout leaves its private build folder and
+    nothing under the rollout's name. No reader lists the build, no later run deletes it (the stage counts it
+    as ``leftover_builds``), and the rerun makes the rollout, equal to a clean run's."""
+    from world2.render import compositor
+    from world2.sim import generation as gen
+
+    a, clean = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "clean", thin_room, proxy_artifact)
+    with monkeypatch.context() as m:
+        m.setattr(compositor, "render_rollout", _killed_render("r00001"))
+        m.setattr(gen, "drop", lambda build: None)  # the process died: it removes nothing
+        with pytest.raises(RuntimeError, match="killed while r00001 renders"):
+            _rollouts(a, 0.1, n_rollouts=2)
+    ro = _ro_dir(a)
+    (left,) = _builds(ro)
+    assert left.name.startswith(".r00001.") and (left / "rollout.npz").is_file()
+    assert not (ro / "r00001").exists()
+    assert [d.name for d in gen.finished_rollouts(ro)] == ["r00000"]
+    kept = _hashes(left)
+    out = _rollouts(a, 0.1, n_rollouts=2)
+    assert out["complete"] and out["n_rollouts"] == 2 and out["leftover_builds"] == 1
+    assert _builds(ro) == [left] and _hashes(left) == kept
+    _features(a)
+    assert sorted(p.name for p in _latents(a).glob("*.npz")) == ["r00000.npz", "r00001.npz"]
+    _rollouts(clean, 0.1, n_rollouts=2)
+    assert _visible(_content(ro)) == _content(_ro_dir(clean))
 
 
 def test_simroom_trajectory_tripwire(tmp_path: Path, simroom: Any, proxy_artifact: Any) -> None:

@@ -917,7 +917,8 @@ def _seed_rollouts(ctx: StageContext, done_dir: Path, key: dict[str, Any], state
     has used its source up does not take another. Its folder must record this run's generation ``key`` and hold
     no rollout of another generation, without state, or whose files differ from its state
     (``world2.sim.generation``), else nothing is copied and the run stops. Only its finished rollouts in the
-    range that this run lacks are copied; a copy reads unfinished until it equals its source's file list."""
+    range that this run lacks are copied, each into a private build that gets its name only when it equals its
+    source's file list (``copy_rollout``); the count is of the copies installed."""
     from world2.kaggle.artifacts import input_roots
     from world2.sim.generation import blank, check_source, copy_rollout, generation_digest, rollout_states
 
@@ -932,11 +933,29 @@ def _seed_rollouts(ctx: StageContext, done_dir: Path, key: dict[str, Any], state
         check_source(prev, key)
         finished = rollout_states(prev, digest, source=True)
         todo = [name for name in wanted if finished.get(name) and not states.get(name)]
-        for name in todo:
-            copy_rollout(prev / name, done_dir / name, digest)
-        log.info("seeded %d finished rollouts from %s (the run's only seed source)", len(todo), prev)
-        return len(todo)
+        n_copied = sum(copy_rollout(prev / name, done_dir / name, digest) for name in todo)
+        log.info("seeded %d finished rollouts from %s (the run's only seed source)", n_copied, prev)
+        return n_copied
     return 0
+
+
+def _leftover_builds(done_dir: Path) -> int:
+    """How many private builds no writer finished are in the rollouts folder (a writer was killed before it could
+    remove its own). They are not rollouts and nothing reads them; no code deletes them, so the count goes into
+    the stage's metrics and the log names them for the operator."""
+    from world2.sim.generation import leftovers
+
+    left = leftovers(done_dir)
+    if left:
+        log.warning(
+            "%d unfinished build folder(s) in %s: %s. A writer was killed before it finished them; they are not "
+            "rollouts, nothing reads them and nothing deletes them. Remove them by hand when no run is at work "
+            "in that folder.",
+            len(left),
+            done_dir,
+            ", ".join(p.name for p in left[:8]) + (", ..." if len(left) > 8 else ""),
+        )
+    return len(left)
 
 
 def _generation(ctx: StageContext, program: Any, splats: Any, renderer: Any) -> dict[str, Any]:
@@ -1021,6 +1040,7 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
         "generation_sha256": digest,
         "sim_sanity": sim_sanity(program, 2.0),  # docs/03 M3 gate: 2 s settle
         "actions": actions,
+        "leftover_builds": _leftover_builds(done_dir),
         "complete": n_done >= n,
     }
 
@@ -1043,10 +1063,13 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
     from world2.render.compositor import SceneAssets, render_rollout
     from world2.sim.generation import (
         RolloutSettings,
+        build,
+        check_build,
         check_shard,
         claim,
-        clear,
+        drop,
         generation_digest,
+        install,
         mark,
         rollout_states,
     )
@@ -1129,12 +1152,17 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
         if finished(rdir.name):  # made by another writer of this generation meanwhile
             done.append(rdir)
             continue
-        # unfinished (state false) until the last file is in place; an earlier unfinished try is cleared first
-        clear(rdir, digest)
-        mark(rdir, digest, complete=False)
-        ro.save(rdir)
-        render_rollout(ro, assets, renderer, rdir, modes=settings.modes)
-        mark(rdir, digest, complete=True)
+        # made in a private build, checked, given its finished state, then named by one rename: nothing
+        # unfinished is ever under a rollout's name, and nothing under one is deleted or overwritten
+        bdir = build(done_dir, rdir.name)
+        try:
+            ro.save(bdir)
+            render_rollout(ro, assets, renderer, bdir, modes=settings.modes)
+            check_build(bdir, settings.modes, rdir.name)
+            mark(bdir, digest, name=rdir.name)
+            install(bdir, rdir, digest)
+        finally:
+            drop(bdir)
         done.append(rdir)
         n_done = len(done)
         if n_done == 1 or n_done % 10 == 0:
@@ -1169,6 +1197,8 @@ def _rollouts_single(ctx: StageContext, *, seed: bool = True) -> dict[str, Any]:
         "generation_sha256": digest,
         "sim_sanity": sim_sanity(program, 2.0),  # docs/03 M3 gate: 2 s settle
         "actions": actions,
+        # a shard child does not count them: the other shards' builds are at work beside it
+        **({"leftover_builds": _leftover_builds(done_dir)} if n_shards == 1 else {}),
         "complete": n_done >= len(range(shard, n, n_shards)),
     }
 

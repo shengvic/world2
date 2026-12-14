@@ -223,7 +223,8 @@ def read_image(path: Path | str) -> np.ndarray:
 
 
 def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> Path:
-    """Write frames (HxWx3, float [0,1] or uint8) as H.264 mp4; falls back to a PNG folder."""
+    """Write frames (HxWx3, float [0,1] or uint8) as H.264 mp4; falls back to a PNG folder, and then leaves no
+    video at ``path`` (a cut-off one, or an earlier one, would be read in place of the frames)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     frames_u8 = [to_uint8(f) for f in frames]
@@ -246,6 +247,7 @@ def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> 
             writer.close()
         return path
     except Exception:  # ffmpeg missing or codec failure: keep the frames anyway
+        path.unlink(missing_ok=True)
         folder = path.with_suffix("")
         folder.mkdir(parents=True, exist_ok=True)
         for i, f in enumerate(frames_u8):
