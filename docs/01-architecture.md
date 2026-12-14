@@ -565,8 +565,8 @@ again. The index records no identity of an edit's run, so an edit run again to t
   source per run. Readers that open a rollout by name rather than through `finished_rollouts` do not read its
   state: the window dataset's label fallback (`jepa/data.py`), `blocked_motion`'s calibration and named rollouts
   (`eval/blocked_motion.py`; the stage checks that the checkpoint's train and validation rollouts are finished),
-  the plan evaluation's critic and held-out reads, `eval/jepa_metrics.py`, the viewer's tracks and the edit
-  critic.
+  the plan evaluation's critic and held-out reads, `eval/jepa_metrics.py` and the viewer's tracks. The edit
+  critic opens no rollout folder: it reads the rollouts manifest's settings and renders its own clips.
 
 ### 6.5 jepa / eval
 - `latents/<rollout_id>.npz {z[T',N_tok,D] fp16, action[T',A], pose[T',3], blocked[T']}`,
