@@ -1428,6 +1428,69 @@ def test_a_failed_video_leaves_no_partial_file_beside_its_png_fallback(
     assert not (tmp_path / "rgb.mp4").exists()
 
 
+def test_a_video_that_cannot_be_written_at_all_keeps_the_earlier_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whole-branch review, finding 7: with no encoder and no PNG fallback either, nothing new exists, so the
+    earlier video at the path stays as it was (a caller that writes to its final path, the refiner's evaluation,
+    loses nothing), and no temporary file or folder is left."""
+    import imageio.v2 as iio
+
+    from world2.common import io
+
+    def no_writer(path: str, **kw: Any) -> Any:
+        raise OSError("no ffmpeg")
+
+    def no_image(path: Any, img: Any) -> None:
+        raise OSError("the disk is full")
+
+    video = tmp_path / "rgb.mp4"
+    video.write_bytes(b"an earlier video")
+    monkeypatch.setattr(iio, "get_writer", no_writer)
+    monkeypatch.setattr(io, "write_image", no_image)
+    with pytest.raises(OSError, match="the disk is full"):
+        io.write_mp4(video, [np.zeros((4, 4, 3), np.uint8)] * 2, fps=4)
+    assert video.read_bytes() == b"an earlier video"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["rgb.mp4"]
+
+
+def test_a_png_fallback_replaces_an_earlier_frames_folder_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whole-branch review, finding 7: a fallback into a folder that already holds frames left the earlier
+    frames past the new count in place, and a reader took old and new as one clip. The folder holds this call's
+    frames only, the earlier video is gone once they are in place, and an encoder that only begins its file never
+    touches the earlier video before that."""
+    import imageio.v2 as iio
+
+    from world2.common import io
+
+    seen: list[bytes] = []
+
+    class Cut:
+        def __init__(self, path: str) -> None:
+            Path(path).write_bytes(b"a cut video")
+
+        def append_data(self, frame: Any) -> None:
+            seen.append((tmp_path / "rgb.mp4").read_bytes())
+            raise OSError("the encoder died")
+
+        def close(self) -> None:
+            pass
+
+    video, folder = tmp_path / "rgb.mp4", tmp_path / "rgb"
+    video.write_bytes(b"an earlier video")
+    folder.mkdir()
+    for i in range(3):
+        io.write_image(folder / f"{i:05d}.png", np.full((4, 4, 3), 255, np.uint8))
+    monkeypatch.setattr(iio, "get_writer", lambda path, **kw: Cut(path))
+    out = io.write_mp4(video, [np.zeros((4, 4, 3), np.uint8)] * 2, fps=4)
+    assert seen == [b"an earlier video"]
+    assert out == folder and sorted(p.name for p in tmp_path.iterdir()) == ["rgb"]
+    assert sorted(p.name for p in folder.iterdir()) == ["00000.png", "00001.png"]
+    assert int(io.read_mp4(folder).max()) == 0
+
+
 @pytest.mark.slow
 def test_a_rollout_missing_an_output_is_not_installed(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch

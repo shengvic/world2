@@ -232,7 +232,11 @@ def read_image(path: Path | str) -> np.ndarray:
 
 def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> Path:
     """Write frames (HxWx3, float [0,1] or uint8) as H.264 mp4; falls back to a PNG folder, and then leaves no
-    video at ``path`` (a cut-off one, or an earlier one, would be read in place of the frames)."""
+    video at ``path`` (a cut-off one, or an earlier one, would be read in place of the frames).
+
+    Both are made beside ``path`` under a temporary name and put in place whole: the video appears at ``path``
+    only complete, the PNG folder holds this call's frames only, and an earlier video is removed only once the
+    frames that replace it are in place. A call that can write neither changes nothing at ``path``."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     frames_u8 = [to_uint8(f) for f in frames]
@@ -242,25 +246,41 @@ def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> 
     # ffmpeg needs even dimensions for yuv420p
     if h % 2 or w % 2:
         frames_u8 = [f[: h - h % 2, : w - w % 2] for f in frames_u8]
+    import shutil
+
+    part = path.with_name(f".{path.stem}.part{path.suffix}")  # the suffix stays last: it names the container
     try:
         import imageio.v2 as iio2
 
         writer = iio2.get_writer(
-            str(path), fps=fps, codec="libx264", quality=8, pixelformat="yuv420p", macro_block_size=1
+            str(part), fps=fps, codec="libx264", quality=8, pixelformat="yuv420p", macro_block_size=1
         )
         try:
             for f in frames_u8:
                 writer.append_data(f)
         finally:
             writer.close()
+        os.replace(part, path)
         return path
     except Exception:  # ffmpeg missing or codec failure: keep the frames anyway
-        path.unlink(missing_ok=True)
-        folder = path.with_suffix("")
-        folder.mkdir(parents=True, exist_ok=True)
+        part.unlink(missing_ok=True)
+    folder = path.with_suffix("")
+    stage, old = folder.with_name(f".{folder.name}.part"), folder.with_name(f".{folder.name}.old")
+    try:
+        for d in (stage, old):
+            shutil.rmtree(d, ignore_errors=True)
+        stage.mkdir(parents=True)
         for i, f in enumerate(frames_u8):
-            write_image(folder / f"{i:05d}.png", f)
-        return folder
+            write_image(stage / f"{i:05d}.png", f)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    if folder.is_dir():
+        os.replace(folder, old)
+    os.replace(stage, folder)
+    shutil.rmtree(old, ignore_errors=True)
+    path.unlink(missing_ok=True)
+    return folder
 
 
 def read_mp4(path: Path | str) -> np.ndarray:
