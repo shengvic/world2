@@ -206,6 +206,59 @@ def test_a_non_finite_key_value_is_refused(value: float) -> None:
         _key(coverage_min_frac=value)
 
 
+def test_a_numpy_scalar_is_one_value_with_its_python_number() -> None:
+    """Round 3 (P3-12): a NumPy scalar in a key digests as the Python value it holds, a non-finite one is refused
+    like a float, and ``coverage_min_frac: null`` reads as its default. A key of Python values keeps the digest it
+    had before (recorded at b8d05fb), so no folder recorded then reads as another generation."""
+    assert gen.generation_digest(
+        {"a": np.float32(1), "b": np.int64(2), "c": np.bool_(True), "d": np.float64(0.25)}
+    ) == (gen.generation_digest({"a": 1, "b": 2, "c": True, "d": 0.25}))
+    canon = gen.canonical({"a": np.float32(1), "b": np.int64(2), "c": np.bool_(True), "d": [np.float32(0.5)]})
+    assert canon == {"a": 1, "b": 2, "c": True, "d": [0.5]}
+    assert [type(canon[k]) for k in "abc"] == [int, int, bool]
+    for bad in (np.float32("inf"), np.float64("nan")):
+        with pytest.raises(RuntimeError, match=r"settings\.x is .*non-finite"):
+            gen.canonical({"settings": {"x": bad}})
+    assert gen.RolloutSettings.from_cfg({"coverage_min_frac": None}) == gen.RolloutSettings.from_cfg({})
+    off = gen.RolloutSettings.from_cfg({"coverage_mask": False, "coverage_min_frac": None})
+    assert off.identity() == gen.RolloutSettings.from_cfg({"coverage_mask": False}).identity()
+    python = {
+        "schema": "world2.rollout-generation/1",
+        "proxy": {"program_sha": "a" * 64},
+        "settings": {
+            "fps": 4,
+            "duration_s": 1.0,
+            "coverage_min_frac": 0.1,
+            "modes": ["rgb", "depth"],
+            "coverage_mask": True,
+            "k": [2.0, 0.25, -0.0],
+        },
+    }
+    assert gen.generation_digest(python) == "e58a7384298eda092a36701d696cb20c8a5fb526e8f7255237a9dd853b773127"
+
+
+def test_an_npz_is_read_by_its_arrays(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Round 3: a rollout's inventory hashes an ``.npz`` by its arrays, as the latent source record does. Its zip
+    entries carry the time they were written, so two saves of the same arrays differ in bytes and read as one
+    inventory; one value changed reads as another."""
+    import time
+
+    from world2.common.io import save_npz
+
+    arrays = {"t": np.arange(4.0), "a": np.ones((2, 3), np.float32)}
+    d = tmp_path / "r00000"
+    d.mkdir()
+    monkeypatch.setattr(time, "time", lambda: 1_700_000_000.0)
+    save_npz(d / "rollout.npz", **arrays)
+    first_bytes, first = (d / "rollout.npz").read_bytes(), gen.inventory(d)
+    monkeypatch.setattr(time, "time", lambda: 1_800_000_000.0)
+    save_npz(d / "rollout.npz", **arrays)
+    assert (d / "rollout.npz").read_bytes() != first_bytes
+    assert gen.inventory(d) == first
+    save_npz(d / "rollout.npz", **{**arrays, "t": np.array([0.0, 1.0, 2.0, 3.5])})
+    assert gen.inventory(d) != first
+
+
 def _state_folder(tmp_path: Path, digest: str) -> Path:
     """A recorded folder: r00000 finished, r00001 unfinished, r00002 blank (empty)."""
     d = tmp_path / "rollouts"

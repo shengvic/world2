@@ -534,6 +534,24 @@ def test_zero_budget_skips_every_arm_and_writes_every_file(upstream: Path, tmp_p
 
 
 @pytest.mark.slow
+def test_the_checkpoints_rollouts_must_be_finished(upstream: Path, tmp_path: Path) -> None:
+    """Round 3 (P2-3): tuning opens the rollouts the checkpoint names for training and validation by name, so
+    those names go through the finished-rollout check. Latents with no source record (read unverified) and the
+    validation rollout r00002 left unfinished: the stage stops and names it."""
+    from world2.common.io import load_json
+    from world2.sim import generation as gen
+
+    prep = tmp_path / "prep"
+    shutil.copytree(upstream, prep)
+    for p in (prep / "artifacts" / "jepa_features" / SCENE / "latents").glob("*.source.json"):
+        p.unlink()
+    ro = prep / "artifacts" / "rollouts" / SCENE / "rollouts"
+    gen.mark(ro / "r00002", gen.generation_digest(load_json(ro / gen.GENERATION_FILE)), complete=False)
+    with pytest.raises(RuntimeError, match=r"not all finished rollouts of this run's input \(r00002\)"):
+        _run(prep, tmp_path / "ws", ["budget_s=0"])
+
+
+@pytest.mark.slow
 def test_stop_after_one_episode_leaves_started_arms_incomplete(
     upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

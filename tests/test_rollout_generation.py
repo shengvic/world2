@@ -253,6 +253,8 @@ def test_features_encode_legacy_rollouts(tmp_path: Path, thin_room: Any, proxy_a
     a = _ws(tmp_path, "a", thin_room, proxy_artifact)
     _rollouts(a, 0.1, n_rollouts=2)
     (_ro_dir(a) / "generation.json").unlink(missing_ok=True)
+    for p in _ro_dir(a).glob("r*/rollout_state.json"):  # legacy: no record and no state (round 3, P3-9)
+        p.unlink()
     out = _features(a)
     assert out["complete"] and out["n_rollouts"] == 2
 
@@ -490,21 +492,34 @@ def test_a_stale_writers_rollout_is_refused_on_the_next_run(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """F8, the window left on a folder that takes no lock: a 0.005 writer finishes between the 0.1 writer's last
-    check of r00000 and its first write there. The 0.1 writer's r00000 carries its own state, so it stops at
-    r00001, and the next 0.005 run refuses r00000 instead of counting it."""
+    check of r00000 and its clear there. The clear refuses the other generation's finished rollout and deletes
+    nothing (round 3, P2-8). A finished state whose payload is gone (what a stale writer that cleared and died
+    left before) is refused by the next run, not counted (P2-8 b)."""
     from world2.sim import generation as gen
 
-    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    a, fresh = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "fresh", thin_room, proxy_artifact)
     seen: list[dict[str, str]] = []
     _no_locks(monkeypatch)
     monkeypatch.setattr(gen, "clear", _second_writer(a, 0.005, 2, gen.clear, seen))
-    with pytest.raises(RuntimeError, match=r"r00001 \(another generation\)"):
+    with pytest.raises(RuntimeError, match=r"r00000 \(another generation\).*Nothing in it was deleted"):
         _rollouts(a, 0.1)
     monkeypatch.undo()
-    before = _hashes(_ro_dir(a))
-    with pytest.raises(RuntimeError, match=r"r00000 \(another generation\)"):
+    ro = _ro_dir(a)
+    assert seen[0] and _hashes(ro) == seen[0]  # the first writer deleted and wrote nothing
+    shutil.copytree(ro / "r00000", tmp_path / "kept")
+    for p in (ro / "r00000").iterdir():
+        if p.name != "rollout_state.json":
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+    before = _hashes(ro)
+    with pytest.raises(RuntimeError, match=r"r00000 \(missing: .*No rollout was deleted"):
         _rollouts(a, 0.005)
-    assert _hashes(_ro_dir(a)) == before
+    assert _hashes(ro) == before
+    shutil.rmtree(ro / "r00000")
+    shutil.copytree(tmp_path / "kept", ro / "r00000")
+    out = _rollouts(a, 0.005)
+    assert out["complete"] and out["n_rollouts"] == 3
+    _rollouts(fresh, 0.005)
+    assert _content(ro) == _content(_ro_dir(fresh))
 
 
 @pytest.mark.slow
@@ -649,39 +664,79 @@ def test_sharded_features_stop_when_the_children_refuse(tmp_path: Path, thin_roo
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("restore", [True, False], ids=["restored", "left"])
 def test_a_rollout_replaced_while_it_is_encoded_is_not_reused(
-    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch, restore: bool
 ) -> None:
-    """F7: the record hashes the rollout's files before encoding reads them. A file replaced after the read
-    leaves a record that disagrees with the rollout, so the next run refuses the latent; hashed after the read,
-    the record described the new files and the latent of the old ones was reused."""
+    """F7, round 3 (P1-2): the latent is encoded from a private copy of the rollout's files, and its record is
+    taken from that copy. r00001's files replaced by r00000's once the encode has begun change neither: the
+    stored latent is the one a clean run makes. Left replaced, the next run refuses the rollout (its state no
+    longer matches it); replaced and restored, the folder reads as it was and the latent is still right."""
     from world2.jepa import features
 
-    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    a, clean = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "clean", thin_room, proxy_artifact)
     _rollouts(a, 0.1, n_rollouts=2)
+    _rollouts(clean, 0.1, n_rollouts=2)
+    _features(clean)
     ro = _ro_dir(a)
+    shutil.copytree(ro / "r00001", tmp_path / "saved")
     real = features.encode_rollout
 
-    def encode_then_replace(encoder: Any, rollout_dir: Any, *args: Any, **kw: Any) -> Any:
+    def replace_during(encoder: Any, rollout_dir: Any, *args: Any, **kw: Any) -> Any:
+        if Path(rollout_dir).name != "r00001":
+            return real(encoder, rollout_dir, *args, **kw)
+        for f in ("rgb.mp4", "rollout.npz"):
+            shutil.copy2(ro / "r00000" / f, ro / "r00001" / f)
         z = real(encoder, rollout_dir, *args, **kw)
-        if Path(rollout_dir).name == "r00001":
+        if restore:
             for f in ("rgb.mp4", "rollout.npz"):
-                shutil.copy2(ro / "r00000" / f, ro / "r00001" / f)
+                shutil.copy2(tmp_path / "saved" / f, ro / "r00001" / f)
         return z
 
     with monkeypatch.context() as m:
-        m.setattr(features, "encode_rollout", encode_then_replace)
+        m.setattr(features, "encode_rollout", replace_during)
         _features(a)
-    with pytest.raises(RuntimeError, match=r"r00001 \(rollout_files"):
-        _features(a)
+    got, want = load_npz(_latents(a) / "r00001.npz")["z"], load_npz(_latents(clean) / "r00001.npz")["z"]
+    np.testing.assert_array_equal(got, want)
+    if restore:
+        again = _features(a)
+        assert again["complete"] and again["encoded"] == 0
+    else:
+        with pytest.raises(RuntimeError, match=r"r00001 \(changed: rgb\.mp4, rollout\.npz\)"):
+            _features(a)
+
+
+@pytest.mark.slow
+def test_a_rollout_changed_before_its_encode_publishes_nothing(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any
+) -> None:
+    """Round 3 (P1-2): a rollout whose files no longer match its state when its private copy is taken (changed
+    after the stage listed it) is refused; neither a latent nor a source record of it is written."""
+    from world2.jepa import features
+    from world2.jepa.encoder import get_encoder
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    ro, out = _ro_dir(a), tmp_path / "latents"
+    shutil.copy2(ro / "r00000" / "rgb.mp4", ro / "r00001" / "rgb.mp4")
+    with pytest.raises(RuntimeError, match=r"r00001 \(changed: rgb\.mp4\)"):
+        features.encode_rollouts(
+            get_encoder("tiny"),
+            [ro / "r00000", ro / "r00001"],
+            out,
+            clip_len=4,
+            encoding={"kind": "tiny", "kwargs": {}},
+        )
+    assert not (out / "r00001.npz").exists() and not features.source_path(out, "r00001").exists()
 
 
 @pytest.mark.slow
 def test_an_overwrite_cut_off_leaves_no_old_latent_under_a_new_record(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """F7: ``encode_rollouts(skip_existing=False)`` removes the old latent before it writes the new record, so
-    a run cut off before the new latent is written leaves no latent, not the old one beside the new record."""
+    """F7, round 3 (P2-8 c): ``encode_rollouts(skip_existing=False)`` encodes first and replaces after, so an
+    encode that fails keeps the old latent and its record, and a cut-off between the new record and the new
+    latent leaves the new record with no latent, never a latent beside a record that does not describe it."""
     from world2.jepa import features
     from world2.jepa.encoder import get_encoder
 
@@ -689,25 +744,345 @@ def test_an_overwrite_cut_off_leaves_no_old_latent_under_a_new_record(
     _rollouts(a, 0.1, n_rollouts=2)
     _features(a)
     ro, latents = _ro_dir(a), _latents(a)
-    shutil.copy2(ro / "r00001" / "rgb.mp4", ro / "r00000" / "rgb.mp4")  # r00000's video changes
+    before = _hashes(latents)
+
+    def overwrite() -> None:  # clip_len 2: a record that differs from the stored one
+        features.encode_rollouts(
+            get_encoder("tiny"),
+            [ro / "r00000"],
+            latents,
+            clip_len=2,
+            skip_existing=False,
+            write_norm_json=False,
+            encoding={"kind": "tiny", "kwargs": {}},
+        )
+
+    def failed(*args: Any, **kw: Any) -> Any:
+        raise RuntimeError("the encode failed")
 
     def killed(path: Any, **arrays: Any) -> None:
         raise RuntimeError("killed before the latent")
 
     with monkeypatch.context() as m:
+        m.setattr(features, "encode_rollout", failed)
+        with pytest.raises(RuntimeError, match="the encode failed"):
+            overwrite()
+    assert _hashes(latents) == before
+    with monkeypatch.context() as m:
         m.setattr(features, "save_npz", killed)
         with pytest.raises(RuntimeError, match="killed before the latent"):
-            features.encode_rollouts(
-                get_encoder("tiny"),
-                [ro / "r00000"],
-                latents,
-                clip_len=4,
-                skip_existing=False,
-                encoding={"kind": "tiny", "kwargs": {}},
-            )
+            overwrite()
     assert not (latents / "r00000.npz").exists()
+    assert load_json(features.source_path(latents, "r00000"))["clip_len"] == 2
     out = _features(a)
     assert out["complete"] and out["encoded"] == 1
+
+
+# ---- round 3 (2026-12-14): a state vouches only for its own files; one seed source; latents from a snapshot ----
+
+
+@pytest.mark.slow
+def test_a_state_vouches_only_for_its_own_files(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1-1: a finished state lists its rollout's files with their hashes. Files swapped in from another
+    rollout, a file gone or one added stop the generating stage, a seeded run and a reader, naming the rollout and
+    the files; nothing is deleted, made again or copied."""
+    a, c = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "c", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    ro = _ro_dir(a)
+    shutil.copytree(ro / "r00000", tmp_path / "saved")
+    for f in ("rgb.mp4", "rollout.npz"):
+        shutil.copy2(ro / "r00001" / f, ro / "r00000" / f)
+    before = _hashes(ro)
+    with pytest.raises(RuntimeError, match=r"r00000 \(changed: rgb\.mp4, rollout\.npz\).*No rollout was deleted"):
+        _rollouts(a, 0.1, n_rollouts=2)
+    assert _hashes(ro) == before
+    with pytest.raises(RuntimeError, match=r"r00000 \(changed: rgb\.mp4, rollout\.npz\)"):
+        _features(a)
+    assert not _latents(a).exists() or not list(_latents(a).glob("*.npz"))
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(a.artifacts))
+    with pytest.raises(RuntimeError, match=r"r00000 \(changed: rgb\.mp4, rollout\.npz\).*Nothing was copied"):
+        _rollouts(c, 0.1, n_rollouts=2)
+    assert not any(d.is_dir() for d in _ro_dir(c).iterdir())
+    monkeypatch.delenv("WORLD2_INPUT_ROOTS")
+    shutil.rmtree(ro / "r00000")
+    shutil.copytree(tmp_path / "saved", ro / "r00000")
+    (ro / "r00001" / "rgb.mp4").unlink()
+    (ro / "r00001" / "notes.txt").write_text("not the writer's")
+    before = _hashes(ro)
+    with pytest.raises(RuntimeError, match=r"r00001 \(missing: rgb\.mp4; extra: notes\.txt\)"):
+        _rollouts(a, 0.1, n_rollouts=2)
+    assert _hashes(ro) == before
+
+
+@pytest.mark.slow
+def test_a_seed_copy_that_lands_short_is_not_finished(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1-1, the destination side of a seed copy: a copy that returns without error but leaves a short file is
+    compared with the source's state before it is marked finished; the run stops, and the next run copies it
+    again whole."""
+    a, b = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "b", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(a.artifacts))
+    real = shutil.copyfile
+
+    def short(src: Any, dst: Any, *args: Any, **kw: Any) -> Any:
+        if Path(src).name == "rgb.mp4" and Path(src).parent.name == "r00001":
+            data = Path(src).read_bytes()
+            Path(dst).write_bytes(data[: len(data) // 2])
+            return dst
+        return real(src, dst, *args, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(shutil, "copyfile", short)
+        with pytest.raises(RuntimeError, match=r"r00001 \(changed: rgb\.mp4\)"):
+            _rollouts(b, 0.1, n_rollouts=2)
+    assert _state(_ro_dir(b) / "r00001")["complete"] is False
+    out = _rollouts(b, 0.1, n_rollouts=2)
+    assert out["complete"] and out["n_rollouts"] == 2
+    assert _hashes(_ro_dir(b)) == _hashes(_ro_dir(a))
+
+
+def _killed_render(name: str) -> Any:
+    from world2.render import compositor
+
+    real = compositor.render_rollout
+
+    def call(ro: Any, assets: Any, renderer: Any, out_dir: Any, *args: Any, **kw: Any) -> Any:
+        if Path(out_dir).name == name:
+            raise RuntimeError(f"killed while {name} renders")
+        return real(ro, assets, renderer, out_dir, *args, **kw)
+
+    return call
+
+
+@pytest.mark.slow
+def test_an_unfinished_rollout_with_foreign_files_stops_the_run(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P2-8 a: a run makes an unfinished rollout again only after removing what its writer can have written
+    there. A file no writer makes stops the run with nothing deleted; without it the rollout is made again,
+    equal to a clean run's."""
+    from world2.render import compositor
+
+    a, clean = _ws(tmp_path, "a", thin_room, proxy_artifact), _ws(tmp_path, "clean", thin_room, proxy_artifact)
+    with monkeypatch.context() as m:
+        m.setattr(compositor, "render_rollout", _killed_render("r00001"))
+        with pytest.raises(RuntimeError, match="killed while r00001 renders"):
+            _rollouts(a, 0.1, n_rollouts=2)
+    cut = _ro_dir(a) / "r00001"
+    (cut / "notes.txt").write_text("the owner's notes")
+    before = _hashes(_ro_dir(a))
+    with pytest.raises(RuntimeError, match=r"r00001 \(unfinished, with files its writer does not make: notes\.txt\)"):
+        _rollouts(a, 0.1, n_rollouts=2)
+    assert _hashes(_ro_dir(a)) == before
+    (cut / "notes.txt").unlink()
+    out = _rollouts(a, 0.1, n_rollouts=2)
+    assert out["complete"] and out["n_rollouts"] == 2
+    _rollouts(clean, 0.1, n_rollouts=2)
+    assert _content(_ro_dir(a)) == _content(_ro_dir(clean))
+
+
+@pytest.mark.slow
+def test_the_seed_source_stays_the_first_root_once_it_is_used_up(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P2-5: the seed source is the first root that holds rollouts in the wanted range, whether or not this run
+    already has them. A run that took A's one rollout and stopped resumes without consulting B (three rollouts of
+    another cut) and finishes as a fresh run would."""
+    a, b, run, fresh = (_ws(tmp_path, n, thin_room, proxy_artifact) for n in ("a", "b", "run", "fresh"))
+    _rollouts(a, 0.1, n_rollouts=1)
+    _rollouts(b, 0.005)
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", os.pathsep.join([str(a.artifacts), str(b.artifacts)]))
+    cfg = {**CFG, "coverage_min_frac": 0.1}
+    first = stages.run("rollouts", "simroom", cfg, run, TimeBudget(deadline=0.0))
+    assert not first["complete"] and first["n_rollouts"] == 1 and first["n_seeded"] == 1
+    out = _rollouts(run, 0.1)
+    assert out["complete"] and out["n_rollouts"] == 3 and out["n_seeded"] == 0
+    monkeypatch.delenv("WORLD2_INPUT_ROOTS")
+    _rollouts(fresh, 0.1)
+    assert _content(_ro_dir(run)) == _content(_ro_dir(fresh))
+
+
+@pytest.mark.slow
+def test_a_budget_stop_counts_finished_rollouts_only(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P2-6: r00000 unfinished (cut in its render), r00001 finished (by a shard child). A run whose budget is
+    spent at once reports one rollout and the actions of one, in one process and sharded alike."""
+    from world2.render import compositor
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    cfg = {**CFG, "coverage_min_frac": 0.1, "n_rollouts": 2}
+    with monkeypatch.context() as m:
+        m.setattr(compositor, "render_rollout", _killed_render("r00000"))
+        with pytest.raises(RuntimeError, match="killed while r00000 renders"):
+            stages.run("rollouts", "simroom", cfg, a, TimeBudget.unlimited())
+    child = {**cfg, "shard": 1, "n_shards": 2, stages.SHARD_CHILD: True}
+    stages.run("rollouts", "simroom", child, a, TimeBudget.unlimited())
+    single = stages.run("rollouts", "simroom", cfg, a, TimeBudget(deadline=0.0))
+    monkeypatch.setattr(stages, "_launch_shards", lambda ctx, n_gpus: [0] * n_gpus)
+    sharded = stages.run("rollouts", "simroom", {**cfg, "n_gpus": 2}, a, TimeBudget(deadline=0.0))
+    for out in (single, sharded):
+        assert (out["n_rollouts"], out["actions"]["n_rollouts"], out["complete"]) == (1, 1, False)
+
+
+@pytest.mark.slow
+def test_state_files_without_a_generation_record_are_not_legacy(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any
+) -> None:
+    """P3-9: a folder whose rollouts carry states but whose generation record is gone is not a legacy folder;
+    a reader stops and reads, writes and deletes nothing."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    (_ro_dir(a) / "generation.json").unlink()
+    before = _hashes(_ro_dir(a))
+    with pytest.raises(RuntimeError, match=r"rollout_state\.json.*generation\.json"):
+        _features(a)
+    assert _hashes(_ro_dir(a)) == before
+    assert not _latents(a).exists() or not list(_latents(a).glob("*.npz"))
+
+
+@pytest.mark.slow
+def test_features_stop_on_a_rollouts_input_with_no_finished_rollout(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P3-10: a rollouts input with no finished rollout stops jepa_features; no manifest reads it complete with
+    nothing encoded."""
+    from world2.render import compositor
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    with monkeypatch.context() as m:
+        m.setattr(compositor, "render_rollout", _killed_render("r00000"))
+        with pytest.raises(RuntimeError, match="killed while r00000 renders"):
+            _rollouts(a, 0.1, n_rollouts=1)
+    with pytest.raises(RuntimeError, match=r"no finished rollout"):
+        _features(a)
+    assert _status(a, "jepa_features") == "failed"
+
+
+def test_no_latent_is_not_verified(tmp_path: Path) -> None:
+    """P2-3: a check that checked no latent does not read verified; it gives the reason a consumer records."""
+    from world2.jepa.features import verify_latents
+
+    (tmp_path / "latents").mkdir()
+    result = verify_latents(tmp_path / "latents", [], "jepa_train")
+    assert result is not True
+    verified, reason = result
+    assert verified is False and reason and "no latent" in reason
+
+
+def test_every_latent_record_is_validated(tmp_path: Path) -> None:
+    """P2-4: each source record is checked, not the first only; with no rollouts input a folder that mixes
+    clip lengths or encoder classes is refused."""
+    from world2.jepa.features import SOURCE_SCHEMA, source_path, verify_latents
+
+    d = tmp_path / "latents"
+    d.mkdir()
+    good = {
+        "schema": SOURCE_SCHEMA,
+        "clip_len": 4,
+        "encoder": {"kind": "tiny", "kwargs": {}, "class": "TinyEncoder"},
+        "rollout_files": {"rollout.npz": "0" * 64, "rgb.mp4": "1" * 64},
+    }
+    for name in ("r00000", "r00001"):
+        np.savez(d / f"{name}.npz", z=np.zeros((2, 1, 3), np.float16))
+        save_json(source_path(d, name), good)
+    verified, reason = verify_latents(d, None, "jepa_train")
+    assert verified is False and "no rollouts input" in reason
+    for bad in ({"clip_len": 0}, {"clip_len": True}, {"encoder": {"kind": "tiny"}}, {"rollout_files": {"a": 1}}):
+        save_json(source_path(d, "r00001"), {**good, **bad})
+        with pytest.raises(RuntimeError, match=r"r00001\.source\.json is not a world2\.latent-source/1 record"):
+            verify_latents(d, None, "jepa_train")
+    save_json(source_path(d, "r00001"), {**good, "clip_len": 8})
+    with pytest.raises(RuntimeError, match=r"clip_len"):
+        verify_latents(d, None, "jepa_train")
+    save_json(source_path(d, "r00001"), {**good, "encoder": {**good["encoder"], "class": "HfVjepa2Encoder"}})
+    with pytest.raises(RuntimeError, match=r"encoder"):
+        verify_latents(d, None, "jepa_train")
+
+
+@pytest.mark.slow
+def test_planning_records_a_clip_length_other_than_the_latents(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any
+) -> None:
+    """P2-4: plan evaluation compares the encoder and ``clip_len`` the latents were made with to its own. The
+    committed SimRoom configs differ (features ``clip_len`` 8, planning 16), so a difference is recorded and the
+    latents do not read verified; the stage is not stopped."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, **LONG)
+    _features(a)  # clip_len 4
+    _train(a)
+    plan = stages.load_stage_config("jepa_plan_eval", "simroom", ["n_goals=2", "max_steps=6", "image=[64,48]"])
+    out = stages.run("jepa_plan_eval", "simroom", plan, a, TimeBudget.unlimited())
+    assert out["latents_verified"] is False
+    assert "clip_len 4 in the latents' records, 16 here" in out["latents_reason"]
+
+
+@pytest.mark.slow
+def test_refiner_lists_finished_rollouts_only(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P2-7: the refiner's rollout list goes through the finished-rollout check; a rollout cut off after its
+    videos (before its depth) is not listed."""
+    from world2.refiner.data import list_rollouts
+    from world2.render import compositor
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    real = compositor.save_npz
+
+    def killed(path: Any, **arrays: Any) -> None:
+        if Path(path).parent.name == "r00001":
+            raise RuntimeError("killed after the videos")
+        real(path, **arrays)
+
+    with monkeypatch.context() as m:
+        m.setattr(compositor, "save_npz", killed)
+        with pytest.raises(RuntimeError, match="killed after the videos"):
+            _rollouts(a, 0.1, n_rollouts=2, modes=["rgb", "proxy", "depth"])
+    assert (_ro_dir(a) / "r00001" / "proxy.mp4").exists()
+    assert list_rollouts(_ro_dir(a).parent) == [_ro_dir(a) / "r00000"]
+
+
+@pytest.mark.slow
+def test_sharded_features_recover_on_the_encoders_device(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P3-11 a: when every child dies the parent encodes the rest itself on the device the ordinary path uses
+    for that encoder (TinyEncoder: the CPU), not on the stage's GPU."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    monkeypatch.setattr(stages.StageContext, "device", lambda self: "cuda")
+    monkeypatch.setattr(stages, "_launch_shards", lambda ctx, n_gpus: [1] * n_gpus)
+    out = _features(a, n_gpus=2)
+    assert out["complete"] and out["n_rollouts"] == 2
+
+
+@pytest.mark.slow
+def test_latent_dim_comes_from_a_latent_that_exists(tmp_path: Path, thin_room: Any, proxy_artifact: Any) -> None:
+    """P3-11 b: a shard stopped by its budget with its first latent missing and a later one present reads the
+    latent size from the one present."""
+    from world2.jepa import features
+    from world2.jepa.encoder import get_encoder
+
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=2)
+    _features(a)
+    latents, ro = _latents(a), _ro_dir(a)
+    (latents / "r00000.npz").unlink()
+    features.source_path(latents, "r00000").unlink()
+    info = features.encode_rollouts(
+        get_encoder("tiny"),
+        [ro / "r00000", ro / "r00001"],
+        latents,
+        clip_len=4,
+        budget=TimeBudget(deadline=0.0),
+        write_norm_json=False,
+        encoding={"kind": "tiny", "kwargs": {}},
+    )
+    assert info["n_rollouts"] == 1 and info["latent_dim"] == load_npz(latents / "r00001.npz")["z"].shape[-1]
 
 
 def test_simroom_trajectory_tripwire(tmp_path: Path, simroom: Any, proxy_artifact: Any) -> None:
