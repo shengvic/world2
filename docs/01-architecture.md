@@ -594,7 +594,7 @@ again. The index records no identity of an edit's run, so an edit run again to t
   by that run's status: a `failed` seed source of the same generation gives its finished rollouts. A `running` or
   `partial` rollouts input is read as before (a time-boxed run that stopped on its budget is `partial`, and
   the next stage reads its finished rollouts by design). This changes behaviour for a chain that used to go on
-  after a crashed rollouts run (proposed, ADR-050 part B; the owner rules). `jepa_features` encodes each rollout from a private copy (`generation.snapshot`, in
+  after a crashed rollouts run (proposed, ADR-052 part B; the owner rules). `jepa_features` encodes each rollout from a private copy (`generation.snapshot`, in
   the system's temporary folder) held to what the stage's listing saw: the folder's class (recorded or legacy), the
   record's digest and the files the rollout's state listed for what it reads (§6.5). The rollouts stage's `n_rollouts`, its `actions` statistics and its stop on the time
   budget count finished rollouts only. Migration: a `world2.rollout-state/1` state

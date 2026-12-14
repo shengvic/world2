@@ -3004,7 +3004,7 @@ confirms no threshold.
   adapter file rewritten against `RenderBackend`, and the bake-off run again.
 - Rollback: that superseding ADR. This ADR changes no code, no config, no gate and no stored report.
 
-## ADR-050 — The review of `1f834eb`: kernel source and token, rollout and latent reuse, run records, and what the C3 B run on `living_room` can show (proposed, 2026-12-14)
+## ADR-052 — The review of `1f834eb`: kernel source and token, rollout and latent reuse, run records, and what the C3 B run on `living_room` can show (proposed, 2026-12-14)
 
 **Context.** On 2026-12-13 an independent review of `main` at `1f834eb` (ADR-048 C3 B, the planning evaluation, the
 drive breakdown and the four generated C3 B kernels) reported one P1, four P2 and one limit of the experiment. The
@@ -3318,3 +3318,80 @@ on the 0.005 grid", and is not comparable with the room or the garden. A diagnos
   budget, `51636cf` C, `b8d05fb` and `aac411d` B, `70a3c57` the docs of part D) and of `3e3f96a`. Folders written
   meanwhile keep `generation.json`, state files, `_history` and latents with a `source_record`; the older code
   ignores them (inferred, as parts B and C say).
+
+> **Note of 2026-12-15 (the number, and corrections after a whole-branch review; proposed, as the ADR is).**
+>
+> *The number.* This ADR was written as ADR-050. Work in the main checkout that is not yet on `main` uses ADR-050
+> (directional colour in the aligned world frame) and ADR-051 (viewer device and direct SimRoom silhouette
+> evidence), so this proposal is ADR-052 from this note on. Nothing was pushed under the earlier number. Commit
+> messages on the branch before this note (`b7f84cf` and the fix wave below) say ADR-050 and mean this ADR.
+>
+> *The review.* A read-only pass over `1f834eb..b7f84cf` asked for changes: no P1, seven P2, three smaller
+> refusals and five wording items. Six of the P2 are fixed below, each with a test that failed before its fix; one
+> is a limit that is written down. No GPU path was measured for any of it.
+>
+> *Corrections to the text above.*
+> - **Part A item 5 and Consequences, "the fix reaches Kaggle only with a new `world2-src` version".** Too broad.
+>   The kernel template (the token, the stop on a failed fetch or checkout, the source that is named) travels in
+>   each rendered `run.py` and acts when a kernel is rendered again and pushed. The stage changes of parts B and C
+>   and of the budget travel in the `world2-src` dataset and act with a new version and its pin. A kernel rendered
+>   again over an older pinned dataset has the first and not the second.
+> - **Part B item 5, `accept_failed_rollouts: true`.** Only the boolean is the word (`35bb35f`). Any other value,
+>   a quoted `"false"` included, stops the stage before anything is read; before, any true-ish value read the
+>   folder. `-o accept_failed_rollouts=true` is unchanged, because `-o` values are parsed as YAML. Blocked motion in
+>   `eval` mode takes launch keys only, so it never takes this word; its rollouts stage is run until it finishes.
+>   Seeding is another path: a rollouts run that seeds from a mounted earlier run judges it by generation, as it
+>   judges its own folder on a resume, and not by that run's status, so a `failed` run of the same generation still
+>   gives its finished rollouts.
+> - **Part B item 7, "`write_mp4` … runs inside a build folder".** Wrong: the refiner writes to final paths. A call
+>   that could write neither the video nor the PNG frames removed the earlier video first. The video and the PNG
+>   fallback are now staged beside the target and moved in whole, and the earlier video goes only when its
+>   replacement is in place (`244f9e6`).
+> - **Part B, Migration, and ruling 7, "ran source `1f834eb`".** Inferred from the kernel's pin
+>   (`world2-src` 68); the mounted source was never inspected and the output is not downloaded.
+> - **Ruling 7, "every later stage reads `latents_verified` false".** Wrong. Features encoded by the fixed source
+>   from a legacy rollouts folder carry the record of the rollout files they were made from, and a reader verifies
+>   them against that folder: `latents_verified` reads true (`test_features_encode_legacy_rollouts`). What stays
+>   unrecorded is how the rollouts were generated: the folder has no `generation.json`, is never extended, and
+>   `jepa_plan_eval` and `blocked_motion` read `rollouts_proxy_verified` false with the reason (below). The ruling
+>   and its recommendation stand: going on from that output gives a chain whose rollouts name neither their
+>   coverage cut nor their proxy; running the rollouts again gives one that does.
+> - **Consequences, "the session log entry of 2026-12-14".** The entry is dated 2026-12-15.
+>
+> *Added by the fix wave (part of the proposal; the owner rules with parts A to C).*
+> - **Part A, mounted sources (`21f4af7`).** A kernel that finds more than one mounted `world2-src` reads each
+>   one's `COMMIT`. Sources that name different commits stop the kernel, and so does a second source with no valid
+>   `COMMIT` (a change: before, the first found was taken). Sources that name the same commit are taken as one,
+>   without comparing content. Stored logs show two mount layouts (`/kaggle/input/<slug>/` in 2 logs,
+>   `/kaggle/input/datasets/<owner>/<slug>/` in 45); whether Kaggle shows one dataset under both in one session is
+>   unknown `[verify]`. A `dataset` kernel whose pinned dataset is missing still falls back to git and runs the
+>   rendered commit, which is the commit it records.
+> - **Part B, the proxy of the rollouts (`43ed92d`).** `jepa_plan_eval` and `blocked_motion` compare the rollouts
+>   folder's `generation.json` (program hash, splats content hash) with the proxy they read, before any metric. The
+>   record names this proxy: `rollouts_proxy_verified: true`. No record (a legacy folder) or no rollouts input:
+>   false, with `rollouts_proxy_reason`, and the run goes on. Another proxy: the stage stops and changes nothing.
+>   The checkpoint is tied to the proxy only through the rollouts it was trained on.
+> - **Part B, a spent sharded features parent (`6771709`).** A two-device `jepa_features` run whose budget is spent
+>   before any child starts takes the single-process path: it loads the encoder once, checks the folder with the
+>   encoder's class and encodes nothing. Before, it ended `partial` over latents nobody had checked against this
+>   run's encoder class. The cost of that one load on a GPU kernel is not measured.
+> - **Part B, encoders compared by value (`cd8e586`).** `verify_latents` and `encoding_differences` compare encoder
+>   records as `jepa_features` does on reuse: `seed: 7` and `seed: 7.0` are one encoder, and a boolean is never a
+>   number. Before, the readers compared the JSON text and called the two different.
+> - **Part B, a limit that stays (two devices).** A shard child's clock starts when its own process has started,
+>   after its imports and config loading. Its stopping time lies that start-up time after the parent's, and in that
+>   window it can begin one more rollout or one more encode (simulated: a 2 s start-up, the parent's stop at 110 s,
+>   the child's at 112 s; not measured on Kaggle). Passing the parent's absolute deadline would need a clock both
+>   processes share and is not built; `docs/02` §4 states the limit.
+> - **Part C, the edit critic's saved pairs (`6c9515b`).** `pair.json` carries `pair_config_sha256` (program,
+>   rollout config, settle gate, clip length); a pair without it or with another value is made again, so every
+>   stored pair is made again on its next run. `rollouts_config_from_manifest` refuses a rollouts manifest whose
+>   config differs from the generation record beside it, naming the fields and never the values; a manifest with no
+>   record beside it is read as before. Not bound: the splats content and the renderer identity of a saved pair.
+> - **Part C, the drive breakdown's `--out` (`c131445`).** An `--out` spelled through the run folder with `..`
+>   counts by where it lands. A symlink inside the run folder that leads outside is still refused.
+>
+> *Rollback, added.* After the merges and `3e3f96a` named above, the fix wave is plain commits, each reverted alone
+> and in reverse order: `cd8e586`, `ae23561` (comments only), `c131445`, `21f4af7`, `35bb35f`, `6771709`, `43ed92d`,
+> `6c9515b`, `244f9e6`. A `pair.json` with `pair_config_sha256` and metrics with the two `rollouts_proxy_*` keys are
+> ignored by the older code (inferred from its readers, which take the keys they know).

@@ -117,7 +117,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   stored `living_room` reports are history and still read `fail` with 0.0 and 20 bare `NaN`; a report made again
   from the same evidence would read `M4.planning` `pending` (not measurable), and only the owner's explicit
   `make acceptance SCENE=living_room` writes that. No new measurement, no GPU run, S4 not accepted.
-- **Review of `1f834eb` (2026-12-13 and 14, local branch `fix/review-1f834eb`; not pushed, no PR, nothing accepted):**
+- **Review of `1f834eb` (2026-12-13 to 15, local branch `fix/review-1f834eb`; not pushed, no PR, nothing accepted):**
   an independent review of `main` at `1f834eb` reported one P1 and four P2, all reproduced and confirmed, and one
   limit of the C3 B experiment. Built and tested on the CPU only: a kernel's git fallback no longer shows
   `GH_TOKEN`, stops on a failed fetch or checkout, and the stage records the commit of the source it ran; a
@@ -125,14 +125,19 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   record of the rollout they were made from, and a rollouts input whose manifest reads `failed` is refused unless
   `accept_failed_rollouts` is set; `jepa_plan_eval` asks its budget before every episode (note of 2026-12-14 under
   ADR-043); a stage's manifest names its metrics by hash (`metrics_sha256`, `read_run_record`), a rerun keeps the
-  earlier record under `_history`, and the drive breakdown refuses a failed or running record. ADR-050 (proposed)
-  holds the contract changes in parts A to C, a diagnostic that is not built (part D), and seven rulings for the
-  owner. Stored artifacts are unchanged and read as legacy (no record: read, never extended). The fix reaches
-  Kaggle only with a new `world2-src` version and kernels rendered again, on the owner's word; the committed
-  kernels are kept as pushed. The rollouts kernel `world2-rollouts-living-room-c3b-v1` (pushed 2026-12-12) reads
-  complete on the source of `1f834eb`; its output is not downloaded, and whether the chain goes on from it or the
-  rollouts run again is the owner's ruling (ADR-050, ruling 7). No GPU path was measured. Record: the entry of
-  2026-12-14 in `memory/SESSION_LOG.md`.
+  earlier record under `_history`, and the drive breakdown refuses a failed or running record. A whole-branch
+  review (no P1, seven P2) led to one fix wave on 2026-12-14 and 15: plan evaluation and blocked motion hold the
+  rollouts input to the stage's proxy (`rollouts_proxy_verified`), a saved edit-critic pair is bound to its
+  config, `accept_failed_rollouts` is a boolean only, a kernel stops on mounted sources that name different
+  commits, and `write_mp4` stages its output. ADR-052 (proposed; first numbered 050, a number that work not yet
+  on `main` also uses) holds the contract changes in parts A to C, a diagnostic that is not built (part D), seven
+  rulings for the owner and a note of 2026-12-15 with the corrections. Stored artifacts are unchanged and read as
+  legacy (no record: read, never extended). The kernel template's changes act when a kernel is rendered again,
+  the stage changes with a new `world2-src` version, both on the owner's word; the committed kernels are kept as
+  pushed. The rollouts kernel `world2-rollouts-living-room-c3b-v1` (pushed 2026-12-12) reads complete; that it
+  ran the source of `1f834eb` is inferred from its pin, and its output is not downloaded. Whether the chain goes
+  on from it or the rollouts run again is the owner's ruling (ADR-052, ruling 7). No GPU path was measured.
+  Record: the entry of 2026-12-15 in `memory/SESSION_LOG.md`.
 - **Integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`, removed 2026-12-10; PR #3 against `main`,
   merged by the owner 2026-11-23; no spec accepted):** S2, S3 and S5 are merged on top of S1. The merge re-recorded
   S2's three value goldens after S3's stable tie order in the CPU renderer (428 floats moved, no discrete value) and
@@ -184,8 +189,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   ADR-044 (B1 to B4 accepted by ADR-045, part C ruled by ADR-048), ADR-045 (accepted 2026-12-09), ADR-046 (proposed
   2026-12-11, accepted by ADR-048: check the report's `gpu_hours.chain` against the evidence map), ADR-047 (proposed
   2026-12-11: ADR-044 part C written up for the owner's ruling), ADR-048 (accepted 2026-12-11: the owner's rulings
-  on ADR-046 and ADR-047), ADR-049 (accepted 2026-12-12: the owner accepts ADR-033) and ADR-050 (proposed
-  2026-12-14: the review of `1f834eb`, parts A to D and seven rulings for the owner); ADR-034 is unused).
+  on ADR-046 and ADR-047), ADR-049 (accepted 2026-12-12: the owner accepts ADR-033) and ADR-052 (proposed
+  2026-12-14: the review of `1f834eb`, parts A to D and seven rulings for the owner; ADR-050 and ADR-051 are
+  not on this branch); ADR-034 is unused).
 
 ## Doc map
 | Doc | What it decides |

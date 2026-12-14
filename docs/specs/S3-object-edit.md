@@ -382,7 +382,7 @@ The question: does prediction energy rise when the video shows something that ca
   - **Records.** `pair.json` stores the program SHAs and clip SHAs per clip side (`possible`, `impossible`). An
     invalid try writes its record (reason, `clip_sha256: null`) without rendering; a valid pair's `reason` is
     `null`. Saved latents are never reused: a pair without a matching `pair.json` is re-encoded.
-    *Note of 2026-12-15 (build record; no threshold or gate changes; ADR-050, proposed):* a `pair.json` also
+    *Note of 2026-12-15 (build record; no threshold or gate changes; ADR-052, proposed):* a `pair.json` also
     carries `pair_config_sha256` (the pair clips' rollout config, the settle time and gate, the clip length and
     the unedited program's hash) and is reused only when it matches the run; a record without it is made again.
     The rollouts manifest `config` is read only when it equals the settings of the folder's generation record
