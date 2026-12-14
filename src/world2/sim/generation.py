@@ -116,12 +116,13 @@ class RolloutSettings:
         from world2.sim.rollout import RolloutConfig
 
         fields = RolloutConfig.__dataclass_fields__
+        min_frac = cfg.get("coverage_min_frac")
         return cls(
             seed=int(cfg.get("seed", 0)),
             cameras=tuple(str(c) for c in cfg.get("cameras", DEFAULT_CAMERAS)),
             modes=tuple(cfg.get("modes", DEFAULT_MODES)),
             coverage_mask=bool(cfg.get("coverage_mask", True)),
-            coverage_min_frac=float(cfg.get("coverage_min_frac", 0.1)),
+            coverage_min_frac=0.1 if min_frac is None else float(min_frac),
             rollout={k: v for k, v in cfg.items() if k in fields and k not in ("camera", "seed")},
         )
 
@@ -180,13 +181,16 @@ def generation_key(
 
 
 def canonical(key: Mapping[str, Any]) -> dict[str, Any]:
-    """``key`` with one form per number, as ``key_differences`` compares them: a float with an integer value
-    becomes that integer (``1.0`` reads as ``1``). A non-finite number is refused (``RuntimeError`` naming the
-    field): NaN equals nothing, not even itself, so a key holding one could neither be resumed nor refused."""
+    """``key`` with one form per number, as ``key_differences`` compares them: a NumPy scalar becomes the Python
+    value it holds, and a float with an integer value becomes that integer (``1.0`` reads as ``1``). A non-finite
+    number is refused (``RuntimeError`` naming the field): NaN equals nothing, not even itself, so a key holding
+    one could neither be resumed nor refused."""
     return dict(_canonical(key, ""))
 
 
 def _canonical(obj: Any, path: str) -> Any:
+    if isinstance(obj, np.generic):
+        obj = obj.item()
     if isinstance(obj, Mapping):
         return {str(k): _canonical(v, f"{path}.{k}" if path else str(k)) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
