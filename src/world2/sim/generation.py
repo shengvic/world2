@@ -19,6 +19,8 @@ lists. A rollout with no state, another digest, files that differ from its list,
 does not make stops the run before anything is written; a run makes an unfinished rollout again only after
 removing what its writer makes (``clear``), and refuses with nothing deleted when the rollout changed after it was
 read. A folder whose rollouts carry states but that has no record is not a legacy folder: a reader stops there.
+A reader that makes something from a rollout's files (the latents of ``jepa_features``) reads a private copy of
+them checked against the state (``snapshot``), so what it makes describes one version of those files.
 State ``world2.rollout-state/1`` (no file list) reads as no state; there is no migration.
 
 ``GENERATION_SCHEMA`` is the version of the generator, not only of this record. Anything that changes what a
@@ -593,5 +595,44 @@ def finished_rollouts(folder: Path) -> list[Path]:
             len(skipped),
             GENERATION_FILE,
             _fields(skipped),
+        )
+    return out
+
+
+def snapshot(rdir: Path, dest: Path, names: Iterable[str], *, reader: str) -> Path:
+    """A private copy of the entries ``names`` of rollout ``rdir`` (those it has) in ``dest/<rdir.name>``, for a
+    reader that must read one version of them: whatever happens to ``rdir`` afterwards, the copy holds what was
+    checked. A rollout with a state must be finished, its own and, in a recorded folder, of the record's
+    generation, and the copy must hold what its state lists for those entries; otherwise ``RuntimeError`` naming
+    the rollout and the files, and the copy is removed. A rollout with no state (a legacy folder, made before
+    states existed) is copied unchecked."""
+    out = dest / rdir.name
+    out.mkdir(parents=True)
+    wanted = set(names)
+    for n in sorted(wanted):
+        p = rdir / n
+        if p.is_dir() and not p.is_symlink():
+            shutil.copytree(p, out / n)
+        elif p.is_file():
+            shutil.copy2(p, out / n)
+    if not (rdir / STATE_FILE).exists():
+        return out
+    s = _state(rdir)
+    record = rdir.parent / GENERATION_FILE
+    digest = generation_digest(load_json(record)) if record.is_file() else None
+    if s is None or s["complete"] is not True or s["name"] != rdir.name:
+        problem = f"{rdir.name} (not a finished {STATE_SCHEMA} rollout of its own)"
+    elif digest is not None and s["generation_sha256"] != digest:
+        problem = f"{rdir.name} (another generation)"
+    else:
+        listed = {k: v for k, v in s["files"].items() if k.split("/", 1)[0] in wanted}
+        diff = _differences(listed, inventory(out))
+        problem = f"{rdir.name} ({diff})" if diff else ""
+    if problem:
+        shutil.rmtree(out)
+        raise RuntimeError(
+            f"{reader}: a rollout of {rdir.parent} does not hold what its state lists: {problem}. It changed after "
+            "this run listed it (files swapped in, removed or added), so nothing made from it was written. Nothing "
+            "was deleted. Pull that run again into a fresh folder, or make the rollouts again in a fresh workspace."
         )
     return out

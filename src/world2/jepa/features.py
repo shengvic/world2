@@ -6,6 +6,7 @@ latents/<rollout>.source.json (the rollout files, ``clip_len`` and the encoder i
 from __future__ import annotations
 
 import json
+import tempfile
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -18,7 +19,7 @@ from world2.common.budget import TimeBudget
 from world2.common.io import load_json, load_npz, read_mp4, save_json, save_npz, sha256_file, sha256_json
 from world2.common.log import get_logger
 from world2.jepa.encoder import VideoEncoder
-from world2.sim.generation import npz_sha256
+from world2.sim.generation import npz_sha256, snapshot
 
 log = get_logger("world2.jepa")
 
@@ -195,11 +196,13 @@ def encode_rollouts(
     ``norm.json`` over all of them. Stops early (``complete: false``) when ``budget`` says so.
     ``encoding`` is the requested encoder (``kind``, ``kwargs``): each latent's source record is written
     before the latent, and an existing latent is skipped only when its record matches this run's
-    (``check_latents``, done before anything is encoded). The record hashes the rollout's files before they
-    are read for encoding, so a file replaced meanwhile makes the record disagree with the rollout (a later
-    run refuses it) rather than describe a latent made from other files. ``skip_existing=False`` removes
-    the old latent before anything new is written, so a cut-off overwrite never leaves an old latent under a
-    new record."""
+    (``check_latents``, done before anything is encoded). Each rollout is encoded from a private copy of the
+    files it is read from (``generation.snapshot``), checked against the rollout's state, and its record is
+    hashed from that copy, so the record describes the files the latent was made from even when the rollout's
+    folder changes meanwhile; a rollout whose files no longer match its state is refused (``RuntimeError``) and
+    neither a latent nor a record of it is written. A latent is replaced only after the new one is encoded: the
+    old latent goes, then the new record is written, then the new latent, so an encode that fails keeps the old
+    latent and its record, and a cut-off overwrite never leaves an old latent under a new record."""
     budget = budget or TimeBudget.unlimited()
     out_dir.mkdir(parents=True, exist_ok=True)
     full = {**encoding, "class": type(encoder).__name__}
@@ -219,16 +222,18 @@ def encode_rollouts(
             log.warning("budget exhausted after %d rollouts", done)
             stopped = True
             break
-        if not skip_existing:
-            target.unlink(missing_ok=True)
         t1 = time.time()
-        source = latent_source(rd, clip_len, full)  # the files as they are before encoding reads them
-        d = encode_rollout(encoder, rd, clip_len, device)
+        read = ("rollout.npz", "rgb.mp4") if (rd / "rgb.mp4").exists() else ("rollout.npz", "rgb")
+        with tempfile.TemporaryDirectory(prefix="world2-rollout-") as tmp:
+            snap = snapshot(rd, Path(tmp), read, reader="jepa_features")  # one version: record and latent
+            source = latent_source(snap, clip_len, full)
+            d = encode_rollout(encoder, snap, clip_len, device)
         enc_s += time.time() - t1
         n_steps += int(d["z"].shape[0])
         if not np.isfinite(d["z"].astype(np.float32)).all():
             n_nonfinite += 1
             log.warning("non-finite latents in %s", rd.name)
+        target.unlink(missing_ok=True)  # an overwrite: the old latent goes before the new record
         save_json(source_path(out_dir, rd.name), source)
         save_npz(target, **d)
         done += 1
@@ -255,7 +260,8 @@ def encode_rollouts(
         info["latent_dim"] = norm["latent_dim"]
         info["finite"] = norm["finite"]
     elif n_present:
-        info["latent_dim"] = int(load_npz(out_dir / f"{rollout_dirs[0].name}.npz")["z"].shape[-1])
+        first = next(rd for rd in rollout_dirs if (out_dir / f"{rd.name}.npz").exists())
+        info["latent_dim"] = int(load_npz(out_dir / f"{first.name}.npz")["z"].shape[-1])
     if (out_dir / "norm.json").exists() and "latent_dim" not in info:
         info["latent_dim"] = int(load_json(out_dir / "norm.json")["latent_dim"])
     return info

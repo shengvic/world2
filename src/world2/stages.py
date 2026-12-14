@@ -1261,7 +1261,13 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
             log.warning("%d rollouts left after the shards (exit codes %s); the parent goes on", len(missing), codes)
             enc = _encoder(ctx)
             rest = encode_rollouts(
-                enc, dirs, out, clip_len=clip_len, device=ctx.device(), budget=ctx.budget, encoding=encoding
+                enc,
+                dirs,
+                out,
+                clip_len=clip_len,
+                device=_encoder_device(ctx, enc),
+                budget=ctx.budget,
+                encoding=encoding,
             )
             info.update({k: v for k, v in rest.items() if k not in ("latent_dim", "finite")})
             info["encoder"] = type(enc).__name__
