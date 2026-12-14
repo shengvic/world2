@@ -405,8 +405,11 @@ def verify_latents(latent_dir: Path, rollouts: Listing | None, stage: str) -> tu
             f"({', '.join(map(str, clip_lens))}), so they come from more than one run. Nothing was read or changed. "
             "Use features made in one run, or run jepa_features again in a fresh workspace."
         )
-    encoders = sorted({json.dumps(r["encoder"], sort_keys=True) for r in records.values()})
-    if len(encoders) > 1:
+    from world2.eval.relocalize_real import key_differences
+
+    first = records[recorded[0]]["encoder"]
+    if any(key_differences(r["encoder"], first) for r in records.values()):
+        encoders = sorted({json.dumps(r["encoder"], sort_keys=True) for r in records.values()})
         raise RuntimeError(
             f"{stage}: the latents in {latent_dir} were made with more than one encoder ({_listed(encoders, 4)}), "
             "so they come from more than one run. Nothing was read or changed. Use features made in one run, or run "
@@ -439,7 +442,9 @@ def encoding_differences(latent_dir: Path, clip_len: int, encoding: Mapping[str,
     diffs: list[str] = []
     if int(rec["clip_len"]) != int(clip_len):
         diffs.append(f"clip_len {int(rec['clip_len'])} in the latents' records, {int(clip_len)} here")
-    made, mine = json.dumps(rec["encoder"], sort_keys=True), json.dumps(dict(encoding), sort_keys=True)
-    if made != mine:
+    from world2.eval.relocalize_real import key_differences
+
+    if key_differences(rec["encoder"], dict(encoding)):
+        made, mine = json.dumps(rec["encoder"], sort_keys=True), json.dumps(dict(encoding), sort_keys=True)
         diffs.append(f"encoder {made} in the latents' records, {mine} here")
     return diffs

@@ -945,6 +945,38 @@ def test_no_latent_is_not_verified(tmp_path: Path) -> None:
     assert verified is False and reason and "no latent" in reason
 
 
+def test_readers_compare_encoders_as_features_does(tmp_path: Path) -> None:
+    """``jepa_features`` tops up latents made with ``seed: 7`` under ``seed: 7.0`` (equal values), so the stages that
+    read them take the folder as one encoder's and a reader configured either way finds no difference. A boolean is
+    never a number: ``seed: true`` beside ``seed: 1`` is two encoders."""
+    from world2.jepa.features import SOURCE_SCHEMA, encoding_differences, verify_latents
+
+    d = tmp_path / "latents"
+    d.mkdir()
+
+    def record(seed: object) -> dict[str, Any]:
+        return {
+            "schema": SOURCE_SCHEMA,
+            "clip_len": 4,
+            "encoder": {"kind": "tiny", "kwargs": {"seed": seed}, "class": "TinyEncoder"},
+            "rollout_files": {"rollout.npz": "0" * 64, "rgb.mp4": "1" * 64},
+        }
+
+    for name, seed in (("r00000", 7), ("r00001", 7.0)):
+        save_npz(d / f"{name}.npz", z=np.zeros((2, 1, 3), np.float16))
+        _set_record(d / f"{name}.npz", record(seed))
+    verified, reason = verify_latents(d, None, "jepa_train")
+    assert verified is False and "no rollouts input" in reason
+    for seed in (7, 7.0):
+        assert encoding_differences(d, 4, record(seed)["encoder"], "jepa_train") == []
+    assert encoding_differences(d, 4, record(8)["encoder"], "jepa_train") != []
+    for name, seed in (("r00000", 1), ("r00001", True)):
+        _set_record(d / f"{name}.npz", record(seed))
+    with pytest.raises(RuntimeError, match=r"more than one encoder"):
+        verify_latents(d, None, "jepa_train")
+    assert encoding_differences(d, 4, record(True)["encoder"], "jepa_train") != []
+
+
 def test_every_latent_record_is_validated(tmp_path: Path) -> None:
     """P2-4, round 4 (finding 14): each source record is checked, not the first only, by one reader with one
     message on reuse (``check_latents``) and on consumption (``verify_latents``, with or without a rollouts
