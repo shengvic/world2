@@ -432,6 +432,21 @@ def test_out_may_not_name_a_file_the_breakdown_reads(tmp_path: Path, capsys: Any
     assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(tmp_path / "breakdown.json")]) == 0
 
 
+def test_out_spelled_through_the_run_folder_lands_where_it_points(tmp_path: Path, capsys: Any) -> None:
+    """``run/../breakdown.json`` is the file ``breakdown.json`` beside the run folder, which the breakdown may write.
+    The same spelling back into the run folder, or through a linked name of it into a folder it reads, is refused."""
+    run, proxy = _artifacts(tmp_path, {"planning": _block(ON_DEFAULT)})
+    (tmp_path / "linked").symlink_to(run, target_is_directory=True)
+    before = _tree(tmp_path)
+    for out in (run / ".." / run.name / "breakdown.json", tmp_path / "linked" / ".." / run.name / "b.json"):
+        _out_refused(run, proxy, out, capsys)
+        assert _tree(tmp_path) == before
+    out = run / ".." / "breakdown.json"
+    assert main(["--run", str(run), "--proxy", str(proxy), "--out", str(out)]) == 0
+    assert (run.parent / "breakdown.json").is_file()
+    assert {k: v for k, v in _tree(tmp_path).items() if not k.endswith("/breakdown.json")} == before
+
+
 def _tree(root: Path) -> dict[str, object]:
     """Every entry under ``root`` as it stands: a link by its target (never followed), a file by its bytes."""
     seen: dict[str, object] = {}

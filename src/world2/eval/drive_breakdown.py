@@ -39,7 +39,7 @@ whether added floor carried a plan. An episode is not placed on a band at random
 on added floor, so where the admissible starts lie decides the two groups, and on a place where nearly every start
 lies below the default cut the default-floor group is too small to compare.
 
-The run folder must hold one finished run (``read_run_record``, review finding 6): a manifest that reads ``done``
+The run folder must hold one finished run (``read_run_record``, review finding 5): a manifest that reads ``done``
 or ``partial`` and the ``metrics.json`` that run wrote. A manifest that reads ``failed``, ``running`` (a run killed
 or still going) or no status is refused, and so is a metrics.json whose sha256 is not the manifest's
 ``metrics_sha256`` or that differs from a value the manifest copied from it. A manifest that is not a JSON object,
@@ -551,7 +551,9 @@ def _check_out(out: Path, run_dir: Path, proxy_dir: Path) -> None:
     the stage folder above a run read from ``_history``) nor in a ``_history`` folder, and may not be another name
     of a file the breakdown reads: the report would land beside a record or replace an input. Folders and files are
     compared by what they are on disk (device and inode), not by spelling, so another case on a case-insensitive
-    volume, a linked folder or a hard link names the same folder or file; ``_history`` is matched in any case."""
+    volume, a linked folder or a hard link names the same folder or file; ``_history`` is matched in any case. The
+    path is read twice, as spelled with its ``..`` steps folded and as the disk resolves it, so ``run/../b.json`` is
+    the file beside the run folder and not one inside it."""
     if out.is_symlink():
         raise BreakdownRefusedError(
             f"--out {out} is a symbolic link: the report would replace the link or land where it leads"
@@ -559,7 +561,7 @@ def _check_out(out: Path, run_dir: Path, proxy_dir: Path) -> None:
     run = run_dir.resolve()
     held = [run_dir, proxy_dir, *([run.parent.parent] if run.parent.name.casefold() == HISTORY else [])]
     folders = {key: d for d in held if (key := _identity(d)) is not None}
-    target, real = out.absolute(), out.resolve()
+    target, real = Path(os.path.normpath(out.absolute())), out.resolve()
     for p in (target, *target.parents, real, *real.parents):
         if (key := _identity(p)) is not None and key in folders:
             raise BreakdownRefusedError(f"--out {out} lies inside {folders[key]}, which the breakdown reads")
