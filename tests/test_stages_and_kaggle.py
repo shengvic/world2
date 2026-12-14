@@ -234,12 +234,24 @@ def test_n_shards_without_the_launchers_key_is_an_ordinary_run(
 
 def _features_parent(tmp_path: Path) -> tuple[Workspace, Path]:
     """A workspace where ``jepa_features`` runs as the parent of two shard children over a finished rollouts stage
-    with no rollout yet (the parent's own encoding has nothing to do)."""
+    whose one rollout is encoded already (the parent's own encoding has nothing to do). A rollouts input with no
+    finished rollout stops the stage before it launches anything (Codex round 3)."""
+    from world2.common.io import save_json
+    from world2.jepa.features import latent_source, source_path
+
     ws = Workspace(tmp_path)
     ro = ws.stage_dir("rollouts", "s")
-    (ro / "rollouts").mkdir()
+    rd = ro / "rollouts" / "r00000"
+    rd.mkdir(parents=True)
+    np.savez(rd / "rollout.npz", t=np.arange(2))
+    (rd / "rgb.mp4").write_bytes(b"video")
     write_manifest(ro, "rollouts", "s", "done", {}, [])
-    return ws, ws.stage_dir("jepa_features", "s", create=False)
+    d = ws.stage_dir("jepa_features", "s", create=False)
+    latents = d / "latents"
+    latents.mkdir(parents=True)
+    np.savez(latents / "r00000.npz", z=np.zeros((2, 4), np.float32))
+    save_json(source_path(latents, "r00000"), latent_source(rd, 16, {"kind": "auto", "kwargs": {}, "class": "X"}))
+    return ws, d
 
 
 def test_a_rerun_reads_no_shard_summary_of_the_run_before(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
