@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-12-14 (§6, round 3: shard summaries move with the record, a kill during the move, the lock held by shard children, `shard_child` set by the launcher only, a `metrics` or status that contradicts the file refused, what copied scalars do not prove, what the edit index compares, more readers left open; earlier that day: what a killed run can leave beside a `running` manifest, the folder lock, a shard child writes no record, the stricter `read_run_record`, the edit index checked before it is carried on; §6.4: the rollout schema list corrected to what `Rollout.save` and `render_rollout` write; the generation record in one number form, the schema id as the generator's version and its tripwire test; the per-rollout state `rollout_state.json`, `world2.rollout-state/1`, read on every reuse path and by the stages that read rollouts; §6.5: the latent write order, the multi-GPU checks, the consumers' latent check `verify_latents` and `latents_verified`, the proposed legacy policy, limits and open work); 2026-12-13 (§6: a finished manifest's `metrics_sha256`, the `_history/<NNNN>` record of the run before a rerun, `read_run_record` and `latest_metrics`; §6.5: the drive breakdown reads one finished record; §6.5, `jepa_plan_eval` asks its time budget before every episode of the headline and of each ablation, ADR-043; §6.4, the rollout generation key `rollouts/generation.json`, `world2.rollout-generation/1`, checked on every reuse path; §6.5, the latent source record `latents/<rollout_id>.source.json`, `world2.latent-source/1`); 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-12-14 (§6.4 and §6.5, rollout reuse round 3: `world2.rollout-state/2` with the rollout's name and file list, `clear` by the writer's files, one seed source per run among the run's names, finished-only counts, the checked private copy each latent is encoded from, `latents_reason`, every source record checked, the planning and blocked-motion encoding comparison, the refiner's finished-only list, limits; §6, round 3: shard summaries move with the record, a kill during the move, the lock held by shard children, `shard_child` set by the launcher only, a `metrics` or status that contradicts the file refused, what copied scalars do not prove, what the edit index compares, more readers left open; earlier that day: what a killed run can leave beside a `running` manifest, the folder lock, a shard child writes no record, the stricter `read_run_record`, the edit index checked before it is carried on; §6.4: the rollout schema list corrected to what `Rollout.save` and `render_rollout` write; the generation record in one number form, the schema id as the generator's version and its tripwire test; the per-rollout state `rollout_state.json`, `world2.rollout-state/1`, read on every reuse path and by the stages that read rollouts; §6.5: the latent write order, the multi-GPU checks, the consumers' latent check `verify_latents` and `latents_verified`, the proposed legacy policy, limits and open work); 2026-12-13 (§6: a finished manifest's `metrics_sha256`, the `_history/<NNNN>` record of the run before a rerun, `read_run_record` and `latest_metrics`; §6.5: the drive breakdown reads one finished record; §6.5, `jepa_plan_eval` asks its time budget before every episode of the headline and of each ablation, ADR-043; §6.4, the rollout generation key `rollouts/generation.json`, `world2.rollout-generation/1`, checked on every reuse path; §6.5, the latent source record `latents/<rollout_id>.source.json`, `world2.latent-source/1`); 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-027, ADR-028 for the own-place capture and the T4; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -507,9 +507,13 @@ again. The index records no identity of an edit's run, so an edit run again to t
   it launches the children); a folder that holds rollouts and another record, or rollouts and no record (every
   run made before 2026-12-13), is refused. Then every rollout folder there is read against the key by its state
   (next item) before anything is rendered or copied, so a refusal leaves every file as it was. Seeding
-  (`_seed_rollouts`) takes as its only source the first input root that holds a rollout this run has not
-  finished; that root must record the same key and hold no rollout of another generation or without a state,
-  read whole before the first copy. Other roots are never read or copied from. A shard child checks the record
+  (`_seed_rollouts`) takes as its only source the first input root, other than the run's own folder, that holds
+  a non-blank rollout folder among the run's names `r00000` to `r{n_rollouts-1}`, whether or not this run has
+  that rollout already (since 2026-12-14, round 3; before, the first root with a rollout the run lacked, so a
+  run that had used up one root moved on to the next). That root must record the same key and hold no rollout of
+  another generation, without a state, or whose files differ from its state's list, read whole before the first
+  copy. Only its finished rollouts among those names that this run lacks are copied, so `n_seeded` is at most
+  `n_rollouts`. Other roots are never read or copied from. A shard child checks the record
   (it never writes one) and its own rollouts; the parent read the whole folder before it launched them. When a
   child dies, the parent makes the missing rollouts itself from the source it chose and does not seed again. A
   refusal names the rollouts and the differing fields (names, not values); no rollout is deleted, overwritten or
@@ -517,25 +521,52 @@ again. The index records no identity of an edit's run, so an edit run again to t
   CPU renderer an unchanged config gives byte-identical rollout files before and after the key and the state
   were added (the `.npz` compared by their arrays; measured on SimRoom, 4 rollouts, 2026-12-14); each rollout
   folder adds `rollout_state.json`, and `generation.json` differs only in number form (`duration_s: 3.0` is now
-  written `3`).
-- `rollouts/<id>/rollout_state.json` (2026-12-14, `world2.rollout-state/1`, `sim/generation.py`): `schema`,
-  `generation_sha256` (the digest of the folder's `generation.json`) and `complete`. A writer, rendering and seed
-  copy alike, writes the state with `complete: false` first, then the rollout's files (an earlier unfinished try
-  is removed first), then the state with `complete: true` last; each write is atomic. In a folder with
-  `generation.json` each rollout folder reads: no state, or another generation's digest, stops the run (the
-  message names the rollout and says to move it away or to pull each run into its own folder); `complete: false`
-  with this digest is this generation's unfinished work and is made again; `complete: true` with this digest is
-  finished and is skipped. An empty rollout folder, or one that holds only a cut-off state write's temporary file,
-  is unfinished. Stages that read rollouts as their input (`_rollout_dirs`, `generation.finished_rollouts`) take
-  only finished ones from a recorded folder and name the others in a warning; in a folder with no
-  `generation.json` (made before 2026-12-13) the old rule stays, and a rollout with `rgb.mp4` or `rgb/` is read.
+  written `3`). Round 3 changes neither: against the round-2 build, 10 SimRoom rollouts in 4 configurations give
+  the same 64 files (all but `rollout_state.json`) and the same 6 key digests (measured, 2026-12-14).
+- `rollouts/<id>/rollout_state.json` (`world2.rollout-state/2` since 2026-12-14 round 3, `sim/generation.py`):
+  `schema`, `generation_sha256` (the digest of the folder's `generation.json`), `name` (the rollout folder's own
+  name) and `complete`. An unfinished state adds `writes`, the top-level entries its writer makes (by default
+  `rollout.npz`, `cameras.json`, `meta.json` and the render outputs). A finished state adds `files`, every file of
+  the rollout but the state, as a relative path with its SHA-256: an `.npz` by its arrays (names, dtypes, shapes,
+  values; the zip container, stored or deflated, does not enter it), any other file by its bytes. A writer,
+  rendering and seed copy alike, writes the unfinished state first, then the rollout's files, then the finished
+  state last; each write is atomic. Making an unfinished rollout again first removes only its state's `writes`
+  and their temporary files, and keeps the state, so a removal that is cut off still reads unfinished; anything
+  else there (a finished rollout, another generation's or another rollout's state, a file its writer does not
+  make) raises and nothing is deleted. A seed copy names the source's top-level entries as its `writes`, copies
+  them, compares the copy with the source's `files` and only then writes the finished state with the source's
+  list; a copy that differs raises and stays unfinished. In a folder with `generation.json` each rollout folder
+  reads: no state, a state that is not `world2.rollout-state/2`, another generation's digest, another rollout's
+  name, a finished state whose files are changed, missing or extra, or an unfinished one holding a file its
+  writer does not make, stops the run (the message names the rollout and the files, and says to move it away or
+  to pull each run into its own folder); an unfinished state of this digest with only its writer's files is made
+  again; a finished state of this digest whose files equal its list is finished and is skipped. An empty rollout
+  folder, or one that holds only a cut-off state write's temporary file, is unfinished. Stages that read rollouts
+  as their input (`_rollout_dirs`, `generation.finished_rollouts`; since round 3 also the refiner's
+  `refiner.data.list_rollouts`) take only finished ones from a recorded folder and name the others (another
+  generation, no state, unfinished) in a warning; a finished rollout of the record whose files differ from its
+  list stops the reader, which then reads, writes and deletes nothing. In a folder with no `generation.json` (made
+  before 2026-12-13) the old rule stays, and a rollout with `rgb.mp4` or `rgb/` is read; such a folder that holds
+  a state stops the reader. `jepa_features` encodes each rollout from a private copy (`generation.snapshot`, in
+  the system's temporary folder) checked against the state's name, the record's digest and the listed files of
+  what it reads (§6.5). The rollouts stage's `n_rollouts`, its `actions` statistics and its stop on the time
+  budget count finished rollouts only. Migration: a `world2.rollout-state/1` state
+  (2026-12-14, before round 3; only test folders hold one, as no rollouts run was made with it) reads as no state.
   Rollouts written by `a387652` alone (a folder record and no state files; only test folders hold them) read as
   foreign. Why per rollout: the folder record does not vouch for the folders beside it. A pull of another run
   into the same local folder (`docs/runbooks/kaggle-run.md` §3) replaces files one by one and leaves both runs'
   rollouts, and a writer stopped after its RGB file left a rollout that the RGB rule read as finished.
-  Limits: a file left over inside a finished rollout of this generation is not detected; two writers in one
-  folder at once are not locked out here (a rollout a stale writer finishes under another generation is refused
-  by the next run's check); `n_rollouts` is a minimum, and seeding copies every finished rollout of its source.
+  Limits: two writers in one folder at once are not locked out where the filesystem takes no lock (a rollout a
+  stale writer finishes under another generation is refused by the next run's check, and `clear` refuses a
+  rollout that changed after the run read it); an empty folder inside a rollout is not listed, so one added or
+  removed is not seen; any file added to a finished rollout, a Finder `.DS_Store` among them, reads as extra and
+  stops the run; the state binds the files, not the programs that read them (ffmpeg's H.264 against PNG frames,
+  and the MuJoCo, OpenCV, Torch and NumPy versions, are not recorded); `n_rollouts` is a minimum; one seed
+  source per run. Readers that open a rollout by name rather than through `finished_rollouts` do not read its
+  state: the window dataset's label fallback (`jepa/data.py`), `blocked_motion`'s calibration and named rollouts
+  (`eval/blocked_motion.py`; the stage checks that the checkpoint's train and validation rollouts are finished),
+  the plan evaluation's critic and held-out reads, `eval/jepa_metrics.py`, the viewer's tracks and the edit
+  critic.
 
 ### 6.5 jepa / eval
 - `latents/<rollout_id>.npz {z[T',N_tok,D] fp16, action[T',A], pose[T',3], blocked[T']}`,
@@ -548,10 +579,17 @@ again. The index records no identity of an edit's run, so an edit run again to t
 - `latents/<rollout_id>.source.json` (2026-12-13, `world2.latent-source/1`, written before its latent):
   `rollout_files` (the arrays of `rollout.npz` and the bytes of `rgb.mp4`, or of the `rgb/` frames), `clip_len`
   and `encoder` (`kind` and `kwargs` as configured, `class` as built: `auto` can resolve to V-JEPA 2 or fall back
-  to `TinyEncoder`). Since 2026-12-14 the record hashes the rollout's files before the encoder reads them, so a
-  file replaced while it is encoded leaves a record that disagrees with the rollout, which the next check
-  refuses; an overwrite (`skip_existing=False`) removes the old latent before it writes the new record, so a
-  cut-off overwrite leaves no old latent under a new record. The stage reuses a latent only when its record
+  to `TinyEncoder`). Since 2026-12-14 (round 3) each rollout is encoded from a private copy of the files it is
+  read from (`generation.snapshot`, in the system's temporary folder, removed after the encode): the copy must
+  belong to a finished rollout whose state names its own folder and, in a recorded folder, the record's digest,
+  and must hold what the state lists for those files, else the stage stops naming the rollout and the files,
+  and neither a latent nor a record of it is written. The record is hashed from that copy and the latent encoded
+  from it, so both describe one version of the files whatever happens to the rollout's folder meanwhile. A
+  latent is replaced (`skip_existing=False`) only after the new one is encoded: the old latent is removed, then
+  the new record written, then the new latent, so an encode that fails keeps the old latent and its record, and
+  a cut-off overwrite leaves no old latent under a new record. When the children of a multi-GPU kernel leave
+  rollouts, the parent encodes them on the encoder's device (`cpu` for the `TinyEncoder` stand-in). The stage
+  stops before it writes anything when its rollouts input holds no finished rollout. The stage reuses a latent only when its record
   equals the one it would write (`jepa.features.check_latents`), and checks the whole folder before it encodes
   anything: a latent with another record, with no record (every features run made before 2026-12-13), of a
   rollout outside the input (training reads every `*.npz` there), or latents from two encoder classes stop the
@@ -565,23 +603,35 @@ again. The index records no identity of an edit's run, so an edit run again to t
   `jepa_features` input beside a `rollouts` input, check them first (`jepa.features.verify_latents`): each
   latent's record must equal the one its rollout in that input gives, with `clip_len` and the encoder (one class)
   taken from the records, and no latent may belong to a rollout outside the input. A mismatch stops the stage
-  before it reads a latent. Each stage's metrics carry `latents_verified`. Legacy policy (proposed; the owner
+  before it reads a latent. Since round 3 (2026-12-14) every record is checked whole (schema, a positive integer
+  `clip_len`, an encoder with `kind`, `kwargs` and `class`, a non-empty `rollout_files`), not the first only, and
+  records that name more than one `clip_len` or more than one encoder (compared whole) stop the stage. Each
+  stage's metrics carry `latents_verified` and `latents_reason`. `latents_verified` is true only when every
+  latent was checked against the rollouts input; otherwise it is false and `latents_reason` says why: no latent
+  in the features input, no record on any latent, or no `rollouts` input. Legacy policy (proposed; the owner
   rules): features with no record on any latent (made before 2026-12-13) are read unverified, with a warning and
   `latents_verified: false`; a folder that mixes latents with and without records is refused; a stage run with
   no `rollouts` input (`jepa_train` and `jepa_plan_eval` take it as optional) reads the latents unverified
-  (`false`). `find_input` is unchanged: when no `done` features artifact exists it still returns a `failed` or
+  (`false`). `jepa_plan_eval` and `blocked_motion` also encode clips of their own beside the latents: when their
+  `clip_len` (`clip_len`, default 16) or encoder (`kind`, `kwargs`, `class`) differs from the records', the stage
+  goes on, `latents_verified` reads false and `latents_reason` names the difference. The SimRoom configs make
+  features with `clip_len` 8 and leave the plan evaluation's at the default 16, so a SimRoom plan evaluation
+  that keeps the default reads false with that reason (recorded, not changed here). `blocked_motion` stops
+  before any episode when the checkpoint's train and validation rollouts are not all finished rollouts of its
+  input. `find_input` is unchanged: when no `done` features artifact exists it still returns a `failed` or
   `partial` one, and this check is what guards it.
   Limits: the record names the encoder's configuration and class, not its weight bytes, so other weights under
   the same model id and class pass; the record holds no digest of the latent's own bytes (no path in the stages
-  writes a latent without writing its record first, but a latent swapped by hand under its record passes); a
-  checkpoint is not bound to the features it was trained on in plan evaluation and blocked-motion tuning; two
-  features children that resolve `auto` to different classes can each write latents before one of them refuses
-  (the stage then fails on the parent's check, and no latent that was there before is changed). Open
-  work, caches outside the JEPA chain that these checks do not reach: the refiner's latent cache
-  (`refiner/data.py`, `refiner/train.py`, `refiner/eval.py`), the edit critic's pairs (`eval/edit_critic.py`),
-  the viewer's workspace and tracks (`viewer/workspace.py`; `viewer/tracks.py` reads every rollout folder that
-  has `rollout.npz`, `cameras.json` and `meta.json`, finished or not, and matches it by `program_sha` only), and
-  the edit stage's `scan.json` (`stages.py`).
+  writes a latent without writing its record first, but a latent swapped by hand under its record passes), and
+  `norm.json` is bound to nothing; a checkpoint is not bound to the features it was trained on in plan
+  evaluation and blocked-motion tuning; two features children that resolve `auto` to different classes can each
+  write latents before one of them refuses (the stage then fails on the parent's check, and no latent that was
+  there before is changed). Open work, caches outside the JEPA chain that these checks do not reach: the
+  refiner's latent cache (`refiner/train.py`, `refiner/eval.py`; since round 3 `refiner/data.py` lists finished
+  rollouts only, through `finished_rollouts`, but its cache entries are not bound to them), the edit critic's
+  pairs (`eval/edit_critic.py`), the viewer's workspace and tracks (`viewer/workspace.py`; `viewer/tracks.py`
+  reads every rollout folder that has `rollout.npz`, `cameras.json` and `meta.json`, finished or not, and
+  matches it by `program_sha` only), and the edit stage's `scan.json` (`stages.py`).
 - `jepa/predictor.pt {state_dict, cfg, step, norm, train_cfg, pose_trained, blocked_trained}`,
   `jepa/metrics.json` (horizon curve + pose-head held-out error + blocked-head AUROC / precision /
   recall), `jepa/plan_eval.json`.
