@@ -3395,3 +3395,190 @@ on the 0.005 grid", and is not comparable with the room or the garden. A diagnos
 > and in reverse order: `cd8e586`, `ae23561` (comments only), `c131445`, `21f4af7`, `35bb35f`, `6771709`, `43ed92d`,
 > `6c9515b`, `244f9e6`. A `pair.json` with `pair_config_sha256` and metrics with the two `rollouts_proxy_*` keys are
 > ignored by the older code (inferred from its readers, which take the keys they know).
+>
+> **Second note of 2026-12-15 (re-reviews, a second to a seventh fix wave, corrections to the first note; proposed, as
+> the ADR is).**
+>
+> *The re-reviews.* A read-only pass over the fix wave (`b7f84cf..e7be8cd`) asked for changes again: no P1, four P2,
+> three smaller code items and a list of wording items. The second wave below answers it. A read-only pass over the
+> second wave (`e7be8cd..af8f245`) asked for changes once more: no P1, four P2 and two smaller code items. Two of the
+> P2 are interrupted critic runs, one is the finished-video check, and one is a hole the second wave itself opened in
+> the drive breakdown's `--out` guard. The third wave below answers it. A read-only pass over the third wave
+> (`af8f245..1853642`) read all four closed and asked for changes a third time: no P1, one P2 left in the
+> finished-video check, the refusal of `_superseded` closed in part, three doc sentences the code does not do and two
+> tests too weak to fail. The fourth wave below answers it. A read-only pass over the fourth wave (`1853642..d050c7a`)
+> read the cut header closed, and the refusal of `_superseded` closed for the cases named, and asked for changes a
+> fourth time: no P1, one P2 (the comparison of folders took any filesystem error for "not the same folder", so an
+> archive that could not be checked was read, and a folder that is not there read as a run of no pair), one P3 (a
+> moved folder of superseded pairs reached through a link was read) and three doc sentences. The fifth wave below
+> answers it. A read-only pass over the fifth wave (`d050c7a..fa49060`) read all three closed, found no silent wrong
+> score and no lost pair on the writer's and the crash paths, and asked for changes a fifth time: no P1, one P2 older
+> than the wave (the recompute command resolved `--dir` before it asked whether the folder is there, so
+> `missing/../critic` named a folder other than the one given), two P3 refusals and three doc sentences. The sixth
+> wave below answers it. A read-only pass over the sixth wave (`fa49060..a6e076d`) read that P2 closed and asked for
+> changes a sixth time: no P1, three P2 and one P3. Two of the P2 the sixth wave itself opened: the command's guard on
+> `--out` judged a path resolved without checks, so after an error swallowed in that resolve it looked at another
+> folder than the one read and the command wrote inside the run; and a `SET_ASIDE` that is a link to nothing was kept
+> by the writer and not seen by the reader. One P2 is older (`--out` under another capitalisation of `--dir`), and so
+> is the P3 (the critic accepts a folder it has yet to make under a `_superseded`). The seventh wave below answers the
+> three P2 and leaves the P3; it has had no independent review. Every P2 of the passes has a test that failed before
+> its fix. No GPU path was measured.
+>
+> *The second fix wave.*
+> - **Part C, the edit critic (`c0d975c`).** A rerun with other settings deleted a finished pair before its
+>   replacement existed. A finished pair that is made again is now moved whole to `critic/_superseded/<n>/<index>`;
+>   an unfinished try is removed as before. The recompute counted every pair folder, those of an earlier run with
+>   other settings included; it now reads the pairs `energies.json` names, and a listed pair whose record is
+>   missing or differs from its row in a binding value is a mismatch and is not scored. A critic folder with no
+>   `energies.json` is read whole, as before. Superseded pairs are never removed by a run with the critic on and
+>   travel with the stage's output; a rerun of the edit stage with the critic off clears the edit folder's
+>   contents, `critic/` and `_superseded` included, as it did before (the folder itself stays).
+> - **`write_mp4` (`abcf047`).** A staged file left by an interrupted call, or one the encoder never finished, could
+>   be moved to the path as the video. The video now takes the path only when the staged file passes a check of its
+>   box headers (as first built: not empty and, for `.mp4`, `.m4v` and `.mov`, a top-level `moov` box that ends
+>   inside the file; the third wave tightens it); the check says nothing about the frames. The PNG fallback deleted
+>   the folder it had set aside before its own frames were in place; it now replaces a same-named folder whole and
+>   puts the earlier one back when the swap fails.
+> - **Three refusals (`af8f245`).** A reader's own encoder setting is read as a record would hold it, so a tuple
+>   given in code is the list the record keeps (before, `latents_verified` read false over two equal spellings).
+>   The drive breakdown writes `--out` at the resolved place (before, a spelling through a folder that does not
+>   exist passed the check and then created that folder inside the run folder); this change opened the hole the
+>   third wave closes. `edit-plan` refuses a rollouts config no rollout can be made from, naming the kind of error
+>   and no value (before, an empty camera list raised `ZeroDivisionError` and a bad seed's text was repeated in the
+>   message).
+> - **Tests only (`af8f245`).** `blocked_motion` stopping on rollouts of another proxy is now tested through the
+>   stage; the two critic tests assert that a pair was made again before they compare its bytes.
+>
+> *The third fix wave (`1853642`).*
+> - **The edit critic's list.** A rerun that made no try left the earlier run's `energies.json` beside the new
+>   `objects.json`, and a run killed after a pair's record and before the list was rewritten dropped that pair
+>   without a word. A run now writes `energies.json` empty before `objects.json` and names each pair in it, a row
+>   with `pending: true`, before it makes or reuses the pair. The recompute reports a `pending` row as a mismatch,
+>   and refuses `_superseded`, or a numbered folder in it, as the folder to read (exit 2).
+> - **A finished video.** The check accepted a `moov` box of size 0 and asked for neither `ftyp` nor `mdat`. A
+>   finished `.mp4`, `.m4v` or `.mov` is now a run of whole top-level boxes to the end of the file with `ftyp`,
+>   `mdat` and `moov` among them. Measured on the ffmpeg that imageio-ffmpeg bundles on macOS, 2026-12-15: `.mp4`
+>   is `ftyp`, `free`, `mdat`, `moov` and `.mov` is `ftyp`, `wide`, `mdat`, `moov`. Kaggle's ffmpeg `[verify]`.
+> - **The drive breakdown's `--out`.** After `af8f245` a link spelled through a folder that does not exist
+>   (`missing/../link.json`) passed the guard, which probed the spelling, and the report was written where the link
+>   led, which could be a file the breakdown reads. The guard now returns the path it judged (the folder as the
+>   disk resolves it, the name as given, the name not followed), probes both that path and the spelling, and the
+>   report is written there. An `--out` that names a folder is refused before the replay (before, an uncaught
+>   `OSError` after it; this refusal's test was written with the change and not run failing first).
+> - **Latent source records.** A NumPy scalar in an encoder setting raised `TypeError` when the record was made or
+>   compared; the settings pass through one JSON conversion (`io.as_json`).
+> - **Left open by it.** A run killed between the empty list and `objects.json` leaves an empty list beside the
+>   earlier run's objects, which the recompute reads as a run of no pair; the stage's manifest does not read `done`
+>   then. A file whose last box has the size 0 the format allows is taken as unfinished and goes to the PNG
+>   fallback. As committed, the wave's docs also said a fragmented MP4 goes there; that was wrong and the fourth
+>   wave corrects it.
+>
+> *The fourth fix wave (`d050c7a`).*
+> - **A finished video.** One to seven bytes after the last whole box, the start of a header that was cut, passed
+>   the check. The last box must now end at the file's last byte.
+> - **The folder of superseded pairs.** The recompute's refusal compared the name as written, so `.` from inside
+>   the folder, or another capitalisation on a filesystem that ignores case, was read as a run; and a run copied to
+>   a folder of another name under some `_superseded` was refused. The path is now resolved and compared by asking
+>   the filesystem whether it is the same folder. A numbered folder directly under any `_superseded` is still
+>   refused, an independent copy included.
+> - **Docs.** A fragmented MP4 that has `ftyp`, `mdat` and `moov` passes the header check (its `moov` comes first
+>   and says nothing of the fragments after it), so the check does not show such a file is complete; the encoder
+>   here does not write one. A critic-off rerun clears the edit folder's contents, not the folder. The manifest
+>   comparison is on the effective settings (the last correction below).
+> - **Tests.** Three failed before the fix for the reviewer's reasons; four mutants of the two functions are each
+>   killed. The capitalisation part of one test skips on a filesystem that tells the two names apart, so CI on
+>   Linux does not run it.
+> - **Scope of the third wave's NumPy fix.** It is the record's conversion only. `TinyEncoder` still raises
+>   `TypeError` for a NumPy seed given to its constructor, as on `main`.
+>
+> *The fifth fix wave (`fa49060`).*
+> - **The premise.** Four fixes had known the folder of superseded pairs by its path, and each review found a
+>   spelling the last one missed. The folder is now known by what it holds: a file `SET_ASIDE` in `_superseded`
+>   and in each numbered folder of it, written before a pair is moved in, which goes with the folder when it is
+>   moved, copied or linked. The place under `_superseded` still marks a folder that has no such file.
+> - **Errors and folders that are not there.** The recompute refuses a folder that does not exist (exit 2;
+>   before, a summary of no try and exit 0). A filesystem error other than "not there" while it looks for the
+>   mark or compares the place is raised (exit 2), not taken for no.
+> - **Docs.** `docs/01` §6.6 and S3 §5.6 name the two signs and their limits; S3 no longer says a renderer
+>   setting is compared, and corrects its amendment (k) on what a critic-off rerun keeps.
+> - **Tests.** Three failed before the fix; four mutants are each killed. Two assertions that list `_superseded`
+>   now name the `SET_ASIDE` file in it.
+> - **Left open by it.** An empty folder that exists reads as a run of no pair. A folder whose `SET_ASIDE` was removed
+>   by hand and which was also moved out of its place, or one pair folder copied out of the archive, is read. No
+>   archive made by the third or fourth wave exists outside test folders, so an archive without the file is a
+>   hand-made one and is known by place only.
+>
+> *The sixth fix wave (`a6e076d`).*
+> - **The recompute command.** `world2 edit-critic-recompute` gives `--dir` to the reader as written; the resolved
+>   path serves only the guard on `--out`. A link that leads to itself and an `--out` that cannot be written end with
+>   exit 2 (before, a traceback).
+> - **The mark.** A `SET_ASIDE` that is there is left as it is (before, it was written again, and one that could not
+>   be written stopped the run). The critic refuses, before it writes anything, to run in a folder that holds the mark
+>   or sits in the place of set-aside pairs, because the recompute would refuse the run made there.
+> - **Docs.** `docs/01` §6.6 and S3 §5.6 say that a folder whose mark was removed by hand is still refused while it is
+>   in its place, and that the manifest comparison does not ask whether a rerun made a rollout (a rerun with the same
+>   settings passes either way). A comment no longer says what Python 3.13 does.
+> - **Tests.** Three failed before the fix; five mutants are each killed. They ran on Python 3.11 only. CI also runs
+>   3.13, where a link that leads to itself takes another path to the same refusals (read from the code, not run).
+> - **Left open by it.** A file of any content under the name `SET_ASIDE` counts as the mark, so a copy of an archive
+>   that is to serve as `critic/` needs the file removed by hand before the critic runs there. No test stops a run
+>   immediately before a pair is moved aside.
+>
+> *The seventh fix wave (`db1930d`).*
+> - **The stopping rule.** Set before the sixth pass was read: after the sixth wave only a P1, or a fault a wave
+>   itself opened, is fixed, and the rest is written down. Four fixes in a row had each drawn a new finding at the
+>   same guard, so another round of the same kind was not going to end it. The two P2 the sixth wave opened are fixed,
+>   the older P2 falls to the same change, and the P3 is left.
+> - **`--out` of the recompute command.** The guard compared names after a resolve that makes no checks. It now asks
+>   the filesystem: the nearest folder of `--out` that is there, and each folder above it, is compared with `--dir` as
+>   the reader opens it (`samefile`). So a `--dir` spelled through an unreadable link, another capitalisation of the
+>   folder where the filesystem ignores case, and a link into the folder are known. A `--dir` that is not there now
+>   ends with the system's message in place of "no such folder" (exit 2 either way).
+> - **The mark.** Any entry named `SET_ASIDE` is the mark, a link that leads nowhere included (`lstat`). The writer
+>   already left such a link as it was, and the reader had taken the moved folder for a run.
+> - **Docs.** `docs/01` §6.6 and S3 §5.6: only a path that has to pass through a link that leads to itself is refused
+>   for it (the sixth wave's sentence said more), and an unmarked folder is read only once neither sign is left
+>   (another number in the same `_superseded` is still its place).
+> - **Tests.** Three failed before the fix for the reviewer's reasons; four mutants are each killed. Python 3.11 only;
+>   the capitalisation test skips on a filesystem that tells the two names apart. For the sixth wave's three tests the
+>   reviewer reports a run of their bodies on 3.11 and 3.13 outside the suite, failing on the parent and passing on
+>   the commit (the reviewer's report, not run here).
+> - **Left open by it.** The critic accepts `new/_superseded`, or `new/_superseded/0001`, as its folder when nothing
+>   is there yet to compare, and `missing/../critic` where `critic` holds a mark, and so makes a run the recompute
+>   refuses (the pass's P3; no pair is lost by it). The place check inside the reader still resolves the folder
+>   without checks before it compares, so an error swallowed there can send it to another path for a folder that has
+>   no mark file (found while fixing; older than the sixth wave; not reproduced in a test). Two loop cases of a
+>   sixth-wave test look at a path the command would not write to.
+>
+> *Corrections to the first note.*
+> - **`accept_failed_rollouts`, "any other value … stops the stage before anything is read".** True only beside a
+>   rollouts input that reads `failed`. Beside any other input the word decides nothing and its type is not
+>   checked, so a manifest can still record an odd value there. And it stops the stage before a rollout is read,
+>   not before anything is: the edit stage loads its proxy first.
+> - **Ruling 7, "a chain whose rollouts name neither their coverage cut nor their proxy".** Too strong. A legacy
+>   rollouts run keeps its config, the coverage cut included, in the stage manifest, and each rollout's meta names
+>   the program hash. What it lacks is the generation record that binds those to the files, and any digest of the
+>   splats content. The ruling and its recommendation stand.
+> - **"A `dataset` kernel whose pinned dataset is missing still falls back to git".** Only when a `GH_TOKEN` secret
+>   exists; with none the kernel exits 2 with a message (`docs/02` §2).
+> - **The proxy of the rollouts, "no rollouts input: false … Another proxy: the stage stops and changes nothing".**
+>   Only `jepa_plan_eval` runs without a rollouts input; `blocked_motion` needs one. On another proxy the inputs
+>   are untouched and no metric is written, but the stage's own folder ends as after any failed run: a manifest
+>   that reads `failed`, the record of its run before under `_history`.
+> - **A spent sharded features parent, "Before, it ended `partial`".** Or `done`, when every rollout already had a
+>   latent (read from the code before the change). The test covers that `done` case, a complete cache whose
+>   records name another encoder class.
+> - **Two devices, "it can begin one more rollout or one more encode".** More than one, when each is shorter than
+>   the window.
+> - **The edit critic's saved pairs, "refuses a rollouts manifest whose config differs from the generation
+>   record".** Only the record's effective rollout settings are compared, the `settings` of the generation key:
+>   seed, cameras, modes, the coverage mask, `coverage_min_frac` only with the mask on, and every `RolloutConfig`
+>   field but `camera` and `seed` (frame size, rate and length, field of view, settle time, the action mix with
+>   its blocked share). A renderer setting, `renderer_eps2d` say, can differ and pass.
+>
+> *Rollback, added.* The six waves after the first are eight plain commits, each reverted alone and in reverse order:
+> `db1930d`, `a6e076d`, `fa49060`, `d050c7a`, `1853642`, `af8f245`, `abcf047`, `c0d975c`. A `critic/_superseded`
+> folder left by the new code, its `SET_ASIDE` files included, is not read by the code of `1f834eb`, which lists pairs
+> by `*/pair.json` directly under `critic/`; a superseded pair sits two folders deeper. A finished run leaves no
+> `pending` row, and the second wave's reader would name one as a mismatch too, for its missing record or its missing
+> values (both read from the code, not run).

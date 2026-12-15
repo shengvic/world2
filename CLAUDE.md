@@ -100,14 +100,15 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   of 2026-12-12): `coverage_min_frac` 0.005 for `living_room` in `rollouts` and `jepa_plan_eval`, and the drive
   breakdown `python -m world2.eval.drive_breakdown` that reports where the robot drove in a pulled planning run (on
   `living_room` it cannot show whether added floor carried the plan: ADR-048's note of 2026-12-14, `docs/03` §4.8);
-  the GPU run waits for the owner's word (`docs/03` §4.8); a new logged gate `M2.settle_displacement` reads the
-  largest settle displacement (C4 B). On `main` since PR #13 and #16 (2026-12-12): the stored room report reads it
-  `fail` (0.3844 m) and garden `pass`; the stored `living_room` report has no row, and a report made again reads it
-  `fail` (1.4886 m, object 51). None of it accepts S4 or a threshold, and every S4 gate stays logged. Since ADR-045
-  `S4.gpu_hours` is judged only on a complete sum (`missing_key: gpu_hours.missing`): `pending` when a declared
-  GPU stage has no manifest or the report names no declared chain; since ADR-048 also when the report's
-  `gpu_hours.chain` differs from the evidence map's `stages` (`chain_key`, ADR-046); the stored `living_room`
-  evidence (no chain) still reads pass at 2.254 under both, and the stored `living_room` report is unchanged.
+  of its GPU chain only the rollouts kernel has run, pushed 2026-12-12 on the owner's word (the review bullet below);
+  a new logged gate `M2.settle_displacement` reads the largest settle displacement (C4 B). On `main` since PR #13 and
+  #16 (2026-12-12): the stored room report reads it `fail` (0.3844 m) and garden `pass`; the stored `living_room`
+  report has no row, and a report made again reads it `fail` (1.4886 m, object 51). None of it accepts S4 or a
+  threshold, and every S4 gate stays logged. Since ADR-045 `S4.gpu_hours` is judged only on a complete sum
+  (`missing_key: gpu_hours.missing`): `pending` when a declared GPU stage has no manifest or the report names no
+  declared chain; since ADR-048 also when the report's `gpu_hours.chain` differs from the evidence map's `stages`
+  (`chain_key`, ADR-046); the stored `living_room` evidence (no chain) still reads pass at 2.254 under both, and the
+  stored `living_room` report is unchanged.
 - **Evaluation validity (2026-12-07, built on the branch `int/s4-adr-038-039`: `chore/check-fast-tier` with
   `s4/phone-capture` merged in; on `main` since PR #5, 2026-12-10):** ADR-043 (accepted): `M4.planning` is
   judged only on 20 completed goals (`count_key: planning.n_goals`, `min_count: 20`), otherwise `pending` with a
@@ -127,17 +128,24 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   ADR-043); a stage's manifest names its metrics by hash (`metrics_sha256`, `read_run_record`), a rerun keeps the
   earlier record under `_history`, and the drive breakdown refuses a failed or running record. A whole-branch
   review (no P1, seven P2) led to one fix wave on 2026-12-14 and 15: plan evaluation and blocked motion hold the
-  rollouts input to the stage's proxy (`rollouts_proxy_verified`), a saved edit-critic pair is bound to its
-  config, `accept_failed_rollouts` is a boolean only, a kernel stops on mounted sources that name different
-  commits, and `write_mp4` stages its output. ADR-052 (proposed; first numbered 050, a number that work not yet
-  on `main` also uses) holds the contract changes in parts A to C, a diagnostic that is not built (part D), seven
-  rulings for the owner and a note of 2026-12-15 with the corrections. Stored artifacts are unchanged and read as
-  legacy (no record: read, never extended). The kernel template's changes act when a kernel is rendered again,
-  the stage changes with a new `world2-src` version, both on the owner's word; the committed kernels are kept as
-  pushed. The rollouts kernel `world2-rollouts-living-room-c3b-v1` (pushed 2026-12-12) reads complete; that it
-  ran the source of `1f834eb` is inferred from its pin, and its output is not downloaded. Whether the chain goes
-  on from it or the rollouts run again is the owner's ruling (ADR-052, ruling 7). No GPU path was measured.
-  Record: the entry of 2026-12-15 in `memory/SESSION_LOG.md`.
+  rollouts input to the stage's proxy (`rollouts_proxy_verified`), a saved edit-critic pair is bound to its config,
+  `accept_failed_rollouts` is a boolean only, a kernel stops on mounted sources that name different commits, and
+  `write_mp4` stages its output. A re-review of that wave (no P1, four P2) led to a second on 2026-12-15: the edit
+  critic keeps a superseded pair under `critic/_superseded` and recomputes only the pairs the run lists, `write_mp4`
+  publishes only a finished video and keeps the earlier frames when its fallback fails, and three small refusals. Five
+  more waves followed that day, each after a read-only review of the one before (no P1 in any): the critic's list
+  names a pair before it is made, a finished video is whole boxes to the file's last byte, the folder of set-aside
+  pairs is known by a file it holds (`SET_ASIDE`), the recompute command reads `--dir` as written, and it judges
+  `--out` against the folder it reads (`db1930d`, the last wave; it has had no independent review, and what it leaves
+  open is in the ADR's second note). ADR-052 (proposed; first numbered 050, a number that work not yet on `main` also
+  uses) holds the contract changes in parts A to C, a diagnostic that is not built (part D), seven rulings for the
+  owner and two notes of 2026-12-15 with the corrections. Stored artifacts are unchanged and read as legacy (no
+  record: read, never extended). The kernel template's changes act when a kernel is rendered again, the stage changes
+  with a new `world2-src` version, both on the owner's word; the committed kernels are kept as pushed. The rollouts
+  kernel `world2-rollouts-living-room-c3b-v1` (pushed 2026-12-12) reads complete; that it ran the source of `1f834eb`
+  is inferred from its pin, and its output is not downloaded. Whether the chain goes on from it or the rollouts run
+  again is the owner's ruling (ADR-052, ruling 7). No GPU path was measured. Record: the entry of 2026-12-15 in
+  `memory/SESSION_LOG.md`.
 - **Integration (2026-11-18, branch `int/v1.0` in `.worktrees/int-v1`, removed 2026-12-10; PR #3 against `main`,
   merged by the owner 2026-11-23; no spec accepted):** S2, S3 and S5 are merged on top of S1. The merge re-recorded
   S2's three value goldens after S3's stable tie order in the CPU renderer (428 floats moved, no discrete value) and
