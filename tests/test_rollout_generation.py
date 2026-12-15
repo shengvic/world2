@@ -2490,3 +2490,116 @@ def test_only_the_boolean_true_reads_a_failed_rollouts_run(
     assert _hashes(_ro_dir(a)) == rollouts and _hashes(_latents(a)) == latents
     with pytest.raises(RuntimeError, match=FAILED_INPUT):
         _features(a, accept_failed_rollouts=False)
+
+
+@pytest.mark.parametrize("previous_frames", [False, True])
+def test_failed_video_removal_rolls_back_png_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, previous_frames: bool
+) -> None:
+    """The fallback has not finished until readers can see the new frames in preference to the old video."""
+    import imageio.v2 as iio
+
+    from world2.common import io
+
+    dst = tmp_path / "rgb.mp4"
+    dst.write_bytes(b"previous video")
+    if previous_frames:
+        io.write_image(tmp_path / "rgb" / "00000.png", np.full((4, 4, 3), 255, np.uint8))
+    before = _hashes(tmp_path)
+    unlink = Path.unlink
+
+    def no_writer(*args: Any, **kwargs: Any) -> None:
+        raise OSError("no codec")
+
+    def fail_removal(path: Path, *args: Any, **kwargs: Any) -> None:
+        if path == dst:
+            raise PermissionError("previous video cannot be removed")
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(iio, "get_writer", no_writer)
+    monkeypatch.setattr(Path, "unlink", fail_removal)
+    with pytest.raises(PermissionError, match="previous video"):
+        io.write_mp4(dst, [np.zeros((4, 4, 3), np.uint8)])
+    assert (tmp_path / "rgb").exists() == previous_frames
+    assert _hashes(tmp_path) == before
+
+
+@pytest.mark.parametrize("marker_left", [False, True])
+def test_recovery_cannot_restore_an_obsolete_frame_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker_left: bool
+) -> None:
+    """A successful swap can leave its backup behind. A later interrupted swap owns the latest prior frames."""
+    import imageio.v2 as iio
+
+    from world2.common import io
+
+    dst, folder = tmp_path / "rgb.mp4", tmp_path / "rgb"
+    remove, move, glob = shutil.rmtree, os.replace, Path.glob
+
+    def frames(value: int) -> list[np.ndarray]:
+        return [np.full((4, 4, 3), value, np.uint8)]
+
+    def unavailable(*args: Any, **kwargs: Any) -> None:
+        raise OSError("unavailable")
+
+    def leave_backup(path: Any, *args: Any, **kwargs: Any) -> None:
+        if not Path(path).name.startswith(".world2-frames-"):
+            remove(path, *args, **kwargs)
+
+    def interrupt(src: Any, dest: Any) -> None:
+        if Path(dest) == folder:
+            raise OSError("interrupted")
+        move(src, dest)
+
+    monkeypatch.setattr(iio, "get_writer", unavailable)
+    io.write_mp4(dst, frames(1))
+    with monkeypatch.context() as m:
+        m.setattr(shutil, "rmtree", leave_backup)
+        io.write_mp4(dst, frames(2))
+    assert int(io.read_mp4(folder).max()) == 2
+    old = set(tmp_path.glob(".world2-frames-*"))
+    assert old  # the completed swap's backup survived cleanup
+    (backup,) = old
+    marker = backup / "owner.json"
+    if marker_left:
+        # A previous process could have stopped after installing the new sequence, before retiring its marker.
+        st = (backup / "previous").stat()
+        io.save_json(marker, {"target": "rgb", "device": st.st_dev, "inode": st.st_ino})
+    else:
+        assert not marker.exists()
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", interrupt)
+        with pytest.raises(OSError):
+            io.write_mp4(dst, frames(3))
+
+    def older_first(path: Path, pattern: str, **kwargs: Any) -> Any:
+        return iter(sorted(glob(path, pattern, **kwargs), key=lambda p: p not in old))
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "glob", older_first)
+        m.setattr(io, "write_image", unavailable)
+        with pytest.raises(OSError):
+            io.write_mp4(dst, frames(4))
+    assert int(io.read_mp4(folder).max()) == 2
+
+
+def test_png_recovery_preserves_ambiguous_backups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Older writers could leave multiple matching backups with no reliable order."""
+    import imageio.v2 as iio
+
+    from world2.common import io
+
+    def no_writer(*args: Any, **kwargs: Any) -> None:
+        raise OSError("no codec")
+
+    monkeypatch.setattr(iio, "get_writer", no_writer)
+    for value in (1, 2):
+        backup = tmp_path / f".world2-frames-{value}"
+        old = backup / "previous"
+        io.write_image(old / "00000.png", np.full((4, 4, 3), value, np.uint8))
+        st = old.stat()
+        io.save_json(backup / "owner.json", {"target": "rgb", "device": st.st_dev, "inode": st.st_ino})
+    before = _hashes(tmp_path)
+    with pytest.raises(FileExistsError, match="multiple"):
+        io.write_mp4(tmp_path / "rgb.mp4", [np.zeros((4, 4, 3), np.uint8)])
+    assert not (tmp_path / "rgb").exists() and _hashes(tmp_path) == before

@@ -2656,3 +2656,53 @@ in this tree (ADR-036).]
   All five passed with the normal six PyTorch threads on this Mac. No reference values or tolerances changed.
 - Work stayed local to the linked worktree. No kernel ran, no acceptance evidence was replaced and the
   main checkout's existing edits were left in place.
+
+## 2026-12-15 — Five follow-up findings on `fix/review-1f834eb` at `08088f8`
+
+- Applied the saved regressions and expanded the six cases to 14. All 14 failed against an isolated
+  copy of the original sources and passed with the fixes. ADR-052's fourth note records the changes.
+- The edit and critic writers refuse linked output folders before clearing them. Legacy recomputation
+  rejects duplicate indices and pair IDs. Resume checks both saved latent files and rebuilds only the
+  affected pair. With the seeded CPU predictor, either repair reproduced all 47 files of the active run
+  byte for byte and the same three-pair summary (AUROC 0.6667). A duplicate in a legacy run gave CLI
+  exit 1 and no report.
+- The PNG writer retains the previous sequence through video removal, retires obsolete recovery
+  markers and preserves ambiguous backups. On Python 3.11 and 3.13, a real filesystem refusal to
+  unlink the video destination preserved the previous output. After an additional simulated rollback
+  failure, the next call recovered the original sequence. Each interpreter also completed 24 swaps
+  without leaving a staging directory.
+- Python 3.13.7 passed all 190 tests in the two affected modules. The Python 3.11 CPU SimRoom run
+  and its synthetic acceptance check passed in a fresh directory. Verified nine stage records, four
+  rollout states and five readable edit videos. The smoke scene produced nine tries and zero valid
+  pairs. A retry on a copy preserved the linked run, cleared the listing on a budget stop and then
+  reused all nine records without rewriting them.
+- `make check` passed on Python 3.11.14 with default thread settings. Pytest passed 1,866 tests
+  in 958.84 s, with one GPU test deselected. Ruff, formatting, mypy and generated docs passed.
+  Work stayed in the local branch worktree. Stored acceptance evidence and the owner's pending
+  decisions are unchanged.
+- Separate follow-up found during verification. Direct still-image reads and writes can select the
+  wrong parent through a symbolic link followed by `..`. The two cases reproduced independently of
+  the video writer. A separate patch with both tests passed in isolation on Python 3.11 and 3.13
+  and remains unapplied in the worktree's ignored `out/08088f8-image-path.patch`.
+
+## 2026-12-15 — Still-image paths and the five review fixes on `fix/review-1f834eb`
+
+- Applied the still-image patch from the previous entry at the owner's request. `read_image` and
+  `write_image` now follow the filesystem through a symbolic link followed by `..`. ADR-052's fifth
+  note records the path handling. The proposal and the owner's open rulings are unchanged.
+- Both new cases failed before applying the image changes and passed afterwards. The combined 16
+  regression cases failed against `08088f8` and passed with the fixes. Python 3.13.7 passed all 192
+  tests across `test_edit_critic.py`, `test_rollout_generation.py` and `test_image_paths.py`.
+- On `08088f8`, CPU SimRoom capture through the linked path stopped before its first PNG. With the
+  fixes, the same path layout passed all nine stages and synthetic acceptance in a temporary workspace.
+  All 16 capture frames matched a fresh direct-path run byte for byte. Verified 24 still images,
+  four rollout states and five edit videos. The existing SimRoom planning warning reflects the
+  configured clip lengths of 8 and 16. No configuration or stored acceptance evidence changed.
+- The first `make check` passed 1,867 tests and failed one while opening a rollout video in
+  `test_a_parent_that_recovers_every_latent_keeps_its_metrics`. The system recorded a 29-second
+  sleep interval around the failure. Simulating that jump in the FFmpeg reader's 10-second metadata
+  wait reproduced the error on both `08088f8` and the fixes. Ten ordinary reads on each returned
+  identical frames. The test passed separately without changes.
+- Repeated `make check` on Python 3.11.14 with a sleep inhibitor scoped to the command. All 1,868
+  CPU tests passed in 609.25 s, with one GPU test deselected. Ruff, formatting, mypy and generated
+  docs passed. The fixes and tests stayed unchanged between runs. The branch remains local.

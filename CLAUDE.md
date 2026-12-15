@@ -138,7 +138,10 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   pairs is known by a file it holds (`SET_ASIDE`), the recompute command reads `--dir` as written, and it judges
   `--out` against the folder it reads (`db1930d`). The follow-up to the review of `5f764d9` checks the rollout
   digest and the critic's feature inputs, clears stale critic listings, rejects duplicate tries and reserved
-  archive paths, and gives each video write its own staging directory.
+  archive paths, and gives each video write its own staging directory. The review of `08088f8` extended
+  these checks to linked output folders, duplicate tries in legacy runs and missing critic latents.
+  PNG publication now rolls back if the previous video cannot be removed and retires obsolete backup markers.
+  Still-image reads and writes follow the same parent directory as the filesystem through a link followed by `..`.
   ADR-052 (proposed; first numbered 050, a number that work not yet on `main` also
   uses) holds the contract changes in parts A to C, a diagnostic that is not built (part D), seven rulings for the
   owner and dated notes with the corrections. Stored artifacts are unchanged and read as legacy (no

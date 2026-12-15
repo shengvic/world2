@@ -2718,11 +2718,14 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     placement = placement_report(after, [*ids["moved"], *ids["created"]])
     # 4. edit files ------------------------------------------------------------------------------
     d = ctx.out / edits.name
+    if d.is_symlink():
+        raise ValueError(f"edit: refusing to replace a linked edit folder {d}")
     if d.exists():  # stale outputs of an earlier run of this name never count as present ...
-        if critic_on and (d / "critic").is_dir():
+        critic = d / "critic"
+        if critic_on and (critic.is_symlink() or critic.is_dir()):
             from world2.eval.edit_critic import reset_run
 
-            reset_run(d / "critic")  # also when this edit ends before run_pairs
+            reset_run(critic)  # also when this edit ends before run_pairs
         for p in d.iterdir():
             if critic_on and p.name == "critic":
                 continue  # the cached pairs can still resume

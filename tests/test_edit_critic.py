@@ -1430,3 +1430,93 @@ def test_stage_critic_refuses_a_manifest_that_is_not_the_folders_rollouts(
     assert rollouts()["complete"]
     _stage(tmp_path, cfg)
     assert len(spy.encoded) == n_enc and _pair_bytes(d / "critic") == first
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("link", ["critic", "edit", "dangling"])
+def test_skipped_edit_cannot_reset_a_linked_critic_run(
+    env: Env, tmp_path: Path, proxy_artifact: Any, link: str
+) -> None:
+    """Refuse the link before changing either the edit or another run's pair listing."""
+    from world2 import stages
+    from world2.common.paths import Workspace
+
+    ws = Workspace(tmp_path / "ws")
+    cfg = _critic_ws(ws.root, env, proxy_artifact)
+    sibling = _copy(env, tmp_path / "previous")
+    edit = ws.stage_dir("edit", SCENE) / "c"
+    if link == "edit":
+        edit.symlink_to(sibling.parent, target_is_directory=True)
+    else:
+        edit.mkdir()
+        target = sibling if link == "critic" else tmp_path / "missing"
+        (edit / "critic").symlink_to(target, target_is_directory=True)
+    (edit / "keep").write_text("previous edit")
+    before = _files(sibling)
+    assert load_json(sibling / "energies.json") and "objects.json" in before
+    with pytest.raises(ValueError, match="edit" if link == "edit" else "critic"):
+        stages.run("edit", SCENE, cfg, ws, TimeBudget(deadline=0.0))
+    assert (edit / "keep").read_text() == "previous edit" and not (edit / "metrics.json").exists()
+    assert _files(sibling) == before
+
+
+@pytest.mark.slow
+def test_critic_can_read_but_cannot_reset_a_linked_run(env: Env, tmp_path: Path) -> None:
+    sibling = _copy(env, tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(sibling, target_is_directory=True)
+    before = _files(sibling)
+    with pytest.raises(ValueError, match="critic"):
+        env.run(alias, budget=TimeBudget(deadline=0.0))
+    assert _files(sibling) == before
+    summary, bad = ec.recompute(alias, env.pred)
+    assert not bad and summary["auroc"] == env.summary["auroc"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("duplicate", ["index", "pair_id", "folder_index"])
+def test_unlisted_critic_run_rejects_duplicate_tries(env: Env, tmp_path: Path, duplicate: str) -> None:
+    """A legacy directory scan should apply the same uniqueness rules as a run with a listing."""
+    out = _copy(env, tmp_path)
+    _strip_config(out)
+    (out / "energies.json").unlink()
+    first = _valid(out)[0]
+    original = out / f"{first['index']:02d}"
+    copy = out / ("!copy" if duplicate == "folder_index" else "99")
+    shutil.copytree(original, copy)
+    copied = dict(first)
+    if duplicate == "pair_id":
+        copied["index"] = 99
+    else:
+        copied["pair_id"] = "other-try"
+    if duplicate == "folder_index":
+        # The original uses its folder index. A copy that sorts before it must never be scored.
+        save_json(original / "pair.json", {k: v for k, v in first.items() if k != "index"})
+        copied["e_possible"] += 1
+    save_json(copy / "pair.json", copied)
+
+    dest = tmp_path / "report"
+    res = runner.invoke(
+        app, ["edit-critic-recompute", "--dir", str(out), "--predictor", str(env.pred), "--out", str(dest)]
+    )
+    assert res.exit_code == 1 and "duplicate" in res.output and not dest.exists(), res.output
+    summary, bad = ec.recompute(out, env.pred)
+    assert len(bad) == 1 and duplicate.removeprefix("folder_") in bad[0] and copy.name in bad[0]
+    assert summary["n_tries"] == env.summary["n_tries"] and summary["auroc"] == env.summary["auroc"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("side", ec.SIDES)
+def test_critic_resume_repairs_a_pair_with_one_missing_latent(env: Env, tmp_path: Path, spy: Spy, side: str) -> None:
+    """After an incomplete copy a pair record and both clips can survive without one scoring input."""
+    out = _copy(env, tmp_path)
+    name = f"{_valid(out)[0]['index']:02d}"
+    lost = out / name / side / "latents.npz"
+    lost.unlink()
+    before = _files(out / name)
+    resumed = env.run(out)
+    assert resumed["n_pairs_valid"] == env.summary["n_pairs_valid"] and not resumed["stopped"]
+    assert lost.is_file() and spy.encoded == [name, name]
+    assert _files(out / "_superseded" / "0001" / name) == before
+    summary, bad = ec.recompute(out, env.pred)
+    assert not bad and summary["auroc"] == env.summary["auroc"]

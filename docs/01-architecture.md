@@ -667,9 +667,11 @@ again. The index records no identity of an edit's run, so an edit run again to t
   empty folder in an input root is passed over; the refiner lists only rollouts with both videos, so a rollout
   stored as PNG frames is left out there; and a features parent that recovers after its children writes the
   normalization twice (same numbers).
+- Still-image and video reads and writes, along with atomic file writes, resolve parent steps before
+  calling `imageio` or `tempfile`. When a symbolic link precedes `..`, the filesystem follows the link
+  before stepping up to the parent. `write_image` resolves the parent directory so the destination file
+  can be new. `read_image` resolves the existing path.
 - `write_mp4` stages each call's video or frames in a private temporary directory beside the destination.
-  Video reads, video writes and atomic file writes resolve parent steps before calling `imageio` or
-  `tempfile`, so a link followed by `..` selects the same directory for staging and reading.
   It publishes only a nonempty video. For `.mp4`, `.m4v` and `.mov` it also requires whole top-level boxes with
   `ftyp`, `mdat` and `moov` among them, the last box ending at the file's last byte (ffmpeg writes the `moov`
   index last; a box of size 0, one that was never closed, is not whole, and bytes after the last whole box, the
@@ -679,8 +681,12 @@ again. The index records no identity of an edit's run, so an edit run again to t
   entry stops the swap. Files under old staging names such as `.rgb.part.mp4`, `.rgb.part` or `.rgb.old`
   are left untouched.
   During a swap the previous folder goes into a fresh `.world2-frames-*` directory with an `owner.json`
-  naming its destination, device and inode. A failed swap restores it. If rollback also fails or the process
-  stops between moves, the next PNG fallback can restore a matching backup to a missing destination.
+  naming its destination, device and inode. The backup stays available until the previous video is gone.
+  If removing the video fails, the writer withdraws the new frames and restores the previous folder if
+  there was one. Success retires the marker before cleanup. Before moving an existing sequence aside,
+  the writer also retires any matching markers left by an earlier interrupted cleanup. If rollback fails
+  or the process stops between moves, the next PNG fallback restores a single matching backup to a
+  missing destination. With several matches it leaves them all in place for manual recovery.
   The rollouts stage calls it inside a build folder, where nothing is there before. Other callers (the
   refiner's evaluation) write into their own output folder, where a second run replaces the first run's clip.
   Not covered: the check reads box headers, not frames, and imageio-ffmpeg does not report the encoder's exit
@@ -995,13 +1001,16 @@ again. The index records no identity of an edit's run, so an edit run again to t
   `window_frames`, `crossing_frames`, per-side `sim_program_sha`, `render_program_sha` and `clip_sha256`, plus
   `predictor_sha256` and `encoder_config_sha256`, and since 2026-12-15 `pair_config_sha256`: the pair clips'
   rollout config, the settle time and gate, the clip length and the unedited program's hash).
-  `critic/energies.json` holds one row per try. When a critic-enabled edit replaces an earlier edit, it first
+  `critic/energies.json` holds one row per try. The stage refuses to replace an edit folder that is a
+  symbolic link. With the critic enabled it also refuses a linked `critic/` before clearing any edit
+  output. The same check protects a direct critic run. When a critic-enabled edit replaces an earlier edit, it
   writes an empty list and clears the previous `objects.json`. If the budget runs out before the critic
   starts or the edit has no site, the list stays empty. The pair folders remain available for reuse.
   The critic itself starts with the same reset and names a pair in the list (a row with `pending: true`) before
   it makes or reuses the pair, so a run killed between a pair's record and its row leaves the pair named
   (2026-12-15). A rerun reuses a record only when its `index`, `pair_id`, the predictor and encoder-config
-  SHAs, `pair_config_sha256` and every clip file's SHA on disk match. A record without `pair_config_sha256`
+  SHAs, `pair_config_sha256` and every clip file's SHA on disk match. For a valid pair, both sides must
+  also have a `latents.npz` file for CPU recomputation. A record without `pair_config_sha256`
   matches no run. The hash omits the splat content and renderer. A mismatch or an unfinished try causes
   the critic to rebuild the pair. A finished pair (a folder with a `pair.json`) that is made again is first moved to
   `critic/_superseded/<n>/<index>` (the first free number `n`): a replacement that fails costs no earlier
@@ -1046,7 +1055,9 @@ again. The index records no identity of an edit's run, so an edit run again to t
   a `SET_ASIDE` that is already there as it is. The writer reserves `_superseded` and its numbered children
   before creating a new output folder, including case variants. It refuses an absent component before
   `..` that would change which folder it checks. An empty folder reads as a run of no pair. A folder with no
-  `energies.json` is read whole, every `*/pair.json` in ascending `index`, as before 2026-12-15.
+  `energies.json` is scanned in ascending `index` order, using the numeric folder name when a record lacks
+  an index. The same duplicate checks apply. For an index shared by several records, the reader prefers
+  the folder named for that index.
   `world2 edit-critic-recompute --dir … --predictor … --out NEW` re-scores the saved latents on CPU, exits 1 on
   any such mismatch or any energy off by more than 1e-4 (and writes nothing), and otherwise writes
   `NEW/recomputed.json`.

@@ -3612,3 +3612,27 @@ on the 0.005 grid", and is not comparable with the room or the garden. A diagnos
 >   link or dot component is resolved strictly. The writer rejects reserved archive locations before creating
 >   them and refuses missing components before `..` that could otherwise lead to a marked folder.
 >   This closes the archive path cases left open in the second note.
+
+> **Fourth note, 2026-12-15. Follow-up to the review of `08088f8` on `fix/review-1f834eb`.**
+> The five fixes below leave the proposal and the owner's rulings open. The record formats, clip hashes,
+> thresholds and stored acceptance evidence stay unchanged.
+>
+> - The edit stage refuses a linked edit folder. With the critic enabled it also refuses a linked
+>   `critic/` before clearing any edit output. The critic checks its own output directory on direct runs.
+>   A read-only recomputation may still follow a link to an ordinary run.
+> - A PNG swap keeps the previous frames until the old video has been removed. If removal fails, the
+>   writer withdraws its new sequence and restores the previous one if there was one.
+> - Legacy runs without `energies.json` use the same index and pair ID checks as listed runs. A missing
+>   index falls back to the numeric folder name. Duplicate tries are excluded from the summary and the
+>   command exits 1 without publishing a report.
+> - A completed swap retires its recovery marker before cleanup. The writer retires a matching marker
+>   left behind by a previous writer before moving the current frames. If the destination is missing
+>   and multiple backups match, the writer preserves them and asks for manual recovery.
+> - Both sides of a valid pair must have `latents.npz` for recomputation. Resume sets an incomplete
+>   pair aside and rebuilds it. Invalid tries still require no latents.
+
+> **Fifth note, 2026-12-15. Still-image paths.**
+> The owner requested the separate still-image patch identified during verification. Before handing a
+> path containing `..` to `imageio`, `read_image` resolves the existing file and `write_image` resolves
+> its parent directory. This respects the order in which the filesystem traverses a link and a parent
+> step, including when the destination file has yet to be created. ADR-052 remains proposed.

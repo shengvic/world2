@@ -13,8 +13,8 @@ Layout under ``out_dir``: ``<index:02d>/{possible,impossible}/{rollout.npz,camer
 each pair) and ``objects.json`` (the pair objects and their source: ``ranked_file``, ``scan`` or
 ``fallback``). A ``pair.json`` is reused only when its index and five binding values match the current try
 (``pair_id``, ``clip_sha256``, ``predictor_sha256``, ``encoder_config_sha256`` and ``pair_config_sha256``: the
-pair clips' rollout config, the settle time and gate, the clip length and the unedited program); latents without
-a valid ``pair.json`` are re-encoded. A ``pair.json`` with no ``pair_config_sha256`` (written before 2026-12-15)
+pair clips' rollout config, the settle time and gate, the clip length and the unedited program). A valid pair
+also needs both saved latents for recompute. A ``pair.json`` with no ``pair_config_sha256`` (written before 2026-12-15)
 says nothing about the config it was made with and is made again. A finished pair that is made again is first
 moved, whole, to ``_superseded/<n>/<index:02d>`` (the first free ``n``): nothing of record is deleted, and the
 owner clears that folder by hand. ``energies.json`` is the run's list of its pairs: ``recompute`` reads the
@@ -473,6 +473,8 @@ def _reusable(d: Path, spec: PairSpec, pred_sha: str, enc_sha: str, cfg_sha: str
     if shas is None:
         return None if rec["valid"] else rec
     for side in SIDES:
+        if not (d / side / "latents.npz").is_file():
+            return None
         for f in CLIP_FILES:
             path = d / side / f
             if not path.is_file() or shas.get(side, {}).get(f) != sha256_file(path):
@@ -669,6 +671,8 @@ def reset_run(out_dir: Path) -> None:
     An absent list would make older runs readable by directory scan. Write an explicit empty list even if
     the edit will run out of time or have no site before the critic starts.
     """
+    if out_dir.is_symlink():
+        raise ValueError(f"critic: refusing to reset a linked run folder {out_dir}")
     if _is_set_aside(out_dir):
         raise ValueError(f"{out_dir}: pairs that were set aside ({SUPERSEDED}), not a folder for a run")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -750,37 +754,53 @@ def run_pairs(
 # ---- local recompute (S3-A11) ----------------------------------------------------------------------------------
 
 
-def _pair_records(critic_dir: Path) -> list[Path]:
-    """The ``pair.json`` files in the run's order: ascending record ``index`` (the folder name when absent)."""
+def _pair_index(record: dict[str, Any], path: Path) -> int:
+    index = record.get("index")
+    return int(index) if index is not None else int(path.parent.name)
 
-    def key(p: Path) -> int:
-        idx = load_json(p).get("index")
-        return int(idx) if idx is not None else int(p.parent.name)
+
+def _pair_records(critic_dir: Path) -> list[Path]:
+    """Ascending record index, falling back to the folder name. Prefer the original folder over a copy."""
+
+    def key(p: Path) -> tuple[int, bool, str]:
+        index = _pair_index(load_json(p), p)
+        return index, p.parent.name != f"{index:02d}", p.parent.name
 
     return sorted(critic_dir.glob("*/pair.json"), key=key)
 
 
-def _run_records(critic_dir: Path) -> tuple[list[Path], list[str]]:
+def _run_records(critic_dir: Path) -> tuple[list[tuple[Path, dict[str, Any]]], list[str]]:
     """The records of the run's own pairs, in its order, and what is wrong with the rest. ``energies.json`` is the
     run's list (one row per try): a pair folder it does not name belongs to an earlier run and is not read; a row
     whose record is missing, or differs from the row in a binding value, is named instead of read, and so is a
     duplicate index or pair ID, or a ``pending`` row (the run stopped on that pair). A folder with no ``energies.json``
-    is read whole, as before."""
+    is scanned in index order with the same uniqueness checks."""
     listing = critic_dir / "energies.json"
-    if not listing.is_file():
-        return _pair_records(critic_dir), []
-    paths: list[Path] = []
+    records: list[tuple[Path, dict[str, Any]]] = []
     bad: list[str] = []
     indices: set[int] = set()
     pair_ids: set[str] = set()
-    for row in load_json(listing):
-        index, pair_id = int(row["index"]), row["pair_id"]
+
+    def duplicate(index: int, pair_id: str | None, source: str) -> bool:
         if index in indices or pair_id in pair_ids:
             repeated = "index" if index in indices else "pair_id"
-            bad.append(f"{pair_id}: duplicate {repeated} in energies.json (index {index})")
-            continue
+            bad.append(f"{pair_id}: duplicate {repeated} in {source} (index {index})")
+            return True
         indices.add(index)
-        pair_ids.add(pair_id)
+        if pair_id is not None:
+            pair_ids.add(pair_id)
+        return False
+
+    if not listing.is_file():
+        for p in _pair_records(critic_dir):
+            rec = load_json(p)
+            if not duplicate(_pair_index(rec, p), rec.get("pair_id"), f"{p.parent.name}/pair.json"):
+                records.append((p, rec))
+        return records, bad
+    for row in load_json(listing):
+        index = int(row["index"])
+        if duplicate(index, row["pair_id"], listing.name):
+            continue
         if row.get(PENDING):
             bad.append(f"{row['pair_id']}: the run stopped while it made this pair; run the critic again to finish")
             continue
@@ -793,8 +813,8 @@ def _run_records(critic_dir: Path) -> tuple[list[Path], list[str]]:
         if diff:
             bad.append(f"{row['pair_id']}: the record is not the one the run listed ({', '.join(diff)} differ)")
             continue
-        paths.append(p)
-    return paths, bad
+        records.append((p, rec))
+    return records, bad
 
 
 def _is_set_aside(critic_dir: Path) -> bool:
@@ -855,9 +875,8 @@ def recompute(critic_dir: Path, predictor_path: Path, tol: float = 1e-4) -> tupl
     context, horizon = train_window(ck)
     norm = ck.get("norm")
     rows: list[dict[str, Any]] = []
-    paths, bad = _run_records(critic_dir)
-    for p in paths:
-        rec = load_json(p)
+    records, bad = _run_records(critic_dir)
+    for p, rec in records:
         if rec.get("valid"):
             for side in SIDES:
                 lat = load_npz(p.parent / side / "latents.npz")

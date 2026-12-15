@@ -9,7 +9,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -228,14 +228,14 @@ def write_image(path: Path | str, img: np.ndarray) -> None:
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    iio.imwrite(path, to_uint8(img))
+    iio.imwrite(_resolve_parent_steps(path.parent) / path.name, to_uint8(img))
 
 
 def read_image(path: Path | str) -> np.ndarray:
     """Returns float32 HxWx3 in [0, 1]."""
     import imageio.v3 as iio
 
-    img = np.asarray(iio.imread(path))
+    img = np.asarray(iio.imread(_resolve_parent_steps(Path(path))))
     if img.ndim == 2:
         img = np.repeat(img[..., None], 3, axis=2)
     if img.shape[2] == 4:
@@ -287,10 +287,8 @@ def _frame_identity(target: Path, frames: Path) -> dict[str, Any]:
     return {"target": target.name, "device": st.st_dev, "inode": st.st_ino}
 
 
-def _restore_frames(folder: Path) -> None:
-    """Recover a swap interrupted between its two renames. A name alone never authorizes moving a backup."""
-    if folder.exists() or folder.is_symlink():
-        return
+def _frame_backups(folder: Path) -> Iterator[tuple[Path, Path]]:
+    """Only a marker naming both this target and the actual previous directory authorizes recovery."""
     for backup in folder.parent.glob(f"{_FRAME_BACKUP}*"):
         old, marker = backup / "previous", backup / "owner.json"
         if backup.is_symlink() or old.is_symlink() or not old.is_dir() or marker.is_symlink() or not marker.is_file():
@@ -300,28 +298,43 @@ def _restore_frames(folder: Path) -> None:
         except ValueError:
             continue
         if owner == _frame_identity(folder, old):
-            os.replace(old, folder)
-            marker.unlink()
-            backup.rmdir()
-            return
+            yield old, marker
 
 
-def _publish_frames(stage: Path, folder: Path) -> None:
-    """Swap a completed PNG sequence into place, retaining the backup if rollback also fails."""
+def _restore_frames(folder: Path) -> None:
+    """Recover an interrupted swap before staging new frames. Directory order cannot tell us which is latest."""
+    if folder.exists() or folder.is_symlink():
+        return
+    matches = list(_frame_backups(folder))
+    if len(matches) > 1:
+        raise FileExistsError(f"write_mp4: multiple backups for {folder}, restore the intended sequence first")
+    if matches:
+        old, marker = matches[0]
+        os.replace(old, folder)
+        marker.unlink()
+        marker.parent.rmdir()
+
+
+@contextmanager
+def _backup_frames(folder: Path) -> Iterator[None]:
+    """Keep the previous sequence recoverable until publication and removal of the old video both succeed."""
     if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
         raise FileExistsError(f"write_mp4: {folder} is not a frame directory")
     if not folder.exists():
-        os.replace(stage, folder)
+        yield
         return
     for p in folder.iterdir():
         if p.is_symlink() or not p.is_file() or not re.fullmatch(r"[0-9]{5,}\.png", p.name):
             raise FileExistsError(f"write_mp4: refusing to replace {folder} containing unrelated entry {p.name}")
+    # A previous writer may have stopped after installing this sequence but before retiring its backup.
+    for _, stale in _frame_backups(folder):
+        stale.unlink()
     backup = Path(tempfile.mkdtemp(dir=_resolve_parent_steps(folder.parent), prefix=_FRAME_BACKUP))
     old, marker = backup / "previous", backup / "owner.json"
     try:
         save_json(marker, _frame_identity(folder, folder))
         os.replace(folder, old)
-        os.replace(stage, folder)
+        yield
     except BaseException:
         if old.is_dir() and not folder.exists():
             os.replace(old, folder)  # on failure keep both the previous frames and their marker for recovery
@@ -329,6 +342,9 @@ def _publish_frames(stage: Path, folder: Path) -> None:
             marker.unlink(missing_ok=True)
             backup.rmdir()
         raise
+    # Retire the marker independently of best-effort cleanup of the old frames.
+    with suppress(OSError):
+        marker.unlink()
     shutil.rmtree(backup, ignore_errors=True)
 
 
@@ -373,8 +389,13 @@ def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> 
         stage.mkdir()
         for i, f in enumerate(frames_u8):
             write_image(stage / f"{i:05d}.png", f)
-        _publish_frames(stage, folder)
-        path.unlink(missing_ok=True)
+        with _backup_frames(folder):
+            os.replace(stage, folder)
+            try:
+                path.unlink(missing_ok=True)
+            except BaseException:
+                os.replace(folder, stage)  # discard only this call's frames, making room for rollback
+                raise
         return folder
 
 

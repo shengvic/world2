@@ -385,13 +385,18 @@ The question: does prediction energy rise when the video shows something that ca
     *Note of 2026-12-15 (build record; no threshold or gate changes; ADR-052, proposed):* a `pair.json` also
     carries `pair_config_sha256` (the pair clips' rollout config, the settle time and gate, the clip length and
     the unedited program's hash). Reuse requires both the correct try index and a matching configuration.
-    A record without the hash is made again.
+    A record without the hash is made again. A valid pair also requires both `possible/latents.npz`
+    and `impossible/latents.npz` for recomputation. A missing file causes just that pair to be rebuilt.
     A finished pair that is made again is first moved, whole, to `critic/_superseded/<n>/<index>` (the first
     free `n`), so a replacement that fails loses no earlier record; an unfinished try is removed. `recompute`
     reads the pairs that the run's `energies.json` names and no other pair folder, and reports a listed pair
     whose record is missing or differs from its row (`index`, `pair_id`, `pair_config_sha256`, the predictor
     and encoder-config SHAs, `clip_sha256`) as a mismatch. A repeated index or pair ID is a mismatch
-    (exit 1, no report). Without `energies.json` the reader falls back to every `pair.json`.
+    (exit 1, no report). The same rule applies without `energies.json`, when the reader scans
+    `*/pair.json` and uses the numeric folder name for a missing index. Repeated tries contribute no score.
+    The stage refuses a symbolic link at the edit folder before replacing any contents. With the critic
+    enabled it also refuses a link at `critic/`, including a dangling one. A direct critic run checks
+    its output folder the same way. A read-only recomputation can still follow a link to an ordinary run.
     When a critic-enabled rerun replaces an edit, it writes an empty list and removes the old object
     selection. If the budget runs out before the critic starts or the edit has no site, recomputing
     yields zero tries. The earlier pair folders remain available for reuse.
