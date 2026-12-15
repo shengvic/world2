@@ -1151,12 +1151,17 @@ def edit_critic_recompute(
     from world2.common.io import save_json
     from world2.eval.edit_critic import recompute
 
-    d, o = critic_dir.resolve(), out.resolve()
-    if o.exists() or o == d or d in o.parents:
+    try:
+        d, o = critic_dir.resolve(), out.resolve()
+        inside = o.exists() or o == d or d in o.parents
+    except (OSError, RuntimeError) as e:  # RuntimeError: a link that leads to itself, on Python 3.11
+        typer.echo(f"world2 edit-critic-recompute: {e}")
+        raise typer.Exit(2) from None
+    if inside:
         typer.echo(f"world2 edit-critic-recompute: --out {out} exists or is inside --dir")
         raise typer.Exit(2)
-    try:
-        summary, bad = recompute(d, predictor)
+    try:  # the path as given: resolved, a missing name is dropped with the ``..`` after it and names another folder
+        summary, bad = recompute(critic_dir, predictor)
     except (OSError, KeyError, ValueError) as e:
         typer.echo(f"world2 edit-critic-recompute: {e}")
         raise typer.Exit(2) from None
@@ -1165,8 +1170,12 @@ def edit_critic_recompute(
         for line in bad:
             typer.echo(f"  {line}")
         raise typer.Exit(1)
-    o.mkdir(parents=True)
-    save_json(o / "recomputed.json", summary)
+    try:
+        o.mkdir(parents=True)
+        save_json(o / "recomputed.json", summary)
+    except OSError as e:
+        typer.echo(f"world2 edit-critic-recompute: --out {out} cannot be written ({e})")
+        raise typer.Exit(2) from None
     typer.echo(f"wrote {o / 'recomputed.json'}: auroc {summary['auroc']['overall']}")
 
 

@@ -578,7 +578,11 @@ def _set_aside(d: Path) -> None:
     dest = root / f"{n:04d}" / d.name
     dest.parent.mkdir(parents=True, exist_ok=True)
     for folder in (root, dest.parent):
-        (folder / SET_ASIDE).write_text("finished pairs that a later run of the edit critic made again; not a run\n")
+        try:  # a mark that is there is left as it is: it may not be writable, and it says what this one would
+            with open(folder / SET_ASIDE, "x", encoding="utf-8") as f:
+                f.write("finished pairs that a later run of the edit critic made again; not a run\n")
+        except FileExistsError:
+            pass
     os.replace(d, dest)
 
 
@@ -705,6 +709,8 @@ def run_pairs(
         enc_sha=encoder_config_sha(encoder, dict(cfg.get("encoder_config") or {})),
         cfg_sha=pair_config_sha(program, rcfg, gate_m, clip_len),
     )
+    if _is_set_aside(out_dir):  # before anything is written: ``recompute`` would refuse the run made here
+        raise ValueError(f"{out_dir}: pairs that were set aside ({SUPERSEDED}), not a folder for a run")
     out_dir.mkdir(parents=True, exist_ok=True)
     listing = out_dir / "energies.json"
     rows: list[dict[str, Any]] = []
@@ -780,7 +786,7 @@ def _is_set_aside(critic_dir: Path) -> bool:
 
     def there(p: Path) -> bool:
         try:
-            os.stat(p)  # not Path.exists or is_file: those answer False on other errors too (every one, on 3.13)
+            os.stat(p)  # raises every error but "not there"; nothing here relies on what Path.exists does with one
         except (FileNotFoundError, NotADirectoryError):
             return False
         return True

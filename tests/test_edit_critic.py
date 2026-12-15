@@ -880,6 +880,69 @@ def test_recompute_refuses_a_folder_that_is_not_there(env: Env, tmp_path: Path) 
 
 
 @pytest.mark.slow
+def test_recompute_cli_reads_the_path_it_was_given(env: Env, tmp_path: Path) -> None:
+    """Review of the fifth wave, P2: the command resolved ``--dir`` before the check that the folder is there, and
+    resolving drops a name that is missing together with the ``..`` after it. ``active/../critic``, where the link
+    ``active`` is gone, became the ``critic`` beside it: another run, read with exit 0. The path is read as given
+    (exit 2), and a link that leads to itself is a refusal too, not an error the command does not catch."""
+    out = _copy(env, tmp_path)
+    root = tmp_path / "active" / ".." / "critic"
+    with pytest.raises(ValueError, match="no such folder"):
+        ec.recompute(root, env.pred)
+    res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(root), "--predictor", str(env.pred),
+                              "--out", str(tmp_path / "local")])  # fmt: skip
+    assert res.exit_code == 2 and not (tmp_path / "local").exists()
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    (tmp_path / "file").write_text("not a folder\n")
+    for args in (["--dir", str(tmp_path / "loop" / "critic"), "--out", str(tmp_path / "local")],
+                 ["--dir", str(out), "--out", str(tmp_path / "loop" / "local")],
+                 ["--dir", str(out), "--out", str(tmp_path / "file" / "local")]):  # fmt: skip
+        res = runner.invoke(app, ["edit-critic-recompute", *args, "--predictor", str(env.pred)])
+        assert res.exit_code == 2 and isinstance(res.exception, SystemExit)  # refused, not an error left uncaught
+        assert not (tmp_path / "local").exists()
+    res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(tmp_path / "critic" / ".." / "critic"),
+                              "--predictor", str(env.pred), "--out", str(tmp_path / "local")])  # fmt: skip
+    assert res.exit_code == 0 and (tmp_path / "local" / "recomputed.json").is_file()  # a spelling that is there
+
+
+@pytest.mark.slow
+def test_setting_pairs_aside_again_leaves_the_mark_as_it_is(env: Env, tmp_path: Path) -> None:
+    """Review of the fifth wave, P3: every pair set aside wrote the mark of ``_superseded`` again, so a mark that
+    cannot be written (a pulled folder made read-only) stopped a rerun with another setting. A mark that is there
+    is left alone, and a missing one is made."""
+    out = _copy(env, tmp_path)
+    env.run(out, settle_gate_m=0.05)  # another setting: the copy's pairs go under 0001, both marks are written
+    mark = out / "_superseded" / "SET_ASIDE"
+    mark.write_text("kept by hand\n")
+    mark.chmod(0o444)
+    env.run(out)  # the first setting again: the second run's pairs go under 0002
+    assert mark.read_text() == "kept by hand\n"
+    assert sorted(p.name for p in (out / "_superseded").iterdir()) == ["0001", "0002", "SET_ASIDE"]
+    assert (out / "_superseded" / "0002" / "SET_ASIDE").is_file()
+    assert _pair_bytes(out) == _pair_bytes(env.base)
+
+
+@pytest.mark.slow
+def test_run_refuses_a_folder_of_set_aside_pairs_as_its_output(env: Env, tmp_path: Path) -> None:
+    """Review of the fifth wave, P3: a run made in a copy of a numbered folder of ``_superseded`` finished and wrote
+    its list, and the mark the copy brought along then made the recompute refuse the run. The run is refused
+    before it writes anything: the folder is not a run's, and the critic removes no mark."""
+    out = tmp_path / "critic"
+    shutil.copytree(env.base, out)
+    (out / "energies.json").unlink()
+    (out / "SET_ASIDE").write_text("finished pairs\n")
+    before = _files(out)
+    with pytest.raises(ValueError, match="set aside"):
+        env.run(out)
+    assert _files(out) == before
+    kept = tmp_path / "run" / "_superseded" / "0001"  # known by its place, with no mark
+    kept.mkdir(parents=True)
+    with pytest.raises(ValueError, match="set aside"):
+        env.run(kept)
+    assert list(kept.iterdir()) == []
+
+
+@pytest.mark.slow
 def test_recompute_does_not_take_a_failed_check_for_no(
     env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
