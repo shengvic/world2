@@ -786,7 +786,7 @@ def _is_set_aside(critic_dir: Path) -> bool:
 
     def there(p: Path) -> bool:
         try:
-            os.stat(p)  # raises every error but "not there"; nothing here relies on what Path.exists does with one
+            os.lstat(p)  # the name itself (a link that leads nowhere is a mark); raises all but "not there"
         except (FileNotFoundError, NotADirectoryError):
             return False
         return True

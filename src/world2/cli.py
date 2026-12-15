@@ -1141,6 +1141,20 @@ def edit_plan(
         raise typer.Exit(1)
 
 
+def _made_inside(out: Path, folder: Path) -> bool:
+    """Whether ``out`` (resolved, not there yet) would be made in ``folder``, asked of the filesystem. The nearest
+    folder of ``out`` that is there, and each folder above it, is compared with ``folder`` as the reader opens it
+    (``samefile``): a name compared as written misses another spelling of the folder, and a path resolved without
+    checks can name another folder than the one that is read. Any error but "not there" is raised."""
+    for p in (out, *out.parents):
+        try:
+            near = p.resolve(strict=True)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        return any(q.samefile(folder) for q in (near, *near.parents))
+    return False
+
+
 @app.command("edit-critic-recompute")
 def edit_critic_recompute(
     critic_dir: Annotated[Path, typer.Option("--dir", help="critic/ folder of a pulled edit run")],
@@ -1152,8 +1166,8 @@ def edit_critic_recompute(
     from world2.eval.edit_critic import recompute
 
     try:
-        d, o = critic_dir.resolve(), out.resolve()
-        inside = o.exists() or o == d or d in o.parents
+        o = out.resolve()
+        inside = o.exists() or _made_inside(o, critic_dir)
     except (OSError, RuntimeError) as e:  # RuntimeError: a link that leads to itself, on Python 3.11
         typer.echo(f"world2 edit-critic-recompute: {e}")
         raise typer.Exit(2) from None

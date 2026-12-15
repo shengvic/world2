@@ -943,6 +943,77 @@ def test_run_refuses_a_folder_of_set_aside_pairs_as_its_output(env: Env, tmp_pat
 
 
 @pytest.mark.slow
+def test_recompute_cli_judges_out_against_the_folder_it_reads(
+    env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of the sixth wave, P2: the command read ``--dir`` as written but judged ``--out`` against the path
+    resolved without checks, and that resolution drops a link it could not read together with the ``..`` after it.
+    With ``alias`` a link into ``real`` and one I/O error on the link, ``alias/../critic`` was checked as a folder
+    beside the link that is not there while ``real/critic`` was read, and an ``--out`` inside the run was written.
+    ``--out`` is compared with the folder that is read, by asking the filesystem."""
+    real = tmp_path / "real"
+    (real / "nested").mkdir(parents=True)
+    out = real / "critic"
+    shutil.copytree(env.base, out)
+    alias = tmp_path / "alias"
+    alias.symlink_to(real / "nested", target_is_directory=True)
+    name = f"{_valid(env.base)[0]['index']:02d}"
+    before = _files(out)
+    lstat = os.lstat
+
+    def unreadable(path: Any, *a: Any, **k: Any) -> os.stat_result:
+        if isinstance(path, (str, os.PathLike)) and os.fspath(path) == str(alias):
+            raise OSError(errno.EIO, os.strerror(errno.EIO), str(path))
+        return lstat(path, *a, **k)
+
+    monkeypatch.setattr(os, "lstat", unreadable)
+    for inside in (out / "new", out / name / "new" / "deeper"):  # beside the pairs, and under one of them
+        res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(alias / ".." / "critic"),
+                                  "--predictor", str(env.pred), "--out", str(inside)])  # fmt: skip
+        assert res.exit_code == 2 and isinstance(res.exception, SystemExit)
+        assert _files(out) == before
+    res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(alias / ".." / "critic"),
+                              "--predictor", str(env.pred), "--out", str(real / "local")])  # fmt: skip
+    assert res.exit_code == 0 and (real / "local" / "recomputed.json").is_file()  # beside the run: written
+
+
+@pytest.mark.slow
+def test_recompute_cli_knows_dir_in_out_under_another_spelling(env: Env, tmp_path: Path) -> None:
+    """Review of the sixth wave, P2 (older than the wave): ``--out`` was compared with ``--dir`` name by name, so
+    on a filesystem that ignores case ``CRITIC/new`` beside ``--dir critic`` passed and was written inside the run."""
+    out = _copy(env, tmp_path)
+    alias = tmp_path / "CRITIC"
+    if not alias.is_dir():
+        pytest.skip("this filesystem tells CRITIC from critic: the other spelling is another folder")
+    before = _files(out)
+    for inside in (alias / "new", alias / "new" / "deeper"):
+        res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(out), "--predictor", str(env.pred),
+                                  "--out", str(inside)])  # fmt: skip
+        assert res.exit_code == 2 and _files(out) == before
+
+
+@pytest.mark.slow
+def test_a_mark_that_is_a_link_to_nothing_is_still_the_mark(env: Env, tmp_path: Path) -> None:
+    """Review of the sixth wave, P2: the critic leaves a ``SET_ASIDE`` that is there as it is, a link that leads
+    nowhere included, but the check followed the link and read "no mark". A numbered folder with such a link,
+    moved out of its place, was read as a run. The name is the mark, whatever it leads to."""
+    out = _copy(env, tmp_path)
+    env.run(out, settle_gate_m=0.05)  # another setting: the copy's pairs go under 0001, with both marks
+    kept = out / "_superseded" / "0001"
+    (kept / "SET_ASIDE").unlink()
+    (kept / "SET_ASIDE").symlink_to(tmp_path / "gone")
+    moved = tmp_path / "elsewhere"
+    kept.rename(moved)
+    with pytest.raises(ValueError, match="_superseded"):
+        ec.recompute(moved, env.pred)
+    res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(moved), "--predictor", str(env.pred),
+                              "--out", str(tmp_path / "local")])  # fmt: skip
+    assert res.exit_code == 2 and not (tmp_path / "local").exists()
+    with pytest.raises(ValueError, match="set aside"):
+        env.run(moved)  # and the critic does not run there
+
+
+@pytest.mark.slow
 def test_recompute_does_not_take_a_failed_check_for_no(
     env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
