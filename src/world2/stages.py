@@ -2722,14 +2722,15 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
         raise ValueError(f"edit: refusing to replace a linked edit folder {d}")
     if d.exists():  # stale outputs of an earlier run of this name never count as present ...
         critic = d / "critic"
-        if critic_on and (critic.is_symlink() or critic.is_dir()):
+        keep_critic = critic_on and (critic.is_symlink() or critic.exists())
+        if keep_critic:
             from world2.eval.edit_critic import reset_run
 
             reset_run(critic)  # also when this edit ends before run_pairs
         for p in d.iterdir():
-            if critic_on and p.name == "critic":
-                continue  # the cached pairs can still resume
-            if p.is_dir() and not p.is_symlink():
+            if not p.is_symlink() and p.is_dir():
+                if keep_critic and p.samefile(critic):
+                    continue  # the cache may be listed with another spelling on a case-insensitive filesystem
                 shutil.rmtree(p)
             else:
                 p.unlink()

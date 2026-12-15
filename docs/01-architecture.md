@@ -681,7 +681,11 @@ again. The index records no identity of an edit's run, so an edit run again to t
   entry stops the swap. Files under old staging names such as `.rgb.part.mp4`, `.rgb.part` or `.rgb.old`
   are left untouched.
   During a swap the previous folder goes into a fresh `.world2-frames-*` directory with an `owner.json`
-  naming its destination, device and inode. The backup stays available until the previous video is gone.
+  naming its destination, device and inode. Both recovery and marker cleanup check the identity of
+  the saved directory. When names differ only by case or Unicode normalization, the writer tests the
+  spellings in a private sibling directory. This works even while the target is missing. On a volume
+  that distinguishes `RGB` and `rgb`, each keeps its own backups. The backup stays available until
+  the previous video is gone.
   If removing the video fails, the writer withdraws the new frames and restores the previous folder if
   there was one. Success retires the marker before cleanup. Before moving an existing sequence aside,
   the writer also retires any matching markers left by an earlier interrupted cleanup. If rollback fails
@@ -1002,21 +1006,29 @@ again. The index records no identity of an edit's run, so an edit run again to t
   `predictor_sha256` and `encoder_config_sha256`, and since 2026-12-15 `pair_config_sha256`: the pair clips'
   rollout config, the settle time and gate, the clip length and the unedited program's hash).
   `critic/energies.json` holds one row per try. The stage refuses to replace an edit folder that is a
-  symbolic link. With the critic enabled it also refuses a linked `critic/` before clearing any edit
-  output. The same check protects a direct critic run. When a critic-enabled edit replaces an earlier edit, it
+  symbolic link. With the critic enabled it also refuses links at `critic/`, `critic/_superseded/` and
+  the numbered archive directories before clearing any edit output. Direct critic runs perform the
+  same checks before resetting the listing. Each move checks both archive directories again before
+  writing a marker. When a critic-enabled edit replaces an earlier edit, it
   writes an empty list and clears the previous `objects.json`. If the budget runs out before the critic
-  starts or the edit has no site, the list stays empty. The pair folders remain available for reuse.
+  starts or the edit has no site, the list stays empty. Cleanup keeps the actual critic directory
+  by filesystem identity, so the pair folders and archives survive a change in capitalization on
+  case-insensitive volumes. Separate directories and symlinks to the cache are cleared as usual.
   The critic itself starts with the same reset and names a pair in the list (a row with `pending: true`) before
   it makes or reuses the pair, so a run killed between a pair's record and its row leaves the pair named
   (2026-12-15). A rerun reuses a record only when its `index`, `pair_id`, the predictor and encoder-config
   SHAs, `pair_config_sha256` and every clip file's SHA on disk match. For a valid pair, both sides must
-  also have a `latents.npz` file for CPU recomputation. A record without `pair_config_sha256`
-  matches no run. The hash omits the splat content and renderer. A mismatch or an unfinished try causes
-  the critic to rebuild the pair. A finished pair (a folder with a `pair.json`) that is made again is first moved to
-  `critic/_superseded/<n>/<index>` (the first free number `n`): a replacement that fails costs no earlier
-  record, nothing there is read by the stage or the recompute, the folder grows with every changed rerun and
-  travels with the output, and the owner clears it by hand; a stage rerun with the critic off clears the edit
-  folder's contents (the folder itself stays), `critic/` and `_superseded` included, as before. An unfinished
+  also have a finite energy and a readable `latents.npz` for CPU recomputation. The `z` and `action`
+  arrays must have the predictor's token count and feature dimensions, equal step counts and enough
+  steps for the selected window. Every value must be finite in float32, including steps outside
+  that window. The critic checks the saved arrays on resume without scoring a healthy pair again.
+  A record without `pair_config_sha256` matches no run. The hash omits the splat content and renderer.
+  A mismatch, unusable scoring input or unfinished try causes the critic to rebuild only that pair.
+  Before rebuilding a finished pair (a folder with a `pair.json`), the critic moves it whole to
+  `critic/_superseded/<n>/<index>` using the first free number `n`. This preserves the earlier record
+  if the replacement fails. The stage and recomputation ignore the archived pairs. The archive grows
+  with each changed rerun and travels with the output until the owner clears it. A rerun with the
+  critic off clears all contents of the edit folder, including `critic/` and its archive. An unfinished
   try (no `pair.json`) is removed. The edit's `metrics.json` `critic` holds counts per class, `a11_met` (at
   least 20 *distinct* valid pairs)
   and `bootstrap_auroc` (`world2.jepa.critic`, impossible positive) overall and per class, with `threshold: null`.
@@ -1060,7 +1072,9 @@ again. The index records no identity of an edit's run, so an edit run again to t
   the folder named for that index.
   `world2 edit-critic-recompute --dir … --predictor … --out NEW` re-scores the saved latents on CPU, exits 1 on
   any such mismatch or any energy off by more than 1e-4 (and writes nothing), and otherwise writes
-  `NEW/recomputed.json`.
+  `NEW/recomputed.json`. An unusable latent file or a non-finite energy in a valid listing row, pair
+  record or local prediction stops the command with exit 2 before it creates `NEW`. A new run checks
+  each prediction before writing `pair.json`. If scoring fails, the try stays pending.
   A rerun of the stage with the critic on keeps `<edits.name>/critic/` (every other entry of the edit folder is
   removed) and checks the three upstreams and `critic_ranked` before replacing the edit. It requires a `done`
   or `partial` features manifest. Each recorded latent must agree with the manifest's encoder kind, arguments

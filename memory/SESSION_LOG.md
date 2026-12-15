@@ -2706,3 +2706,31 @@ in this tree (ADR-036).]
 - Repeated `make check` on Python 3.11.14 with a sleep inhibitor scoped to the command. All 1,868
   CPU tests passed in 609.25 s, with one GPU test deselected. Ruff, formatting, mypy and generated
   docs passed. The fixes and tests stayed unchanged between runs. The branch remains local.
+
+## 2026-12-15 — Four P2 fixes on `fix/review-1f834eb` after `455fbf1`
+
+- Applied the seven cases from the review. All seven failed before the fixes and passed unchanged
+  against the updated sources. Expanded the coverage to 20 new cases, including mixed-case stale and
+  ambiguous backups, malformed arrays, float32 overflow and non-finite energies. Each failed against
+  an isolated copy of `455fbf1` and passed with the fixes. ADR-052's sixth note records the behavior.
+- Ran the path checks on both case-insensitive and case-sensitive APFS. The latter passed 14 cases
+  and skipped the one that needs case-insensitive storage. In a separate interrupted swap with an
+  older marker still present, the retry restored the newer frames, left the old files alone and
+  retired both markers. A marker with the wrong inode could not trigger recovery.
+- In a seeded CPU edit, links to another run and dangling links at either archive level left the edit
+  and sibling intact. A budget stop preserved the mixed-case cache. With a NaN in one pair and a
+  truncated file in another, recomputation exited 2 without a report. Resume archived those pairs
+  intact, reused the third pair and reproduced all 47 active files byte for byte. Recomputing again
+  reproduced the full summary (three valid pairs, AUROC 0.6667). This measures recovery only.
+- A fresh CPU SimRoom run passed synthetic acceptance. Verified the nine stage records, four rollout
+  inventories and five edit videos. The smoke edit had nine tries and zero valid pairs. The planning
+  warning reflects the existing clip lengths of 8 for features and 16 for planning. No config,
+  stored acceptance evidence or GPU job changed.
+- Checked the move separately with links introduced after reset. All six live or dangling links at
+  the root, first or second numbered folder stopped the move without a marker. A dangling link at
+  the pair slot stayed in place and the move used the next number. The latent reader rejected all
+  398 incomplete prefixes of a small NPZ file and accepted the complete file.
+- `make check` on Python 3.11.14 passed Ruff, formatting, mypy, all 1,888 CPU tests in 736.20 s
+  (one GPU test deselected) and generated docs. On Python 3.13.7 the four affected test modules
+  passed all 245 tests in 300.33 s. The seven original review cases also passed unchanged against
+  the final source in an isolated copy of the tests.

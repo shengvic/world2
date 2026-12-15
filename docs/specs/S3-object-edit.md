@@ -386,7 +386,12 @@ The question: does prediction energy rise when the video shows something that ca
     carries `pair_config_sha256` (the pair clips' rollout config, the settle time and gate, the clip length and
     the unedited program's hash). Reuse requires both the correct try index and a matching configuration.
     A record without the hash is made again. A valid pair also requires both `possible/latents.npz`
-    and `impossible/latents.npz` for recomputation. A missing file causes just that pair to be rebuilt.
+    and `impossible/latents.npz` for recomputation. Both files must contain real `z` and `action` arrays
+    with the predictor's dimensions, the same step count within each clip and a complete scoring window.
+    All entries must be finite after conversion to float32. Resume rebuilds just the affected pair
+    if a file is missing or unusable or the pair record has a non-finite energy. A new pair stays
+    pending if scoring fails. Recomputing unusable inputs or encountering a non-finite listed, saved
+    or locally computed energy stops the command with exit 2 and leaves the report unwritten.
     A finished pair that is made again is first moved, whole, to `critic/_superseded/<n>/<index>` (the first
     free `n`), so a replacement that fails loses no earlier record; an unfinished try is removed. `recompute`
     reads the pairs that the run's `energies.json` names and no other pair folder, and reports a listed pair
@@ -395,11 +400,13 @@ The question: does prediction energy rise when the video shows something that ca
     (exit 1, no report). The same rule applies without `energies.json`, when the reader scans
     `*/pair.json` and uses the numeric folder name for a missing index. Repeated tries contribute no score.
     The stage refuses a symbolic link at the edit folder before replacing any contents. With the critic
-    enabled it also refuses a link at `critic/`, including a dangling one. A direct critic run checks
-    its output folder the same way. A read-only recomputation can still follow a link to an ordinary run.
+    enabled it also refuses links at `critic/`, `critic/_superseded/` and the numbered archive directories,
+    including dangling links. Direct critic runs check these locations before resetting the listing.
+    A read-only recomputation can still follow a link to an ordinary run.
     When a critic-enabled rerun replaces an edit, it writes an empty list and removes the old object
     selection. If the budget runs out before the critic starts or the edit has no site, recomputing
-    yields zero tries. The earlier pair folders remain available for reuse.
+    yields zero tries. Cleanup preserves the critic directory by filesystem identity, including
+    the earlier pair folders and archives under another spelling on a case-insensitive volume.
     The critic writes an empty `energies.json` before `objects.json`. It adds a row with `pending: true`
     before making or reusing each pair. If the run stops there, `recompute` reports a mismatch.
     Run the critic again to finish. As its root `recompute` refuses a path that names no folder, and

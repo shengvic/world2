@@ -142,6 +142,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   these checks to linked output folders, duplicate tries in legacy runs and missing critic latents.
   PNG publication now rolls back if the previous video cannot be removed and retires obsolete backup markers.
   Still-image reads and writes follow the same parent directory as the filesystem through a link followed by `..`.
+  The follow-up to `455fbf1` checks archive directories for links before resetting the critic, preserves the
+  cache by directory identity and checks latent arrays and energies before reuse or scoring. PNG recovery
+  and stale-marker cleanup recognize equivalent destination names on the filesystem holding the frames.
   ADR-052 (proposed; first numbered 050, a number that work not yet on `main` also
   uses) holds the contract changes in parts A to C, a diagnostic that is not built (part D), seven rulings for the
   owner and dated notes with the corrections. Stored artifacts are unchanged and read as legacy (no

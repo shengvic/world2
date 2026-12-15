@@ -3636,3 +3636,22 @@ on the 0.005 grid", and is not comparable with the room or the garden. A diagnos
 > path containing `..` to `imageio`, `read_image` resolves the existing file and `write_image` resolves
 > its parent directory. This respects the order in which the filesystem traverses a link and a parent
 > step, including when the destination file has yet to be created. ADR-052 remains proposed.
+
+> **Sixth note, 2026-12-15. Four P2 findings from the review of `455fbf1`.**
+> The owner requested these fixes and the seven regression cases. The proposal, open rulings, artifact
+> formats and acceptance thresholds stay unchanged.
+>
+> - A linked archive could put `SET_ASIDE` into a separate run. The critic checks `_superseded` and its
+>   numbered directories before resetting the run. It checks both directories of a move again before
+>   marking them. Read-only recomputation still accepts a link to an ordinary run.
+> - Edit cleanup with the critic enabled keeps the cache by directory identity. A second spelling of
+>   that directory survives on a case-insensitive volume. Links to the cache are removed as usual.
+> - A PNG recovery marker still needs the previous directory's device and inode. For spellings that
+>   match after Unicode normalization and case folding, the writer tests the names in a private
+>   directory on the destination filesystem. Recovery and stale-marker cleanup use the same test.
+>   Several matching backups still require manual selection.
+> - A valid pair needs finite energies and usable latent and action arrays on each side. Resume reads
+>   both archives, checks predictor dimensions, the selected window and finiteness in float32, and
+>   rebuilds only a damaged pair. A non-finite prediction stops a new try before its record is written.
+>   Recompute rejects unusable arrays or non-finite listed, recorded or predicted energies before AUROC
+>   calculation. The command exits 2 without writing a report.

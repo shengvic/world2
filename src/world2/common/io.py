@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import tempfile
+import unicodedata
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -287,6 +288,18 @@ def _frame_identity(target: Path, frames: Path) -> dict[str, Any]:
     return {"target": target.name, "device": st.st_dev, "inode": st.st_ino}
 
 
+def _same_frame_target(folder: Path, name: str) -> bool:
+    """Compare two spellings even during recovery, when the target itself is missing."""
+    if name == folder.name:
+        return True
+    if unicodedata.normalize("NFD", name).casefold() != unicodedata.normalize("NFD", folder.name).casefold():
+        return False
+    # Case folding alone can join distinct outputs. Ask this filesystem using a private sibling.
+    with tempfile.TemporaryDirectory(dir=_resolve_parent_steps(folder.parent), prefix=".world2-name-") as tmp:
+        (Path(tmp) / folder.name).touch(exist_ok=False)
+        return (Path(tmp) / name).is_file()
+
+
 def _frame_backups(folder: Path) -> Iterator[tuple[Path, Path]]:
     """Only a marker naming both this target and the actual previous directory authorizes recovery."""
     for backup in folder.parent.glob(f"{_FRAME_BACKUP}*"):
@@ -297,7 +310,10 @@ def _frame_backups(folder: Path) -> Iterator[tuple[Path, Path]]:
             owner = load_json(marker)
         except ValueError:
             continue
-        if owner == _frame_identity(folder, old):
+        target = owner.get("target") if isinstance(owner, dict) else None
+        if not isinstance(target, str) or owner != _frame_identity(Path(target), old):
+            continue
+        if _same_frame_target(folder, target):
             yield old, marker
 
 

@@ -2524,9 +2524,9 @@ def test_failed_video_removal_rolls_back_png_publication(
     assert _hashes(tmp_path) == before
 
 
-@pytest.mark.parametrize("marker_left", [False, True])
+@pytest.mark.parametrize("marker_target", [None, "rgb", "RGB"])
 def test_recovery_cannot_restore_an_obsolete_frame_backup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker_left: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker_target: str | None
 ) -> None:
     """A successful swap can leave its backup behind. A later interrupted swap owns the latest prior frames."""
     import imageio.v2 as iio
@@ -2561,16 +2561,18 @@ def test_recovery_cannot_restore_an_obsolete_frame_backup(
     assert old  # the completed swap's backup survived cleanup
     (backup,) = old
     marker = backup / "owner.json"
-    if marker_left:
+    if marker_target:
         # A previous process could have stopped after installing the new sequence, before retiring its marker.
         st = (backup / "previous").stat()
-        io.save_json(marker, {"target": "rgb", "device": st.st_dev, "inode": st.st_ino})
+        io.save_json(marker, {"target": marker_target, "device": st.st_dev, "inode": st.st_ino})
     else:
         assert not marker.exists()
+    same_target = bool(marker_target and (tmp_path / marker_target).is_dir())
     with monkeypatch.context() as m:
         m.setattr(os, "replace", interrupt)
         with pytest.raises(OSError):
             io.write_mp4(dst, frames(3))
+    assert marker.exists() == bool(marker_target and not same_target)
 
     def older_first(path: Path, pattern: str, **kwargs: Any) -> Any:
         return iter(sorted(glob(path, pattern, **kwargs), key=lambda p: p not in old))
@@ -2583,7 +2585,8 @@ def test_recovery_cannot_restore_an_obsolete_frame_backup(
     assert int(io.read_mp4(folder).max()) == 2
 
 
-def test_png_recovery_preserves_ambiguous_backups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("other", ["rgb", "RGB"])
+def test_png_recovery_preserves_ambiguous_backups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other: str) -> None:
     """Older writers could leave multiple matching backups with no reliable order."""
     import imageio.v2 as iio
 
@@ -2593,13 +2596,61 @@ def test_png_recovery_preserves_ambiguous_backups(tmp_path: Path, monkeypatch: p
         raise OSError("no codec")
 
     monkeypatch.setattr(iio, "get_writer", no_writer)
-    for value in (1, 2):
+    (tmp_path / "rgb").mkdir()
+    same_target = (tmp_path / other).is_dir()
+    (tmp_path / "rgb").rmdir()
+    for value, target in enumerate(("rgb", other), start=1):
         backup = tmp_path / f".world2-frames-{value}"
         old = backup / "previous"
         io.write_image(old / "00000.png", np.full((4, 4, 3), value, np.uint8))
         st = old.stat()
-        io.save_json(backup / "owner.json", {"target": "rgb", "device": st.st_dev, "inode": st.st_ino})
+        io.save_json(backup / "owner.json", {"target": target, "device": st.st_dev, "inode": st.st_ino})
     before = _hashes(tmp_path)
+    if not same_target:
+        monkeypatch.setattr(io, "write_image", no_writer)
+        with pytest.raises(OSError, match="no codec"):
+            io.write_mp4(tmp_path / "rgb.mp4", [np.zeros((4, 4, 3), np.uint8)])
+        assert int(io.read_mp4(tmp_path / "rgb").max()) == 1
+        assert (tmp_path / ".world2-frames-2" / "owner.json").is_file()
+        return
     with pytest.raises(FileExistsError, match="multiple"):
         io.write_mp4(tmp_path / "rgb.mp4", [np.zeros((4, 4, 3), np.uint8)])
     assert not (tmp_path / "rgb").exists() and _hashes(tmp_path) == before
+
+
+def test_png_recovery_accepts_another_spelling_of_the_same_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A single interrupted swap should recover even if the retry spells the same path differently."""
+    import imageio.v2 as iio
+
+    from world2.common import io
+
+    folder = tmp_path / "rgb"
+    alias = tmp_path / "RGB"
+    frames = [np.full((4, 4, 3), 123, np.uint8)]
+    move = os.replace
+
+    def unavailable(*args: Any, **kwargs: Any) -> None:
+        raise OSError("unavailable")
+
+    def interrupt(src: Any, dest: Any) -> None:
+        if Path(dest).name.lower() == "rgb" and Path(dest).parent == tmp_path:
+            raise OSError("interrupted")
+        move(src, dest)
+
+    monkeypatch.setattr(iio, "get_writer", unavailable)
+    io.write_mp4(folder.with_suffix(".mp4"), frames)
+    if not alias.is_dir():
+        pytest.skip("case-sensitive filesystem")
+    assert alias.samefile(folder)
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            io.write_mp4(alias.with_suffix(".mp4"), [np.zeros_like(frames[0])])
+    assert not folder.exists()
+    monkeypatch.setattr(io, "write_image", unavailable)
+    with pytest.raises(OSError, match="unavailable"):
+        io.write_mp4(folder.with_suffix(".mp4"), [np.zeros_like(frames[0])])
+    assert folder.is_dir()
+    assert np.array_equal(io.read_mp4(folder), np.stack(frames))

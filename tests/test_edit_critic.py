@@ -22,7 +22,7 @@ from typer.testing import CliRunner
 
 from world2.cli import app
 from world2.common.budget import TimeBudget
-from world2.common.io import load_json, save_json, save_npz, save_torch
+from world2.common.io import load_json, load_npz, save_json, save_npz, save_torch
 from world2.eval import edit_critic as ec
 from world2.eval.jepa_metrics import critic_metrics
 from world2.jepa.critic import auroc, bootstrap_auroc
@@ -1520,3 +1520,143 @@ def test_critic_resume_repairs_a_pair_with_one_missing_latent(env: Env, tmp_path
     assert _files(out / "_superseded" / "0001" / name) == before
     summary, bad = ec.recompute(out, env.pred)
     assert not bad and summary["auroc"] == env.summary["auroc"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("archive", ["_superseded", "_superseded/0001"])
+def test_critic_archive_cannot_mark_another_run(env: Env, tmp_path: Path, archive: str) -> None:
+    """Rebuilding a pair must leave a separate run available for recomputation."""
+    out = _copy(env, tmp_path / "current")
+    sibling = tmp_path / "previous" / "critic"
+    env.run(sibling, critic_pairs=1, critic_max_tries=1)
+    before = _files(sibling)
+    summary, bad = ec.recompute(sibling, env.pred)
+    assert not bad and summary["n_pairs_valid"] == 1
+
+    name = f"{_valid(out)[1]['index']:02d}"
+    assert not (sibling / name).exists()
+    link = out / archive
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(sibling, target_is_directory=True)
+    (out / name / "possible" / "latents.npz").unlink()
+    current = _files(out)
+    with pytest.raises(ValueError, match=r"linked.*_superseded"):
+        env.run(out)
+    assert link.is_symlink() and _files(out) == current
+    assert not (sibling / "SET_ASIDE").exists()
+    assert _files(sibling) == before
+    assert ec.recompute(sibling, env.pred) == (summary, [])
+
+
+@pytest.mark.slow
+def test_skipped_critic_keeps_cache_with_alternate_casing(env: Env, tmp_path: Path, proxy_artifact: Any) -> None:
+    from world2 import stages
+    from world2.common.paths import Workspace
+
+    ws = Workspace(tmp_path / "ws")
+    cfg = _critic_ws(ws.root, env, proxy_artifact)
+    edit = ws.stage_dir("edit", SCENE) / "c"
+    cache = _copy(env, edit)
+    (cache / "_superseded").mkdir()
+    (cache / "_superseded" / "SET_ASIDE").write_text("older pairs")
+    cache.rename(edit / "CRITIC")
+    same = cache.is_dir()
+    before = _files(edit / "CRITIC")
+    (edit / "alias").symlink_to(edit / "CRITIC", target_is_directory=True)
+    stages.run("edit", SCENE, cfg, ws, TimeBudget(deadline=0.0))
+    assert not (edit / "alias").is_symlink()
+    if not same:
+        assert not (edit / "CRITIC").exists()  # a separate, stale edit entry on a case-sensitive filesystem
+        return
+    after = _files(cache)
+    assert "objects.json" not in after
+    for key in ("objects.json", "energies.json"):
+        before.pop(key)
+    after.pop("energies.json")
+    assert after == before
+    assert load_json(cache / "energies.json") == []
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "damage", ["empty", "truncated", "nonfinite", "overflow", "action", "missing", "shape", "short", "energy"]
+)
+def test_critic_resume_rebuilds_unusable_latents(env: Env, tmp_path: Path, damage: str, spy: Spy) -> None:
+    out = _copy(env, tmp_path)
+    name = f"{_valid(out)[0]['index']:02d}"
+    latent = out / name / "possible" / "latents.npz"
+    if damage == "empty":
+        latent.write_bytes(b"")
+    elif damage == "truncated":
+        latent.write_bytes(latent.read_bytes()[:128])
+    elif damage == "energy":
+        record = out / name / "pair.json"
+        save_json(record, {**load_json(record), "e_impossible": float("nan")})
+    else:
+        arrays = load_npz(latent)
+        if damage == "nonfinite":
+            arrays["z"].fill(np.nan)
+        elif damage == "overflow":
+            arrays["z"] = np.full(arrays["z"].shape, 1e100)  # finite on disk, infinite as predictor input
+        elif damage == "action":
+            arrays["action"][-1, 0] = np.inf  # even outside the scored window
+        elif damage == "missing":
+            del arrays["action"]
+        elif damage == "shape":
+            arrays["z"] = arrays["z"][:, :-1]
+        elif damage == "short":
+            arrays = {key: value[:1] for key, value in arrays.items()}
+        save_npz(latent, **arrays)
+    before = _files(out / name)
+    dest = tmp_path / "report"
+    res = runner.invoke(
+        app, ["edit-critic-recompute", "--dir", str(out), "--predictor", str(env.pred), "--out", str(dest)]
+    )
+    assert res.exit_code == 2 and not dest.exists(), res.output
+    resumed = env.run(out)
+    assert resumed["n_pairs_valid"] == env.summary["n_pairs_valid"] and not resumed["stopped"]
+    assert spy.encoded == [name, name]
+    assert _files(out / "_superseded" / "0001" / name) == before
+    assert np.isfinite(load_npz(latent)["z"]).all()
+    summary, bad = ec.recompute(out, env.pred)
+    assert not bad and summary["auroc"] == env.summary["auroc"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("source", ["latent", "record", "listing", "predictor"])
+def test_recompute_does_not_publish_nonfinite_scores(
+    env: Env, tmp_path: Path, source: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = _copy(env, tmp_path)
+    name = f"{_valid(out)[0]['index']:02d}"
+    if source == "latent":
+        latent = out / name / "possible" / "latents.npz"
+        arrays = load_npz(latent)
+        arrays["z"].fill(np.nan)
+        save_npz(latent, **arrays)
+    elif source == "record":
+        record = out / name / "pair.json"
+        save_json(record, {**load_json(record), "e_possible": float("nan")})
+    elif source == "listing":
+        rows = load_json(out / "energies.json")
+        rows[0]["e_impossible"] = float("inf")
+        save_json(out / "energies.json", rows)
+    else:
+        monkeypatch.setattr(ec, "score_clip", lambda *args: float("nan"))
+    dest = tmp_path / "report"
+    res = runner.invoke(
+        app, ["edit-critic-recompute", "--dir", str(out), "--predictor", str(env.pred), "--out", str(dest)]
+    )
+    assert res.exit_code in (1, 2) and "finite" in res.output and not dest.exists(), res.output
+
+
+@pytest.mark.slow
+def test_critic_never_finishes_a_pair_with_nonfinite_energy(
+    env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "critic"
+    monkeypatch.setattr(ec, "energy", lambda *args: float("inf"))
+    with pytest.raises(ValueError, match="finite"):
+        env.run(out, critic_pairs=1, critic_max_tries=1)
+    assert not (out / "00" / "pair.json").exists()
+    assert load_json(out / "energies.json")[0]["pending"] is True
