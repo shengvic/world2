@@ -241,11 +241,12 @@ _MP4_FAMILY = (".mp4", ".m4v", ".mov")
 
 def _video_is_whole(path: Path) -> bool:
     """Whether an encoder left a finished video at ``path``: the file exists, is not empty and, for the MP4
-    family, is a run of top-level boxes that each say their size and end inside the file, with an ``ftyp``, an
-    ``mdat`` and a ``moov`` among them. ffmpeg writes the index (``moov``) last and sizes the data box
-    (``mdat``) only then, so a video it did not finish has no index and a data box of size 0; a box of size 0
-    ("to the end of the file") is never taken for a finished one. It reads box headers only and says nothing
-    about the frames."""
+    family, is a run of top-level boxes that each say their size and end inside the file, the last of them at
+    its last byte, with an ``ftyp``, an ``mdat`` and a ``moov`` among them. ffmpeg writes the index (``moov``)
+    last and sizes the data box (``mdat``) only then, so a video it did not finish has no index and a data box
+    of size 0; a box of size 0 ("to the end of the file") is never taken for a finished one, and neither is a
+    file with bytes after its last whole box (the start of a header that was cut). It reads box headers only and
+    says nothing about the frames."""
     try:
         size = path.stat().st_size
     except OSError:
@@ -267,7 +268,7 @@ def _video_is_whole(path: Path) -> bool:
                 return False
             seen.add(head[4:])
             pos += n
-    return {b"ftyp", b"mdat", b"moov"} <= seen
+    return pos == size and {b"ftyp", b"mdat", b"moov"} <= seen
 
 
 def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> Path:

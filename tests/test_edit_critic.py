@@ -741,11 +741,15 @@ def test_a_run_that_stops_before_its_first_try_lists_no_pair(env: Env, tmp_path:
 
 @pytest.mark.slow
 def test_recompute_names_a_pair_whose_listing_the_run_did_not_finish(
-    env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spy: Spy
 ) -> None:
     """Review of the second wave, P2 2: a run that stops after a pair's ``pair.json`` and before the list names it
     left a finished pair the recompute did not read and did not mention. The list names a pair before the pair is
-    made, so the recompute reports the stop (exit 1, nothing written); the next run reuses the pair and lists it."""
+    made, so the recompute reports the stop (exit 1, nothing written); the next run reuses the pair and lists it.
+
+    Review of the third wave: equal bytes at the end do not show the reuse (a pair made again has the same bytes),
+    so the encoder is watched: the next run encodes no clip of a pair that was finished, and it does encode the
+    pairs after them."""
     rows = load_json(env.base / "energies.json")
     second = rows[1]
     out = tmp_path / "c"
@@ -767,7 +771,11 @@ def test_recompute_names_a_pair_whose_listing_the_run_did_not_finish(
     res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(out), "--predictor", str(env.pred),
                               "--out", str(tmp_path / "local")])  # fmt: skip
     assert res.exit_code == 1 and second["pair_id"] in res.output and not (tmp_path / "local").exists()
+    done = {f"{r['index']:02d}" for r in rows[:2]}
+    later = {f"{r['index']:02d}" for r in rows[2:] if r["valid"]}
+    spy.encoded.clear()
     env.run(out)
+    assert later and later <= set(spy.encoded) and not done & set(spy.encoded)
     assert load_json(out / "energies.json") == rows
     summary, bad = ec.recompute(out, env.pred)
     assert bad == [] and summary["auroc"] == env.summary["auroc"]
@@ -792,6 +800,48 @@ def test_recompute_refuses_the_folder_of_superseded_pairs(env: Env, tmp_path: Pa
         assert res.exit_code == 2 and not (tmp_path / "local").exists()
     summary, bad = ec.recompute(out, env.pred)  # the run's own folder reads as before, the set-aside pairs unread
     assert bad == [] and summary["n_tries"] == env.summary["n_tries"]
+
+
+@pytest.mark.slow
+def test_recompute_knows_the_superseded_folder_by_any_spelling(
+    env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of the third wave, P3: the refusal compared the path's last two names as written. A relative path
+    from inside the numbered folder has neither name, and on a filesystem that ignores case ``_SUPERSEDED`` is the
+    same folder under another spelling; both reached the set-aside pairs and read them as a run."""
+    out = _copy(env, tmp_path)
+    name = f"{_valid(env.base)[0]['index']:02d}"
+    kept = out / "_superseded" / "0001"
+    kept.mkdir(parents=True)
+    shutil.copytree(out / name, kept / name)
+    monkeypatch.chdir(kept)
+    for root in (Path("."), Path(".."), Path("../0001")):
+        with pytest.raises(ValueError, match="_superseded"):
+            ec.recompute(root, env.pred)
+    monkeypatch.chdir(tmp_path)
+    alias = out / "_SUPERSEDED"
+    if not alias.is_dir():
+        pytest.skip("this filesystem tells _SUPERSEDED from _superseded: the other spelling names no folder")
+    for root in (alias, alias / "0001"):
+        with pytest.raises(ValueError, match="_superseded"):
+            ec.recompute(root, env.pred)
+        res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(root), "--predictor", str(env.pred),
+                                  "--out", str(tmp_path / "local")])  # fmt: skip
+        assert res.exit_code == 2 and not (tmp_path / "local").exists()
+
+
+@pytest.mark.slow
+def test_recompute_reads_a_run_kept_in_a_folder_named_superseded(env: Env, tmp_path: Path) -> None:
+    """Review of the third wave, P3: the refusal took every folder directly under a ``_superseded`` for set-aside
+    pairs. The critic sets pairs aside under numbered folders only, so a whole run that someone copied to
+    ``backup/_superseded/critic`` is a run and reads as one."""
+    out = tmp_path / "backup" / "_superseded" / "critic"
+    shutil.copytree(env.base, out)
+    summary, bad = ec.recompute(out, env.pred)
+    assert bad == [] and summary["auroc"] == env.summary["auroc"]
+    res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(out), "--predictor", str(env.pred),
+                              "--out", str(tmp_path / "local")])  # fmt: skip
+    assert res.exit_code == 0 and (tmp_path / "local").exists()
 
 
 # ---- the stage's critic branch (fix round 1: A, B, gap #23, minor 2) -------------------------------------------

@@ -764,14 +764,30 @@ def _run_records(critic_dir: Path) -> tuple[list[Path], list[str]]:
     return paths, bad
 
 
+def _is_set_aside(critic_dir: Path) -> bool:
+    """Whether ``critic_dir`` is a ``_superseded`` folder or one of its numbered folders, however the path is
+    written: the path is resolved first, and a name is compared by asking the filesystem whether it is the same
+    folder as ``_superseded`` beside it (one that ignores case knows it under any capitalisation)."""
+
+    def same(a: Path, b: Path) -> bool:
+        try:
+            return a.samefile(b)
+        except OSError:
+            return False
+
+    d = critic_dir.resolve()
+    return same(d, d.parent / SUPERSEDED) or (d.name.isdigit() and same(d.parent, d.parent.parent / SUPERSEDED))
+
+
 def recompute(critic_dir: Path, predictor_path: Path, tol: float = 1e-4) -> tuple[dict[str, Any], list[str]]:
     """Re-score every valid pair's saved latents on CPU; ``(summary, mismatches)``. The pairs are the ones the
     run's ``energies.json`` names (``_run_records``). The summary is ``summarise(rows)`` plus the run's
     ``objects.json`` (object source and IDs), carried through unchanged. ``_superseded`` and a numbered folder
-    under it hold pairs set aside one at a time, not a run: ``ValueError``."""
+    under it hold pairs set aside one at a time, not a run: ``ValueError``, by whatever path they are named. A
+    folder of another name under a ``_superseded`` (a copied run) is read."""
     from world2.jepa.train import load_predictor
 
-    if SUPERSEDED in (critic_dir.name, critic_dir.parent.name):
+    if _is_set_aside(critic_dir):
         raise ValueError(
             f"{critic_dir}: {SUPERSEDED} holds pairs that were set aside, not a run; give the run's folder"
         )

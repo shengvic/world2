@@ -1579,7 +1579,11 @@ def test_a_video_that_the_encoder_did_not_finish_is_not_put_in_place(
 
     Review of the second wave, P2 3: an index box of size 0 ("to the end of the file") was taken for a finished
     one, and a file with no ``ftyp`` or no ``mdat`` passed. The staged file an interrupted call left is a whole
-    video here, so only its removal keeps it from the path."""
+    video here, so only its removal keeps it from the path.
+
+    Review of the third wave, P2: the walk stopped when fewer than eight bytes were left and never asked whether it
+    had reached the end, so a whole video followed by one to seven bytes of a next header passed. ``no_index`` lacks
+    the index alone, and a box that overruns the file after the three names is refused as one before them is."""
     import imageio.v2 as iio
 
     from world2.common import io
@@ -1602,8 +1606,11 @@ def test_a_video_that_the_encoder_did_not_finish_is_not_put_in_place(
     whole = ftyp + mdat + moov
     open_data = ftyp + bytes(4) + b"mdat" + bytes(32)  # what ffmpeg leaves when it stops: the data box never sized
     open_index = ftyp + mdat + bytes(4) + b"moov" + bytes(16)
-    bodies = {"stale": None, "empty": b"", "cut": cut, "no_index": ftyp, "open_data": open_data,
-              "open_index": open_index, "no_ftyp": mdat + moov, "no_data": ftyp + moov}  # fmt: skip
+    more = (1 << 20).to_bytes(4, "big") + b"free" + bytes(8)  # a further box that says more than the file holds
+    bodies = {"stale": None, "empty": b"", "cut": cut, "bare": ftyp, "no_index": ftyp + mdat,
+              "open_data": open_data, "open_index": open_index, "no_ftyp": mdat + moov, "no_data": ftyp + moov,
+              "overrun_after": whole + more}  # fmt: skip
+    bodies |= {f"tail_{n}": whole + ((16).to_bytes(4, "big") + b"fre")[:n] for n in range(1, 8)}
     for name, body in bodies.items():
         d = tmp_path / name
         d.mkdir()
