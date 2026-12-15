@@ -2491,3 +2491,137 @@ in this tree (ADR-036).]
 - Next (owner): as in the entry above (the GPU word for `living_room`; PRD §8 rule 1 or rule 3). The ruling on
   ADR-033 is no longer open.
 - Open: as in the entry above.
+
+## 2026-12-15 — The review of `1f834eb`: five findings fixed on a local branch, ADR-052 proposed
+
+- Done: an independent review of `main` at `1f834eb` (ADR-048 C3 B and the four generated kernels) reported one P1,
+  four P2 and one limit of the experiment; the owner asked on 2026-12-13 for each to be investigated, fixed and
+  tested. All five were reproduced and read confirmed. The fixes are on the local branch `fix/review-1f834eb` (six
+  merges of topic branches, then commits on top; 53 commits that are not merges since `1f834eb`, before this entry's;
+  not pushed, no PR, nothing merged to `main`). (1, P1) The kernel's git fallback no longer puts `GH_TOKEN` in a URL,
+  an argument list, an error text or kept git configuration. (2, P2) A failed fetch or checkout stops the kernel, a
+  mounted source that is not the pinned commit is refused, and the stage records the commit of the source it ran. (3,
+  P2) A rollouts folder has one generation (`generation.json`, keyed on the settings and proxy content that decide a
+  rollout); a rollout is installed whole by one rename or not at all; a latent carries the record of the rollout it
+  was made from; a folder with no record is legacy (read, never extended); a rollouts input whose manifest reads
+  `failed` is refused unless `accept_failed_rollouts` is set; a shard child gets the parent's remaining time. (4, P2)
+  `jepa_plan_eval` asks its budget before every episode of the headline and of each ablation, and counts goals the
+  budget left unrun apart from goals the sampler skipped. (5, P2) A manifest names its metrics by hash
+  (`metrics_sha256`, `read_run_record`), a rerun keeps the earlier record under `_history`, and the drive breakdown
+  refuses a failed or running record and says what it verified. The limit: on `living_room` the drive breakdown cannot
+  show whether the floor added by the 0.005 cut carried the plan (default floor is 72 cells in 7 pieces, the largest
+  0.43 m²; of 293,192 admissible start and goal pairs 0.113 % admit a success on default floor alone; CPU, seed 0,
+  proxy v3). `M4.planning` stays what ADR-043 says (20 completed goals) and is not comparable with room or garden by
+  floor.
+- Fix wave (2026-12-14 and 15), after a read-only review of the whole branch (no P1, seven P2): plan evaluation and
+  blocked motion hold the rollouts input to the stage's proxy (`rollouts_proxy_verified`); a saved edit-critic pair is
+  bound to its config; `accept_failed_rollouts` takes a boolean only and seeding is judged by generation; a sharded
+  features parent whose budget is spent still checks the latents against its encoder; a kernel stops when mounted
+  sources name different commits; `write_mp4` stages its output and renames it; the drive breakdown judges `--out` by
+  where it lands, not by how it is spelled; two encoders are compared by value (`7` and `7.0` are one). One finding is
+  written down as a limit and not fixed: a shard child's clock starts after its own process start-up (`docs/02` §4).
+- Second fix wave (2026-12-15), after a read-only re-review of the first (no P1, four P2): the edit critic moves a
+  superseded pair to `critic/_superseded` and keeps it, and its recompute reads only the pairs `energies.json` lists
+  (`c0d975c`); `write_mp4` publishes a video only when the staged file is a whole MP4, and its PNG fallback swaps the
+  frame folder whole and puts the earlier one back on failure (`abcf047`); three small refusals, tests through the
+  stage and doc corrections (`af8f245`: a reader's encoder given as a tuple, the breakdown's `--out` written where it
+  resolves, a rollouts manifest whose config cannot be compared); the corrections to the first note under ADR-052 are
+  a second appended note.
+- Third to seventh fix waves (2026-12-15), each after a read-only review of the one before. The review of the second
+  wave: no P1, four P2, one of them a hole `af8f245` itself opened in the breakdown's `--out` guard. Third wave
+  (`1853642`): the critic writes its list empty first and names each pair `pending` before making it; a finished video
+  is whole top-level boxes with `ftyp`, `mdat` and `moov`; the `--out` guard writes the path it judged; NumPy scalars
+  in a latent source record. Its review: no P1, one P2 left in the video check. Fourth wave (`d050c7a`): the last box
+  ends at the file's last byte; the folder of superseded pairs is compared by asking the filesystem. Its review: no
+  P1, one P2 and one P3, both in how that folder is known. Fifth wave (`fa49060`): four fixes had known that folder by
+  its path, so it is now known by a file it holds (`SET_ASIDE`, written before a pair is moved in); a folder that is
+  not there is refused; a filesystem error is raised, not read as no. Its review: no P1, one P2 older than the wave
+  (the recompute command resolved `--dir` before it asked whether the folder is there), two P3 refusals, three doc
+  sentences. Sixth wave (`a6e076d`): the command reads `--dir` as written; a `SET_ASIDE` that is there is left as it
+  is; the critic refuses to run in a folder of set-aside pairs. Its review: no P1, three P2 (two made by the wave
+  itself: the command judged `--out` against another folder than the one it read, and a `SET_ASIDE` that is a link to
+  nothing was not taken for the mark; one older: another capitalisation of the folder passed the `--out` check), one
+  older P3 and two doc sentences. The rule set before that review: after the sixth wave only a P1, or a fault the wave
+  itself made, is fixed; the rest is written down as open. Seventh wave (`db1930d`), under that rule: `--out` is
+  judged against the folder that is read and that is asked of the filesystem, which closes the older P2 with it; any
+  entry named `SET_ASIDE` is the mark; the two doc sentences are corrected. The seventh wave has had no independent
+  review; the P3 (the critic accepts a new `_superseded` path and `missing/../critic`; the recompute refuses the run
+  made there and no pair is lost) and a weak pair of cases in a sixth-wave test are left open (ADR-052's second note).
+- The ADR's number: the proposal was first numbered ADR-050. Work in the main checkout that is not committed and not
+  this session's uses ADR-050 and ADR-051, so the proposal is ADR-052 since `e7be8cd`; the commit messages before it
+  that say ADR-050 mean this ADR. That work and this branch both change `CLAUDE.md`, `docs/01`, `docs/03`,
+  `docs/runbooks/phone-capture.md`, `memory/DECISIONS.md` and this log; whichever lands second resolves the text by
+  hand.
+- Correction to the entry of 2026-12-12 "ADR-048 C3 B built and reviewed": it says twice that the planning run is read
+  "by where the robot drove". On `living_room` that says more than the breakdown can show (the note of 2026-12-14
+  under ADR-048). That entry is history and is not edited.
+- By hand: `memory/DECISIONS.md` (dated notes under ADR-043 and ADR-048; ADR-052, proposed, parts A to D, seven
+  rulings for the owner and two notes of 2026-12-15 with the corrections), `CLAUDE.md` (the S4 bullet's wording, a
+  bullet for this review, the ADR reading list), `docs/01` §6.4 and §6.5, `docs/02` §4, `docs/03` §4.8,
+  `docs/specs/S3-object-edit.md`, `docs/runbooks/kaggle-run.md`, `docs/runbooks/phone-capture.md`, this entry.
+  `kaggle/kernels/*` are kept as pushed; the README, `.github/`, the stored reports, evidence maps and everything
+  under `out/` and `data/` of the main checkout are untouched.
+- How it was made: Opus workers on topic branches in their own worktrees, each fix with a failing test first; the
+  orchestrator reviewed, merged locally, took over finding 3 from round 4 (the worker lost its context twice on the
+  large files) and made the fix wave itself. Read-only Codex passes: two on the kernel, one on the budget, two on the
+  drive breakdown, four on the rollouts (rounds 1 to 4; round 5 answers the fourth), one on the whole branch and one
+  on each of the first six fix waves (sixteen passes). Finding 3 was rebuilt twice: round 3 patched sidecars and
+  unfinished marks, round 4 replaced both (private builds and one rename; the record inside the latent file). The
+  seven waves are review rounds on the orchestrator's own fixes, not on the five findings. The checks defend against
+  stale reuse across runs by one actor; two unlocked writers at once, a hostile editor of the files and an input that
+  changes under a running reader are written down as limits in ADR-052 part B, not fixed.
+- Test changes that are not new tests: `tests/test_s2_helpers.py` lists two new keys in its allow-list of stage output
+  (golden values untouched); the fixture of `test_metrics_written_before_critic` gained a rollouts config (assertions
+  unchanged); five earlier tests now assert the new refusal in place of the silent reuse; two assertions of the second
+  wave that list `critic/_superseded` now name the `SET_ASIDE` file too. One refusal (an `--out` that names a folder)
+  has a test that was not run failing first. No tolerance was relaxed, no timeout raised, no test removed.
+- Side effects outside the branch: the chain runner of the C3 B GPU run was stopped on 2026-12-13 after its first
+  kernel (`world2-rollouts-living-room-c3b-v1`, pushed 2026-12-12T10:36:03Z with the pin `world2-src` 68; that it ran
+  the source of `1f834eb` is inferred from the pin); that kernel reads complete (status call of 2026-12-14); its
+  output is not downloaded and no later kernel of the chain was pushed. A kernel-source test run against the old
+  template removed and made again the folder `/tmp/world2-src` on this Mac; it then held only the test's 26-byte
+  `pyproject.toml` and was removed.
+- Not accepted by it: ADR-052 (proposed), the note under ADR-043 (proposed), S4, any threshold, gate, binding flag or
+  exception. No GPU, CUDA or two-GPU path was measured; no Kaggle push, dataset upload or download; no stored report
+  made again.
+- Checks (`db1930d`, the last commit that changes code; the two after it are docs of record and were checked with
+  `make docs-check` and `git diff --check` only): `git diff --check 1f834eb..HEAD` clean; `make docs-check` passes;
+  `make check-fast` passes (`1476 passed, 349 deselected in 54.91s`, 59 s wall); `make check` passes (`1824 passed, 1
+  deselected in 659.43s`, 662 s wall; wall time depends on what else the machine runs); `make e2e-cpu` passes (29 s).
+  Earlier heads, same targets: `b7f84cf` 1454 and 1769, `e7be8cd` 1468 and 1798, `1853642` 1475 and 1813, `d050c7a`
+  1475 and 1815, `fa49060` 1476 and 1818, `a6e076d` 1476 and 1821; the review's baseline on `1f834eb` was 1,311 fast
+  tests. The four C3 B kernels rendered into a scratch folder compile, their metadata is byte-identical to the pushed
+  copies and `run.py` differs by exactly the template's changed lines (checked on `21f4af7`; the template is unchanged
+  since). `world2 acceptance --verify --no-docs` (writes nothing, run on `e7be8cd`): room, garden and simroom "every
+  evidence file is unchanged"; `living_room` exit 1 on `validation/check-record.json` alone, the same from `main`'s
+  code (the check record is later than that report). Unchanged configurations: the byte record of the SimRoom rollout
+  runs (92 files in four configurations: `thin_0.005`, `thin_0.1`, `thin_allmodes` and the tripwire) is identical to
+  the record made on `a6e076d` (92 of 92) and on every head since the fifth rollout round; against `b8d05fb` (the
+  merge of finding 3's first round) 82 are identical and the 10 that differ are all `rollout_state.json`, the file the
+  rebuild changed on purpose. No byte comparison against `1f834eb` itself was made: the record script imports
+  `world2.sim.generation`, which that commit does not have, so for `1f834eb` the evidence is the unchanged
+  golden-value tests and the SimRoom tripwire. Known and not from this branch:
+  `tests/test_edit_stage.py::test_stage_imports_no_pycolmap` fails in some multi-file selections on `main` (a
+  `MUJOCO_GL` test-order leak); it passes alone and in both Make targets.
+- Next (owner): the seven rulings of ADR-052 (the kernel source rule; the legacy policy; the failed-rollouts refusal
+  and its key; the shard child budget, a defect that was on `main`, to be read in the first two-GPU log; the
+  run-record rules; the diagnostic of part D, after the C3 B breakdown is read; whether the chain goes on from the
+  rollouts already run on `world2-src` 68 or the rollouts run again, recommended: again). The order of this branch and
+  the uncommitted work in the main checkout. The word to push the branch and open a PR. Before any GPU run: a new
+  `world2-src` version from the fixed tree and the four kernels rendered again. The GPU budget: `S4.gpu_hours` 2.254
+  of 6, C3 B about 2.1 h `[estimate]`, part D 1.5 to 3.0 h `[estimate]`; the two do not surely fit together.
+- Open: on Kaggle `[verify]` (git at 2.32 or later, `x-access-token` with the token kind in use, `/kaggle/tmp`,
+  `flock` and `pass_fds`, folder rename and hard links on the output disk, whether one dataset shows under two mount
+  paths in one session); a hand-given shard's manifest reads `done` for its share only; readers that take rollouts by
+  name without the generation check (`jepa/data.py`, `eval/blocked_motion.py`, `eval/jepa_metrics.py`,
+  `viewer/tracks.py`); `norm.json` and checkpoints are not bound to the features they came from; the edit critic's
+  pair cache does not bind the splats content or the renderer; other readers of a stage's metrics that do not use
+  `read_run_record` (`report.collect`, `report --add-artifacts`, the acceptance evidence map, the blocked-motion
+  replay, the viewer's edited export); `find_input` returns a failed input for every stage but rollouts; a pre-change
+  local `out/e2e` stops `make e2e-cpu` at rollouts until it is moved aside; `make kaggle-output` has no destination
+  argument, so two suffixes pulled into one folder mix; the edit critic's recompute reads an empty folder as a run of
+  no pair, and reads set-aside pairs whose `SET_ASIDE` file was removed by hand once they are also moved out of their
+  place; the tests of the fix waves ran on Python 3.11 only, and the capitalisation cases skip where the filesystem
+  tells the names apart (CI's Linux); the header check of `write_mp4` passes a fragmented MP4 and says nothing of the
+  frames. Unshipped and unrelated: the local commit `c99063b` (room `M5.lpips` split). The open items of the entry of
+  2026-12-12 stand.
