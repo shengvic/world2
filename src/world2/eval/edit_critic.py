@@ -11,7 +11,7 @@ the first measurement.
 Layout under ``out_dir``: ``<index:02d>/{possible,impossible}/{rollout.npz,cameras.json,rgb.mp4,latents.npz}``,
 ``<index:02d>/pair.json`` (written last, atomically), ``energies.json`` (one row per try, rewritten after
 each pair) and ``objects.json`` (the pair objects and their source: ``ranked_file``, ``scan`` or
-``fallback``). A ``pair.json`` is reused on a rerun only when its five binding values match the current run
+``fallback``). A ``pair.json`` is reused only when its index and five binding values match the current try
 (``pair_id``, ``clip_sha256``, ``predictor_sha256``, ``encoder_config_sha256`` and ``pair_config_sha256``: the
 pair clips' rollout config, the settle time and gate, the clip length and the unedited program); latents without
 a valid ``pair.json`` are re-encoded. A ``pair.json`` with no ``pair_config_sha256`` (written before 2026-12-15)
@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -462,7 +463,9 @@ def _reusable(d: Path, spec: PairSpec, pred_sha: str, enc_sha: str, cfg_sha: str
         return None
     if not isinstance(rec, dict) or any(f not in rec for f in PAIR_FIELDS):
         return None
-    if rec["pair_id"] != spec.pair_id or rec["predictor_sha256"] != pred_sha or rec["encoder_config_sha256"] != enc_sha:
+    if type(rec["index"]) is not int or rec["index"] != spec.index or rec["pair_id"] != spec.pair_id:
+        return None
+    if rec["predictor_sha256"] != pred_sha or rec["encoder_config_sha256"] != enc_sha:
         return None
     if rec.get("pair_config_sha256") != cfg_sha:  # not in PAIR_FIELDS: ``recompute`` still reads an older record
         return None
@@ -660,6 +663,19 @@ def _run_pair(run: _Run, spec: PairSpec, d: Path) -> dict[str, Any]:
     return rec
 
 
+def reset_run(out_dir: Path) -> None:
+    """Start with no listed tries or object selection. Keep the pair folders for a possible resume.
+
+    An absent list would make older runs readable by directory scan. Write an explicit empty list even if
+    the edit will run out of time or have no site before the critic starts.
+    """
+    if _is_set_aside(out_dir):
+        raise ValueError(f"{out_dir}: pairs that were set aside ({SUPERSEDED}), not a folder for a run")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    save_json(out_dir / "energies.json", [])
+    (out_dir / "objects.json").unlink(missing_ok=True)
+
+
 def run_pairs(
     program: SceneProgram,
     splats: Any,
@@ -709,12 +725,9 @@ def run_pairs(
         enc_sha=encoder_config_sha(encoder, dict(cfg.get("encoder_config") or {})),
         cfg_sha=pair_config_sha(program, rcfg, gate_m, clip_len),
     )
-    if _is_set_aside(out_dir):  # before anything is written: ``recompute`` would refuse the run made here
-        raise ValueError(f"{out_dir}: pairs that were set aside ({SUPERSEDED}), not a folder for a run")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    reset_run(out_dir)
     listing = out_dir / "energies.json"
     rows: list[dict[str, Any]] = []
-    save_json(listing, rows)  # first: an earlier run's list never stands beside this run's objects
     save_json(out_dir / "objects.json", chosen)  # read back by ``recompute``
     stopped = False
     for tries in slots:
@@ -751,23 +764,32 @@ def _run_records(critic_dir: Path) -> tuple[list[Path], list[str]]:
     """The records of the run's own pairs, in its order, and what is wrong with the rest. ``energies.json`` is the
     run's list (one row per try): a pair folder it does not name belongs to an earlier run and is not read; a row
     whose record is missing, or differs from the row in a binding value, is named instead of read, and so is a
-    ``pending`` row (the run stopped on that pair, whatever of it is on disk). A folder with no ``energies.json``
+    duplicate index or pair ID, or a ``pending`` row (the run stopped on that pair). A folder with no ``energies.json``
     is read whole, as before."""
     listing = critic_dir / "energies.json"
     if not listing.is_file():
         return _pair_records(critic_dir), []
     paths: list[Path] = []
     bad: list[str] = []
+    indices: set[int] = set()
+    pair_ids: set[str] = set()
     for row in load_json(listing):
+        index, pair_id = int(row["index"]), row["pair_id"]
+        if index in indices or pair_id in pair_ids:
+            repeated = "index" if index in indices else "pair_id"
+            bad.append(f"{pair_id}: duplicate {repeated} in energies.json (index {index})")
+            continue
+        indices.add(index)
+        pair_ids.add(pair_id)
         if row.get(PENDING):
             bad.append(f"{row['pair_id']}: the run stopped while it made this pair; run the critic again to finish")
             continue
-        p = critic_dir / f"{int(row['index']):02d}" / "pair.json"
+        p = critic_dir / f"{index:02d}" / "pair.json"
         if not p.is_file():
             bad.append(f"{row['pair_id']}: the run lists this pair and it has no record ({p.parent.name}/pair.json)")
             continue
         rec = load_json(p)
-        diff = [k for k in ("pair_id", *BINDING) if rec.get(k) != row.get(k)]
+        diff = [k for k in ("index", "pair_id", *BINDING) if rec.get(k) != row.get(k)]
         if diff:
             bad.append(f"{row['pair_id']}: the record is not the one the run listed ({', '.join(diff)} differ)")
             continue
@@ -779,10 +801,8 @@ def _is_set_aside(critic_dir: Path) -> bool:
     """Whether ``critic_dir`` holds pairs that were set aside. Two signs, either is enough. The file ``SET_ASIDE``
     in it: ``_set_aside`` leaves one in ``_superseded`` and in each numbered folder, and it goes with the folder
     when that is moved, copied or reached through a link. Or its place: it is ``_superseded`` or a numbered folder
-    of one, however the path is written (the path is resolved first, and a name is compared by asking the
-    filesystem whether it is the same folder as ``_superseded`` beside it, so one that ignores case knows it under
-    any capitalisation). Only "not there" answers no; any other error of the filesystem is raised, so a check that
-    could not be made is never read as no."""
+    of one. Ask the filesystem about the actual parent, including when a link precedes a ``..`` step.
+    For a new output folder the reserved names must be checked before creation."""
 
     def there(p: Path) -> bool:
         try:
@@ -799,8 +819,23 @@ def _is_set_aside(critic_dir: Path) -> bool:
 
     if there(critic_dir / SET_ASIDE):
         return True
-    d = critic_dir.resolve()
-    return same(d, d.parent / SUPERSEDED) or (d.name.isdigit() and same(d.parent, d.parent.parent / SUPERSEDED))
+    d = critic_dir
+    try:
+        mode = os.lstat(d).st_mode
+    except FileNotFoundError:
+        # mkdir(parents=True) would turn a missing/../name into an existing folder we never checked.
+        for p in (d, *d.parents):
+            if p.name == ".." and not p.is_dir():
+                raise ValueError(f"{d}: cannot traverse {p} before creating the critic folder") from None
+        return d.name.casefold() == SUPERSEDED or (
+            d.name.isdigit()
+            and (d.parent.name.casefold() == SUPERSEDED or same(d.parent, d.parent / ".." / SUPERSEDED))
+        )
+    # Only a final link, '.' or '..' hides the final name. Resolve those strictly. In all other cases keep
+    # the spelling the reader opens and let the OS follow intermediate links when it evaluates '..'.
+    if stat.S_ISLNK(mode) or d.name in ("", ".."):
+        d = d.resolve(strict=True)
+    return same(d, d.parent / SUPERSEDED) or (d.name.isdigit() and same(d.parent, d.parent / ".." / SUPERSEDED))
 
 
 def recompute(critic_dir: Path, predictor_path: Path, tol: float = 1e-4) -> tuple[dict[str, Any], list[str]]:

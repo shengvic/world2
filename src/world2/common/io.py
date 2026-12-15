@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import shutil
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -15,10 +17,15 @@ from typing import Any
 import numpy as np
 
 
+def _resolve_parent_steps(path: Path) -> Path:
+    """Let the filesystem traverse '..' before tempfile or imageio can collapse it with a preceding link."""
+    return path.resolve(strict=True) if ".." in path.parts else path
+
+
 def _atomic_write(path: Path, write: Any) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=_resolve_parent_steps(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     os.close(fd)
     try:
         write(Path(tmp))
@@ -146,7 +153,7 @@ def save_npz_new(path: Path | str, **arrays: np.ndarray) -> bool:
     a writer that does not go through this function and writes ``path`` between them is replaced."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=_resolve_parent_steps(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     os.close(fd)
     try:
         with open(tmp, "wb") as f:
@@ -271,16 +278,66 @@ def _video_is_whole(path: Path) -> bool:
     return pos == size and {b"ftyp", b"mdat", b"moov"} <= seen
 
 
-def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> Path:
-    """Write frames (HxWx3, float [0,1] or uint8) as H.264 mp4; falls back to a PNG folder, and then leaves no
-    video at ``path`` (a cut-off one, or an earlier one, would be read in place of the frames).
+_FRAME_BACKUP = ".world2-frames-"
 
-    Both are made beside ``path`` under a temporary name and put in place whole: the video appears at ``path``
-    only complete (``_video_is_whole``; an encoder that returns is not taken at its word, and a staged file left
-    by an interrupted call is removed first), the PNG folder holds this call's frames only (it replaces a folder
-    of that name whole, whatever it held), and an earlier video is removed only once the frames that replace it
-    are in place. A call that can write neither changes nothing at ``path``; an earlier PNG folder that an
-    interrupted call left under its aside name is put back before anything else."""
+
+def _frame_identity(target: Path, frames: Path) -> dict[str, Any]:
+    """The target and the directory that was moved aside, whose identity survives a rename."""
+    st = frames.lstat()
+    return {"target": target.name, "device": st.st_dev, "inode": st.st_ino}
+
+
+def _restore_frames(folder: Path) -> None:
+    """Recover a swap interrupted between its two renames. A name alone never authorizes moving a backup."""
+    if folder.exists() or folder.is_symlink():
+        return
+    for backup in folder.parent.glob(f"{_FRAME_BACKUP}*"):
+        old, marker = backup / "previous", backup / "owner.json"
+        if backup.is_symlink() or old.is_symlink() or not old.is_dir() or marker.is_symlink() or not marker.is_file():
+            continue
+        try:
+            owner = load_json(marker)
+        except ValueError:
+            continue
+        if owner == _frame_identity(folder, old):
+            os.replace(old, folder)
+            marker.unlink()
+            backup.rmdir()
+            return
+
+
+def _publish_frames(stage: Path, folder: Path) -> None:
+    """Swap a completed PNG sequence into place, retaining the backup if rollback also fails."""
+    if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+        raise FileExistsError(f"write_mp4: {folder} is not a frame directory")
+    if not folder.exists():
+        os.replace(stage, folder)
+        return
+    for p in folder.iterdir():
+        if p.is_symlink() or not p.is_file() or not re.fullmatch(r"[0-9]{5,}\.png", p.name):
+            raise FileExistsError(f"write_mp4: refusing to replace {folder} containing unrelated entry {p.name}")
+    backup = Path(tempfile.mkdtemp(dir=_resolve_parent_steps(folder.parent), prefix=_FRAME_BACKUP))
+    old, marker = backup / "previous", backup / "owner.json"
+    try:
+        save_json(marker, _frame_identity(folder, folder))
+        os.replace(folder, old)
+        os.replace(stage, folder)
+    except BaseException:
+        if old.is_dir() and not folder.exists():
+            os.replace(old, folder)  # on failure keep both the previous frames and their marker for recovery
+        if not old.exists():
+            marker.unlink(missing_ok=True)
+            backup.rmdir()
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
+
+
+def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> Path:
+    """Write H.264 or a folder of numbered PNGs. Each call stages its output in a private sibling directory.
+
+    A finished video replaces the previous one atomically. The fallback swaps a whole sequence before removing
+    the earlier video, which readers would otherwise prefer. Only this call's staging files are cleaned up.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     frames_u8 = [to_uint8(f) for f in frames]
@@ -290,57 +347,42 @@ def write_mp4(path: Path | str, frames: Iterable[np.ndarray], fps: int = 24) -> 
     # ffmpeg needs even dimensions for yuv420p
     if h % 2 or w % 2:
         frames_u8 = [f[: h - h % 2, : w - w % 2] for f in frames_u8]
-    import shutil
-
-    part = path.with_name(f".{path.stem}.part{path.suffix}")  # the suffix stays last: it names the container
-    try:
-        import imageio.v2 as iio2
-
-        part.unlink(missing_ok=True)
-        writer = iio2.get_writer(
-            str(part), fps=fps, codec="libx264", quality=8, pixelformat="yuv420p", macro_block_size=1
-        )
+    with tempfile.TemporaryDirectory(dir=_resolve_parent_steps(path.parent), prefix=".world2-video-") as tmp:
+        part = Path(tmp) / path.name
         try:
-            for f in frames_u8:
-                writer.append_data(f)
-        finally:
-            writer.close()
-        if not _video_is_whole(part):
-            raise OSError(f"write_mp4: the encoder left no finished video for {path.name}")
-        os.replace(part, path)
-        return path
-    except Exception:  # ffmpeg missing or codec failure: keep the frames anyway
-        part.unlink(missing_ok=True)
-    folder = path.with_suffix("")
-    stage, old = folder.with_name(f".{folder.name}.part"), folder.with_name(f".{folder.name}.old")
-    if old.is_dir() and not folder.exists():
-        os.replace(old, folder)  # a call that stopped between its two moves: the earlier frames go back first
-    moved = False
-    try:
-        for d in (stage, old):
-            shutil.rmtree(d, ignore_errors=True)
-        stage.mkdir(parents=True)
+            import imageio.v2 as iio2
+
+            writer = iio2.get_writer(
+                str(part), fps=fps, codec="libx264", quality=8, pixelformat="yuv420p", macro_block_size=1
+            )
+            try:
+                for f in frames_u8:
+                    writer.append_data(f)
+            finally:
+                writer.close()
+            if not _video_is_whole(part):
+                raise OSError(f"write_mp4: the encoder left no finished video for {path.name}")
+        except Exception:  # ffmpeg missing or codec failure
+            part.unlink(missing_ok=True)
+        else:
+            os.replace(part, path)
+            return path
+        folder = path.with_suffix("")
+        _restore_frames(folder)
+        stage = Path(tmp) / "frames"
+        stage.mkdir()
         for i, f in enumerate(frames_u8):
             write_image(stage / f"{i:05d}.png", f)
-        if folder.is_dir():
-            os.replace(folder, old)
-            moved = True
-        os.replace(stage, folder)
-    except BaseException:
-        if moved and not folder.exists():
-            os.replace(old, folder)
-        shutil.rmtree(stage, ignore_errors=True)
-        raise
-    shutil.rmtree(old, ignore_errors=True)
-    path.unlink(missing_ok=True)
-    return folder
+        _publish_frames(stage, folder)
+        path.unlink(missing_ok=True)
+        return folder
 
 
 def read_mp4(path: Path | str) -> np.ndarray:
     """Read a video (or the PNG folder fallback) into uint8 (T, H, W, 3)."""
     import imageio.v3 as iio
 
-    path = Path(path)
+    path = _resolve_parent_steps(Path(path))
     if path.is_dir():
         files = sorted(path.glob("*.png"))
         return np.stack([np.asarray(iio.imread(f))[..., :3] for f in files])

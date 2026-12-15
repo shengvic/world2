@@ -440,6 +440,24 @@ def test_rollouts_manifest_is_held_to_the_generation_record(tmp_path: Path, as_f
     assert eplan.rollouts_config_from_manifest(arg)["n_gpus"] == 2
 
 
+def test_rollouts_manifest_checks_the_digest_even_when_settings_match(tmp_path: Path) -> None:
+    """The renderer or proxy can change without changing any of the settings the critic plans with."""
+    from world2.eval.edit_plan import rollouts_config_from_manifest
+    from world2.sim.generation import generation_digest
+
+    cfg = {"fps": 8, "duration_s": 3.0}
+    folder = _generation_record(tmp_path / "ro", cfg)
+    generation = folder / "rollouts" / "generation.json"
+    key = load_json(generation)
+    manifest = _rollouts_manifest(folder / "manifest.json", cfg)
+    meta = {**load_json(manifest), "metrics": {"generation_sha256": generation_digest(key)}}
+    manifest.write_text(json.dumps(meta))
+    assert rollouts_config_from_manifest(folder) == cfg
+    generation.write_text(json.dumps({**key, "renderer": {"kind": "cpu"}}))
+    with pytest.raises(ValueError, match="generation_sha256"):
+        rollouts_config_from_manifest(folder)
+
+
 def test_rollouts_manifest_without_a_record_is_read_as_it_is(tmp_path: Path) -> None:
     """A lone manifest file, or a folder made before records existed, has nothing to be held to."""
     from world2.eval import edit_plan as eplan

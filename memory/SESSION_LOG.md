@@ -2625,3 +2625,34 @@ in this tree (ADR-036).]
   tells the names apart (CI's Linux); the header check of `write_mp4` passes a fragmented MP4 and says nothing of the
   frames. Unshipped and unrelated: the local commit `c99063b` (room `M5.lpips` split). The open items of the entry of
   2026-12-12 stand.
+
+## 2026-12-15 — Six follow-up findings on `fix/review-1f834eb` at `5f764d9`
+
+- Fixed the four P2 and two P3 findings from the review of the branch through `db1930d` and the
+  accompanying notes. ADR-052's third note records the decisions. The proposal and owner rulings remain open.
+- A finished rollout manifest's digest must match the folder's generation record. The edit critic checks
+  the features run status, encoder, latent records and clip length. Replacing an edit clears the critic's
+  listing and object selection, preserving the pair cache when the critic is enabled.
+- Each video write uses private staging. The PNG fallback preserves unrelated entries and can recover a
+  failed swap using the previous directory's identity. Critic recomputation rejects duplicate indices or
+  pair IDs. Resume rebuilds a misindexed pair. The reader and writer reject archive paths, including new
+  reserved output locations. Valid paths through a link followed by `..` use the actual parent for staging
+  and video readback.
+- Added 28 regression cases and strengthened two existing video cases. All 30 failed on the original
+  `5f764d9` sources in an isolated copy. In a separate CPU SimRoom retry, the critic refused the failed
+  change from seed 11 to 22 without altering the edit. Restoring seed 11 and stopping on budget gave
+  zero tries. The next run reused every pair and reproduced the full summary (3 valid pairs, AUROC 0.6667).
+  This used the seeded test predictor and measures recovery only.
+- All 30 regression cases passed on the fixes. On Python 3.11.14, `make check` passed with the default
+  thread settings (1,852 passed, 1 GPU test deselected, pytest 833.33 s, Ruff, mypy and generated docs
+  clean). `make check-fast` also passed (1,483 tests, pytest 93.32 s). Python 3.13.7 passed all 206 cases
+  across the three affected modules. The video readback check was extended during the Python 3.13 run
+  and passed separately on that interpreter as well.
+  CPU SimRoom and its synthetic acceptance check passed on both in fresh directories. Each run's
+  manifest, metrics, generation record and four rollout states agreed. The standard smoke scene had
+  zero valid critic pairs. The separate three-pair test above covered scoring.
+- One verification run limited CPU threads. With `OMP_NUM_THREADS=1` alone, the same five S2 tests
+  failed with identical differences in mean drift and shuffled energy on `5f764d9` and on the fixes.
+  All five passed with the normal six PyTorch threads on this Mac. No reference values or tolerances changed.
+- Work stayed local to the linked worktree. No kernel ran, no acceptance evidence was replaced and the
+  main checkout's existing edits were left in place.

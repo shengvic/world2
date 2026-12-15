@@ -66,6 +66,10 @@ class StageContext:
             raise FileNotFoundError(f"stage {self.stage} needs artifacts of {stage}/{self.scene}; run that stage first")
         if d is not None:
             m = read_manifest(d) or {}
+            if stage == "rollouts":
+                from world2.sim.generation import check_manifest_generation
+
+                check_manifest_generation(d / "rollouts", m)
             if stage == "rollouts" and m.get("status") == "failed":
                 # a refused or broken rollouts run leaves the folder with what was there before, which is not what
                 # that run was asked for: reading it is the reader's explicit word, kept in its manifest's config
@@ -2715,9 +2719,13 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     # 4. edit files ------------------------------------------------------------------------------
     d = ctx.out / edits.name
     if d.exists():  # stale outputs of an earlier run of this name never count as present ...
+        if critic_on and (d / "critic").is_dir():
+            from world2.eval.edit_critic import reset_run
+
+            reset_run(d / "critic")  # also when this edit ends before run_pairs
         for p in d.iterdir():
             if critic_on and p.name == "critic":
-                continue  # ... except the critic pairs, which resume pair by pair (fix A)
+                continue  # the cached pairs can still resume
             if p.is_dir() and not p.is_symlink():
                 shutil.rmtree(p)
             else:
@@ -2919,11 +2927,50 @@ def _finalise_edit(
         raise RuntimeError(f"edit: {d / 'metrics.json'} was not written")
 
 
+def _critic_encoding(features: Path) -> tuple[dict[str, Any], str | None]:
+    """Read the training encoder once, before replacing an edit. A refused rerun leaves its requested
+    configuration beside the earlier latents. Even a finished manifest can arrive separately from those files.
+    Keep the resolved class for the check when the critic actually loads the encoder.
+    """
+    from world2.eval.relocalize_real import key_differences
+    from world2.jepa.features import read_record
+    from world2.kaggle.artifacts import FINISHED
+
+    manifest = read_manifest(features) or {}
+    if manifest.get("status") not in FINISHED:
+        raise ValueError(f"edit: jepa_features at {features} has status {manifest.get('status')!r}. Finish it first.")
+    cfg = manifest.get("config")
+    if not isinstance(cfg, dict):
+        raise ValueError(f"edit: jepa_features at {features} has no encoder configuration")
+    kind, kw = str(cfg.get("encoder", "auto")), dict(cfg.get("encoder_kwargs") or {})
+    clip_len = int(cfg.get("clip_len", 16))
+    cls = manifest.get("metrics", {}).get("encoder")
+    legacy: Path | None = None
+    recorded = False
+    for path in sorted((features / "latents").glob("*.npz")):
+        rec = read_record(path, "edit: jepa_features")
+        if rec is None:
+            legacy = path
+            continue
+        recorded = True
+        if cls is None:
+            cls = rec["encoder"]["class"]
+        expected = {"kind": kind, "kwargs": kw, "class": cls}
+        diffs = key_differences(rec["encoder"], expected, "encoder")
+        if rec["clip_len"] != clip_len:
+            diffs.append("clip_len")
+        if diffs:
+            raise ValueError(f"edit: jepa_features configuration disagrees with {path.name} ({', '.join(diffs)})")
+    if recorded and legacy is not None:
+        raise ValueError(f"edit: jepa_features mixes recorded and legacy latents ({legacy.name} has no source record)")
+    return {"encoder": kind, "encoder_kwargs": kw, "clip_len": clip_len}, cls
+
+
 def _critic_inputs(ctx: StageContext, program: Any) -> dict[str, Any]:
     """The critic's upstreams and its object list, checked before the edit writes anything (S3 §5.6).
 
     Raises ``ValueError`` on a missing ``rollouts``, ``jepa_features`` or ``jepa_train``, on a rollouts manifest
-    whose config is not the one its rollouts were made with (``rollouts_config_from_manifest``), and on a
+    whose config differs from its generation, on unfinished or inconsistent features (``_critic_encoding``), on a
     ``critic_ranked`` sidecar that is missing, has the wrong schema or was made on another program, and on a
     ``critic_objects_ids`` entry that is not an object of ``program``. The object source is ``config``
     (``critic_objects_ids``: the list as given, not filtered), else ``ranked_file`` (the sidecar), else ``scan``
@@ -2947,6 +2994,7 @@ def _critic_inputs(ctx: StageContext, program: Any) -> dict[str, Any]:
         "scan_sha256": None,
         "objects_ids": None,
     }
+    pre["encoder_config"], pre["encoder_class"] = _critic_encoding(ups["jepa_features"])
     ids = ctx.cfg.get("critic_objects_ids")
     if ids is not None:
         pre.update(objects_source="config", objects_ids=config_object_ids(program, ids))
@@ -2980,11 +3028,12 @@ def _edit_critic(
     for name in ups:
         inputs[name] = _input_record(ctx, name)
     ro_cfg: dict[str, Any] = pre["rollouts_config"]
-    feat_cfg = dict((read_manifest(ups["jepa_features"]) or {}).get("config") or {})
-    kind, kw = str(feat_cfg.get("encoder", "auto")), dict(feat_cfg.get("encoder_kwargs") or {})
-    clip_len = int(feat_cfg.get("clip_len", 16))
-    enc_conf: dict[str, Any] = {"encoder": kind, "encoder_kwargs": kw, "clip_len": clip_len}
-    enc = get_encoder(kind, **kw)
+    enc_conf = pre["encoder_config"]
+    enc = get_encoder(enc_conf["encoder"], **enc_conf["encoder_kwargs"])
+    if pre["encoder_class"] is not None and type(enc).__name__ != pre["encoder_class"]:
+        raise ValueError(
+            f"edit: jepa_features used encoder class {pre['encoder_class']}, but the critic loaded {type(enc).__name__}"
+        )
     pred = ups["jepa_train"] / "predictor.pt"
     model, ck = load_predictor(pred, ctx.device())
     pcfg = {
@@ -2995,7 +3044,7 @@ def _edit_critic(
         "objects_ids": pre.get("objects_ids"),
         "predictor_path": str(pred),
         "encoder_config": enc_conf,
-        "clip_len": clip_len,
+        "clip_len": enc_conf["clip_len"],
         "device": _encoder_device(ctx, enc),
     }
     res = run_pairs(program, splats, renderer, model, ck, enc, ro_cfg, out_dir, pcfg, ctx.budget)

@@ -395,6 +395,15 @@ def rollouts_config_from_manifest(manifest: Path) -> dict[str, Any]:
     if not isinstance(conf, dict) or not conf:
         raise ValueError(f"rollouts manifest {path} has no config")
     _check_generation(path, conf)
+    # A lone manifest can be used for a dry plan. With its folder, check the whole generation as the stage does.
+    folder = path.parent / "rollouts"
+    if folder.is_dir():
+        from world2.sim.generation import check_manifest_generation
+
+        try:
+            check_manifest_generation(folder, rec)
+        except RuntimeError as e:
+            raise ValueError(str(e)) from e
     return dict(conf)
 
 

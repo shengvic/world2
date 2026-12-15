@@ -178,8 +178,11 @@ folder (as its own folder or as a seed root) and names those rollouts, and a sta
 input skips them with a warning. A rollout that both runs made reads as `-v2`'s; a file that only
 `-v1` wrote inside it reads as an extra file, and the rollouts stage and the stages that list their
 rollouts input (`jepa_features`, the latent check of `jepa_train`, `jepa_plan_eval` and
-`blocked_motion`, the refiner's rollout list) stop on it; the viewer's track export reads no state.
-Pull each suffix into its own folder:
+`blocked_motion`, the refiner's rollout list) stop on it. The viewer's track export reads no state.
+If the pull stops after replacing only the manifest and metrics, the old rollout tree may still agree
+with itself. A reader checks the `generation_sha256` in a finished manifest against `rollouts/generation.json`.
+On a missing or mismatched generation, pull the whole run again into a fresh destination.
+The `accept_failed_rollouts` setting cannot override this check. Give each suffix its own folder.
 
 ```bash
 uv run world2 kaggle output --stage rollouts --scene <scene> --suffix=-v2 --dest out/kaggle/rollouts-v2/<scene>
@@ -205,6 +208,13 @@ two stages also stop before any metric when the rollouts input was made from ano
 input they evaluate in (the message names the fields; mount the proxy the rollouts were made from, or make
 rollouts, features and a checkpoint from this one). Their metrics carry `rollouts_proxy_verified`, which
 reads false with `rollouts_proxy_reason` for rollouts made before 2026-12-14 (no record names their proxy).
+
+For an edit with the critic enabled, use a `done` or `partial` features run with a consistent encoder and
+clip length across all recorded latents. If a feature rerun rejected an encoder change, rerun it with
+the original settings or make a new feature set in a fresh workspace and train its predictor.
+After an edit rerun, check the edit's `metrics.json`. A null `critic` means it produced no critic result.
+The retained pair folders are a cache. A completed critic reports its own `n_tries` and `n_pairs_valid`,
+even when none of its tries was valid.
 
 ```bash
 make kaggle-promote STAGE=recon SCENE=mipnerf360_room   # → <user>/world2-artifacts-recon (new version)

@@ -253,8 +253,8 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
   into one folder, as local runs make. A promotion (`promote`, with or without `--from-dir`) leaves
   every `_history` folder out of what it copies; with `--merge` it does not clean a downloaded dataset
   version that already holds one. `find_input` still returns a manifest of any status when no `done`
-  one is found; `read_run_record` refuses the unfinished ones. One input is refused by status (round 5):
-  a rollouts folder whose manifest reads `failed` stops every stage that takes rollouts as an input,
+  one is found. `read_run_record` refuses the unfinished ones.
+  A rollouts folder whose manifest reads `failed` stops every stage that takes rollouts as an input,
   because a refused or broken rerun leaves the files of the run before under a manifest that is not
   theirs (before, `jepa-features` and `jepa-train` went on and reported success). Run the rollouts
   stage again until it finishes, or pass `accept_failed_rollouts: true` (`-o accept_failed_rollouts=true`)
@@ -267,7 +267,11 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
   outside its launch keys, this one included: there the rollouts stage is run until it finishes.
   Seeding is another path with another rule: a `rollouts` run that seeds from a mounted earlier run
   judges it by generation, as it judges its own folder on a resume, and not by that run's status.
-  A `running` or `partial` rollouts input is read as before (proposed, ADR-052 part B).
+  A reader can still use finished rollouts from a `running` or `partial` input. For a `partial` or `done`
+  manifest carrying `metrics.generation_sha256`, every stage compares that digest with the full generation
+  record before using the folder. A missing or different record can indicate an interrupted pull.
+  The edit critic also checks that its features manifest is `done` or `partial` and that the recorded
+  latents agree with its encoder settings (`docs/01` §6.6, ADR-052).
 - **Both T4s**: `rollouts` shards work across `cuda:0` / `cuda:1` with one child process per GPU
   (`n_gpus: auto` in `configs/rollouts.yaml` → each child runs `python -m world2.kaggle.stage
   --config-file …` with `shard=i, n_shards=2`, `shard_child: true` and `CUDA_VISIBLE_DEVICES=i`, same

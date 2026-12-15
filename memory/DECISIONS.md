@@ -3582,3 +3582,33 @@ on the 0.005 grid", and is not comparable with the room or the garden. A diagnos
 > by `*/pair.json` directly under `critic/`; a superseded pair sits two folders deeper. A finished run leaves no
 > `pending` row, and the second wave's reader would name one as a mismatch too, for its missing record or its missing
 > values (both read from the code, not run).
+
+> **Third note, 2026-12-15. Follow-up to the review of `5f764d9` on `fix/review-1f834eb`.**
+> The owner requested fixes and regression tests for four P2 and two P3 findings. These changes leave the
+> proposal and the owner's rulings open. They change no schema, model weights, thresholds or acceptance evidence.
+>
+> - **P2, rollout input.** A new manifest and metrics can arrive together before any of the new rollouts.
+>   Readers now check a `done` or `partial` manifest's `metrics.generation_sha256` against the canonical digest of
+>   `rollouts/generation.json`. A missing or different record stops the stage, even if every rollout agrees
+>   with the older folder record. A dry plan checks the digest when the folder is present. Standalone dry
+>   plans, legacy manifests without this field and the explicit failed-rollouts rule keep their earlier behavior.
+> - **P2, critic inputs.** A failed features rerun can leave its requested encoder beside the previous latents.
+>   The edit critic requires a finished features manifest, checks its encoder arguments and clip length against
+>   every recorded latent, and rejects a mix of legacy and recorded latents. It checks the actual encoder class
+>   at load time before using any pair. This preserves lazy loading on an edit that never reaches the critic.
+> - **P2, skipped critic.** Replacing an edit with the critic enabled empties the old list and removes the
+>   previous selection before other edit output changes. A skipped critic leaves zero listed tries. Cached
+>   pairs remain available. Deleting only the list would activate the legacy reader that scans all pairs.
+> - **P2, video output.** Each call has its own temporary directory. The fallback replaces only empty folders
+>   or folders of regular numbered PNGs. A swap records the previous folder's destination, device and inode
+>   before moving it into a private backup. Recovery checks that identity. Older `.part` and `.old` names
+>   have no evidence of ownership and stay untouched. Video and atomic file writes stage in the actual
+>   parent even when the path includes a symbolic link followed by `..`.
+> - **P3, recomputation.** A second occurrence of an index or pair ID is a mismatch and contributes no score.
+>   The CLI returns 1 without writing a report. A rerun rebuilds a pair with an index that differs from
+>   the planned try, so a bad cache entry cannot restore a duplicate index. This check is separate from
+>   counting distinct clips.
+> - **P3, archives.** The reader checks folder identity using the path the filesystem traverses. A final
+>   link or dot component is resolved strictly. The writer rejects reserved archive locations before creating
+>   them and refuses missing components before `..` that could otherwise lead to a marked folder.
+>   This closes the archive path cases left open in the second note.

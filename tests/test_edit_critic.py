@@ -7,6 +7,7 @@ copy it. The predictor is an untrained, seeded one: the tests pin the protocol, 
 from __future__ import annotations
 
 import errno
+import json
 import os
 import shutil
 from collections.abc import Iterator
@@ -498,6 +499,20 @@ def test_resume_skips_done_pairs(env: Env, tmp_path: Path, spy: Spy) -> None:
 
 
 @pytest.mark.slow
+def test_resume_never_republishes_a_duplicate_critic_index(env: Env, tmp_path: Path, spy: Spy) -> None:
+    """A cached pair with a valid ID but another try's index would make the new listing unreadable."""
+    out = _copy(env, tmp_path)
+    first, second, *_ = _valid(out)
+    name = f"{first['index']:02d}"
+    save_json(out / name / "pair.json", {**first, "index": second["index"]})
+    env.run(out)
+    assert load_json(out / "energies.json") == load_json(env.base / "energies.json")
+    assert set(spy.encoded) == {name}
+    summary, bad = ec.recompute(out, env.pred)
+    assert not bad and summary["auroc"] == env.summary["auroc"]
+
+
+@pytest.mark.slow
 def test_resume_recomputes_on_changed_predictor(env: Env, tmp_path: Path, spy: Spy) -> None:
     out = _copy(env, tmp_path)
     pred = tmp_path / "other.pt"
@@ -674,6 +689,28 @@ def test_superseded_pair_is_kept_when_its_replacement_fails(
     env.run(out)  # back to the first setting: the pairs of the second run are moved aside under the next number
     assert sorted(p.name for p in (out / "_superseded").iterdir()) == ["0001", "0002", "SET_ASIDE"]
     assert _pair_bytes(out) == _pair_bytes(env.base)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("duplicate", ["index", "pair_id"])
+def test_recompute_refuses_duplicate_critic_tries(env: Env, tmp_path: Path, duplicate: str) -> None:
+    """A copied row or the same ID in two different folders would weight one pair twice in the AUROC."""
+    out = _copy(env, tmp_path)
+    rows = load_json(out / "energies.json")
+    extra = dict(rows[0])
+    if duplicate == "pair_id":
+        extra["index"] = 99
+        shutil.copytree(out / f"{rows[0]['index']:02d}", out / "99")
+        save_json(out / "99" / "pair.json", extra)
+    save_json(out / "energies.json", [*rows, extra])
+    summary, bad = ec.recompute(out, env.pred)
+    assert len(bad) == 1 and "duplicate" in bad[0] and duplicate in bad[0]
+    assert summary["n_tries"] == len(rows) and summary["auroc"] == env.summary["auroc"]
+    dest = tmp_path / "local"
+    res = runner.invoke(
+        app, ["edit-critic-recompute", "--dir", str(out), "--predictor", str(env.pred), "--out", str(dest)]
+    )
+    assert res.exit_code == 1 and "duplicate" in res.output and not dest.exists()
 
 
 @pytest.mark.slow
@@ -943,6 +980,68 @@ def test_run_refuses_a_folder_of_set_aside_pairs_as_its_output(env: Env, tmp_pat
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("subpath", ["_superseded", "_superseded/0001"])
+def test_critic_refuses_fresh_archive_paths(env: Env, tmp_path: Path, subpath: str) -> None:
+    """A new path must be refused before creating the folder that would make the recompute refuse it."""
+    root = tmp_path / "new"
+    with pytest.raises(ValueError, match="set aside"):
+        env.run(root / subpath, budget=TimeBudget(deadline=0.0))
+    assert not root.exists()
+
+
+@pytest.mark.slow
+def test_critic_cannot_create_a_missing_parent_to_reach_a_marked_folder(env: Env, tmp_path: Path) -> None:
+    marked = tmp_path / "critic"
+    marked.mkdir()
+    (marked / "SET_ASIDE").touch()
+    with pytest.raises(ValueError):
+        env.run(tmp_path / "missing" / ".." / "critic", budget=TimeBudget(deadline=0.0))
+    assert not (tmp_path / "missing").exists() and _files(marked) == {"SET_ASIDE": b""}
+
+
+@pytest.mark.slow
+def test_critic_writes_an_ordinary_run_through_a_link_before_dotdot(env: Env, tmp_path: Path) -> None:
+    """A real parent step after a link must stay valid when the writer stages its JSON files."""
+    real = tmp_path / "real"
+    (real / "nested").mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(real / "nested", target_is_directory=True)
+    out = alias / ".." / "critic"
+    env.run(out, budget=TimeBudget(deadline=0.0))
+    assert load_json(real / "critic" / "energies.json") == []
+    assert (real / "critic" / "objects.json").is_file() and not (tmp_path / "critic").exists()
+
+
+@pytest.mark.slow
+def test_recompute_never_loses_the_archive_parent_on_a_resolution_error(
+    env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unreadable link before '..' must not make an unmarked archive look like a regular run."""
+    root = tmp_path.resolve()
+    real = root / "real"
+    (real / "nested").mkdir(parents=True)
+    alias = root / "alias"
+    alias.symlink_to(real / "nested", target_is_directory=True)
+    kept = real / "_superseded" / "0001"
+    shutil.copytree(env.base, kept)
+    spelled = alias / ".." / "_superseded" / "0001"
+    assert spelled.samefile(kept)
+    original = os.lstat
+
+    def unreadable(path: Any, *args: Any, **kw: Any) -> os.stat_result:
+        if isinstance(path, (str, os.PathLike)) and os.fspath(path) == str(alias):
+            raise OSError(errno.EIO, os.strerror(errno.EIO), str(path))
+        return original(path, *args, **kw)
+
+    monkeypatch.setattr(os, "lstat", unreadable)
+    dest = root / "local"
+    res = runner.invoke(
+        app, ["edit-critic-recompute", "--dir", str(spelled), "--predictor", str(env.pred), "--out", str(dest)]
+    )
+    assert res.exit_code == 2 and isinstance(res.exception, SystemExit) and not dest.exists()
+
+
+@pytest.mark.slow
 def test_recompute_cli_judges_out_against_the_folder_it_reads(
     env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1106,6 +1205,123 @@ def _stage(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     from world2.common.paths import Workspace
 
     return stages.run("edit", SCENE, cfg, Workspace(root), TimeBudget.unlimited())
+
+
+@pytest.mark.slow
+def test_critic_refuses_a_rejected_feature_encoder_before_replacing_the_edit(
+    env: Env, tmp_path: Path, proxy_artifact: Any
+) -> None:
+    """A rejected feature rerun records the requested encoder while the latents still name the original one."""
+    from world2 import stages
+    from world2.common.paths import Workspace
+    from world2.jepa.features import read_record
+
+    cfg = _critic_ws(tmp_path, env, proxy_artifact, upstreams=("jepa_train",))
+    cfg.update(critic_pairs=1, critic_max_tries=1)
+    ws = Workspace(tmp_path)
+    ro = {**ROLLOUT_CFG, "n_rollouts": 1, "renderer": "cpu", "modes": ["rgb"], "n_gpus": 1, "settle_s": 0.2}
+    stages.run("rollouts", SCENE, ro, ws, TimeBudget.unlimited())
+    features = {"encoder": "tiny", "encoder_kwargs": {"seed": 11}, "clip_len": 16, "n_gpus": 1}
+    stages.run("jepa_features", SCENE, features, ws, TimeBudget.unlimited())
+    _stage(tmp_path, cfg)
+    edit = ws.stage_dir("edit", SCENE) / "c"
+    before = _files(edit)
+    assert load_json(edit / "metrics.json")["critic"]["n_pairs_valid"] == 1
+    refused = {**features, "encoder_kwargs": {"seed": 22}}
+    with pytest.raises(RuntimeError, match=r"encoder\.kwargs\.seed"):
+        stages.run("jepa_features", SCENE, refused, ws, TimeBudget.unlimited())
+    feat = ws.stage_dir("jepa_features", SCENE)
+    rec = read_record(feat / "latents" / "r00000.npz", "test")
+    assert rec and rec["encoder"]["kwargs"]["seed"] == 11
+    assert load_json(feat / "manifest.json")["status"] == "failed"
+    with pytest.raises(ValueError, match=r"jepa_features.*failed"):
+        _stage(tmp_path, cfg)
+    assert _files(edit) == before
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("change", ["seed", "clip_len", "class", "running", "mixed"])
+def test_critic_checks_the_feature_manifest_against_every_latent(
+    env: Env, tmp_path: Path, proxy_artifact: Any, change: str
+) -> None:
+    """Even a done manifest can arrive separately from a latent. Only the second record disagrees."""
+    from world2.jepa.features import SOURCE_SCHEMA
+
+    cfg = _critic_ws(tmp_path, env, proxy_artifact)
+    cfg.update(critic_pairs=1, critic_max_tries=1)
+    feat = tmp_path / "artifacts" / "jepa_features" / SCENE
+    if change == "running":
+        manifest = load_json(feat / "manifest.json")
+        save_json(feat / "manifest.json", {**manifest, "status": "running"})
+    for i in range(2):
+        if i and change == "mixed":
+            save_npz(feat / "latents" / "r00001.npz", z=np.zeros((2, 3)))
+            continue
+        encoder = {"kind": "tiny", "class": "TinyEncoder", "kwargs": {}}
+        if i and change == "seed":
+            encoder["kwargs"] = {"seed": 123}
+        if i and change == "class":
+            encoder["class"] = "DifferentEncoder"
+        record = {
+            "schema": SOURCE_SCHEMA,
+            "encoder": encoder,
+            "clip_len": 8 if i and change == "clip_len" else 16,
+            "rollout_files": {"rollout.npz": "a" * 64, "rgb.mp4": "b" * 64},
+        }
+        save_npz(feat / "latents" / f"r{i:05d}.npz", source_record=np.array(json.dumps(record)))
+    with pytest.raises(ValueError, match="jepa_features.*" + ("running" if change == "running" else "r00001")):
+        _stage(tmp_path, cfg)
+    assert not (tmp_path / "artifacts" / "edit" / SCENE / "c").exists()
+
+
+@pytest.mark.slow
+def test_critic_checks_the_resolved_encoder_class(env: Env, tmp_path: Path, proxy_artifact: Any) -> None:
+    """The machine scoring the clips must load the same encoder class as the one that made the features."""
+    from world2.jepa.features import SOURCE_SCHEMA
+
+    cfg = _critic_ws(tmp_path, env, proxy_artifact)
+    cfg.update(critic_pairs=1, critic_max_tries=1)
+    feat = tmp_path / "artifacts" / "jepa_features" / SCENE
+    record = {
+        "schema": SOURCE_SCHEMA,
+        "encoder": {"kind": "tiny", "class": "DifferentEncoder", "kwargs": {}},
+        "clip_len": 16,
+        "rollout_files": {"rollout.npz": "a" * 64, "rgb.mp4": "b" * 64},
+    }
+    save_npz(feat / "latents" / "r00000.npz", source_record=np.array(json.dumps(record)))
+    with pytest.raises(ValueError, match=r"jepa_features.*class"):
+        _stage(tmp_path, cfg)
+    assert not (tmp_path / "artifacts" / "edit" / SCENE / "c" / "critic" / "00").exists()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("skip", ["time_budget", "no_edit_site"])
+def test_edit_skipping_critic_clears_the_previous_run_listing(
+    env: Env, tmp_path: Path, proxy_artifact: Any, skip: str
+) -> None:
+    """A skipped critic must expose neither the earlier run's pairs nor its object selection."""
+    from world2 import stages
+    from world2.common.paths import Workspace
+
+    cfg = _critic_ws(tmp_path, env, proxy_artifact)
+    ws = Workspace(tmp_path)
+    d = ws.stage_dir("edit", SCENE) / "c"
+    critic = _copy(env, d)
+    before = _pair_bytes(critic)
+    assert before and load_json(critic / "energies.json")
+    if skip == "time_budget":
+        stages.run("edit", SCENE, cfg, ws, TimeBudget(deadline=0.0))
+    else:
+        edit = load_json(cfg["edits"])
+        edit["ops"] = [{"op": "set", "id": 7, "name": "relabelled"}]
+        save_json(cfg["edits"], edit)
+        _stage(tmp_path, cfg)
+    metrics = load_json(d / "metrics.json")
+    assert metrics["critic"] is None
+    assert skip in metrics["incomplete_reason"] or metrics["clips_skipped_reason"] == skip
+    summary, bad = ec.recompute(critic, env.pred)
+    assert not bad and summary["n_tries"] == 0 and summary["n_pairs_valid"] == 0
+    assert "objects" not in summary and _pair_bytes(critic) == before
 
 
 @pytest.mark.slow

@@ -264,9 +264,7 @@ def test_features_encode_legacy_rollouts(tmp_path: Path, thin_room: Any, proxy_a
     """Rollouts with no generation record stay readable as the features stage's input."""
     a = _ws(tmp_path, "a", thin_room, proxy_artifact)
     _rollouts(a, 0.1, n_rollouts=2)
-    (_ro_dir(a) / "generation.json").unlink(missing_ok=True)
-    for p in _ro_dir(a).glob("r*/rollout_state.json"):  # legacy: no record and no state (round 3, P3-9)
-        p.unlink()
+    _legacy(_ro_dir(a), tmp_path / "away")
     out = _features(a)
     assert out["complete"] and out["n_rollouts"] == 2
     # the new latents record the rollout files they were made from, so a reader verifies them against this
@@ -583,6 +581,57 @@ TRAIN = [
 def _train(ws: Workspace) -> dict[str, Any]:
     cfg = stages.load_stage_config("jepa_train", "simroom", TRAIN)
     return stages.run("jepa_train", "simroom", cfg, ws, TimeBudget.unlimited())
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("reader", ["jepa_features", "jepa_train", "jepa_plan_eval"])
+def test_reader_refuses_a_finished_manifest_of_another_generation(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, reader: str
+) -> None:
+    """A pull stopped after the second run's complete record arrived. All the old rollout files still agree
+    with each other and with their own proxy, and the second manifest still matches its metrics."""
+    from world2.kaggle.artifacts import read_run_record
+
+    a, b = (_ws(tmp_path, name, thin_room, proxy_artifact) for name in "ab")
+    first = _rollouts(a, 0.1, **LONG)
+    if reader != "jepa_features":
+        _features(a)
+    if reader == "jepa_plan_eval":
+        _train(a)
+    second = _rollouts(b, 0.005, **LONG)
+    assert first["generation_sha256"] != second["generation_sha256"]
+    for name in ("manifest.json", "metrics.json"):
+        shutil.copy2(_ro_dir(b).parent / name, _ro_dir(a).parent / name)
+    assert read_run_record(_ro_dir(a).parent).metrics["generation_sha256"] == second["generation_sha256"]
+    before = _hashes(_ro_dir(a).parent)
+    with pytest.raises(RuntimeError, match="generation_sha256"):
+        if reader == "jepa_features":
+            _features(a)
+        elif reader == "jepa_train":
+            _train(a)
+        else:
+            plan = stages.load_stage_config(reader, "simroom", ["clip_len=4", "n_goals=1", "max_steps=2"])
+            stages.run(reader, "simroom", plan, a, TimeBudget.unlimited())
+    assert _hashes(_ro_dir(a).parent) == before
+    assert _status(a, reader) == "failed"
+    assert not (a.stage_dir(reader, "simroom") / "metrics.json").exists()
+
+
+@pytest.mark.slow
+def test_partial_rollout_manifest_cannot_downgrade_to_legacy(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any
+) -> None:
+    """A partial run also names its generation. Losing all the records must not turn it into a legacy run."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, n_rollouts=1)
+    cfg = {**CFG, "coverage_min_frac": 0.1}
+    stages.run("rollouts", "simroom", cfg, a, TimeBudget(deadline=0.0))
+    assert _status(a) == "partial"
+    assert _features(a)["n_rollouts"] == 1
+    (_ro_dir(a) / "generation.json").unlink()
+    (_ro_dir(a) / "r00000" / "rollout_state.json").unlink()
+    with pytest.raises(RuntimeError, match="generation_sha256"):
+        _features(a)
 
 
 def _latents(ws: Workspace) -> Path:
@@ -913,6 +962,8 @@ def test_state_files_without_a_generation_record_are_not_legacy(
     (_ro_dir(a) / "generation.json").unlink()
     before = _hashes(_ro_dir(a))
     with pytest.raises(RuntimeError, match=r"rollout_state\.json.*generation\.json"):
+        gen.listed_rollouts(_ro_dir(a))
+    with pytest.raises(RuntimeError, match=r"generation_sha256.*generation\.json"):
         _features(a)
     assert _hashes(_ro_dir(a)) == before
     assert not _latents(a).exists() or not list(_latents(a).glob("*.npz"))
@@ -1507,6 +1558,49 @@ def test_a_failed_video_leaves_no_partial_file_beside_its_png_fallback(
     assert not (tmp_path / "rgb.mp4").exists()
 
 
+@pytest.mark.parametrize("outcome", ["video", "frames", "failed", "failed_without_frames"])
+def test_video_writer_preserves_unrelated_staging_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """A pre-existing file or backup beside the output belongs to the caller, even on a failed fallback."""
+    import imageio.v2 as iio
+
+    from world2.common import io
+
+    video = tmp_path / "rgb.mp4"
+    video.write_bytes(b"earlier video")
+    (tmp_path / ".rgb.part.mp4").write_bytes(b"another video")
+    for name in (".rgb.part", ".rgb.old"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "keep.txt").write_text(name)
+    frames = [np.zeros((4, 4, 3), np.uint8)] * 2
+    if outcome != "failed_without_frames":
+        io.write_image(tmp_path / "rgb" / "00000.png", np.full((4, 4, 3), 255, np.uint8))
+    before = _hashes(tmp_path)
+
+    def no_writer(path: str, **kw: Any) -> Any:
+        raise OSError("no ffmpeg")
+
+    def no_image(path: Any, img: Any) -> None:
+        raise OSError("the disk is full")
+
+    if outcome != "video":
+        monkeypatch.setattr(iio, "get_writer", no_writer)
+    if outcome.startswith("failed"):
+        monkeypatch.setattr(io, "write_image", no_image)
+        with pytest.raises(OSError, match="the disk is full"):
+            io.write_mp4(video, frames)
+        assert _hashes(tmp_path) == before
+    elif outcome == "frames":
+        assert io.write_mp4(video, frames) == tmp_path / "rgb"
+        assert not video.exists() and int(io.read_mp4(tmp_path / "rgb").max()) == 0
+    else:
+        assert io.write_mp4(video, frames) == video and len(io.read_mp4(video)) == 2
+    assert {k: v for k, v in _hashes(tmp_path).items() if k.startswith(".")} == {
+        k: v for k, v in before.items() if k.startswith(".")
+    }
+
+
 def test_a_video_that_cannot_be_written_at_all_keeps_the_earlier_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1575,11 +1669,11 @@ def test_a_video_that_the_encoder_did_not_finish_is_not_put_in_place(
 ) -> None:
     """Re-review of the fix wave, P2 #4: a writer whose ``close`` returns is not proof of a video. An encoder
     that writes nothing leaves the staged file of an interrupted earlier call, and one that stops before its
-    index leaves a cut file; neither is put at the path. The frames go to the PNG folder as for any failed video.
+    index leaves a cut file. The frames go to the PNG folder as for any failed video.
 
     Review of the second wave, P2 3: an index box of size 0 ("to the end of the file") was taken for a finished
-    one, and a file with no ``ftyp`` or no ``mdat`` passed. The staged file an interrupted call left is a whole
-    video here, so only its removal keeps it from the path.
+    one, and a file with no ``ftyp`` or no ``mdat`` passed. A whole video under an earlier staging name must
+    stay untouched and can never supply this call's output.
 
     Review of the third wave, P2: the walk stopped when fewer than eight bytes were left and never asked whether it
     had reached the end, so a whole video followed by one to seven bytes of a next header passed. ``no_index`` lacks
@@ -1620,7 +1714,8 @@ def test_a_video_that_the_encoder_did_not_finish_is_not_put_in_place(
         monkeypatch.setattr(iio, "get_writer", lambda path, body=body, **kw: Silent(path, body))
         out = io.write_mp4(video, frames, fps=4)
         assert out == d / "rgb", name
-        assert sorted(q.name for q in d.iterdir()) == ["rgb"], name
+        assert sorted(q.name for q in d.iterdir()) == [".rgb.part.mp4", "rgb"], name
+        assert (d / ".rgb.part.mp4").read_bytes() == whole, name
         assert sorted(q.name for q in out.iterdir()) == ["00000.png", "00001.png"], name
 
     wide = (1).to_bytes(4, "big") + b"mdat" + (24).to_bytes(8, "big") + bytes(8)
@@ -1653,14 +1748,41 @@ def test_a_png_fallback_that_fails_keeps_the_earlier_frames(tmp_path: Path, monk
     frames = [np.zeros((4, 4, 3), np.uint8)] * 2
     monkeypatch.setattr(iio, "get_writer", no_writer)
 
-    # 1. an earlier call stopped after the first move: the only copy is `.rgb.old`
+    # 1. Interrupt both publication and rollback. The only copy now belongs to the interrupted write.
     a = tmp_path / "a"
-    (a / ".rgb.old").mkdir(parents=True)
     for i in range(3):
-        io.write_image(a / ".rgb.old" / f"{i:05d}.png", np.full((4, 4, 3), 255, np.uint8))
-    (a / ".rgb.part").mkdir()
+        io.write_image(a / "rgb" / f"{i:05d}.png", np.full((4, 4, 3), 255, np.uint8))
+    real = os.replace
+    backups: list[Path] = []
+
+    def interrupt(src: Any, dst: Any) -> None:
+        if Path(dst) == a / "rgb":
+            raise OSError("interrupted")
+        if Path(src) == a / "rgb":
+            backups.append(Path(dst))
+        real(src, dst)
+
+    with monkeypatch.context() as m:
+        m.setattr(io.os, "replace", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            io.write_mp4(a / "rgb.mp4", frames, fps=4)
+    assert not (a / "rgb").exists()
     with monkeypatch.context() as m:
         m.setattr(io, "write_image", no_image)
+        # A different directory at the backup path must stay there, even when the marker survived.
+        backup = backups[0]
+        backup.rename(tmp_path / "saved")
+        backup.mkdir()
+        (backup / "keep").write_text("unrelated")
+        with pytest.raises(OSError, match="the disk is full"):
+            io.write_mp4(a / "rgb.mp4", frames, fps=4)
+        assert not (a / "rgb").exists() and (backup / "keep").read_text() == "unrelated"
+        backup.rename(tmp_path / "other")
+        (tmp_path / "saved").rename(backup)
+        # A write for a different target must also leave the backup alone.
+        with pytest.raises(OSError, match="the disk is full"):
+            io.write_mp4(a / "proxy.mp4", frames, fps=4)
+        assert not (a / "proxy").exists() and backup.is_dir()
         with pytest.raises(OSError, match="the disk is full"):
             io.write_mp4(a / "rgb.mp4", frames, fps=4)
     assert names(a) == ["rgb"] and names(a / "rgb") == ["00000.png", "00001.png", "00002.png"]
@@ -1672,10 +1794,12 @@ def test_a_png_fallback_that_fails_keeps_the_earlier_frames(tmp_path: Path, monk
     b = tmp_path / "b"
     (b / "rgb").mkdir(parents=True)
     io.write_image(b / "rgb" / "00000.png", np.full((4, 4, 3), 255, np.uint8))
-    real = os.replace
+    failed = False
 
     def replace(src: Any, dst: Any) -> None:
-        if Path(src).name == ".rgb.part":
+        nonlocal failed
+        if Path(dst) == b / "rgb" and not failed:
+            failed = True
             raise OSError("the move failed")
         real(src, dst)
 
@@ -1686,14 +1810,61 @@ def test_a_png_fallback_that_fails_keeps_the_earlier_frames(tmp_path: Path, monk
     assert names(b) == ["rgb"] and names(b / "rgb") == ["00000.png"]
     assert int(io.read_mp4(b / "rgb").min()) == 255
 
-    # 3. a leftover aside folder beside a folder in place is a finished call's rest: it is removed, not restored
+    # 3. A folder with an old staging name, even one containing frames, has no proof of ownership.
     c = tmp_path / "c"
     (c / "rgb").mkdir(parents=True)
     (c / ".rgb.old").mkdir()
     io.write_image(c / ".rgb.old" / "00000.png", np.full((4, 4, 3), 255, np.uint8))
     assert io.write_mp4(c / "rgb.mp4", frames, fps=4) == c / "rgb"
-    assert names(c) == ["rgb"] and names(c / "rgb") == ["00000.png", "00001.png"]
+    assert names(c) == [".rgb.old", "rgb"] and names(c / "rgb") == ["00000.png", "00001.png"]
+    assert int(io.read_mp4(c / ".rgb.old").min()) == 255
     assert int(io.read_mp4(c / "rgb").max()) == 0
+
+
+def test_video_stages_beside_the_actual_destination(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Staging and readback must traverse the same parent when the path has a link followed by '..'."""
+    import imageio.v2 as iio
+
+    from world2.common import io
+
+    real = tmp_path / "real"
+    (real / "nested").mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(real / "nested", target_is_directory=True)
+    dst = alias / ".." / "out" / "rgb.mp4"
+    io.write_image(real / "out" / "rgb" / "00000.png", np.full((4, 4, 3), 255, np.uint8))
+    frames = [np.zeros((4, 4, 3), np.uint8)] * 2
+    video = io.write_mp4(dst, frames)
+    assert video == dst and len(io.read_mp4(video)) == 2
+
+    def no_writer(path: str, **kw: Any) -> Any:
+        raise OSError("no ffmpeg")
+
+    monkeypatch.setattr(iio, "get_writer", no_writer)
+    folder = io.write_mp4(dst, frames)
+    assert folder == dst.with_suffix("") and int(io.read_mp4(folder).max()) == 0
+    assert [p.name for p in (real / "out").iterdir()] == ["rgb"] and not (tmp_path / "out").exists()
+
+
+def test_png_fallback_does_not_discard_files_in_an_unrelated_output_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import imageio.v2 as iio
+
+    from world2.common import io
+
+    def no_writer(path: str, **kw: Any) -> Any:
+        raise OSError("no ffmpeg")
+
+    monkeypatch.setattr(iio, "get_writer", no_writer)
+    (tmp_path / "rgb").mkdir()
+    (tmp_path / "rgb" / "notes.txt").write_text("keep")
+    video = tmp_path / "rgb.mp4"
+    video.write_bytes(b"previous clip")
+    before = _hashes(tmp_path)
+    with pytest.raises(FileExistsError, match="rgb"):
+        io.write_mp4(video, [np.zeros((4, 4, 3), np.uint8)])
+    assert _hashes(tmp_path) == before
 
 
 @pytest.mark.slow
@@ -1805,7 +1976,14 @@ def test_a_killed_build_is_never_read_and_never_deleted(
 
 
 def _legacy(ro: Path, away: Path) -> None:
-    """Make ``ro`` a folder from before records: its record and every rollout state moved to ``away``."""
+    """Simulate a run made before generation records, including its unbound manifest and metrics."""
+    from world2.common.io import save_json
+
+    manifest, metrics = ro.parent / "manifest.json", ro.parent / "metrics.json"
+    record, values = load_json(manifest), load_json(metrics)
+    del record["metrics"]["generation_sha256"], record["metrics_sha256"], values["generation_sha256"]
+    save_json(manifest, record)
+    save_json(metrics, values)
     away.mkdir()
     shutil.move(str(ro / "generation.json"), away / "generation.json")
     for p in sorted(ro.glob("r*/rollout_state.json")):

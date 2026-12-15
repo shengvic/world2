@@ -233,6 +233,36 @@ def generation_digest(key: Mapping[str, Any]) -> str:
     return sha256_json(canonical(key))
 
 
+def check_manifest_generation(folder: Path, manifest: Mapping[str, Any]) -> None:
+    """Check the link from a finished run to its rollout folder, independently of each rollout's state.
+
+    A pull can replace the manifest and metrics together while leaving an internally consistent older tree.
+    A legacy manifest makes no digest claim. A run that made one cannot fall back to legacy on a missing file.
+    """
+    from world2.kaggle.artifacts import FINISHED
+
+    if manifest.get("status") not in FINISHED:
+        return
+    metrics = manifest.get("metrics", {})
+    if not isinstance(metrics, Mapping):
+        raise RuntimeError(f"rollouts: invalid manifest metrics in {folder.parent}")
+    if "generation_sha256" not in metrics:
+        return
+    path = folder / GENERATION_FILE
+    try:
+        key = load_json(path)
+        if isinstance(key, dict) and generation_digest(key) == metrics["generation_sha256"]:
+            return
+    except (OSError, ValueError, RuntimeError) as e:
+        raise RuntimeError(
+            f"rollouts: cannot verify the manifest's generation_sha256 against {path} ({type(e).__name__})"
+        ) from e
+    raise RuntimeError(
+        f"rollouts: the manifest's generation_sha256 does not match {path}. "
+        "Pull the entire run into a fresh folder or rerun rollouts with this folder's settings."
+    )
+
+
 def recorded_differences(folder: Path, key: Mapping[str, Any]) -> list[str] | None:
     """``None`` when ``folder`` has no generation record, else the fields where its record differs from ``key``
     (names, never values; empty when they are the same)."""

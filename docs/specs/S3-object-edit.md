@@ -384,15 +384,20 @@ The question: does prediction energy rise when the video shows something that ca
     `null`. Saved latents are never reused: a pair without a matching `pair.json` is re-encoded.
     *Note of 2026-12-15 (build record; no threshold or gate changes; ADR-052, proposed):* a `pair.json` also
     carries `pair_config_sha256` (the pair clips' rollout config, the settle time and gate, the clip length and
-    the unedited program's hash) and is reused only when it matches the run; a record without it is made again.
+    the unedited program's hash). Reuse requires both the correct try index and a matching configuration.
+    A record without the hash is made again.
     A finished pair that is made again is first moved, whole, to `critic/_superseded/<n>/<index>` (the first
     free `n`), so a replacement that fails loses no earlier record; an unfinished try is removed. `recompute`
     reads the pairs that the run's `energies.json` names and no other pair folder, and reports a listed pair
-    whose record is missing or is not the one the run listed (`pair_id`, `pair_config_sha256`, the predictor
-    and encoder-config SHAs, `clip_sha256`) as a mismatch; with no `energies.json` it reads every `pair.json`.
-    The run writes `energies.json` empty before `objects.json` and names each pair in it (a row with
-    `pending: true`) before it makes or reuses the pair; `recompute` reports a `pending` row as a mismatch (the
-    run stopped there; run the critic again). As its root it refuses a path that names no folder, and
+    whose record is missing or differs from its row (`index`, `pair_id`, `pair_config_sha256`, the predictor
+    and encoder-config SHAs, `clip_sha256`) as a mismatch. A repeated index or pair ID is a mismatch
+    (exit 1, no report). Without `energies.json` the reader falls back to every `pair.json`.
+    When a critic-enabled rerun replaces an edit, it writes an empty list and removes the old object
+    selection. If the budget runs out before the critic starts or the edit has no site, recomputing
+    yields zero tries. The earlier pair folders remain available for reuse.
+    The critic writes an empty `energies.json` before `objects.json`. It adds a row with `pending: true`
+    before making or reusing each pair. If the run stops there, `recompute` reports a mismatch.
+    Run the critic again to finish. As its root `recompute` refuses a path that names no folder, and
     `critic/_superseded` or a numbered folder in it: these are known by the file `SET_ASIDE` that the critic
     writes in each before a pair is moved in (so also where the folder was moved, copied or reached through a link;
     any entry of that name counts, a link that leads nowhere included) or, for a folder with no such file, by their
@@ -403,13 +408,18 @@ The question: does prediction energy rise when the video shows something that ca
     as written (a spelling with a missing name before a `..` is refused, exit 2) and refuses an `--out` that exists or
     would be made inside the folder it reads, asked of the filesystem (`samefile`), so another capitalisation of the
     folder or a link into it is known. The critic refuses to run in a folder that is set aside, before it writes, and
-    leaves an existing `SET_ASIDE` as it is.
+    leaves an existing `SET_ASIDE` as it is. It checks the actual parent even through intermediate links
+    and reserves `_superseded` and its numbered children before creating any new run directory.
     The rollouts manifest `config` is read only when its rollout settings equal the settings of the folder's
     generation record (`rollouts/generation.json`), where there is one: the config of a rerun with other
     settings is refused, in the stage before any edit output and in `edit-plan --rollouts-manifest` with exit 2.
-    The comparison covers the settings a rollout is made from and nothing else of the config: a renderer
-    setting can differ and pass (`docs/01` §6.4). It does not ask whether the rerun made a rollout: a rerun
-    with the same settings passes either way.
+    This config check covers the effective rollout settings. A separate check compares a finished
+    manifest's `generation_sha256` with the complete generation record, including proxy and renderer,
+    when the rollout folder is present. A dry plan still accepts a standalone manifest.
+    Before replacing an edit, the stage requires a finished (`done` or `partial`) `jepa_features` manifest
+    and compares its encoder configuration and clip length with every recorded latent. All records
+    must agree on the class. The loaded encoder must have that class before any pair is reused or scored.
+    Features without records remain readable as a group. Mixing them with recorded features is refused.
     Correction to (k) below: with the critic off a rerun of the stage removes every entry of the edit folder,
     `critic/` and `critic/_superseded` included, and keeps the folder itself.
   - **Stage.** The critic runs in the `edit` stage after `compare.mp4` and only when the edit has a site; it

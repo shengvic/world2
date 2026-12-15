@@ -504,7 +504,12 @@ again. The index records no identity of an edit's run, so an edit run again to t
   config from JSON, ran the Python one, and `np.float32(0.85)` at 10 fps gave 8 frames here and 9 there under one
   digest. A tuple and a list of equal values still differ in container type between the two (the values, and
   the rollouts, are equal). `generation_sha256` in the stage's metrics is the SHA-256 of the stored record, the digest
-  every rollout's state names (next item). The schema id is the generator's version: a change to anything that
+  every rollout's state names (next item). When a `done` or `partial` manifest names this digest,
+  `StageContext.input` compares it with the canonical digest of `rollouts/generation.json` before passing
+  the folder to the stage. A missing, unreadable or different record stops the reader. This catches a pull
+  that brought in a new manifest and metrics together but left the previous rollout tree intact.
+  Legacy manifests without the digest still use the checks below.
+  The schema id is the generator's version: a change to anything that
   changes what a rollout holds and is not in the key (the MuJoCo timestep, the controller constants, the coverage
   smoothing and grid geometry, the robot geometry and camera defaults, the renderer or the video encoding) bumps
   `world2.rollout-generation/N`, and every earlier folder then reads as made from other inputs. The tripwire
@@ -593,9 +598,9 @@ again. The index records no identity of an edit's run, so an edit run again to t
   checked. `blocked_motion` in `eval` mode takes no such word,
   because every setting there comes from the frozen profile: its rollouts stage is run until it finishes. A
   rollout a rollouts run seeds from a mounted earlier run is judged by generation, like a local resume, and not
-  by that run's status: a `failed` seed source of the same generation gives its finished rollouts. A `running` or
-  `partial` rollouts input is read as before (a time-boxed run that stopped on its budget is `partial`, and
-  the next stage reads its finished rollouts by design). This changes behaviour for a chain that used to go on
+  by that run's status: a `failed` seed source of the same generation gives its finished rollouts. Readers
+  may use the finished rollouts of a `running` or `partial` run. The digest check above applies to `partial`
+  runs as well as `done` ones. This changes behaviour for a chain that used to go on
   after a crashed rollouts run (proposed, ADR-052 part B; the owner rules). `jepa_features` encodes each rollout from a private copy (`generation.snapshot`, in
   the system's temporary folder) held to what the stage's listing saw: the folder's class (recorded or legacy), the
   record's digest and the files the rollout's state listed for what it reads (§6.5). The rollouts stage's `n_rollouts`, its `actions` statistics and its stop on the time
@@ -632,9 +637,11 @@ again. The index records no identity of an edit's run, so an edit run again to t
   2026-12-15 it holds that manifest to the folder's generation record (`rollouts_config_from_manifest`, also
   behind `edit-plan --rollouts-manifest`): a manifest whose config is not the record's settings, which is what
   a refused or interrupted rerun leaves beside the rollouts of the run before, is refused by the name of what
-  differs, before the edit writes anything; with no record beside it the manifest is read as it is. The
-  comparison covers the record's effective rollout settings, the `settings` of the generation key above (seed,
-  cameras, modes, the coverage mask, `coverage_min_frac` only with the mask on, and every `RolloutConfig` field
+  differs, before the edit writes anything. A dry plan accepts a standalone manifest. When its
+  `rollouts/` folder is present, a finished manifest's recorded digest must match the full generation
+  key, including the proxy and renderer. The separate config comparison covers the effective rollout
+  settings in the generation key above (seed, cameras, modes, the coverage mask,
+  `coverage_min_frac` only with the mask on, and every `RolloutConfig` field
   but `camera` and `seed`: frame size, rate and length, field of view, settle time, the action mix with its
   blocked share) and nothing else of the manifest's config: a renderer setting, `renderer_eps2d` say, can differ
   and pass, and so can a `coverage_min_frac` given with the mask off. A config no rollout could be made from (an
@@ -643,7 +650,7 @@ again. The index records no identity of an edit's run, so an edit run again to t
   Found by the fourth review (2026-12-14) and left as they are, none of them reachable by one actor's runs in
   turn except where said: two unlocked runs of the rollouts stage in one folder can each write the manifest, so
   the run that installed the rollouts can lose its manifest to the other's, and a manifest can read `done` over
-  a folder whose record the other run replaced and whose rollouts readers then skip; the build check
+  a folder whose record the other run replaced. A reader now stops on the digest mismatch. The build check
   (`check_build`) runs when a rollout is made, not when a finished one is resumed, seeded or read, so every
   state this round's writer wrote passed it, and a state written by an earlier round of this change (none was
   shipped, only test folders hold one) is not migrated and is trusted on its inventory alone: the review made a
@@ -659,18 +666,22 @@ again. The index records no identity of an edit's run, so an edit run again to t
   that holds an empty `r00000` is refused by the writer as a folder of rollouts with no record, where the same
   empty folder in an input root is passed over; the refiner lists only rollouts with both videos, so a rollout
   stored as PNG frames is left out there; and a features parent that recovers after its children writes the
-  normalization twice (same numbers). `write_mp4` puts the frames at `path` in one of two forms, each made
-  beside it under a temporary name and put in place whole (2026-12-15). The video takes the path only when the
-  encoder left a finished file: not empty, and for `.mp4`, `.m4v` and `.mov` a run of whole top-level boxes with
+  normalization twice (same numbers).
+- `write_mp4` stages each call's video or frames in a private temporary directory beside the destination.
+  Video reads, video writes and atomic file writes resolve parent steps before calling `imageio` or
+  `tempfile`, so a link followed by `..` selects the same directory for staging and reading.
+  It publishes only a nonempty video. For `.mp4`, `.m4v` and `.mov` it also requires whole top-level boxes with
   `ftyp`, `mdat` and `moov` among them, the last box ending at the file's last byte (ffmpeg writes the `moov`
   index last; a box of size 0, one that was never closed, is not whole, and bytes after the last whole box, the
-  start of a header that was cut, are refused); a staged file left by an interrupted call is removed before
-  the encoder starts. Otherwise the frames go to a PNG folder of the same stem, which replaces a folder of that
-  name whole (surplus frames of a longer earlier run and any other file in it are gone), and only then is an
-  earlier video at the path removed (it would be read in place of the frames). The earlier folder is moved aside
-  for the swap and put back when the swap fails; one that an interrupted call left under the aside name is put
-  back at the next call before anything is deleted. A call that can write neither form leaves the path as it
-  was. The rollouts stage calls it inside a build folder, where nothing is there before; the other callers (the
+  start of a header that was cut, are refused). Otherwise it writes the entire PNG sequence before replacing
+  the folder of the same stem, then removes the previous video so readers see the frames. The fallback accepts
+  an empty folder or one holding only regular numbered PNG files (at least five digits). A link or an unrelated
+  entry stops the swap. Files under old staging names such as `.rgb.part.mp4`, `.rgb.part` or `.rgb.old`
+  are left untouched.
+  During a swap the previous folder goes into a fresh `.world2-frames-*` directory with an `owner.json`
+  naming its destination, device and inode. A failed swap restores it. If rollback also fails or the process
+  stops between moves, the next PNG fallback can restore a matching backup to a missing destination.
+  The rollouts stage calls it inside a build folder, where nothing is there before. Other callers (the
   refiner's evaluation) write into their own output folder, where a second run replaces the first run's clip.
   Not covered: the check reads box headers, not frames, and imageio-ffmpeg does not report the encoder's exit
   status, so a video with its index and damaged frames passes. A fragmented file that has the three names
@@ -764,8 +775,8 @@ again. The index records no identity of an edit's run, so an edit run again to t
   that keeps the default reads false with that reason (recorded, not changed here). `blocked_motion` stops
   before any episode when the checkpoint's train and validation rollouts are not all finished rollouts of its
   input. `find_input` is unchanged: when no `done` features artifact exists it still returns a `failed` or
-  `partial` one, and this check is what guards it. Only a rollouts input of a `failed` run is refused outright
-  (round 5, §6.4); for every other stage's input a `failed` manifest is still read.
+  `partial` one, and this check is what guards it. The edit critic also requires a finished features
+  manifest because it takes its encoder configuration directly from that manifest (§6.6).
   The proxy the rollouts were made from (2026-12-15): `jepa_plan_eval` and `blocked_motion` evaluate in their
   own `proxy` input, while the rollouts, the latents and the checkpoint come from other inputs, and nothing
   else ties the two together. Before any metric each stage compares its proxy (the scene program's hash and
@@ -984,15 +995,15 @@ again. The index records no identity of an edit's run, so an edit run again to t
   `window_frames`, `crossing_frames`, per-side `sim_program_sha`, `render_program_sha` and `clip_sha256`, plus
   `predictor_sha256` and `encoder_config_sha256`, and since 2026-12-15 `pair_config_sha256`: the pair clips'
   rollout config, the settle time and gate, the clip length and the unedited program's hash).
-  `critic/energies.json` holds one row per try. The run writes it empty before `objects.json`, so an earlier
-  run's list never stands beside this run's objects, and names a pair in it (a row with `pending: true`) before
+  `critic/energies.json` holds one row per try. When a critic-enabled edit replaces an earlier edit, it first
+  writes an empty list and clears the previous `objects.json`. If the budget runs out before the critic
+  starts or the edit has no site, the list stays empty. The pair folders remain available for reuse.
+  The critic itself starts with the same reset and names a pair in the list (a row with `pending: true`) before
   it makes or reuses the pair, so a run killed between a pair's record and its row leaves the pair named
-  (2026-12-15). A rerun reuses
-  a record only when `pair_id`, the predictor and encoder-config SHAs, `pair_config_sha256` and every clip
-  file's SHA on disk match (a record with no `pair_config_sha256` matches no run; the splat content and the
-  renderer are not in it);
-  any other pair, including one whose latents were written before a crash, is rendered, encoded and scored
-  again. A finished pair (a folder with a `pair.json`) that is made again is first moved, whole, to
+  (2026-12-15). A rerun reuses a record only when its `index`, `pair_id`, the predictor and encoder-config
+  SHAs, `pair_config_sha256` and every clip file's SHA on disk match. A record without `pair_config_sha256`
+  matches no run. The hash omits the splat content and renderer. A mismatch or an unfinished try causes
+  the critic to rebuild the pair. A finished pair (a folder with a `pair.json`) that is made again is first moved to
   `critic/_superseded/<n>/<index>` (the first free number `n`): a replacement that fails costs no earlier
   record, nothing there is read by the stage or the recompute, the folder grows with every changed rerun and
   travels with the output, and the owner clears it by hand; a stage rerun with the critic off clears the edit
@@ -1007,16 +1018,18 @@ again. The index records no identity of an edit's run, so an edit run again to t
   row order is kept; a row without `clip_sha256` is distinct). The recompute reads the pairs that the run's
   `energies.json` names, in its row order (ascending `index`), so the seeded bootstrap interval reproduces the
   run's and a pair folder left by an earlier run with other settings is not counted. A listed pair whose
-  `pair.json` is missing, or differs from its row in `pair_id`, `pair_config_sha256`, `predictor_sha256`,
-  `encoder_config_sha256` or `clip_sha256`, is a mismatch and is not scored. A row that reads `pending`
+  `pair.json` is missing, or differs from its row in `index`, `pair_id`, `pair_config_sha256`, `predictor_sha256`,
+  `encoder_config_sha256` or `clip_sha256`, is a mismatch and is not scored. Repeated indices and repeated
+  pair IDs are mismatches too. The reader skips the repeated row so it cannot change AUROC. A row that reads `pending`
   is a mismatch too: the run stopped while it made that pair, and running the critic again finishes it.
   `_superseded`, or a numbered folder in it, given as the folder to read is refused (exit 2): it holds pairs
   set aside, not a run. It is known by two signs, and either is enough. The first is the file `SET_ASIDE`, which
   the critic writes in `_superseded` and in the numbered folder before it moves a pair in; the file goes with
   the folder, so one that was moved, copied or reached through a link under another name is refused too, and any entry
-  of that name is the mark, a link that leads nowhere included. The second, for a folder with no such file, is its
-  place: the path is resolved and compared with `_superseded` beside it (a relative path, `.` from inside it, another
-  capitalisation where the filesystem ignores case). The second sign alone does not follow a folder that was moved or
+  of that name is the mark, a link that leads nowhere included. The second sign is the actual location.
+  The reader compares directories by filesystem identity. It resolves a final link, `.` or `..` strictly and
+  lets the filesystem follow any intermediate links and parent steps as written.
+  The second sign alone does not follow a folder that was moved or
   renamed; a link to a folder still in its place is resolved and refused. So a folder whose `SET_ASIDE` was removed by
   hand is still refused while it is in its place, also under another number in the same `_superseded`, and is read
   only once neither sign is left (moved out of `_superseded`, or given a name there that is no number); one pair
@@ -1030,15 +1043,19 @@ again. The index records no identity of an edit's run, so an edit run again to t
   there", is raised (exit 2) and never read as "not set aside". A folder of another name under a `_superseded` (a
   copied run) is read. The critic itself refuses to run in a folder that is set aside by either sign, before it writes
   anything (a copy of a numbered folder used as a new `critic/` would give a run the recompute refuses), and it leaves
-  a `SET_ASIDE` that is already there as it is, so one that cannot be written does not stop a rerun. Left open: an
-  empty folder reads as a run of no pair, and a run killed between the empty list and `objects.json` leaves an empty
-  list beside the earlier run's objects, which the recompute reads as a run of no pair. A folder with no
+  a `SET_ASIDE` that is already there as it is. The writer reserves `_superseded` and its numbered children
+  before creating a new output folder, including case variants. It refuses an absent component before
+  `..` that would change which folder it checks. An empty folder reads as a run of no pair. A folder with no
   `energies.json` is read whole, every `*/pair.json` in ascending `index`, as before 2026-12-15.
   `world2 edit-critic-recompute --dir … --predictor … --out NEW` re-scores the saved latents on CPU, exits 1 on
   any such mismatch or any energy off by more than 1e-4 (and writes nothing), and otherwise writes
   `NEW/recomputed.json`.
   A rerun of the stage with the critic on keeps `<edits.name>/critic/` (every other entry of the edit folder is
-  removed) and checks the three upstreams and `critic_ranked` before writing anything. The pair objects come from
+  removed) and checks the three upstreams and `critic_ranked` before replacing the edit. It requires a `done`
+  or `partial` features manifest. Each recorded latent must agree with the manifest's encoder kind, arguments
+  and clip length. The classes must agree across records and with the manifest's encoder class when available.
+  The stage accepts legacy features without records, but refuses a mix of legacy and recorded latents.
+  It checks the class it actually loads before making or reusing any pair. The pair objects come from
   `critic_ranked` (config key, default `null`, repo-relative): the sidecar `<edit stem>.ranked.json` that
   `world2 edit-pick` writes beside the edit file (`schema: world2.edit-ranked/1`, `scene`, `scan_sha256`,
   `program_sha`, the full `ranked` list; rejected on another schema or program); else the stage folder's

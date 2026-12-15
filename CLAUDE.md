@@ -136,10 +136,12 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   more waves followed that day, each after a read-only review of the one before (no P1 in any): the critic's list
   names a pair before it is made, a finished video is whole boxes to the file's last byte, the folder of set-aside
   pairs is known by a file it holds (`SET_ASIDE`), the recompute command reads `--dir` as written, and it judges
-  `--out` against the folder it reads (`db1930d`, the last wave; it has had no independent review, and what it leaves
-  open is in the ADR's second note). ADR-052 (proposed; first numbered 050, a number that work not yet on `main` also
+  `--out` against the folder it reads (`db1930d`). The follow-up to the review of `5f764d9` checks the rollout
+  digest and the critic's feature inputs, clears stale critic listings, rejects duplicate tries and reserved
+  archive paths, and gives each video write its own staging directory.
+  ADR-052 (proposed; first numbered 050, a number that work not yet on `main` also
   uses) holds the contract changes in parts A to C, a diagnostic that is not built (part D), seven rulings for the
-  owner and two notes of 2026-12-15 with the corrections. Stored artifacts are unchanged and read as legacy (no
+  owner and dated notes with the corrections. Stored artifacts are unchanged and read as legacy (no
   record: read, never extended). The kernel template's changes act when a kernel is rendered again, the stage changes
   with a new `world2-src` version, both on the owner's word; the committed kernels are kept as pushed. The rollouts
   kernel `world2-rollouts-living-room-c3b-v1` (pushed 2026-12-12) reads complete; that it ran the source of `1f834eb`
