@@ -77,6 +77,7 @@ PAIR_FIELDS = (
 # these was written by another run
 BINDING = ("pair_config_sha256", "predictor_sha256", "encoder_config_sha256", "clip_sha256")
 SUPERSEDED = "_superseded"  # finished pairs that a later run made again, kept whole
+SET_ASIDE = "SET_ASIDE"  # a file in _superseded and in each numbered folder of it: its mark, which goes with it
 PENDING = "pending"  # a row of ``energies.json`` for a pair the run has named and not finished
 
 
@@ -563,7 +564,9 @@ def plan_pair(
 def _set_aside(d: Path) -> None:
     """Clear ``d`` for a new try. A folder with a ``pair.json`` is a finished pair that this run does not reuse:
     it is moved, whole, to ``_superseded/<n>/<name>`` beside it (the first free ``n``) and never deleted, so a
-    replacement that fails costs nothing of record. A folder without one is an unfinished try and is removed."""
+    replacement that fails costs nothing of record. ``_superseded`` and the numbered folder get the file
+    ``SET_ASIDE`` before the pair goes in, so they are known for what they are wherever they are later kept. A
+    folder without a ``pair.json`` is an unfinished try and is removed."""
     if not d.exists():
         return
     if not (d / "pair.json").is_file():
@@ -574,6 +577,8 @@ def _set_aside(d: Path) -> None:
         n += 1
     dest = root / f"{n:04d}" / d.name
     dest.parent.mkdir(parents=True, exist_ok=True)
+    for folder in (root, dest.parent):
+        (folder / SET_ASIDE).write_text("finished pairs that a later run of the edit critic made again; not a run\n")
     os.replace(d, dest)
 
 
@@ -765,16 +770,29 @@ def _run_records(critic_dir: Path) -> tuple[list[Path], list[str]]:
 
 
 def _is_set_aside(critic_dir: Path) -> bool:
-    """Whether ``critic_dir`` is a ``_superseded`` folder or one of its numbered folders, however the path is
-    written: the path is resolved first, and a name is compared by asking the filesystem whether it is the same
-    folder as ``_superseded`` beside it (one that ignores case knows it under any capitalisation)."""
+    """Whether ``critic_dir`` holds pairs that were set aside. Two signs, either is enough. The file ``SET_ASIDE``
+    in it: ``_set_aside`` leaves one in ``_superseded`` and in each numbered folder, and it goes with the folder
+    when that is moved, copied or reached through a link. Or its place: it is ``_superseded`` or a numbered folder
+    of one, however the path is written (the path is resolved first, and a name is compared by asking the
+    filesystem whether it is the same folder as ``_superseded`` beside it, so one that ignores case knows it under
+    any capitalisation). Only "not there" answers no; any other error of the filesystem is raised, so a check that
+    could not be made is never read as no."""
+
+    def there(p: Path) -> bool:
+        try:
+            os.stat(p)  # not Path.exists or is_file: those answer False on other errors too (every one, on 3.13)
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        return True
 
     def same(a: Path, b: Path) -> bool:
         try:
             return a.samefile(b)
-        except OSError:
+        except FileNotFoundError:
             return False
 
+    if there(critic_dir / SET_ASIDE):
+        return True
     d = critic_dir.resolve()
     return same(d, d.parent / SUPERSEDED) or (d.name.isdigit() and same(d.parent, d.parent.parent / SUPERSEDED))
 
@@ -782,15 +800,16 @@ def _is_set_aside(critic_dir: Path) -> bool:
 def recompute(critic_dir: Path, predictor_path: Path, tol: float = 1e-4) -> tuple[dict[str, Any], list[str]]:
     """Re-score every valid pair's saved latents on CPU; ``(summary, mismatches)``. The pairs are the ones the
     run's ``energies.json`` names (``_run_records``). The summary is ``summarise(rows)`` plus the run's
-    ``objects.json`` (object source and IDs), carried through unchanged. ``_superseded`` and a numbered folder
-    under it hold pairs set aside one at a time, not a run: ``ValueError``, by whatever path they are named. A
-    folder of another name under a ``_superseded`` (a copied run) is read."""
+    ``objects.json`` (object source and IDs), carried through unchanged. A path that names no folder is a
+    ``ValueError``, not a summary of no tries. ``_superseded`` and a numbered folder under it hold pairs set aside
+    one at a time, not a run: ``ValueError`` (``_is_set_aside``: by the mark the critic left in them, wherever they
+    are kept, or by their place). A folder of another name under a ``_superseded`` (a copied run) is read."""
     from world2.jepa.train import load_predictor
 
+    if not critic_dir.is_dir():
+        raise ValueError(f"{critic_dir}: no such folder")
     if _is_set_aside(critic_dir):
-        raise ValueError(
-            f"{critic_dir}: {SUPERSEDED} holds pairs that were set aside, not a run; give the run's folder"
-        )
+        raise ValueError(f"{critic_dir}: pairs that were set aside ({SUPERSEDED}), not a run; give the run's folder")
     model, ck = load_predictor(predictor_path, "cpu")
     context, horizon = train_window(ck)
     norm = ck.get("norm")

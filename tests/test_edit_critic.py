@@ -6,6 +6,8 @@ copy it. The predictor is an untrained, seeded one: the tests pin the protocol, 
 
 from __future__ import annotations
 
+import errno
+import os
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -664,12 +666,13 @@ def test_superseded_pair_is_kept_when_its_replacement_fails(
     monkeypatch.setattr(ec, "score_clip", real)
     s = env.run(out, settle_gate_m=0.05)
     assert {n: _files(kept / n) for n in names} == before  # every earlier pair, whole, under one number
-    assert sorted(p.name for p in (out / "_superseded").iterdir()) == ["0001"]  # the unfinished try was removed
+    # the unfinished try was removed; the folder holds one number and its mark
+    assert sorted(p.name for p in (out / "_superseded").iterdir()) == ["0001", "SET_ASIDE"]
     summary, bad = ec.recompute(out, env.pred)
     assert bad == [] and summary["auroc"] == s["auroc"]
     assert (summary["n_tries"], summary["n_pairs_valid"]) == (s["n_tries"], s["n_pairs_valid"])
     env.run(out)  # back to the first setting: the pairs of the second run are moved aside under the next number
-    assert sorted(p.name for p in (out / "_superseded").iterdir()) == ["0001", "0002"]
+    assert sorted(p.name for p in (out / "_superseded").iterdir()) == ["0001", "0002", "SET_ASIDE"]
     assert _pair_bytes(out) == _pair_bytes(env.base)
 
 
@@ -842,6 +845,65 @@ def test_recompute_reads_a_run_kept_in_a_folder_named_superseded(env: Env, tmp_p
     res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(out), "--predictor", str(env.pred),
                               "--out", str(tmp_path / "local")])  # fmt: skip
     assert res.exit_code == 0 and (tmp_path / "local").exists()
+
+
+@pytest.mark.slow
+def test_recompute_knows_set_aside_pairs_wherever_they_are_kept(env: Env, tmp_path: Path) -> None:
+    """Review of the fourth wave, P3: the refusal knew the set-aside pairs by the name ``_superseded`` alone. Moved
+    under another name they read as a run, and so they did through a ``_superseded`` that is a link to where they
+    went. The critic now leaves a mark in the folder and in each numbered folder, and the mark goes with them."""
+    out = _copy(env, tmp_path)
+    env.run(out, settle_gate_m=0.05)  # another setting: every finished pair of the copy is set aside
+    moved = tmp_path / "backup" / "old-pairs"
+    moved.parent.mkdir()
+    shutil.move(out / "_superseded", moved)
+    (out / "_superseded").symlink_to(moved, target_is_directory=True)
+    for root in (moved, moved / "0001", out / "_superseded" / "0001"):
+        with pytest.raises(ValueError, match="_superseded"):
+            ec.recompute(root, env.pred)
+        res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(root), "--predictor", str(env.pred),
+                                  "--out", str(tmp_path / "local")])  # fmt: skip
+        assert res.exit_code == 2 and not (tmp_path / "local").exists()
+    _, bad = ec.recompute(out, env.pred)  # the run that set them aside reads as before
+    assert bad == []
+
+
+def test_recompute_refuses_a_folder_that_is_not_there(env: Env, tmp_path: Path) -> None:
+    """Review of the fourth wave, P2: a path that names no folder (a numbered folder of ``_superseded`` after the
+    edit folder was cleared, say) gave a summary of no tries and exit 0. It is refused (exit 2)."""
+    for root in (tmp_path / "nowhere", tmp_path / "critic" / "_superseded" / "0001"):
+        with pytest.raises(ValueError, match="no such folder"):
+            ec.recompute(root, env.pred)
+        res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(root), "--predictor", str(env.pred),
+                                  "--out", str(tmp_path / "local")])  # fmt: skip
+        assert res.exit_code == 2 and not (tmp_path / "local").exists()
+
+
+@pytest.mark.slow
+def test_recompute_does_not_take_a_failed_check_for_no(
+    env: Env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of the fourth wave, P2: when the filesystem could not say whether a folder is ``_superseded`` (an I/O
+    error on its metadata), the check answered no and the set-aside pairs were read as a run. The error is raised."""
+    out = _copy(env, tmp_path)
+    name = f"{_valid(env.base)[0]['index']:02d}"
+    kept = out / "_superseded" / "0001"
+    kept.mkdir(parents=True)
+    shutil.copytree(out / name, kept / name)
+    real = os.stat
+    archive = {str(out / "_superseded"), str((out / "_superseded").resolve())}
+
+    def stat(path: Any, *a: Any, **k: Any) -> os.stat_result:
+        if isinstance(path, (str, os.PathLike)) and os.fspath(path) in archive:
+            raise OSError(errno.EIO, "Input/output error", os.fspath(path))
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(os, "stat", stat)
+    with pytest.raises(OSError, match="Input/output error"):
+        ec.recompute(kept, env.pred)
+    res = runner.invoke(app, ["edit-critic-recompute", "--dir", str(kept), "--predictor", str(env.pred),
+                              "--out", str(tmp_path / "local")])  # fmt: skip
+    assert res.exit_code == 2 and not (tmp_path / "local").exists()
 
 
 # ---- the stage's critic branch (fix round 1: A, B, gap #23, minor 2) -------------------------------------------
