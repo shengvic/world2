@@ -294,11 +294,11 @@ def accepted_steps(start_mm: int) -> int:
             count += 1
     return count
 
+
 assert accepted_steps(50) == 2
 assert accepted_steps(86) == 2
 assert accepted_steps(96) == 0
-assert [sum(accepted_steps(x) == k for x in range(100))
-        for k in (0, 1, 2)] == [6, 6, 88]
+assert [sum(accepted_steps(x) == k for x in range(100)) for k in (0, 1, 2)] == [6, 6, 88]
 ```
 
 Hai vị trí 86 và 96 mm chỉ cách nhau 1 cm. Điểm đầu đi lần lượt tới 92 và 98 mm. Điểm sau thử tới 102 mm hai lần và bị từ chối cả hai. Tâm ô 50 mm luôn cho câu trả lời đi được hai bước. Với mọi vị trí nguyên trong ô, 88 điểm đi được cả hai bước, 6 điểm chỉ đi được một và 6 điểm bị chặn hoàn toàn.

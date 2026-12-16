@@ -113,10 +113,12 @@ def test_candidate_changes_digest(candidate, edit_one_test):
     edit_one_test()
     assert candidate() != first
 
+
 @pytest.mark.parametrize("problem", ["wrong_hash", "no_tests", "interrupted", "wrong_version"])
 def test_receipt_rejected(receipt_with, expected, problem):
     with pytest.raises(ValueError):
         verify_check(receipt_with(problem), expected)
+
 
 @pytest.mark.parametrize("problem", ["private_media", "extra_mount", "gpu", "upstream_drift"])
 def test_wrong_job_rejected(job_with, expected, problem):
