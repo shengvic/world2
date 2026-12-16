@@ -2886,6 +2886,17 @@ in this tree (ADR-036).]
   (`docs/results/viewer.json`, `viewer.md`): its renderer and test are code changes and go together.
   The code, tests, configs, kernels and experiments of the earlier sessions stay uncommitted.
 
+## 2026-12-16 — The world-frame colour fix and the campaign code, committed as their own change
+
+- The code, tests, configs, kernels and experiments that the ADR-054 entry left uncommitted are now on
+  `feat/sh-world-frame-campaign-evidence`, stacked on `docs/adr-054-accept-adr-053` because the evidence map
+  and a test read `docs/results/simroom.silhouette.json` from that branch. The viewer bench page goes with its
+  renderer here. No threshold, gate or run changed.
+- Two docs on the documentation branch failed `ruff format --check` on their Python blocks; formatted there.
+- `make check` on this change: 1582 passed, 2 deselected, 496 s of pytest; the docs check is current.
+- Open: GitHub reports the repository as public, while ADR-026 says it stays private. The owner settles this
+  before either branch is pushed.
+
 ## 2026-12-17 — ADR-055: repository visibility is not a release
 
 - The push of the documentation and code branches was held on 2026-12-16 because GitHub reports the

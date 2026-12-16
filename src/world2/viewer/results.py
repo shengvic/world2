@@ -236,8 +236,8 @@ def render_results(doc: dict[str, Any], name: str = "results JSON") -> str:
         f"- Bundle at most {MAX_BUNDLE_MB} MB `[estimate]`, judged on every file `bundle.json` lists (media included); "
         "the data-only size and the viewer's size are reported beside it.",
         "",
-        "The reference device is provisional (A7): it is the owner's Mac until the owner confirms it (PRD §11 Q8), "
-        "and S5-A10 stays pending until then. The bundle is served from `127.0.0.1`.",
+        "The reference device for S5-A10 is the owner's MacBookPro18,3 (Apple M1 Pro) running Google Chrome "
+        "(PRD §11 Q8). The bundle is served from `127.0.0.1`.",
         "",
         "## Measured",
         "",

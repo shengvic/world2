@@ -1,0 +1,21 @@
+{
+  "code_file": "run.py",
+  "competition_sources": [],
+  "dataset_sources": [
+    "shengruan/world2-src/68",
+    "shengruan/world2-wheels"
+  ],
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "id": "shengruan/world2-jepa-train-living-room-c3b-v1",
+  "is_private": "true",
+  "kernel_sources": [
+    "shengruan/world2-rollouts-living-room-c3b-v1",
+    "shengruan/world2-jepa-features-living-room-c3b-v1"
+  ],
+  "kernel_type": "script",
+  "language": "python",
+  "machine_shape": "NvidiaTeslaT4",
+  "model_sources": [],
+  "title": "world2-jepa-train-living-room-c3b-v1"
+}

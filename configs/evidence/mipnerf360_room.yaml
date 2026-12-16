@@ -31,6 +31,10 @@ stages: [recon, name_objects, proxy, rollouts, jepa_features, jepa_train, jepa_p
          refiner_train, refiner_eval, blocked_motion, eval, edit]
 synthetic: simroom
 sources:
+  recon_ply:
+    path: validation/recon-v1/mipnerf360_room/splats.ply
+    base: evidence
+    kernel: shengruan/world2-recon-mipnerf360-room
   # --- M0 (repo gates) ---
   smoke_metrics:
     path: kaggle/smoke/simroom/artifacts/smoke/simroom/metrics.json
@@ -60,6 +64,8 @@ sources:
     path: docs/results/mipnerf360_room.json
     base: repo
     kernel: shengruan/world2-refiner-eval-mipnerf360-room-v2
+    # v1 only. Train/eval -v2 both hold out every tenth rollout of -v6 v2 (docs/03 §4, 2026-12-14).
+    split: rollout
   eval_report:
     path: docs/results/mipnerf360_room.json
     base: repo

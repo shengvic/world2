@@ -698,8 +698,9 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
             )
         ctx.diagnostics["clip_heights"] = rows
     timings["align_s"] = round(time.time() - t_phase, 1)
-    gs_w = gs.transformed(T) if not np.allclose(T, np.eye(4)) else gs
-    cams_w = [c.transformed(T) for c in cams] if not np.allclose(T, np.eye(4)) else cams
+    gs_w = gs.aligned_to_world(T)
+    cams_w = [c.transformed(T) for c in cams]
+    ctx.diagnostics["sh_frame"] = gs_w.meta["sh_frame"]
     if room is None:
         room, _ = estimate_room(means[means[:, 2] < 2.5])
     spacing = float(gs.meta.get("spacing", ctx.cfg.get("spacing", 0.05)))

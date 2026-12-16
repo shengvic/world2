@@ -152,7 +152,8 @@ def test_results_page_of_an_empty_json_says_not_measured(tmp_path: Path) -> None
         assert field in text
     assert "not measured" in text.lower()
     assert "[estimate]" in text and "30" in text and "100 MB" in text
-    assert "provisional" in text.lower()
+    assert "MacBookPro18,3" in text and "Apple M1 Pro" in text and "Google Chrome" in text
+    assert "provisional" not in text.lower()
 
 
 def test_results_page_lists_an_entry(tmp_path: Path) -> None:
