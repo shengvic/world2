@@ -1,7 +1,7 @@
 # 00 — Mundo analysis: what it is, what we borrow, what we change
 
-- **Status:** draft (research memo; facts dated 2026-11-02)
-- **Last updated:** 2026-11-02
+- **Status:** draft research memo of 2026-11-02 with a publication check in §§2 and 7
+- **Last updated:** 2026-12-16 (publication check), 2026-11-02 (original analysis)
 - **Related:** `docs/01-architecture.md`, `memory/DECISIONS.md` (ADR-001..003), `docs/04-roadmap-and-risks.md`
 
 ## TL;DR
@@ -160,6 +160,13 @@ Video.**
 | Quantitative benchmarks (NVS quality, physics fidelity, task success) | none published `[verify]` |
 | Inference cost | "we have not yet accelerated video model inference" (blog) |
 
+**Publication check, 2026-12-16.** The table above records the November 2 snapshot.
+The authors posted the [paper on arXiv](https://arxiv.org/abs/2611.37932) on November 27
+and announced [inference code](https://github.com/Luo-Yihang/Mundo) and
+[renderer weights](https://huggingface.co/Luo-Yihang/Mundo/tree/main) on November 30.
+The published file is the Mundo LoRA. The [setup instructions](https://github.com/Luo-Yihang/Mundo)
+list the separate base model and other dependencies.
+
 ## 3. Limitations (stated or observed)
 
 - Video inference is not accelerated (blog); every new action costs a diffusion run.
@@ -220,7 +227,7 @@ Video.**
 Kept: the three-part split (explicit state + scene program · simulator as rule engine · renderer),
 box proxies with categories and a palette, MuJoCo, OpenCV camera conventions, flat-colour proxy
 video as the interface between simulation and rendering. We keep the proxy format compatible
-(exported as Mundo-style `geometry.json`) so results can be compared when their code lands.
+(exported as Mundo-style `geometry.json`) for comparisons on matched inputs.
 
 Changed (ADR-001..003):
 
@@ -238,7 +245,13 @@ Changed (ADR-001..003):
 Compute consequence: everything above trains on a single T4 (≈ 35 GPU-hours for M0–M6, see
 `docs/04-roadmap-and-risks.md`); Mundo's renderer alone would not.
 
-## 7. Questions to re-check when Mundo's code lands
+## 7. Questions for review of the Mundo release
+
+**2026-12-16.** The [paper](https://arxiv.org/abs/2611.37932),
+[inference code](https://github.com/Luo-Yihang/Mundo) and
+[renderer weights](https://huggingface.co/Luo-Yihang/Mundo) are available.
+The original questions below remain a checklist for a technical review. This check
+verified publication only.
 
 1. Which 3D detector proposes the initial boxes, and does it run on images, point clouds or the
    splat?

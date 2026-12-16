@@ -2491,3 +2491,397 @@ in this tree (ADR-036).]
 - Next (owner): as in the entry above (the GPU word for `living_room`; PRD §8 rule 1 or rule 3). The ruling on
   ADR-033 is no longer open.
 - Open: as in the entry above.
+
+## 2026-12-14 — Review of 2D capture, 3D reconstruction and physical consistency
+
+- Added `docs/06-reconstruction-review.md` against `main` at `1f834eb`. The CPU replay guide and private
+  intermediates are in ignored `out/diagnosis/geometry-review-20261214/`. No change to runtime code, scene
+  settings, gates, recorded evidence or acceptance. No GPU run, upload or new architecture decision.
+- A full degree-3 CPU replay of 71 held-out phone cameras gave 23.18 dB after alignment and 26.25 dB when
+  sampling colors in the original basis. The first eight corrected scores matched the stored pre-alignment
+  GPU values within 0.003 dB. A 50% opacity crossing fit sparse tracks better than expected depth, but gave
+  fewer passing views on the default SimRoom test. The report separates internal consistency from accuracy.
+- Replayed mask lifting, matching two swapped pairs of equal-count IDs by membership, then reproduced the
+  stored box fit. Tested two constrained fits. Both improved point containment but reduced the movable set.
+  A contact-polygon check flagged all four objects moving over 5 cm on the two indoor programs. A local
+  clearance search stabilized the phone boxes while damaging ID 25's mask agreement.
+- Checks passed for 70 CPU tests covering camera, rendering, proxy, simulation, settling and coverage, as
+  well as `make docs-check`, local report links and Ruff on the scratch scripts.
+- Suggested next work is a joint camera/splat color-invariance regression on gsplat, an independent scale
+  and layout check, then contact-aware fitting evaluated per object. The experiments make no release ruling.
+
+## 2026-12-14 — Applicability of the spatial intelligence report
+
+- CPU diagnostics on `1f834eb`, with no product, configuration or acceptance change. In the archived phone
+  capture the two clip medians in the scaled frame were 1.3631 and 1.4261 m. Forcing each separately to
+  1.40 m would give lengths differing by 9.1 cm over a nominal 2 m. This is sensitivity, not measured drift.
+- A synthetic 90 cm opening under a lintel at 2 m tested as a closed U-shaped mesh in MuJoCo 3.17 gave
+  contact on 71 of 101 centerline probe positions (sphere radius 30 cm at z 0.5 m, y −0.5 to 0.5 m).
+  Three boxes gave zero. Using World2 A* in a 1.6 by 3.2 m corridor with the three boxes, shifting the
+  frame and endpoints together in 1 cm steps from 0 to 9 cm, the count of paths was 0/10 at the default
+  10 cm grid, 1/10 filtering by the 40 cm body top, 10/10 with that filter at 5 cm resolution. Inflation
+  was 35 cm. All three rejected the 65 cm opening and a 1.1 m opening with only 25 cm headroom.
+- On the phone proxy v3, keeping all dynamic footprints, coverage cut 0.1, 35 cm inflation and seed 0,
+  filtering static footprints by body height changed free area from 0.72 to 1.89 m² and sampled pairs
+  from 0 to 16 of 20. At 5 cm with that filter, 3.86 m² and only 12 pairs. These are samples, not
+  executed episodes. Next test fixed start–goal pairs and independently measured clearances before
+  drawing conclusions about the planner. No GPU or remote stage run.
+
+## 2026-12-14 — Research on spatial accuracy and navigation after an edit
+
+- Added the Vietnamese study `docs/07-spatial-intelligence-research.md` and linked it from the README.
+  The editable manuscript and the 19-page PDF describe one study. Local replay scripts, logs and the PDF
+  are in ignored `out/diagnosis/world2-research-20261214/`. The study uses `main` at `1f834eb` as its
+  code reference. No ADR, product code, configuration, acceptance record or GPU job changed.
+- Reproduced the 120-view scale check (69 and 51 cameras). Independent rescaling would give a 9.1 cm
+  difference over 2 m. Using all 565 cameras gives 8.5 cm. These are sensitivity estimates.
+- Repeated the doorway contact and grid controls. At equal 40 cm axial inflation with the height filter,
+  the 90 cm opening admitted a path at 1 of 10 offsets on a 10 cm grid and 10 of 10 at 5 cm. In a separate
+  move-and-return test, the 5 cm grid correctly blocked the chair at the doorway in both closed states.
+  Executed A* with true pose reached the goal for all 10 open cases. At two offsets the sampled center
+  distance to the jamb reached 39.56 cm, below the experimental 40 cm margin. This is a synthetic test.
+- Counted 9,592,884 fixed pairs on the private phone proxy v3 in 12 grid variants. Two counting methods
+  agreed. On the historical 72 free cells the native float comparison admits two reachable unordered
+  pairs. Integer distances admit three. No M4 measurement changed. Repeated seven CPU scripts and
+  checked the tables against the outputs. All 167 targeted tests and `make docs-check` passed.
+- Next evidence is a surveyed before-and-after edit with independent lengths and fixed routes, then a
+  second site kept for replication. Real2Sim3D's 4 GB / 180 frames / 224 m combination remains `[verify]`.
+
+## 2026-12-14 — Acceptance coverage and a comparison of research variants
+
+- Re-scored the four scenes in memory at `1f834eb` using the local evidence and verified the hashes.
+  Counting binding IDs once across all applicable scopes gives 20/27 satisfied. Counting each ID and
+  scope once gives 45 passes, 2 approved exceptions and 12 pending (47/59 satisfied). These unweighted
+  summaries are diagnostic. All four re-scored scenes remain pending. ADR-043 leaves the zero-episode
+  phone result unmeasurable and the stored check record is for `f977b87`. Published reports unchanged.
+- Compared 12 grid variants on the phone proxy v3 at two sampling offsets. At the 0.005 density cut
+  and 40 cm axial inflation, 253,324 pairs had both endpoints free in all four height/grid controls at
+  the 2.5 cm offset. Of these, 143,774 connected at 10 cm, 164,565 at 5 cm, 157,099 with height filtering
+  alone and 197,148 with both changes. Repeated at 7.5 cm. Connectivity alone cannot verify clearance.
+- Checked separate workspaces and two data-only SimRoom viewer exports with before and after states.
+  The same-stage lookup preferred the first complete root. Corresponding programs and object IDs matched
+  between exports, but the capped export lost all object splats on this fixture. Keep a run index outside
+  the strict v1 viewer bundle and check per-object visibility if comparing profiles.
+- Local `make check` passed (1540 CPU tests, 1 deselected, docs in sync). A separate `e2e-cpu` workspace
+  passed its only in-scope gate, M2 SimRoom object recovery at 7/8. Neither run updates the four verdicts.
+- Local analysis and replay tools are in ignored `out/diagnosis/world2-progress-20261214/`. No change to
+  product code, configuration, ADRs or recorded acceptance evidence. No GPU or remote run. Next evidence
+  is a measured edit and paired routes at a first site, then replication at a second site held out.
+
+## 2026-12-15 — Own-place verification, direct masks and one-room pilot
+
+- Reviewed `main` at `1f834eb` with the owner's existing research files in place. The tracked phone results
+  remain the first S4 run. Current comparison, controls and working commands are in
+  [living-room verification](../docs/runbooks/living-room-verification.md) and the
+  [experiment guide](../experiments/README.md). The private directory is
+  `out/diagnosis/world2-closeout-20261214/`. The date in the path is UTC at the start of the task.
+- ADR-051 records Q8, the owner's three recon v1 PLY approvals after Codex opened the files locally
+  in SuperSplat 3.10.2, and the binding direct silhouette decision. S5-A10 on this M1 Pro in regular
+  Chrome measured 59.88 fps median, 2.852 s to frame one and 47.085 MB. The refiner's 270/30 rollout
+  split is verified on room's recorded checkpoint and labelled on M5.lpips. Re-scoring the previous
+  evidence gives 21/27 binding IDs and 50/59 distinct scopes including accepted exceptions. The original
+  reports of room, garden and SimRoom were regenerated. The archived phone report remains unchanged.
+- SimRoom saved segmentation versus proxy IDs gave 0.671 median IoU, 13 misses on 64 CPU frames and
+  a minimum of zero. All saved labels replay exactly. Identical geometry gives 1.0. At 256 × 192
+  the discrepancy remains (0.650 median, 13 misses). M3 stays pending. No gate was weakened.
+- ADR-050 preceded the world-frame SH fix. A replay of 71 old phone views gave 23.18 → 26.25 dB.
+  Kept motion and edits under world-fixed lighting. One CPU height/coverage sweep retained C3 B
+  at 0.005. Stored separate one-room predictions on two 24-pair panels and a private field sheet.
+  Connectivity differed on 4,338 of 35,038 common pair-states. Physical accuracy is unlabelled.
+  No second site or viewer variant selector was introduced.
+- The owner authorised a single private free-T4 campaign and allowed the blur warning if the remaining
+  checks passed. All ten passed and 552/610 frames registered. A frozen source manifest
+  `93f1401b4a3e9fb5` covers the local capture and the submitted stages. The private dataset creation
+  first rejected Kaggle's `copyright-authors` value. The successful v1 used `other` with a rights
+  notice. All 189 source and 616 capture files round-tripped exactly. No original clips were uploaded.
+- Build v1 of `f1214` passed both colour checks. The camera-matched CUDA comparison over 69 views gave
+  23.91 → 26.59 dB. The independent interrupted run recovered step 7,000. The shared-prefix A/B state
+  checks were exact but the largest PSNR difference was 0.3338 dB, failing ADR-023. The proxy mask median
+  was 0.49436 against 0.5. After the support adjustment, measuring the exported program gave 0.47215.
+  The 79-object program moved at most 0.0133 mm in a two-second settle. The grid sampled 20 goals on
+  its own seed. The CPU naming stage linked to that exact program and retained all IDs and poses.
+- Local `make check` passed with 1,567 tests and two GPU deselections. A prior run with restricted
+  thread counts changed five S2 floating-point comparisons. The ordinary settings passed with the
+  original references and tolerances. The CPU end-to-end run in a separate workspace passed its
+  single applicable gate. CI 48961624774 passed on the base commit. The changed worktree needs its
+  own clean CI record.
+
+### Further checks on 2026-12-15 (local time)
+
+- Replayed the 64 saved SimRoom states against the fitted proxy. The obstruction filter excluded
+  379 of 1,000 synthetic object points as architecture. Restoring known labels alone reduced binary
+  mask errors from 18,176 to 14,642, while replacing only the seven fixed boxes with known geometry
+  reduced them to 5,180. The original direct evidence stays unchanged. These diagnostic comparisons
+  use synthetic truth and provide no attestation.
+- On phone candidate f1214, reserved every fifth target observation for 23 objects with more than
+  16 remaining views. Direction and mask area helped 15, for a median paired gain of 0.0030. The
+  14 objects reaching 0.50 in each arm and the larger settle movement give little reason to switch.
+  The views were reserved from fitting only. The lifting pass had seen all of them.
+- Straight-line predictions from C3 B and height alone agreed on all 96 original pair-states.
+  Kept the two frozen panels and added 28 distinct targeted cases in the same room, with a separate
+  blind key and field sheets. C3 B and the combined setting differed on 24 of 56 states, partly
+  because the stricter coverage test rejected endpoints. All 224 direct answers replayed in both
+  directions. No measured clearances or external labels have been supplied. The counts are in
+  [the CPU comparison](../docs/results/living_room.cpu-comparison.json).
+- Final code passed local `make check` on Python 3.11.14 (1,577 passed, 2 deselected in 566.13 s)
+  and 3.13.7 (same counts in 425.84 s). Both `e2e-cpu` runs used their own output directories
+  under the private workspace so the existing run remained intact. Each passed its one applicable
+  gate and reproduced all 223 direct mask comparisons exactly. The local viewer checks passed
+  168 tests. Playwright needed its pinned headless shell 1248 alongside the existing 1243, so the
+  test used a run-local cache. All nine SimRoom browser tests and the room corner test passed.
+  The room test covered 592 corners across five frames. A 5 cm test error produced a 9.75 px
+  discrepancy. This smoke test is separate from the real Chrome bench.
+
+### 2026-12-15 — private campaign f1214 and field preparation
+
+- All five private v1 jobs completed once. The [aggregate record](../docs/results/living_room.campaign.json)
+  contains the build, naming, learning, report and independent throughput results. Verified 33 declared
+  outputs, upstream metadata and the eight contributing report stages. The 129 product source files
+  still match the frozen input. Local replay reproduced all four planning arms on 20 common starts
+  and the 20 executed A* controls. Camera poses, frames, field keys and raw results remain in the
+  private run directory. The candidate report is `candidate-acceptance/report.md` there.
+- The initial private Kaggle dataset description inherited an Apache licence reference from project
+  metadata. Codex corrected that description to follow ADR-026. The dataset remained private with
+  licence field `other`. A fresh metadata and payload download confirmed that only the description
+  changed and all five payload hashes matched. The packaging test checks the private rights notice.
+- The learning arm used 300 × 60 frames, 300 complete feature records, and 16,000 predictor steps.
+  M4 passed the registered comparisons at 30.62% latent gain, 0.0918 m pose error, 14/20 goals
+  and critic AUROC 0.8537. No drive position among 896 was on a cell retained by the standard 0.1
+  cut. The blocked-motion head detected zero of 27 fully blocked decisions in the primary rollouts.
+  One goal contributed 24. The rendered position control missed the limit, so the logged photo
+  position at 0.2342 m is pending. Rotation passed at 3.51°.
+- The independent M3 job verified 1,000 × 64, measured 2,921.28 s and used 1.6229 allocated
+  GPU-hours by the gate's convention. The logged normal chain sum is 3.0707 hours, no missing
+  stages. All GPU scripts together took 4.3618 hours on two T4s (8.7237 device-hours). The
+  comparisons and capacity measurement account for work outside the normal chain. No further
+  submission was made.
+- Six additional build logs show different four-decimal losses at step 200 of the independent
+  launches, before interruption. The three common-prefix runs print identical loss at 2,100,
+  different values at 2,200 and diverge on 48/50 observations for each pair. Counts match.
+  Compare the first 200 updates with component hashes before repeating a long quality test.
+- The phone candidate fails M1.resume_psnr and M2.mask_iou, with 18 passes, one accepted depth
+  exception and three pending. The owner asked to leave the new PLY pending. M0.check_green
+  and the shared direct silhouette review also remain open. Replacing only the phone would give
+  20/27 binding IDs and 51/59 distinct checks satisfied including exceptions. Keep the historical
+  phone report intact. Permission to run C3 B does not by itself resolve the §8 opt-in question.
+- All 15 masks on object 64 touched the outer 1% of the image, none reached 0.50 IoU, and the
+  photos did not establish a distinct movable object. Keep its three panels as simulation evidence.
+  On the same original proxy v3, object 20 matched 4,599 points exactly and 24/25 masks reached
+  0.50. A [separate one-metre edit](../docs/results/living_room.observed-edit.json) defined
+  24 additional pairs with a blind R sheet. Coverage alone blocked 372/693 predicted box closures
+  before the edit and both coverage and geometry blocked the rest. All 16 C3 B closures with
+  valid endpoints still had 0.432–0.463 m continuous box clearance. The panel, predictions and
+  summary replayed byte for byte. These discrepancies still need physical measurements.
+- The owner confirmed there is no separate survey. All four panels are unlabelled. The private
+  Vietnamese worksheet `reference/survey/field/guide.html` links two original photos and both
+  CSVs. Local browser checks covered all 24 codes, the coordinates, four blank readings per row,
+  desktop, mobile and print layout with no external requests. Keep the second room and viewer
+  switch on hold. The [verification record](../docs/runbooks/living-room-verification.md)
+  includes the protocol, current counts and next investigations.
+
+### Final local verification, 2026-12-15
+
+- After adding the observed-edit checks, both final `make check` runs passed 1,582 CPU tests and
+  deselected two GPU tests (3.11.14 in 788.54 s of pytest and 3.13.7 in 670.79 s). Both isolated
+  `e2e-cpu` runs passed the one applicable synthetic gate. Replaying their 64 frames reproduced
+  all 223 object-frame counts of the direct review on each Python. This repeatability leaves the
+  observed mask errors and pending human review intact.
+- The four local re-scores and candidate report passed evidence verification. The three generated
+  S1 reports matched their current re-scores apart from the generation timestamp. No archived
+  phone report was changed. The viewer tests, private worksheet check and generated documentation
+  checks passed. The local checks do not satisfy the clean CI requirement. No staging, commit,
+  push, additional campaign or release promotion.
+
+### 2026-12-15 — lightweight review on the M1 Pro
+
+- The owner asked about moving work off Chrome while the Mac is busy. For a review, prefer
+  [selected outputs from completed private jobs](../docs/runbooks/kaggle-run.md#review-a-completed-run-on-a-busy-mac).
+  Use the CLI for remote status and downloads. The S5-A10 reference remains the M1 Pro in regular Chrome.
+- Retrieved only the first rollout's RGB, proxy and metadata from the existing f1214 learning job v1,
+  plus the log returned by the CLI. Both H.264 clips decoded all 60 frames at 256 × 192, 12 fps.
+  The files remain in `out/diagnosis/world2-closeout-20261214/light-review/`. No new GPU job or
+  fresh acceptance run was needed. No browser settings were changed.
+- The owner selected private Kaggle jobs for future heavy work and lightweight review on the
+  Mac. No job was submitted. With permission, lowered the CPU scheduling priority of the active
+  `review-fixes` pytest process (PID 72696) from nice 5 to 15. Verified that it continued running
+  and that its `uv` and `make` parents stayed at nice 5. The change applies to that run only.
+
+## 2026-12-15 — World2 roadmap and engineering onboarding videos
+
+- Created a 6:41 engineering guide and 1:28 roadmap overview under the ignored
+  `out/onboarding-2026-12-15/film/`. Open `Watch.html` for the chapter player, transcript and
+  interactive chair experiment. The portable bundle is `out/onboarding-2026-12-15/World2-Onboarding.zip`.
+- Used the 15 December PRD, specs S1–S8 and current reports. Kept the proposed releases distinct
+  from sign-off and the f1214 comparison separate from the archived phone verdict. The visuals use
+  the Mip-NeRF 360 room benchmark and synthetic SimRoom. No private phone footage was included.
+- Verified both MP4s, all 11,742 frames, chapter timing, English audio with and without music,
+  English and Vietnamese subtitles and 51 simulated chair positions. The CPU lab reproduced both
+  drives (1.50 m and 0.52 m) and the first block at zero-based step 25. All 105 focused tests and
+  `make docs-check` passed. No product code or acceptance evidence changed.
+- For a future refresh, recheck PRD §§6 and 8 and the generated scene verdicts before updating the
+  status screens. Existing release decisions remain open.
+
+## 2026-12-16 — Which position details matter to a navigation decision?
+
+- Reviewed the proposed shared state for VLMs, VLAs, JEPA and simulation. Replayed the frozen
+  f1214 inputs locally. The private note, CPU scripts and aggregates are in the ignored directory
+  `out/diagnosis/state-resolution-20261216/`. No product code, acceptance files or defaults changed.
+- Across 1,729 commands on the same 20 goals in four arms, substituting cell centres missed 77 of
+  154 commands with at least one refused substep. With correct cell and yaw, translating the whole
+  cell certified 1,370 clear commands under the grid rule. Of 359 unresolved commands, 205 went
+  through at the recorded position. With exact positions already in memory, the Python cell test
+  plus fallback took 9.55 µs per command versus 4.86 µs directly. These are correlated simulation
+  samples and local function timings. They supply no physical labels or end-to-end latency estimate.
+- Replay reproduced the aggregate JSON byte for byte. Both scripts passed Ruff and mypy. The
+  remaining question is whether a measurement worth acquiring changes a decision on held-out routes.
+  The independent object 20 survey on the earlier v3 reconstruction is still pending.
+
+## 2026-12-16 — World state research and proposed implementation roadmap
+
+- Wrote the Vietnamese research study in `docs/08-decision-sufficient-world-state.md` and its
+  implementation proposal in `docs/09-world-state-roadmap.md`. The README links both. The
+  offline diagram in `docs/diagrams/world2-decision-loop.html` shows the proposed evidence,
+  constraint and feedback paths. The W codes belong only to the proposal.
+- Added `docs/results/living_room.decision-state.json` with aggregate counts and hashes only.
+  Reconstructing the union of independently inflated masks on f1214 located 148 first refusals
+  in geometry alone and 6 in coverage alone. These counts condition on the drives that were
+  executed. Widening each side of the cell by 5 cm and allowing 5 degrees of initial heading
+  error reduced whole-cell certificates from 1,370 to 919 in the hypothetical sensitivity test.
+- The PDF and the reproducibility bundle live under ignored `out/world2-research-20261216/`.
+  Replayed both reports from the unpacked bundle byte for byte. Independent repeat medians were
+  4.96 and 9.46 microseconds per command for direct and adaptive checks on this machine. Checked
+  all 34 PDF pages, internal links, the standalone example, diagram geometry and `make docs-check`.
+- Next proposed work is a CPU-only replay and read-only decision record on synthetic cases.
+  The original v3 survey still needs independent measurements. No release, viewer, second-room
+  or GPU decision changed. Product code, acceptance evidence and defaults were left alone.
+
+## 2026-12-16 — World2 scope review and go-to-market options
+
+- Compared the original project at `a7c3664` with ADR-016, ADR-022, the PRD and the proposed
+  world-state research. The private brief is in
+  `out/strategy-2026-12-16/output/pdf/World2-Scope-and-GTM.pdf`. The buyers, pilot and targets
+  are proposals. No acceptance criterion, release decision or permission changed.
+- [Mundo](https://github.com/Luo-Yihang/Mundo) now reports a 30 November inference-code and
+  weights release. Recheck the PRD §2 availability assumption before planning a comparison.
+  No head-to-head run or customer outreach took place.
+- Replayed the SimRoom chair exercise locally (1.50 m before, 0.52 m after). Reviewed all
+  four rendered pages and checked the eleven embedded web links and four bookmarks.
+
+## 2026-12-16 — 360° installation and phone contributions
+
+- Reviewed the [Mundo study](https://arxiv.org/html/2611.37932v1) and released view sampler,
+  [Scaniverse guidance](https://www.nianticspatial.com/en/blog/scaniverse) and Niantic's
+  historical crowd mapping figures. The proposal separates a managed baseline from reviewed
+  phone reports. Cross-device map updates and independent physical accuracy remain untested.
+- Checked the proposed 120 × 12 unmasked S6 input order. Selecting 48 evenly spaced images
+  picks 48 distinct panoramas. This tests indices only, with no Mundo inference or new capture.
+- Saved the private brief and offline economics model under `out/strategy-2026-12-16/output/`.
+  Inspected the four rendered pages and 15 source links, tested the calculator at mobile and
+  desktop widths, checked the printed view and CSV and cross-checked 500 scenarios.
+- A future same-zone comparison would need an independent reference and authorization.
+  No product, release, viewer, second-room or GPU decision changed.
+
+## 2026-12-16 — Capture roadmap, PRD and specifications
+
+- Recorded the owner's installation priority in ADR-052. The proposed v1.0 combines the
+  existing S1–S5 requirements with a managed 360° installation under S6. The S4 flat phone
+  control retains its own evidence. Direct raw import stays v1.1 P1.
+- Added [S6b](../docs/specs/S6b-phone-at-scale.md) for v1.1. Staff can set up a smaller
+  site by phone alone or check a known zone against an approved 360° or phone revision.
+  The pilot compares installation methods in the same zone, then evaluates repeat checks,
+  reviews, rollback, actual visits and cost per verified outcome. FR-F5 still needs a
+  different physical place. The S7/S8 research scope stays in v2.0.
+- Updated the [roadmap](../docs/04-roadmap-and-risks.md), [PRD](../docs/05-prd.md),
+  evaluation protocol, guide and release references. The historical M0–M6 table, gate
+  definitions, measured results and generated scoreboard are unchanged.
+- `make docs-check` and `git diff --check` passed. All 336 focused CPU tests passed across
+  docs sync, gates, pre-flight, registration, lens handling and acceptance reporting. Checked
+  Markdown tables and links, the S6 YAML and JSON examples, the S6b counting example and
+  traceability of both P0 requirement sets to their proposed checks.
+- Next, use synthetic fixtures for the S6 projection and grouping tests. Q11 concerns
+  eligible footage and independent measurements. Q17 covers pilot conditions before field
+  work. Keep the original v3 object 20 survey first, separate from the object 64 simulation.
+  No product code, release verdict, field permission, second-room hold, viewer hold or GPU
+  authorization changed.
+
+## 2026-12-16 — World2 videos for the 360° installation and phone rollout
+
+- Updated the 1:57 product roadmap and 9:58 engineering guide in the ignored
+  `out/onboarding-2026-12-16/film/`. Open `Watch.html` for both cuts or use
+  `out/onboarding-2026-12-16/World2-Onboarding.zip` offline. The December 15 cuts remain intact.
+- Followed ADR-052 and PRD §§6 and 8. The proposed v1.0 S6 installation uses a trained
+  operator and a stitched 360° walk. The S4 flat phone control has separate evidence.
+  S6b in v1.1 covers staff phone setup at a second site and reviewed changes against an
+  approved 360° or phone revision. The comparison of both methods in one zone and the
+  repeat-visit cost example are illustrative. S7 and S8 stay in v2.0.
+- Rebuilt the transcript, first-day guide, English narration, score and English and Vietnamese
+  subtitles. Added an offline panorama split exercise. SimRoom supplies the new camera views.
+  The Mip-NeRF 360 benchmark and aggregate phone metrics provide no S6 installation evidence.
+- Decoded all 17,168 frames and checked native playback, both audio mixes, the four subtitle
+  tracks, all 11 chapter jumps and the extracted archive. Tested all eight split assignments.
+  All 51 chair positions matched the CPU simulator. The 245 focused CPU tests passed.
+- For the next update, revisit S6-A5, the permitted footage and scale checks in Q11 and
+  the S6b pilot conditions in Q17. No product code, approvals or acceptance results changed.
+
+## 2026-12-16 — S6 implementation order and split check
+
+- Checked the current `ColmapDataset` split in memory with 120 synthetic panorama IDs and 12
+  consecutive view names per ID. With the default stride of 8, all 120 IDs appeared in both
+  training and validation. Applying the same stride to the IDs in a separate calculation
+  gave 105 training panoramas, 15 validation panoramas and zero overlap. Both partitions
+  kept 1,260 training views and 180 validation views. This checks indexing only.
+- Proposed first implementation under [S6 §8](../docs/specs/S6-360-footage.md#8-build-order)
+  covers projection routing, the synthetic view cutter and source identity (A1–A3), with
+  the overlap case as a regression test for A5. The independent object 20 measurement and
+  Q11 footage decision remain open. No product implementation, field work or GPU run began.
+
+## 2026-12-16 — Five capture sprints and Kaggle offload
+
+- Linked the proposed [five-sprint plan](../docs/superpowers/plans/2026-12-16-capture-sprints.md)
+  from the roadmap. The [S6 installation tasks](../docs/superpowers/plans/2026-12-16-s6-installation.md)
+  and [S6b phone pilot](../docs/superpowers/plans/2026-12-16-s6b-phone-pilot.md) map 21 P0
+  requirements to 22 acceptance criteria. Checked the references, links and task coverage.
+- Prefer private Kaggle T4s for GPU stages and private CPU workers for heavy CPU work.
+  Keep focused tests, privacy, local M0 evidence and the reference Chrome check on the Mac.
+  Rendered nine default and nine proposed scripts offline with placeholder pins. The proposed
+  chain selects six T4 stages and three CPU stages. Override the default capture and evaluation
+  inputs to omit benchmark data and optional refiners. The current uploader takes HEAD only.
+- Start with S6-A1–A3 on synthetic input and the A5 regression fixture. Prepare task C1 for
+  validating candidate changes remotely in parallel. The worker has yet to be built or timed.
+  The object 20 survey, Q11 export and Q17 pilot decisions remain open. No product code,
+  upload, job launch, field work, spending or release decision resulted from this review.
+
+## 2026-12-16 — Review of installation and phone pilot exits
+
+- Drafted [ADR-053](DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16) and
+  aligned the [closure plan](../docs/04-roadmap-and-risks.md#what-happens-next), PRD,
+  evaluation plan, specs and sprint plans. All four rulings remain proposed. The stored
+  phone report and f1214 stay separate. Verified the external publication and capture guidance.
+- Proposed one internal measured zone, paired A* reporting in v1.0 and latent comparison
+  in v1.1. A complete negative pilot can support a decision against expansion. Missing
+  evidence or a safety failure blocks exit. The opening tolerance needs review.
+- Next, review the isolated diff under `out/review/adr-053/` and resolve Q10, Q11 and Q17.
+  Original v3 object 20 (date: owner to set), the second room and viewer holds remain open.
+  No code, results, gates, permissions or release decisions changed.
+
+## 2026-12-16 — ADR-053 follow-up review
+
+- Reproduced the synthetic doorway refusal at 0.82 m. The proposed opening
+  tolerance still lacks a derivation. Updated the stored phone displacement note and requested rulings on the
+  exception count, pilot restarts and v1.0 blockers. D1–D7 remain proposed. See
+  `out/review/adr-053-r2/`. No field or GPU run was authorized.
+
+## 2026-12-16 — ADR-054: the owner accepts ADR-053
+
+- The owner answered "accept as recommended, yes to a third exception, then commit". Recorded as
+  [ADR-054](DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)
+  with a note under ADR-053. PRD Q10 is answered. Aligned CLAUDE.md, README, the PRD, the roadmap,
+  the evaluation plan, S2, S3, S6, S6b, the glossary, `docs/09` and the three sprint plans.
+- Added two points ADR-053 left out. Keeping S4 probably means using the C3 B exception. ADR-035
+  names two further routes for FR-C5.
+- Open: the date of the object 20 survey, which did not come with the ruling, then the D5
+  diagnoses, the D6 worst-view inspection and the CPU study of door-width passages. Q11 and the
+  rest of Q17 remain open. No spec, threshold, run or spending was accepted or authorized.
+- The documentation commit includes the result records it links to, except the viewer bench page
+  (`docs/results/viewer.json`, `viewer.md`): its renderer and test are code changes and go together.
+  The code, tests, configs, kernels and experiments of the earlier sessions stay uncommitted.

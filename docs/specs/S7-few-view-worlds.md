@@ -1,7 +1,7 @@
 # S7 — Few-view worlds (roadmap step 7)
 
 - **Status:** proposed 2026-11-14 (ADR-022); release v2.0; not started. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-12-16 (boundary with dense phone capture and reference lengths)
 - **Related:** `docs/05-prd.md` (FR-I1 … FR-I10, NFR-1, NFR-8, NFR-9), `docs/04-roadmap-and-risks.md` (§4), `docs/specs/S1-audited-baseline.md` (gate register), `docs/specs/S4-phone-capture.md` (scale check), `docs/specs/S8-single-image-worlds.md` (completion), `memory/DECISIONS.md` (ADR-006, ADR-011, ADR-022)
 
 ## 1. Intent
@@ -10,6 +10,10 @@ Today a world needs a dense capture: one or two hundred frames from a slow walk.
 only be photographed a few times. **A handful of photos goes in; a world comes out that is usable
 where the photos looked and blocked where they did not.** This step measures and labels what was
 not seen. It does not invent it; that is S8.
+
+A [targeted phone check](S6b-phone-at-scale.md) starts with an approved site and tests an
+observation against that revision. S7 instead studies how to build a new world from sparse
+inputs. Its estimates cannot close a missing measurement on an installed site.
 
 ## 2. Where things stand
 
@@ -230,7 +234,8 @@ Targets for the reported rows are proposed from the first ladder and settled by 
 ### 6.8 Metric scale
 
 - With `camera_height_m`, the floor alignment sets the scale as for a dense capture.
-- With a declared length instead, two marked points set it, as in S4 §6.6.
+- With a declared length instead, two marked points set it. A length used to set scale
+  cannot also verify it. S4 §6.6 requires an independent reference.
 - With neither, the world is labelled `unscaled` in the manifest, the report and the results page,
   and `S7.scale_error` is `pending`.
 - Against the dense reference the scale should agree within 10 % `[estimate]`.

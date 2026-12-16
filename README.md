@@ -1,6 +1,6 @@
 # world2 — a customized world model from photos of one place
 
-`world2` turns a handful of photos (or a video) of a real place into an **explicit, persistent,
+`world2` turns a dense set of photos (or a video) of a real place into an **explicit, persistent,
 editable world** you can look around in, modify, and simulate: a Gaussian-splat reconstruction for
 appearance, a **scene program** (objects, poses, sizes, mass, friction, mobility) for state, MuJoCo
 for physics, a splat compositor for photoreal video, and a **JEPA latent predictor** trained on the
@@ -10,12 +10,32 @@ It is an open-source re-think of [Mundo: Customized World Model](https://mundo-w
 (NTU MMLab + ACE Robotics, Oct 2026) built from COLMAP, 3D Gaussian Splatting (gsplat), SAM 2,
 MuJoCo and V-JEPA 2, sized to train on Kaggle's free T4 GPUs. See `docs/00-mundo-analysis.md` for the
 analysis and `docs/01-architecture.md` for the design.
+The [research study in Vietnamese](docs/07-spatial-intelligence-research.md) examines how to verify
+whether a robot can still pass through a doorway after someone moves a chair in the reconstructed room.
+The [follow-up study](docs/08-decision-sufficient-world-state.md) asks how much state a decision needs
+and tests that question on recorded simulated drives. Its [implementation roadmap](docs/09-world-state-roadmap.md)
+separates CPU experiments, independent room measurements and later model comparisons. Both are proposals in Vietnamese.
 
 ```
 photos ─► COLMAP ─► gsplat ─► SAM2 masks ─► object Gaussians + boxes ─► scene_program.json ─► MuJoCo
       ─► rollouts ─► one-call splat compositor (rgb / depth / proxy / seg) ─► V-JEPA 2 latents
       ─► action-conditioned predictor ─► CEM planner + prediction-energy critic
 ```
+
+## Capture roadmap
+
+**Last updated** — 2026-12-16 · [Accepted allocation](memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)
+
+The [product roadmap](docs/04-roadmap-and-risks.md#product-roadmap) and [PRD](docs/05-prd.md)
+define three releases. The [current phone guide](docs/runbooks/phone-capture.md) covers the
+flat engineering trial. The first two product workflows below still need implementation and
+field evidence.
+
+| Release | Workflow |
+|---|---|
+| v1.0 | [One measured zone](docs/specs/S6-360-footage.md) internally for the project owner. The living-room installation needs a stitched 360° walk, scale check, private replay and coverage gaps. Require the separate flat phone control and an A* report before and after an edit. |
+| v1.1 | Invited staff [set up a small site by phone and check revisions](docs/specs/S6b-phone-at-scale.md). Compare latent planning with A* on edits. A complete, safe pilot can record a negative decision. Expand only at the agreed quality with fewer visits and lower cost per verified outcome. |
+| v2.0 | Explore few-view and single-image worlds. Label generated content separately from observed evidence. |
 
 ## Status
 
@@ -35,14 +55,21 @@ was ruled on 2026-12-11 by ADR-048, accepted, and no S4 gate became binding). Th
 (ADR-043) `M4.planning` is judged only on 20 completed goals, so a report made again from the same evidence would
 read that gate `pending` (not measurable: 0 of 20 goals completed), not `fail`. Two gates read `exception`
 under protocols the owner accepted, with the default result kept beside them: `M1.resume_psnr` (shared-prefix,
-ADR-023) and `M3.depth_alignment` (dense profile, ADR-024; `docs/03-eval-plan.md` §2). What is still pending waits on
-the owner (the `M1.ply_opens` attestation, a decision on `M3.silhouette_alignment`) or, on garden, on runs not yet
-made (resume, throughput). The logged gate `M2.settle_displacement` (ADR-048) reads `fail` on room (0.3844 m) and
-`pass` on garden; being logged, it changes no status. `M0.check_green` passes on room and garden for the commit
-`f977b87` (the merge of PR #17; CI run 48950746406 of that commit on `main` is green, recorded with
-`make check-record`); it counts only while that commit is HEAD at report time, so a report made at a later commit
-reads it `pending` until a new record is made. The commit that carries these reports is itself later than
-`f977b87`, so the next report needs a new record.
+ADR-023) and `M3.depth_alignment` (dense profile, ADR-024; `docs/03-eval-plan.md` §2).
+On 2026-12-14 the owner approved all three original PLY checks. The phone column still shows the first
+run. The [current review](docs/runbooks/living-room-verification.md) separates that record from its
+re-score and explains the colour fix, the C3 B decision and the single-room study. The direct SimRoom
+silhouette check remains binding and found discrepancies. Garden still needs resume and throughput.
+The CI record covers `f977b87`, so `M0.check_green` is pending on the later worktree. The
+[Chrome viewer measurement](docs/results/viewer.md) meets S5-A10 on the owner's M1 Pro Mac.
+
+**15 December phone comparison.** The [private candidate](docs/results/living_room.campaign.json)
+ran from capture to report on unchanged product code. It reached **14/20 goals** and rendered
+1,000 × 64 frames in **1.623 allocated GPU-hours**. All 896 sampled drive positions were on floor
+excluded at the standard coverage cut. Restart PSNR and mask agreement missed their limits.
+The [comparison and next tests](docs/runbooks/living-room-verification.md#10-acceptance-and-next-decisions)
+are separate from the archived phone column below.
+
 The milestone run of 2026-11-09 is kept below as history. See `memory/SESSION_LOG.md` for the day-by-day log and
 `docs/04-roadmap-and-risks.md` for what comes next.
 
@@ -89,10 +116,10 @@ Generated by `uv run world2 docs-sync` from `docs/results/*.acceptance.json`; do
 |---|---|---|---|---|
 | `M0.smoke_ok` | true · pass | true · pass | true · pass | not in scope |
 | `M0.smoke_minutes` | 81.78 · pass | 81.78 · pass | 81.78 · pass | not in scope |
-| `M0.check_green` | — · pending | true · pass | true · pass | not in scope |
+| `M0.check_green` | — · pending | — · pending | — · pending | not in scope |
 | `M1.psnr` | 27.63 · pass | 25.08 · pass | 31.87 · pass | not in scope |
 | `M1.ssim` | 0.9298 · pass | 0.802 · pass | 0.9375 · pass | not in scope |
-| `M1.ply_opens` | — · pending | — · pending | — · pending | not in scope |
+| `M1.ply_opens` | — · pending | true · pass | true · pass | not in scope |
 | `M1.colmap_position` | 0.0009841 · pass · via simroom | 0.0009841 · pass · via simroom | 0.0009841 · pass · via simroom | 0.0009841 · pass |
 | `M1.colmap_rotation` | 0.01668 · pass · via simroom | 0.01668 · pass · via simroom | 0.01668 · pass · via simroom | 0.01668 · pass |
 | `M1.resume_steps` | — · pending | — · pending | true · pass | not in scope |

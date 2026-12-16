@@ -1,12 +1,16 @@
 # Runbook — browser viewer (build, export, serve, bench)
 
-- **Status:** written with S5 Task 9; the room bench is not taken yet (owner step; reference device provisional)
-- **Last updated:** 2026-11-18
+- **Status:** S5-A10 measured on the owner’s reference device (ADR-051)
+- **Last updated:** 2026-12-15 (video review from T4)
 - **Related:** `docs/specs/S5-browser-viewer.md`, `docs/01-architecture.md` §10, `docs/results/viewer.md`, `Makefile`
 
 All commands run from the repo root. The viewer is served from `127.0.0.1` only. The default paths of
 `world2 viewer` (`export --out`, `serve --scene`, `bench-record --out`, `results --json/--out`, `schema --out`) are
 under the repository root wherever the command runs; a path you pass is taken as given.
+
+For a quick visual check on a busy machine, [download a rendered clip and its matching proxy](kaggle-run.md#review-a-completed-run-on-a-busy-mac)
+from the completed private T4 run. The clips can play without Chrome. Reserve the full bundle for
+interactive work and the benchmark.
 
 ## 1. Set up and build
 
@@ -109,8 +113,9 @@ uv run world2 viewer results
 file that is not JSON or lacks a field, naming the file and the field (exit 2, nothing written).
 It merges the machine model, the OS, the sizes and today's date (`recorded`) into
 `docs/results/viewer.json`; `results` renders `docs/results/viewer.md`, dated by the newest `recorded`. Never edit either by hand; a test keeps the page equal to its JSON.
-Thresholds (>= 30 fps, first frame <= 10 s, bundle <= 100 MB) are `[estimate]`; the reference device
-is provisional until the owner confirms it (PRD §11 Q8).
+The reference device is the owner's Apple M1 Pro MacBookPro18,3 with regular Google Chrome (PRD §11 Q8).
+The [room result](../results/viewer.md) meets all three `[estimate]` targets of median ≥ 30 fps,
+first frame ≤ 10 s and bundle ≤ 100 MB. Check the WebGL renderer and the full bundle hash on each repeat.
 
 ## 5. Node-free check (S5-A11)
 
@@ -126,7 +131,7 @@ env -i HOME="$HOME" PATH="$UVDIR:/usr/bin:/bin" sh -c '
 
 ## 6. Owner items
 
-- Take the bench on the reference device and confirm the device (S5-A7, PRD §11 Q8).
+- Re-benchmark when changing device, renderer or bundle. Keep prior measurements under their own hashes.
 - CI does not run `make docs-check`; adding it means editing `.github/` (owner).
 - CI runs `make viewer-check` only (no browser e2e, no docs-check), so S5-A7, A8 and A9 rest on local runs
   (`make viewer-e2e`, `make viewer-e2e-room`).

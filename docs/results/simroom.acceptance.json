@@ -115,9 +115,9 @@
     }
   ],
   "generated": {
-    "commit": "f977b87c0f7fb63a914855fc2dbeed634538815b",
-    "dirty": false,
-    "when": "2026-12-12T08:53:57+00:00"
+    "commit": "1f834ebd1d37f63392e15622f5d79a3046b0c1b2",
+    "dirty": true,
+    "when": "2026-12-14T15:54:01+00:00"
   },
   "not_in_scope": [
     {

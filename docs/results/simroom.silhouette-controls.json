@@ -1,0 +1,44 @@
+{
+  "renderer": "CpuSplatRenderer",
+  "replayed_frames_exact": 64,
+  "review_sha256": "aa8be204c1159798679f9f0234c70273964f99ebf39389ea155203365422e8d9",
+  "scene": "simroom",
+  "schema": "world2.silhouette-controls/1",
+  "spacing": 0.2,
+  "variants": {
+    "same_boxes": {
+      "exact": 222,
+      "frames": 64,
+      "max_proxy_mae": 0.01210737694054842,
+      "median_iou": 1.0,
+      "missed": 0,
+      "object_frames": 222,
+      "pooled_iou": 1.0,
+      "run_sha256": {
+        "r00000": "409c43d83248f9d07747fb634289dc84bb6562eb98a538bead4e556aa81fc4be",
+        "r00001": "c614e920635436dd5d717d275c5dcdf51021d45cffe3a9a987c52931cad66289",
+        "r00002": "5fc49ac6ecc706eb8b02670aece9968d60c55b3ef5819ca58c690fd5d09578e0",
+        "r00003": "be68ad8075b32cbcd809ae5b7bfc58473fbc98d2cd87ea79b54106c137bdd100"
+      },
+      "spurious": 0,
+      "worst_iou": 1.0
+    },
+    "same_poses_256": {
+      "exact": 3,
+      "frames": 64,
+      "max_proxy_mae": 0.0072095924988389015,
+      "median_iou": 0.6499600957701517,
+      "missed": 13,
+      "object_frames": 223,
+      "pooled_iou": 0.761371861299967,
+      "run_sha256": {
+        "r00000": "aa9f0e5af4e7b206256a30841686bc0ac050347c31fe7f5aa8200b8d53fbe2db",
+        "r00001": "534b38e2471c6d192c73154eb46f8e4900531abbd6b6a1182e2e1b9362224ee4",
+        "r00002": "b7d9e9ea9cea78fe6110f190db3445410bbe20865548bfeaf824028486ec6945",
+        "r00003": "1e7a8ee26b87234bae6c7997110efe88bcefe2d61966fc4fcefadc7a34969b0f"
+      },
+      "spurious": 1,
+      "worst_iou": 0.0
+    }
+  }
+}

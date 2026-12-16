@@ -1,0 +1,220 @@
+{
+  "diagnostic_only": true,
+  "inputs": {
+    "cameras.json": "7eccd68575961adebb6d31ae01b608c7a8848a33c1c21986dd48b82b60a76be0",
+    "masks.json": "5a90cffab4c3aca9970739e182fb513bf3ab826e98d6d18ce76c4f74dfb0f40e",
+    "masks.npz": "fa8aef46ad3b2c356b2909bfc748209036573f4b9292a031a8b368ff88544b56",
+    "scene_program.json": "c80fdc45220dc9ab57be49c408f301c227d793b3c3b76de5629a19c5fa042fe1",
+    "splats.pt": "60438700c4d2d08998323cd4ffaddf17580465b9e64fc02e86da5ea6988a2583"
+  },
+  "mask_replay": {
+    "20": {
+      "iou_at_least_half": 24,
+      "max_iou": 0.8168021680216803,
+      "mean_iou_all_observations": 0.6553115745000325,
+      "observations": 25,
+      "points": 4599,
+      "within_one_percent_of_edge": 6
+    },
+    "64": {
+      "iou_at_least_half": 0,
+      "max_iou": 0.40690188431863644,
+      "mean_iou_all_observations": 0.18133690462190202,
+      "observations": 15,
+      "points": 153,
+      "within_one_percent_of_edge": 15
+    }
+  },
+  "pair_census": {
+    "box_closures_with_5cm_margin": 18749,
+    "c3b_after_on_valid_grid_closures": {
+      "both": 0,
+      "coverage_only": 0,
+      "geometry_only": 16,
+      "neither": 0
+    },
+    "c3b_before_on_valid_box_closures": {
+      "both": 321,
+      "coverage_only": 372,
+      "geometry_only": 0,
+      "neither": 0
+    },
+    "c3b_closes_with_continuous_clearance_over_40cm": 22,
+    "pairs": 77252,
+    "post_edit_box_distance_on_valid_grid_closures_m": {
+      "max": 0.46279189034588863,
+      "median": 0.4426862558653141,
+      "min": 0.4324955408994345
+    },
+    "predicted_box_closures": {
+      "c3b": 0,
+      "combined": 0,
+      "coverage": 0,
+      "height": 0
+    },
+    "straight": {
+      "c3b": {
+        "closes": 22,
+        "closes_with_valid_endpoints": 16,
+        "opens": 0,
+        "opens_with_valid_endpoints": 0,
+        "pass_after": 91,
+        "pass_before": 113,
+        "valid_in_both": 5848
+      },
+      "combined": {
+        "closes": 0,
+        "closes_with_valid_endpoints": 0,
+        "opens": 0,
+        "opens_with_valid_endpoints": 0,
+        "pass_after": 0,
+        "pass_before": 0,
+        "valid_in_both": 740
+      },
+      "coverage": {
+        "closes": 0,
+        "closes_with_valid_endpoints": 0,
+        "opens": 0,
+        "opens_with_valid_endpoints": 0,
+        "pass_after": 0,
+        "pass_before": 0,
+        "valid_in_both": 0
+      },
+      "height": {
+        "closes": 392,
+        "closes_with_valid_endpoints": 199,
+        "opens": 49,
+        "opens_with_valid_endpoints": 36,
+        "pass_after": 3022,
+        "pass_before": 3365,
+        "valid_in_both": 20890
+      }
+    },
+    "strata_on_valid_subset": {
+      "both_blocked": 2040,
+      "both_clear": 91,
+      "both_decline": 2225,
+      "box_closes": 693,
+      "different": 12,
+      "grid_closes": 16
+    },
+    "survey_reverse_checks": 192,
+    "valid_all_grids_both_states": 0,
+    "valid_c3b_height_both_states": 5848
+  },
+  "panel": {
+    "counts": {
+      "c3b": {
+        "direct": 12,
+        "executed": 23,
+        "routed": 24,
+        "valid_endpoints": 48
+      },
+      "combined": {
+        "direct": 0,
+        "executed": 0,
+        "routed": 0,
+        "valid_endpoints": 0
+      },
+      "coverage": {
+        "direct": 0,
+        "executed": 0,
+        "routed": 0,
+        "valid_endpoints": 0
+      },
+      "height": {
+        "direct": 20,
+        "executed": 25,
+        "routed": 26,
+        "valid_endpoints": 48
+      }
+    },
+    "measurements_sha256": null,
+    "panel_sha256": "ce3123e10789bf4581acffaf1d729305cdb03acbf0332d9c7c8fcbe39af3a7ca",
+    "predictions_sha256": "7265e1e18b1d5d8edab07af1de17206748bbb79ebe8051d44d1a6a2392434cd4",
+    "settle": {
+      "after": {
+        "final_penetration_m": 3.7329925287765686e-05,
+        "max_displacement_m": 1.4886295183706653,
+        "moved_target_m": 1.331269782912674e-05
+      },
+      "before": {
+        "final_penetration_m": 3.7329925287765686e-05,
+        "max_displacement_m": 1.4886295183706653,
+        "moved_target_m": 1.3312697828457348e-05
+      }
+    },
+    "states": 48,
+    "straight_corridors": {
+      "c3b_vs_combined": {
+        "a_false_free": null,
+        "a_only_correct": null,
+        "b_false_free": null,
+        "b_only_correct": null,
+        "both_correct": null,
+        "both_wrong": null,
+        "cases": 48,
+        "different": 12,
+        "labelled": 0
+      },
+      "c3b_vs_coverage": {
+        "a_false_free": null,
+        "a_only_correct": null,
+        "b_false_free": null,
+        "b_only_correct": null,
+        "both_correct": null,
+        "both_wrong": null,
+        "cases": 48,
+        "different": 12,
+        "labelled": 0
+      },
+      "c3b_vs_height": {
+        "a_false_free": null,
+        "a_only_correct": null,
+        "b_false_free": null,
+        "b_only_correct": null,
+        "both_correct": null,
+        "both_wrong": null,
+        "cases": 48,
+        "different": 8,
+        "labelled": 0
+      },
+      "coverage_vs_combined": {
+        "a_false_free": null,
+        "a_only_correct": null,
+        "b_false_free": null,
+        "b_only_correct": null,
+        "both_correct": null,
+        "both_wrong": null,
+        "cases": 48,
+        "different": 0,
+        "labelled": 0
+      },
+      "height_vs_combined": {
+        "a_false_free": null,
+        "a_only_correct": null,
+        "b_false_free": null,
+        "b_only_correct": null,
+        "both_correct": null,
+        "both_wrong": null,
+        "cases": 48,
+        "different": 20,
+        "labelled": 0
+      },
+      "height_vs_coverage": {
+        "a_false_free": null,
+        "a_only_correct": null,
+        "b_false_free": null,
+        "b_only_correct": null,
+        "both_correct": null,
+        "both_wrong": null,
+        "cases": 48,
+        "different": 20,
+        "labelled": 0
+      }
+    }
+  },
+  "schema": "world2.observed-edit/1",
+  "shift_x_m": 1.0,
+  "target": 20
+}
