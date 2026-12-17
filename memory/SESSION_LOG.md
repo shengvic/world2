@@ -2902,3 +2902,7 @@ in this tree (ADR-036).]
 - Open: the licence of the Mip-NeRF 360 benchmark images shown in `docs/results/` has not been
   checked. The reading of PRD Q14 in ADR-055 is the orchestrator's and awaits the owner. The date
   of the object 20 survey is still to be set.
+- CI then failed on both branches at the `check (3.13)` type check, in code neither branch touches:
+  CI installs the newest packages, and mypy 2.5.0 rejects three `.max()` calls in
+  `src/world2/proxy/planes.py`. Fixed as its own change (PR #22, `np.max`, same values) and merged
+  into both branches. CI still installs without the lock file, so the next release can do the same.
