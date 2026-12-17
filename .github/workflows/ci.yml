@@ -17,10 +17,14 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
-      - name: Install (CPU torch)
+      - name: Install from uv.lock (CPU torch)
+        # uv.lock pins torch from PyPI, which on Linux is the CUDA build. So the lock is exported as
+        # constraints: every version comes from uv.lock, and --torch-backend=cpu picks the CPU wheel of
+        # the same torch. --locked fails the job when uv.lock no longer matches pyproject.toml.
         run: |
           uv venv --python ${{ matrix.python }}
-          uv pip install --torch-backend=cpu -e . --group dev
+          uv export --locked --no-hashes --no-emit-project --group dev --format requirements.txt -o "$RUNNER_TEMP/uv-lock-constraints.txt"
+          uv pip install --torch-backend=cpu -e . --group dev --constraints "$RUNNER_TEMP/uv-lock-constraints.txt"
       - name: Lint
         run: make lint
       - name: Type check
