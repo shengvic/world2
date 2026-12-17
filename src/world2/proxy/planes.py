@@ -374,15 +374,15 @@ def _peak(
     if edges.size < 3:
         return None
     h, e = np.histogram(values, bins=edges)
-    if h.size == 0 or h.max() < min_count:
+    if h.size == 0 or np.max(h) < min_count:
         return None
     if mode == "outermost":
-        ok = np.nonzero(h >= max(min_count, 0.5 * h.max()))[0]
+        ok = np.nonzero(h >= max(min_count, 0.5 * np.max(h)))[0]
         i = int(ok[-1])
     else:
         i = int(np.argmax(h))
         others = np.concatenate([h[: max(i - 1, 0)], h[i + 2 :]])
-        if others.size and h[i] < 3 * max(float(others.max()), 1.0):
+        if others.size and h[i] < 3 * max(float(np.max(others)), 1.0):
             return None
     return float((e[i] + e[i + 1]) / 2)
 
