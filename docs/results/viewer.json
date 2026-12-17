@@ -1,4 +1,51 @@
 {
-  "entries": [],
+  "entries": [
+    {
+      "bench": {
+        "browser": {
+          "brands": [
+            {
+              "brand": "Chromium",
+              "version": "158"
+            },
+            {
+              "brand": "Not.A/Brand",
+              "version": "24"
+            },
+            {
+              "brand": "Google Chrome",
+              "version": "158"
+            }
+          ],
+          "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+        },
+        "bundle_hash": "614e648a74512ddcbab2b2ff0feae85abbac163dc53ad07fd7737f72632b10ba",
+        "device_pixel_ratio": 2,
+        "duration_s": 10,
+        "first_frame_s": 2.852199999999255,
+        "gaussians": 600000,
+        "median_fps": 59.88023952095874,
+        "p1_low_fps": 29.940119760478552,
+        "schema": "world2.viewer-bench/1",
+        "webgl_renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)",
+        "window": {
+          "innerHeight": 798,
+          "innerWidth": 1430
+        }
+      },
+      "bundle": {
+        "bytes_all": 47085019,
+        "bytes_data_only": 42332465,
+        "bytes_viewer": 3335036,
+        "hash": "614e648a74512ddcbab2b2ff0feae85abbac163dc53ad07fd7737f72632b10ba",
+        "scene": "mipnerf360_room"
+      },
+      "device": {
+        "machine": "MacBookPro18,3",
+        "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O"
+      },
+      "recorded": "2026-12-14"
+    }
+  ],
   "schema": "world2.viewer-results/1"
 }

@@ -18,6 +18,7 @@ import torch
 from world2.common.io import load_torch, save_torch
 
 SH_C0 = 0.28209479177387814
+WORLD_SH_FRAME = "world2.world-sh/1"
 
 
 def quat_normalize_t(q: torch.Tensor) -> torch.Tensor:
@@ -137,22 +138,42 @@ class GaussianSet:
     def by_object(self, object_id: int) -> GaussianSet:
         return self.subset(self.object_ids == object_id)
 
-    def transformed(self, T: np.ndarray | torch.Tensor) -> GaussianSet:
-        """Apply a 4x4 rigid or similarity transform (world ← local): means, orientations and, for a
-        uniform scale ``s`` (``det(R) = s³``), the Gaussian extents."""
+    def aligned_to_world(self, T: np.ndarray) -> GaussianSet:
+        """Bake a reconstruction into a versioned proxy. Only call on the original recon output."""
+        if "sh_frame" in self.meta:
+            raise ValueError("splat set already has a colour frame; align the original reconstruction")
+        result = self.transformed(T)
+        result.meta["sh_frame"] = WORLD_SH_FRAME
+        return result
+
+    def transformed(self, T: np.ndarray | torch.Tensor, *, rotate_sh: bool = True) -> GaussianSet:
+        """Re-express the geometry and colour in a new coordinate frame (world ← local).
+
+        Pass rotate_sh=False for object motion under the existing world-fixed lighting convention.
+        """
         Tt = torch.as_tensor(
             np.asarray(T) if not isinstance(T, torch.Tensor) else T, dtype=torch.float32, device=self.device
         )
         A = Tt[:3, :3]
         t = Tt[:3, 3]
         s = float(torch.det(A.double()).abs().pow(1.0 / 3.0))
+        if not np.isfinite(s) or s <= 0:
+            raise ValueError("expected a proper similarity with positive scale")
         R = A / s
+        shN = self.shN
+        if rotate_sh:
+            from world2.recon.sh import rotate_sh_bands
+
+            rotation = R.detach().cpu().double().numpy()
+            if np.linalg.det(rotation) <= 0 or not np.allclose(rotation.T @ rotation, np.eye(3), atol=1e-6):
+                raise ValueError("expected a proper similarity, without reflection or shear")
+            shN = rotate_sh_bands(shN, rotation)
         qR = rotmat_to_quat_t(R).to(self.device)
         means = self.means @ A.T + t
         quats = quat_mul_t(qR.expand_as(self.quats), self.quats)
         scales_log = self.scales_log + float(np.log(s)) if abs(s - 1.0) > 1e-6 else self.scales_log
         return GaussianSet(
-            means, quats, scales_log, self.opacities_logit, self.sh0, self.shN, self.object_ids, dict(self.meta)
+            means, quats, scales_log, self.opacities_logit, self.sh0, shN, self.object_ids, dict(self.meta)
         )
 
     @staticmethod

@@ -77,9 +77,10 @@ class SceneAssets:
             is_dyn |= sel
             is_dyn_p |= selp
             if int(sel.sum()) > 0:
-                dynamic[oid] = gs.subset(sel).transformed(T_inv)
+                # Internal pose updates move geometry. The SH coefficients stay in the world basis.
+                dynamic[oid] = gs.subset(sel).transformed(T_inv, rotate_sh=False)
             if proxy:
-                proxy_dynamic[oid] = proxy_gs.subset(selp).transformed(T_inv)
+                proxy_dynamic[oid] = proxy_gs.subset(selp).transformed(T_inv, rotate_sh=False)
         robot = robot if robot is not None else (program.robots[0] if program.robots else None)
         rob = robp = None
         if robot is not None and robot.model.startswith("builtin:"):
@@ -102,10 +103,10 @@ class SceneAssets:
             else:
                 o = self.program.object_by_id(oid)
                 pos, quat = np.asarray(o.pose.pos), np.asarray(o.pose.quat)
-            parts.append(local.transformed(pose_to_matrix(pos, quat)))
+            parts.append(local.transformed(pose_to_matrix(pos, quat), rotate_sh=False))
         rob = self.robot_proxy if proxy else self.robot
         if rob is not None and robot_pose is not None:
-            parts.append(rob.transformed(pose_to_matrix(robot_pose[0], robot_pose[1])))
+            parts.append(rob.transformed(pose_to_matrix(robot_pose[0], robot_pose[1]), rotate_sh=False))
         return GaussianSet.concat(parts)
 
     def to(self, device: torch.device | str) -> SceneAssets:

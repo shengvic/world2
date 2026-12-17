@@ -75,7 +75,7 @@ def edit_splats(splats: GaussianSet, before: SceneProgram, after: SceneProgram) 
         sel = rows_of(oid)
         T = a[oid].pose.matrix() @ np.linalg.inv(b[oid].pose.matrix())
         transforms[oid] = T
-        moved_rows = splats.subset(sel).transformed(T)
+        moved_rows = splats.subset(sel).transformed(T, rotate_sh=False)
         means[sel] = moved_rows.means
         quats[sel] = moved_rows.quats
 
@@ -96,7 +96,7 @@ def edit_splats(splats: GaussianSet, before: SceneProgram, after: SceneProgram) 
         if root is not None:
             T = a[nid].pose.matrix() @ np.linalg.inv(b[root].pose.matrix())
             transforms[nid] = T
-            part = splats.subset(rows_of(root)).transformed(T)
+            part = splats.subset(rows_of(root)).transformed(T, rotate_sh=False)
             part.object_ids = torch.full_like(part.object_ids, nid)
             appearance[nid] = "splat"
         else:

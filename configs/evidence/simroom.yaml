@@ -10,6 +10,10 @@ kind: synthetic
 stages: [proxy, synthetic_pose, synthetic_dense_alignment]
 synthetic: null
 sources:
+  silhouette_review:
+    path: docs/results/simroom.silhouette.json
+    base: repo
+    kernel: null
   synthetic_acceptance:
     path: validation/synthetic-acceptance.json
     base: evidence

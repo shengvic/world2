@@ -22,6 +22,10 @@ kind: real
 stages: [recon, name_objects, proxy, rollouts, jepa_features, jepa_train, jepa_plan_eval, eval]
 synthetic: simroom
 sources:
+  recon_ply:
+    path: validation/recon-v1/mipnerf360_garden/splats.ply
+    base: evidence
+    kernel: shengruan/world2-recon-mipnerf360-garden
   # --- M0 (repo gates) ---
   smoke_metrics:
     path: kaggle/smoke/simroom/artifacts/smoke/simroom/metrics.json
