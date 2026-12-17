@@ -1,7 +1,7 @@
 # 04 — Roadmap, milestones and risks
 
 - **Status:** M0–M6 is the accepted historical plan. The owner set the capture priority on 2026-12-16. The release mapping below comes from [ADR-052](../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16). [ADR-053](../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16) sets the exit rules below, and the owner accepted both on 2026-12-16 ([ADR-054](../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)). No release has passed.
-- **Last updated:** 2026-12-16 (closure plan, ADR-054 rulings)
+- **Last updated:** 2026-12-17 (CI installs from `uv.lock`); 2026-12-16 (closure plan, ADR-054 rulings)
 
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `docs/05-prd.md`, `docs/specs/`, `memory/DECISIONS.md`, `memory/SESSION_LOG.md`
 
@@ -169,7 +169,7 @@ review or rollback checks are missing. Record any further change of priority by 
 | A 360° turn in place looks complete but has no depth baseline | Require a translated walk, grouped views, a held-out reference length and explicit gaps at handoff. |
 | Phone device changes or missing views look like scene changes | Calibrate sessions separately, compare fixed landmarks and use unchanged and occluded controls. Refer ambiguous areas for recapture. |
 | Many submissions lead to few verified updates | Measure retakes, unfilled assignments, review time and actual visits per task. Batch approved changes into revisions and retain the last approved version. |
-| Python 3.13 on Kaggle and in the dev environment vs 3.11 in CI | CI matrix 3.11 + 3.13; pin nothing without cp313 wheels (`pycolmap`, `open3d`, `coacd` `[verify]` at smoke time); `uv pip install --system` on Kaggle, never `uv sync` |
+| Python 3.13 on Kaggle and in the dev environment vs 3.11 in CI | CI matrix 3.11 + 3.13, installed at the versions of `uv.lock` with the CPU build of torch (since 2026-12-17); pin nothing without cp313 wheels (`pycolmap`, `open3d`, `coacd` `[verify]` at smoke time); `uv pip install --system` on Kaggle, never `uv sync` |
 | gsplat / torch combination unknown on Kaggle | wheel cache dataset; JIT build fallback (≈ 5–10 min `[estimate]`); gsplat kernels are fp32 (T4 ≈ 8 TFLOPS fp32); expect 6–10 GB with `cap_max` ≤ 1M and ≤ 1k px |
 | No bf16 / flash-attention 2 on sm_75 | V-JEPA and SAM 2 under `torch.autocast(float16)` with SDPA; NaN checks in the smoke kernel; predictor trained fp32 |
 | COLMAP fails on few or sparse views | exhaustive matching ≤ 150 images, sequential + loop detection for video, `single_camera=True`; accept the largest map and report the registered fraction; Mip-NeRF 360 ships COLMAP sparse models; VGGT stays a stub |

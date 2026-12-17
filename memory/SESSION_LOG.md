@@ -2917,3 +2917,21 @@ in this tree (ADR-036).]
   CI installs the newest packages, and mypy 2.5.0 rejects three `.max()` calls in
   `src/world2/proxy/planes.py`. Fixed as its own change (PR #22, `np.max`, same values) and merged
   into both branches. CI still installs without the lock file, so the next release can do the same.
+
+## 2026-12-17 — CI installs the versions of `uv.lock`
+
+- The owner asked: "make CI use uv.lock, then run make check-record". Until now CI installed the
+  newest packages that `pyproject.toml` allows, which is how mypy 2.5.0 broke the type check
+  earlier today.
+- `.github/workflows/ci.yml`: the install step exports `uv.lock` as constraints
+  (`uv export --locked`) and installs with `uv pip install --torch-backend=cpu … --constraints`.
+  Every version now comes from the lock. Torch stays the CPU build of the locked version: the lock
+  pins torch from PyPI, which on Linux is the CUDA build with 15 `nvidia-*` packages, so a plain
+  `uv sync --locked` was not used. `--locked` fails the job when `uv.lock` is stale.
+- Checked before the push with `uv pip compile` for Linux x86-64 on Python 3.11 and 3.13: 53
+  packages each, every one at the lock's version (mypy 2.4.1, numpy 2.4.6 and 2.5.4, pytest 9.2.0,
+  ruff 0.17.3, torch 2.15.0+cpu), no `nvidia-*` package.
+- Consequence: a newer package no longer reaches CI by itself. Someone has to run `uv lock --upgrade`
+  and commit the lock. Kaggle is unchanged (`uv pip install --system`, no lock).
+- Next: `make check-record` on the merge commit, once its CI run on `main` has finished. The record
+  is under `out/` and is not in git.
