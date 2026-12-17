@@ -725,6 +725,11 @@ state, and the wording is left as it is. Before any future public release: an AD
 supersedes this one, a licence, a sanitising pass over history and docs, a licence check on
 every model and dataset shipped or shown, and no own-place data (ADR-025). Docs only.
 
+> Note 2026-12-17 (superseded in part): ADR-055 supersedes the clause "the repository stays
+> private". The owner switches the repository between private and public on GitHub to get free CI
+> minutes. The rest stands: no release is public and no licence is chosen. The text above is
+> unchanged.
+
 ## ADR-027 — Paid GPU is a fallback and a production path, not development work; the owner records the step-4 clip (accepted, 2026-11-16)
 
 **Context.** ADR-025 added a paid GPU rented on RunPod as a stricter privacy path, to follow
@@ -3254,3 +3259,68 @@ keep separate evidence, and commercial work still waits for a paid contract and 
   the FR-E8 report and an S6 run with its own authorization.
 - Rollback: an ADR that supersedes this one. This ADR changes no code, no config, no gate and no
   stored report.
+
+## ADR-055 — Repository visibility is not a release (accepted, 2026-12-17)
+
+**Context.** ADR-026 says "the repository stays private". On 2026-12-16 a check before a push found
+`shengvic/world2` public on GitHub, and the push was held. Asked, the owner said on 2026-12-17: "I
+made the repo originally private but changed to public occasionally due to limit free minutes of
+github private". CI runs the full suite on two Python versions plus the viewer job, on every pull
+request and on every push to `main`. The owner was given three options: correct the record, make
+the repository private before the push, or push with no record. The owner chose the first. ADRs are
+append-only, so ADR-026 keeps its text and gains a note.
+
+**Decision.**
+
+1. **Visibility is the owner's setting.** The repository may be public or private on GitHub, and
+   the owner may switch it for CI minutes. This supersedes one clause of ADR-026, "the repository
+   stays private", and nothing else in it.
+2. **Visibility is not a release.** No release is public and no licence is chosen. A public release
+   still needs what ADR-026 lists: an ADR, a licence, a sanitising pass over history and docs, a
+   licence check on every model and dataset shipped or shown, and no own-place data.
+3. **No image or raw data of the owner's place goes in git.** This is ADR-025 unchanged: no frame,
+   splat, render or thumbnail, and results pages for the place carry numbers only. Every commit is
+   written as if anyone can read it, because at times anyone can.
+
+**Evidence (read on 2026-12-17).**
+
+- GitHub reports the repository as public, created 2026-11-02, with 0 forks and 0 stars. The events
+  feed shows one public event, at creation. It keeps a limited window, so it does not record when
+  the visibility was switched.
+- Already on `main`: the numeric living-room results (`docs/results/living_room.md`, `.json` and
+  `.acceptance.json`), the scene and evidence configs, the phone-capture documents and eight
+  living-room kernel folders.
+- A scan of the 462 commits behind the two branches about to be pushed found no token or key
+  pattern, no credential file, and no image, video, splat or weights file except 28 PNG files of
+  the two Mip-NeRF 360 benchmark scenes under `docs/results/`.
+- Five commits of 2026-11-16 to 2026-11-18 hold a home-directory path with a local user name. The
+  tree no longer has it, and `tests/test_repo_hygiene.py` keeps it out. Commit metadata carries the
+  authors' names and email addresses, as in any git history.
+- Not done: the sanitising pass over history and docs, and the licence check on models and
+  datasets. ADR-026 asks for both before a release, and no release is made here.
+
+**Consequences.**
+
+- Anyone may have copied the repository while it was public. Setting it private later does not
+  recall a copy.
+- With no licence, nobody is granted the right to reuse the code. GitHub's terms still let other
+  users view and fork a public repository on GitHub `[verify]`.
+- PRD Q14 keeps its default: research-only model licences are acceptable while no release is
+  public. The repository holds no model weights. This is the orchestrator's reading, and the owner
+  has not ruled on it.
+- The benchmark PNG files are shown to anyone while the repository is public. The licence of the
+  Mip-NeRF 360 dataset has not been checked for that `[verify]`.
+- `CLAUDE.md` and PRD Q9 now say this. Other documents say "no release is public", which stays
+  true. `README.md` and `CLAUDE.md` still call world2 open-source: that remains the aim.
+- Rollback: the owner sets the repository private, and an ADR supersedes this one. This ADR
+  changes no code, no config, no gate and no stored report.
+
+**What is not accepted.** No release, no licence, no public hosting of any world (ADR-025, S5-R12),
+and no spec.
+
+**Alternatives.**
+
+- **Make the repository private and cut CI minutes** (for example `make check-fast` on pull
+  requests and the full suite on `main`): not taken. It stays available.
+- **Push with no record:** not taken. The documents would say private while the repository is
+  public.

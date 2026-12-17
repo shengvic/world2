@@ -2885,3 +2885,20 @@ in this tree (ADR-036).]
 - The documentation commit includes the result records it links to, except the viewer bench page
   (`docs/results/viewer.json`, `viewer.md`): its renderer and test are code changes and go together.
   The code, tests, configs, kernels and experiments of the earlier sessions stay uncommitted.
+
+## 2026-12-17 — ADR-055: repository visibility is not a release
+
+- The push of the documentation and code branches was held on 2026-12-16 because GitHub reports the
+  repository as public while ADR-026 says it stays private. The owner said: "I made the repo
+  originally private but changed to public occasionally due to limit free minutes of github
+  private", and chose to correct the record. Recorded as
+  [ADR-055](DECISIONS.md#adr-055--repository-visibility-is-not-a-release-accepted-2026-12-17) with
+  a note under ADR-026. `CLAUDE.md` and PRD Q9 say the same.
+- Still true: no release is public, no licence is chosen, and no image or raw data of the owner's
+  place goes in git.
+- A scan of the 462 commits behind the two branches found no secret and no image of the place.
+  Five commits of November hold a home-directory path. Commit metadata carries the authors' email
+  addresses.
+- Open: the licence of the Mip-NeRF 360 benchmark images shown in `docs/results/` has not been
+  checked. The reading of PRD Q14 in ADR-055 is the orchestrator's and awaits the owner. The date
+  of the object 20 survey is still to be set.

@@ -10,7 +10,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 
 ## Current phase
 
-**Last updated** — 2026-12-16 (ADR-054: release criteria accepted)
+**Last updated** — 2026-12-17 (ADR-055: the repository may be public; no release is)
 
 - **Capture priority (ADR-052).** Start with managed 360°, then guided phone capture.
   The owner accepted ADR-053 on 2026-12-16 ([ADR-054](memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)).
@@ -179,7 +179,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   (PRD §6), outside every definition of done. Step-4 capture is a fresh phone clip, with a
   registered Insta360 clip in flat form as the second option. Private Kaggle upload is allowed;
   no image of the place goes in git; the room has nothing sensitive in view. No release is public
-  and no licence is chosen; the repo stays private. ADR-021 and ADR-022 stay proposed (Q1, Q2,
+  and no licence is chosen. The repository itself may be public on GitHub: the owner switches it
+  for CI minutes (ADR-055, 2026-12-17, in place of ADR-026's "stays private"), so write every commit
+  as if anyone can read it. ADR-021 and ADR-022 stay proposed (Q1, Q2,
   Q6–Q7, Q11–Q15 open; Q10 answered by ADR-054).
 - **Owner decisions (accepted 2026-11-16, ADR-027, ADR-028):** the owner records the step-4 clip to the
   guide (S4 §5); today a phone clip goes under `data/captures/` and is named by
@@ -197,7 +199,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   ADR-044 (B1 to B4 accepted by ADR-045, part C ruled by ADR-048), ADR-045 (accepted 2026-12-09), ADR-046 (proposed
   2026-12-11, accepted by ADR-048: check the report's `gpu_hours.chain` against the evidence map), ADR-047 (proposed
   2026-12-11: ADR-044 part C written up for the owner's ruling), ADR-048 (accepted 2026-12-11: the owner's rulings
-  on ADR-046 and ADR-047) and ADR-049 (accepted 2026-12-12: the owner accepts ADR-033), ADR-050, ADR-051, ADR-052, ADR-053 and ADR-054 (accepted 2026-12-16: the owner's rulings on ADR-053). ADR-034 is unused.
+  on ADR-046 and ADR-047) and ADR-049 (accepted 2026-12-12: the owner accepts ADR-033), ADR-050, ADR-051, ADR-052, ADR-053, ADR-054 (accepted 2026-12-16: the owner's rulings on ADR-053) and ADR-055 (accepted 2026-12-17:
+  the repository may be public on GitHub, which is not a release). ADR-034 is unused.
 
 ## Doc map
 | Doc | What it decides |
