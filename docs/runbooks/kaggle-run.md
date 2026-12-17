@@ -1,8 +1,41 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
+
+## Review a completed run on a busy Mac
+
+The owner chose private Kaggle jobs as the default for heavy World2 work on 2026-12-15.
+Use free T4 workers for GPU stages such as reconstruction, segmentation, rollout rendering,
+feature extraction, training and planning. Use private CPU workers for large CPU sweeps and
+test runs that can run remotely. Keep existing validation requirements and submit jobs only
+within the approved scope. The raw phone clips for f1214 stayed on the Mac.
+
+On the M1 Pro, use the [Kaggle CLI](https://github.com/Kaggle/kaggle-cli/blob/main/docs/kernels.md)
+for status and selected downloads. Review metrics, short logs and paired clips first.
+An open browser tab is unnecessary. Keep local checks focused and lightweight.
+
+For visual inspection, start with one previously rendered clip and its matching proxy. This example
+reads version 1 of the [completed private campaign](living-room-verification.md#6-single-private-campaign).
+It downloads no splat set or model weights and consumes no new GPU session.
+
+```sh
+umask 077
+RUN=shengruan/world2-rollouts-living-room-f1214
+DEST=out/diagnosis/world2-closeout-20261214/light-review
+CLIP="$DEST/artifacts/rollouts/living_room/rollouts/r00000"
+kaggle kernels status "$RUN"
+kaggle kernels output "$RUN/1" -p "$DEST" --page-size 200 -q \
+  --file-pattern '^artifacts/rollouts/living_room/rollouts/r00000/(rgb[.]mp4|proxy[.]mp4|render_meta[.]json)$'
+```
+
+Open `rgb.mp4` or `proxy.mp4` in a local video player under `$CLIP`. Each clip is five seconds
+at 256 × 192 and 12 fps. The CLI can also save the job log. Keep these outputs private under
+`out/`. This is a recorded trajectory from the training rollout set. For free camera movement,
+object edits or the S5-A10 device measurement, use the [viewer](viewer.md). Its WebGL renderer
+runs on the browser's device. Streaming an interactive view would require a separate remote
+rendering service. Preserve the M1 Pro and regular Chrome as the S5-A10 reference.
 
 ## 0. Prerequisites
 

@@ -1,18 +1,31 @@
-# S4 — Own-place capture (roadmap step 4)
+# S4 — Flat phone capture control (roadmap step 4)
 
-- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with the scale check and the second place in v1.1 and 360 footage moved to S6 (ADR-022). Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Built and reviewed 2026-12-04 on the branch `s4/phone-capture`; on `main` since PR #5 (`91d6b75`, merged by the owner on 2026-12-10, which accepts no spec); not accepted, and every S4 gate stays logged: the owner's fourth recording (two landscape clips, 2026-12-03) ran capture to eval as `living_room`, and its acceptance report reads `fail` (16 pass, 1 fail, 6 pending, 1 exception, 9 not in scope). The binding `M4.planning` reads 0.0 from zero episodes (the evaluation skipped 20 of 20 requested goals; no episode ran), and the logged `S4.real_reloc_position` fails at 0.2242 m, with the rendered control missing it too (§7). ADR-039 was split on 2026-12-07: ADR-041 (accepted) records the S4 thresholds as measured and accepts neither S4 nor a threshold, ADR-044 (it supersedes ADR-042 of the same day) holds the contract changes, and the owner accepted its B1 to B4 on 2026-12-09 (ADR-045: the capture and report rulings, the GPU accounting definition, the thin-floor path with its stop, the overlap rule for every scene), while its part C (the four measured thresholds, the form of `S4.real_reloc_position`, drivable floor, a displacement criterion for `M2.mjcf_settles`) was written up as ADR-047 (proposed 2026-12-11) and ruled by the owner on 2026-12-11 (ADR-048, accepted: C1a to C1d A, C2 B, C3 E, C4 B; every S4 gate stays logged); since ADR-045 `S4.gpu_hours` is judged only on a complete sum (§6.5); ADR-043 (accepted) makes a zero-episode `M4.planning` `pending` (not measurable) for reports made from then on, and the stored report keeps its `fail`. Acceptance of S4 is the owner's. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-12-11 (S4-A8: the logged gate `M2.settle_displacement` on the largest settle displacement, ADR-048 C4 B; §6.5 and §6.7: `S4.real_reloc_position` is judged only when its rendered control meets the limit, ADR-048 C2 B; §6.5 and S4-A10: `S4.gpu_hours` is pending when the report's declared chain differs from the evidence map's, ADR-046 built by ADR-048; Status: the owner's rulings on ADR-044 part C, ADR-048; before them, ADR-047 wrote part C up for the owner's ruling); 2026-12-10 (Status: on `main` via PR #5); 2026-12-09 (Status: ADR-044 B1 to B4 accepted by ADR-045, part C open; §6.5 and S4-A10: `S4.gpu_hours` is judged only on a complete sum); 2026-12-07 (Status; §6.7: the resume key bound to its inputs; §7: S4-A8, A9, A12; §9: the rows ADR-043 closes; ADR-039 split into ADR-041, accepted record, and ADR-042, proposed; ADR-042 superseded by ADR-044, proposed); 2026-12-05 (§9: the promotion's exclusions and refusals as the fix wave left them; one row for each item the fix wave left for later, with its trigger); 2026-12-04 (Status; §7: each criterion's state; §6.7 and §10: the `[verify]` marks this run settled); 2026-12-02 (§6.4: the mapper runs with the stop at 20 shared frames lifted and at most 6 models); 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
-- **Related:** `docs/05-prd.md` (FR-A1, FR-F1 … FR-F5, NFR-1, NFR-4, NFR-10), `docs/01-architecture.md` (capture), `docs/runbooks/kaggle-run.md`, `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/specs/S1-audited-baseline.md` (acceptance report), `docs/specs/S6-360-footage.md` (360 footage, v1.1), `src/world2/stages.py`, `src/world2/capture/`, `src/world2/eval/relocalize.py`
+- **Status:** proposed 2026-11-13 (ADR-021); v1.0 engineering control under ADR-052. The 360° installation is S6. Cross-site scale and the second place remain in v1.1 with S6b. Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Built and reviewed 2026-12-04 on the branch `s4/phone-capture`; on `main` since PR #5 (`91d6b75`, merged by the owner on 2026-12-10, which accepts no spec); not accepted, and every S4 gate stays logged: the owner's fourth recording (two landscape clips, 2026-12-03) ran capture to eval as `living_room`, and its acceptance report reads `fail` (16 pass, 1 fail, 6 pending, 1 exception, 9 not in scope). The binding `M4.planning` reads 0.0 from zero episodes (the evaluation skipped 20 of 20 requested goals; no episode ran), and the logged `S4.real_reloc_position` fails at 0.2242 m, with the rendered control missing it too (§7). ADR-039 was split on 2026-12-07: ADR-041 (accepted) records the S4 thresholds as measured and accepts neither S4 nor a threshold, ADR-044 (it supersedes ADR-042 of the same day) holds the contract changes, and the owner accepted its B1 to B4 on 2026-12-09 (ADR-045: the capture and report rulings, the GPU accounting definition, the thin-floor path with its stop, the overlap rule for every scene), while its part C (the four measured thresholds, the form of `S4.real_reloc_position`, drivable floor, a displacement criterion for `M2.mjcf_settles`) was written up as ADR-047 (proposed 2026-12-11) and ruled by the owner on 2026-12-11 (ADR-048, accepted: C1a to C1d A, C2 B, C3 E, C4 B; every S4 gate stays logged); since ADR-045 `S4.gpu_hours` is judged only on a complete sum (§6.5); ADR-043 (accepted) makes a zero-episode `M4.planning` `pending` (not measurable) for reports made from then on, and the stored report keeps its `fail`. Acceptance of S4 is the owner's. Thresholds tagged `[estimate]` await the owner
+- **Last updated:** 2026-12-16 (role of the flat control and shared scale method), 2026-12-11 (S4-A8: the logged gate `M2.settle_displacement` on the largest settle displacement, ADR-048 C4 B; §6.5 and §6.7: `S4.real_reloc_position` is judged only when its rendered control meets the limit, ADR-048 C2 B; §6.5 and S4-A10: `S4.gpu_hours` is pending when the report's declared chain differs from the evidence map's, ADR-046 built by ADR-048; Status: the owner's rulings on ADR-044 part C, ADR-048; before them, ADR-047 wrote part C up for the owner's ruling); 2026-12-10 (Status: on `main` via PR #5); 2026-12-09 (Status: ADR-044 B1 to B4 accepted by ADR-045, part C open; §6.5 and S4-A10: `S4.gpu_hours` is judged only on a complete sum); 2026-12-07 (Status; §6.7: the resume key bound to its inputs; §7: S4-A8, A9, A12; §9: the rows ADR-043 closes; ADR-039 split into ADR-041, accepted record, and ADR-042, proposed; ADR-042 superseded by ADR-044, proposed); 2026-12-05 (§9: the promotion's exclusions and refusals as the fix wave left them; one row for each item the fix wave left for later, with its trigger); 2026-12-04 (Status; §7: each criterion's state; §6.7 and §10: the `[verify]` marks this run settled); 2026-12-02 (§6.4: the mapper runs with the stop at 20 shared frames lifted and at most 6 models); 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
+- **Related:** `docs/05-prd.md` (FR-A1, FR-F1 … FR-F5, NFR-1, NFR-4, NFR-10), `docs/01-architecture.md` (capture), `docs/runbooks/kaggle-run.md`, `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/specs/S1-audited-baseline.md` (acceptance report), [S6](S6-360-footage.md) (360° installation, v1.0), [S6b](S6b-phone-at-scale.md) (phone expansion, v1.1), `src/world2/stages.py`, `src/world2/capture/`, `src/world2/eval/relocalize.py`
 
 ## 1. Intent
 
-Every number world2 has published comes from two benchmark scenes that ship with camera poses.
-The product's promise is the opposite case: **a person films their own room, and gets a world.**
-This step runs that case once, end to end, on a capture made by the team, with only a new scene
-file — and adds the three checks that a benchmark scene never needed: is the capture good enough
-to start, did the cameras register, and does the finished world match real photos.
+S4 answers a narrow question. Can the team turn a dense flat recording of a real room into
+a reproducible, evaluated simulation without benchmark poses? The trial checks input quality,
+lens handling, registration and held-out real photos. It remains a v1.0 requirement alongside
+the [first managed 360° installation](S6-360-footage.md). A customer does not need to supply
+both camera types.
+
+The original phone-first source decision in ADR-025 and ADR-027 governs this engineering
+trial. [S6b](S6b-phone-at-scale.md) uses its checks for phone-only setup and adds guided
+contributions against a known revision. The original S4 run alone cannot establish those
+outcomes.
 
 ## 2. Where things stand
+
+The [phone guide and trials](../runbooks/phone-capture.md) document the working flat path.
+The 2026-12-04 `living_room` run registered 565/610 frames. The [separate December comparison](../runbooks/living-room-verification.md)
+registered 552/610 and reached 14/20 goals on C3 B. Restart quality and proxy mask agreement
+missed their limits. Neither run closes S4. The original results and criterion states in §7
+remain tied to their own inputs.
+
+**Starting point before S4 implementation, November 2026**
 
 | Piece | What exists | Gap |
 |---|---|---|
@@ -38,11 +51,11 @@ to start, did the cameras register, and does the finished world match real photo
 
 **Non-goals**
 
-- 360 footage (`.insv`, equirectangular). In this step it is refused with a clear message.
-  Support is planned for release v1.1 and specified in S6.
+- 360° footage on the flat path. S6 specifies the v1.0 stitched input. Direct raw `.insv`
+  import is v1.1 P1.
 - Rooms with moving people, large mirrors or glass walls.
 - Outdoor or multi-room captures. Garden covers the open layout; this step is one room.
-- A phone app, live preview or guided capture.
+- A phone app, live preview or contributor workflow. Guided tasks are specified in S6b.
 - Six-degree re-localisation of a hand-held photo. The check is planar, as the robot's is.
 
 **Anti-goals**
@@ -71,12 +84,12 @@ All rows belong to release v1.0 unless the Pri cell names another release (PRD �
 | S4-R7 | Real-photo re-localisation measured on held-out frames, with a rendered-frame control. | P0 | FR-F3 |
 | S4-R8 | GPU-hours per stage recorded and summed; target ≤ 6 `[estimate]`, refiner excluded. | P0 | NFR-1 |
 | S4-R9 | Privacy (ADR-025): private dataset only; no image of the place in git (no frame, splat, render or thumbnail; the results page carries numbers only); the room is chosen with nothing sensitive in view; the clip is looked through before upload. The owner's go-ahead for a private upload was given on 2026-11-14. | P0 | NFR-4 |
-| S4-R10 | Scale check against one taped length, within 10 % `[estimate]`. | P0 (v1.1) | FR-F4 |
+| S4-R10 | Verify each own-place scene against a taped length within 10 % `[estimate]`. S6 uses this method on the installation in v1.0. | P0 (v1.1) | FR-F4 |
 | S4-R11 | One object edit (S3) on the captured scene. | P1 | FR-E2 |
-| S4-R12 | A second, different place. It may be the 360 scene of S6. | P0 (v1.1) | FR-F5 |
-| S4-R13 | 360 footage as input (equirectangular → perspective views). Moved: it is now spec S6. | v1.1 (S6) | FR-H1 … FR-H8 |
+| S4-R12 | Set up a second physical place by phone alone under S6b. A new camera or visit at the first place cannot qualify. | P0 (v1.1) | FR-F5 |
+| S4-R13 | S6 owns capture from stitched panoramas and the private installation record. Raw import remains v1.1 P1. | v1.0 (S6) | FR-H1–H7, FR-H9 |
 | S4-R14 | Paid compute option: the same stages on a paid GPU rented on RunPod (§6.8). Not development work: no release and no build slice. Taken up only when the specs or performance of the T4 cannot satisfy a GPU need of the product, recorded by ADR, or in a commercial project under its paid contract (ADR-027, ADR-028). | P2 (no release) | NFR-10 |
-| S4-R15 | The capture source follows ADR-025: a fresh phone clip first; a registered Insta360 flat clip as the second option, under the rule in §6.5. The report names the source and its lens. | P0 | FR-F1 |
+| S4-R15 | For the S4 trial follow ADR-025. Use the owner’s fresh phone recording first and a registered flat Insta360 export only under §6.5. Record source and lens. | P0 | FR-F1 |
 
 ## 5. Capture guide
 
@@ -190,7 +203,7 @@ proxy: {segmenter: sam2, align: floor, metric_scale: camera_height, camera_heigh
                                          # with paths: add camera_height_clip: <clip file name> (new)
 rollouts: {n_rollouts: 300}
 eval:
-  scale_check:                           # new; P0 in v1.1 (§6.6)
+  scale_check:                           # proposed for flat scenes in v1.1 (§6.6)
     name: door width
     metres: 0.82
     a: [{frame: "000120.jpg", xy: [412, 300]}, {frame: "000180.jpg", xy: [655, 310]}]
@@ -205,7 +218,11 @@ nothing against it.
 
 Several clips of one place, for example loops at different heights, are named by `paths` (kind
 `video` only), in the order they were walked. Exactly one of `capture`, `path` and `paths` is
-given. With `paths`:
+given. Limit `paths` to compatible clips from the same device, lens and session. Matching
+pixel dimensions alone cannot establish this. Under S6b, calibrate independent sessions
+separately and check their transforms against the approved site.
+
+With `paths`:
 
 - `target_frames` is the total over all clips. One stride, `max(1, total frames ÷ target_frames)`,
   is shared by every clip, so each clip gives frames in proportion to its length.
@@ -282,8 +299,10 @@ as follows, with the thresholds of the table:
   one clip, and does not appear for `path` or `capture`.
 
 The Orientation check is not run on a photo folder, which may mix orientations; the report marks
-it not checked. The Projection row describes v1.0. Once S6 lands (v1.1), a 2:1 file is routed to
-the 360 path and checked by S6 §6.7; it is no longer refused.
+it not checked. The projection row describes the current S4 flat check. The proposed v1.0
+dispatcher in S6 §§6.2 and 6.7 resolves 2:1 candidates before flat ingest. A confirmed
+sphere takes the 360° path. An ambiguous file must be resolved before it can enter either
+path. The existing S4 rejection remains the regression test for flat-only handling.
 
 - Thresholds live in `configs/capture.yaml` under `preflight_thresholds:` (`preflight:` holds the
   mode); a scene file may override them key by key.
@@ -398,16 +417,24 @@ frame names. The `dataset` kind runs no lens step. Steps, limits and fields as b
   video file name, no link to the page of images) and says so in one sentence; every number and
   table stays. A test fails when git tracks an image, clip or splat under a private scene's name.
 
-### 6.6 Scale check (P0 in v1.1)
+### 6.6 Scale check
 
-It is not needed for the v1.0 exit. If it is built early, its result is reported in v1.0 and
-judged in v1.1.
+Use this method for the **v1.0 360° installation** (S6-R11, FR-H9), then across **all
+own-place scenes in v1.1** (S4-R10, FR-F4). The historical S4 flat trial keeps its original
+scope and logged `S4.scale_error`. This proposal changes no stored result.
 
-- The operator marks each end of the taped length in two frames (pixel coordinates, read off any
-  image viewer). The stage triangulates both ends from `cameras.json`, maps them through
-  `world_T_recon`, and compares the distance with the tape.
-- Reported as `scale_error` = |measured − taped| ÷ taped. Target ≤ 10 % `[estimate]`.
-- A miss points at `camera_height_m` or at the floor fit; the report prints both.
+1. Measure the camera height for the relevant clip and use it to set the reconstruction’s
+   metric scale. Record a separate taped length, its endpoints and units. Keep that length
+   out of calibration, alignment and scale fitting.
+2. Mark both endpoints in at least two registered views taken from **different camera
+   centres** with sufficient translation. For S6 check the source groups and separation.
+   Two directions from one panorama or a turn in place cannot establish depth.
+3. Triangulate the endpoints from `cameras.json`, apply `world_T_recon` and report the estimated
+   and taped lengths in metres. Compute `scale_error = abs(estimated_m - taped_m) / taped_m`.
+   The proposed target is ≤ 10 % `[estimate]`.
+4. Leave missing or nonpositive references, invalid triangulation or missing scale evidence
+   pending. Retain a measured miss and inspect the height and floor fit. Do not fit to
+   the validation length. Passing a length check alone does not verify physical clearance.
 
 ### 6.7 Real-photo re-localisation
 
@@ -527,6 +554,10 @@ part).
 
 ## 7. Acceptance criteria
 
+The checks below describe the original S4 trial. S4-A1 exercises the flat pre-flight.
+[S6](S6-360-footage.md) tests spherical dispatch, grouped hold-out and installation scale.
+[S6b-A3](S6b-phone-at-scale.md#7-acceptance-criteria) checks S4-R10 and S4-R12 in v1.1.
+
 - [ ] **S4-A1** CPU: on a SimRoom clip the pre-flight passes; on a blurred copy it fails naming
       sharpness; on a 2:1 file it fails naming 360 footage; on a clip that only turns it warns or
       fails naming parallax. Each run takes under 2 minutes and writes `preflight.json`.
@@ -615,17 +646,18 @@ part).
    it passed the rehearsal and the owner has looked through it.
 6. The chain on Kaggle; acceptance report; re-localisation (S4-A7 … A11, A13).
 7. Docs, ADR (S4-A12). P1 items after the exit.
-8. After the v1.0 exit: the scale check (S4-R10) and a second place (S4-R12), both P0 of v1.1.
+8. Share §6.6 with S6 for the v1.0 installation. Use S6b in v1.1 to verify scale across
+   places (S4-R10) and phone-only setup at a second place (S4-R12), subject to the field hold.
    The paid compute option (S4-R14, §6.8) has no slice: it is not development work (ADR-027).
 
-Slices 1–4 need nothing from the owner. Slice 5 needs the owner's clip: the owner records it and
-chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already allowed (ADR-025).
+The owner recorded the trial in December. The original private upload decision remains
+limited by ADR-025. Further field work is subject to the [current verification plan](../runbooks/living-room-verification.md).
 
 ## 9. Risks and open questions
 
 | Risk or question | Response |
 |---|---|
-| No ordinary phone capture exists; the registered clips are wide-angle Insta360 exports | Rehearse on one (slice 4) to exercise the lens path. The acceptance run uses a fresh capture by the guide; the rehearsed clip is the second option (ADR-025, §6.5). |
+| Early phone attempts failed registration | The fourth recording passed this check. Keep all attempts in the pilot ledger and return a specific corrective action under S6b. |
 | Undistorting a wide lens crops away much of the view | Report the size before and after. If more than a third is lost (measured as the smaller of the output-area share and the share of the source frame used), treat the clip as unsuitable and say so. |
 | COLMAP loses a stretch of bare wall or a dark corner | The pre-flight overlap, soft-stretch and orientation checks, the guide, the spare take, `matcher: exhaustive`. |
 | A level walk that only turns leaves one `OPENCV` focal length free; the fit registers every frame and is not physical | The lens step refuses a fit whose fy ÷ fx lies outside 0.90 to 1.10 (§6.3 step 5). The way out is `camera_model: RADIAL` (one focal length), or loops at more than one camera height. |
@@ -645,7 +677,7 @@ chooses the room (ADR-027). Slice 6 needs Kaggle; the upload itself is already a
 | The room turns out to hold something sensitive after upload | Delete the Kaggle dataset and the kernels' outputs, note it in the session log, record again elsewhere. Nothing is in git, so nothing there needs removing. |
 | A paid GPU becomes the path every scene takes, or a cost of development | ADR-027, §6.8: it is not in the development plan. Each use needs a shortfall of the T4 against a GPU need of the product, recorded by ADR with a cost cap, or a commercial project's paid contract (ADR-028). The free T4 is the default and the reference; reports from the paid path are labelled; no gate depends on it. |
 | **Owner:** cost cap, GPU and hosting tier for the paid compute option. | **Answered 2026-11-16 (ADR-027):** not set now. The ADR that starts a fallback, or the production contract, sets them. Notes in §6.8. |
-| **Owner:** is 360 input wanted next, given 10 of 22 registered captures are `.insv`? | Out of this step. Planned as release v1.1 and specified in S6; which capture to use is PRD §11 Q11. |
+| Where does 360° input belong? | ADR-052 gives the first installation to S6 in v1.0. Use stitched 360° MP4. PRD Q11 covers the choice of export. |
 | Left out of the S4 fix wave (2026-12-05), before another scene runs the chain: what a plan evaluation with zero episodes reports, the free floor of the robot grid, and `random_navigation_timeline` recording `astar` when no path was found | The plan evaluation now logs how many goals it skipped and when no episode remains (log only). The status of a zero-episode evaluation and the gate's reading were the owner's question (ADR-039) and were decided on 2026-12-07 (ADR-043): the evaluation reports `not_measurable` with null rates and counts requested, sampled, completed, sampling-skipped and budget-unexecuted goals; `M4.planning` is judged only on 20 completed goals and reads `pending` with a reason below that; a run cut by the budget is `partial`. the free floor in a stage's output and the `astar` record are fixed before the next scene's chain. |
 | Left out of the S4 fix wave, before a private scene runs `edit` or the refiner: the media filter of a private results page covers only the "All metrics" table | Widen the filter to every section that can name a media file before such a run. |
 | Left out of the S4 fix wave, before `reloc_real` runs on a scene whose recon was pushed with overrides: the stage reads recon's file config, not the run's | Read the run's settings (its manifest) before such a run. |

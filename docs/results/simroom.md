@@ -2,9 +2,14 @@
 
 - **Status:** generated; the block below is written by `world2 docs-sync` from `simroom.acceptance.json`
   (the synthetic SimRoom reference: gates other scenes take by reference are measured here), nothing is typed by hand
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-12-14
 - **Related:** `docs/specs/S1-audited-baseline.md` (§5.4), `configs/gates.yaml` (the register),
   `docs/03-eval-plan.md` (gates), `README.md` (scoreboard)
+
+The [direct silhouette check](simroom.silhouette.json) compared saved labels with projected
+proxy IDs in 64 frames. Median IoU was 0.671 across 223 nonempty unions, with 13 misses and
+one extra mask. [Examples](simroom.silhouette.svg) and [controls](../runbooks/living-room-verification.md#1-what-changed-in-the-audit)
+document the disagreement. This binding review remains pending.
 
 <!-- acceptance:start -->
 ## Acceptance gates
@@ -58,5 +63,5 @@ Not in scope for this scene:
 
 Status **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 34 not in scope (binding gates; 0 logged).
 
-Report generated at commit `f977b87c0f7f` on 2026-12-12.
+Report generated at commit `1f834ebd1d37` on 2026-12-14, from a working tree with uncommitted changes (dirty).
 <!-- acceptance:end -->

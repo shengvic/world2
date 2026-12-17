@@ -1,7 +1,7 @@
 # S8 — Single-image worlds and completion (roadmap step 8)
 
 - **Status:** proposed 2026-11-14 (ADR-022); release v2.0; not started. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-11-16
+- **Last updated:** 2026-12-16 (boundary with measured site updates)
 - **Related:** `docs/05-prd.md` (FR-J1 … FR-J9, FR-E3, NFR-1, NFR-5, NFR-8, NFR-9), `docs/04-roadmap-and-risks.md` (§4), `docs/specs/S3-object-edit.md` (hole measurement), `docs/specs/S5-browser-viewer.md` (bundle), `docs/specs/S7-few-view-worlds.md` (coverage, unknown floor), `memory/DECISIONS.md` (ADR-011, ADR-012, ADR-022)
 
 ## 1. Intent
@@ -10,6 +10,10 @@ S7 gives a world that stops where the photos stop. This step fills what no photo
 behind a moved object, the far side of a room, and, at the limit, everything outside one photo.
 **One photo goes in and a world comes out, with every generated part marked, generated once, and
 never shown as observed.**
+
+A generated surface cannot count as observation, alignment evidence or proof of change in
+[S6](S6-360-footage.md) or [S6b](S6b-phone-at-scale.md). A single panoramic still remains
+an S8 option. A measured installation requires a translated walk.
 
 ## 2. Where things stand
 

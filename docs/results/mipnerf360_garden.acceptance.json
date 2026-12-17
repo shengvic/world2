@@ -53,14 +53,15 @@
           "sha256": "382fc9c39820a5dad71d11a8441c0e5cedaee43e659a4873e6c4f175c37572d1",
           "source": "check_record"
         },
-        "passes": true,
+        "passes": null,
+        "reason": "record is of commit f977b87c0f7fb63a914855fc2dbeed634538815b, HEAD is 1f834ebd1d37f63392e15622f5d79a3046b0c1b2",
         "threshold": true,
-        "value": true
+        "value": null
       },
       "exception": null,
       "id": "M0.check_green",
       "split": null,
-      "status": "pass"
+      "status": "pending"
     },
     {
       "binding": true,
@@ -107,19 +108,24 @@
       "default": {
         "comparator": "==",
         "evidence": {
+          "attested_base": "evidence",
+          "attested_sha256": "268515776563684387afde8eaa5c2be6d92bf27ab40cdf8820d5b14cb217fa71",
+          "attested_source": "recon_ply",
+          "base": "repo",
           "key": "M1.ply_opens",
-          "sha256": null,
-          "source": "attestations"
+          "sha256": "8fd006d1cf9e4f891b451ad6f42d1d0fea66aef58bee884ef805c288ae9f453b",
+          "source": "attestations",
+          "when": "2026-12-14",
+          "who": "World2 owner"
         },
-        "passes": null,
-        "reason": "no attestation for M1.ply_opens on mipnerf360_garden",
+        "passes": true,
         "threshold": true,
-        "value": null
+        "value": true
       },
       "exception": null,
       "id": "M1.ply_opens",
       "split": null,
-      "status": "pending"
+      "status": "pass"
     },
     {
       "binding": true,
@@ -636,9 +642,9 @@
     }
   ],
   "generated": {
-    "commit": "f977b87c0f7fb63a914855fc2dbeed634538815b",
-    "dirty": false,
-    "when": "2026-12-12T08:53:57+00:00"
+    "commit": "1f834ebd1d37f63392e15622f5d79a3046b0c1b2",
+    "dirty": true,
+    "when": "2026-12-14T15:54:05+00:00"
   },
   "not_in_scope": [
     {

@@ -1,18 +1,24 @@
 # S3 — Object-edit demo (roadmap step 3)
 
-- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); built and reviewed 2026-11-18, on `main` since PR #3 (`int/v1.0`, merged by the owner on 2026-11-23, which accepts no spec), not accepted: the four S3 gates are in the register, logged (not binding until an ADR) and read the demo edit by name; on the room demo `-s3demo-v2` (move 26, remove 18) `S3.locality_psnr` fails (37.81 dB) and the critic on impossible edits is negative (AUROC 0.573, interval 0.454–0.684, 23 valid pairs); ADR-029, ADR-030 and ADR-031 are proposed; amendments (m)–(p) await the owner. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-12-12 (Status: on `main` since PR #3); 2026-11-18 (Status: built and merged locally); 2026-11-17 (amendments (m)–(s), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged; (s) the S3 gates read the demo edit by name; first critic result and ADR-030, proposed)
-- **Related:** `docs/05-prd.md` (FR-E1 … FR-E7), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); built and reviewed 2026-11-18, on `main` since PR #3 (`int/v1.0`, merged by the owner on 2026-11-23, which accepts no spec), not accepted: the four S3 gates are in the register, logged (not binding until an ADR) and read the demo edit by name; on the room demo `-s3demo-v2` (move 26, remove 18) `S3.locality_psnr` fails (37.81 dB) and the critic on impossible edits is negative (AUROC 0.573, interval 0.454–0.684, 23 valid pairs); ADR-029, ADR-030 and ADR-031 are proposed; amendments (m)–(p) await the owner. [ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16) accepts S3-R13 for v1.0. The report is outstanding, and a CPU study of door-width passages comes first. For FR-E3 it asks for an inspection of the worst view before a documented exception applies. Thresholds tagged `[estimate]` await the owner.
+- **Last updated:** 2026-12-16 (paired A* report, ADR-054 rulings), 2026-12-12 (Status: on `main` since PR #3); 2026-11-18 (Status: built and merged locally); 2026-11-17 (amendments (m)–(s), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged; (s) the S3 gates read the demo edit by name; first critic result and ADR-030, proposed)
+- **Related:** `docs/05-prd.md` (FR-E1 … FR-E8), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
 
 ## 1. Intent
 
-The claim that sets world2 apart from a video model is that its world is explicit and editable.
-Today that claim is untested: no code changes a scene after it is built. This step makes one
-thing true and measurable: **a person writes a small file that moves, removes or adds an object,
-runs one command, and gets the edited world, a before/after video and a metrics file that says how
-clean and how physically valid the edit is.**
+An edit file moves, removes or adds an object on a copy. One command produces the
+edited world, paired video and metrics. The proposed v1.0 report also shows what
+happens when A* tries the same journeys in both layouts. Latent planning waits for v1.1.
 
 ## 2. Where things stand
+
+The room demo produced an edit and a drive. Locality missed at 37.81 dB against 40 dB
+`[estimate]` and the impossible-edit critic was negative (AUROC 0.573). Use placement and
+settle checks for plausibility. The [one-room simulation panels](../runbooks/living-room-verification.md#5-stage-2-started-in-one-room)
+provide useful controls. Neither a selected demo drive nor those diagnostics establishes
+the proposed paired release report.
+
+**Pre-build snapshot (November 2026)**
 
 | Piece | What exists | Gap |
 |---|---|---|
@@ -32,7 +38,8 @@ clean and how physically valid the edit is.**
 - One command that produces the edited world, paired renders, a side-by-side video and metrics.
 - Numbers for the three things an edit can get wrong: it disturbs the rest of the scene, it leaves
   holes, or it puts an object where it cannot be.
-- A first measurement of whether the critic notices an impossible edit.
+- Measure whether the critic notices an impossible edit.
+- Show how an edit changes executed A* outcomes on a fixed set of requests.
 
 **Non-goals**
 
@@ -67,6 +74,7 @@ All rows belong to release v1.0 unless the Pri cell names another release (PRD �
 | S3-R10 | A `set` operation for name, class, mobility, mass and colour (built, ADR-031). | P1 | — |
 | S3-R11 | An "Edits" section on the results page, generated from `metrics.json`. | P1 | FR-D2 |
 | S3-R12 | Fill for exposed areas (plane patch, or the refiner as inpainter). Moved: it is now S8-R5. | v2.0 (S8) | FR-J2 |
+| S3-R13 | Report A* on identical start/goal pairs before and after the edit, including goals reached, path changes and refusals (§5.5, S3-A13). | P0 report (v1.0) | FR-E8 |
 
 ## 5. Design
 
@@ -340,6 +348,20 @@ The four gated fields enter the gate register (S1) as `S3.source_unchanged`, `S3
   A second edit or a scan in the same output tree therefore cannot change the evidence of these gates, and an
   index without a `demo` edit reads as `pending`, never `pass`.
 
+**Paired comparison (S3-R13).** Freeze the ordered A* start/goal pairs in world coordinates
+before inspecting the edit. Record both program hashes, the edit hash and the same robot,
+grid policy, execution budget and goal rule. Rebuild each settled world’s grid. Execute
+A* in simulation on both. Never replace a blocked endpoint or drop a refused request.
+
+For each pair show goals reached, route gained or lost, route shape changes and path-length
+difference in metres when both paths exist. Distinguish invalid endpoints and no route
+from a planned drive that missed its goal. Report counts over all requested pairs with
+reasons for refusals. Grid resolution can block an ordinary doorway even at its exact
+width ([S6 §6.8](S6-360-footage.md#68-the-run-and-its-gates)). Show the opening width
+beside each such refusal when known. A refusal alone cannot rule out physical passage.
+This report adds no threshold or gate. S3-R9 adds the latent planner with the original
+predictor frozen in v1.1.
+
 ### 5.6 Critic on impossible edits
 
 The question: does prediction energy rise when the video shows something that cannot happen?
@@ -457,6 +479,10 @@ Everything except the critic part and real-scene rendering runs on CPU.
       interval; remote outputs were downloaded and recomputed locally.
 - [ ] **S3-A12** `docs/01` describes the edit file and the `edit` stage; `docs/03` lists the edit
       measurements; the glossary has the terms; an ADR records the format.
+- [ ] **S3-A13** Run A* on the original and edited worlds. Verify identical start/goal lists
+  and inspect the S3-R13 report for goals reached, path changes and refusals. Include a
+  CPU fixture where an edit blocks a request. Keep the refusal in the denominator. Check
+  report completeness only, with no minimum success rate.
 
 ## 7. Build order
 
@@ -465,8 +491,8 @@ Everything except the critic part and real-scene rendering runs on CPU.
 3. The stage on SimRoom with the CPU renderer: clips, metrics, `compare.mp4` (S3-A6, A8, A9).
 4. The command and the Kaggle stage config; room run (S3-A10).
 5. Critic pairs (S3-A11); then the ADR for S3-R8.
-6. Docs (S3-A12). P1 items after the exit.
-7. After the v1.0 exit: planning in the edited world (S3-R9), a P0 of release v1.1.
+6. Add the paired A* report (S3-A13) and document the evidence (S3-A12) for v1.0.
+7. In v1.1 compare A* and latent planning with the original predictor (S3-R9).
 
 Slices 1–3 need no GPU and no owner input. Slice 1 fixes the format S5 depends on.
 
@@ -475,7 +501,7 @@ Slices 1–3 need no GPU and no owner input. Slice 1 fixes the format S5 depends
 | Risk or question | Response |
 |---|---|
 | Object-to-Gaussian assignment on real scenes is loose, so edits tear or leave ghosts | Measured by `locality_psnr_db` and `residue_ratio`. Choose the demo objects from those that pass; report the share of room objects that pass as a finding. Improving the assignment is outside this step. |
-| The critic does not separate impossible edits (wrong-action AUROC is 0.58) | Expected for two of three classes (§5.6). The measurement is the deliverable; validity is carried by geometry. |
+| The critic is weak on impossible edits (AUROC 0.573) | Report the result (§5.6). Keep placement and settle checks independent. |
 | Holes behind a moved object look bad in the video | Shown, with `hole_fraction` on screen in `compare.mp4`. Fill is planned for v2.0 (S8). |
 | Colour that depends on view direction does not turn with a rotated object | Checked in `recon/gaussians.py`: `transformed` rotates centres and orientations and passes the colour coefficients through unchanged, so after a rotation the view-dependent part stays aligned to the world, not to the object. Record in `ops` when the splat has view-dependent colour and the edit rotates; rotating the coefficients is not in this step. |
 | A removed object was holding something up | `settle` displacement reports what fell. No special handling. |
@@ -492,8 +518,8 @@ Slices 1–3 need no GPU and no owner input. Slice 1 fixes the format S5 depends
 - The stage manifest stays at `artifacts/edit/<scene>/manifest.json` and indexes named edits, so
   the one-manifest-per-stage invariant holds.
 - The critic threshold is P1 and follows the first measurement.
-- Planning in the edited world (S3-R9) is specified here and counted in v1.1; fill of exposed
-  areas is specified in S8 and counted in v2.0 (ADR-022).
+- The A* comparison belongs to v1.0 (S3-R13, ADR-054). Latent comparison stays in
+  v1.1 (S3-R9) and fill of exposed areas stays in v2.0 (S8).
 
 **Awaiting the owner**
 

@@ -1,7 +1,7 @@
 # S5 — Browser viewer (roadmap step 5)
 
-- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S5-R12 in v1.1 (ADR-022); built 2026-11-17 (slices 1–6; final-review fix wave): acceptance S5-A1 … A9 met, A12 met (2026-12-12: the owner accepted ADR-033, ADR-049), A10 pending (owner bench), A11 met on `main` at `91d6b75` (2026-12-10; its time limit is read against `make check-fast`, ADR-040); see §6.1. The spec is built, not accepted. Hosting is bounded by the owner's decisions of 2026-11-14 (ADR-025, ADR-026). Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-12-12 (status line, the S5-A12 box and its §6.1 row: ADR-033 accepted by ADR-049); 2026-12-12 (the S5-A12 row of §6.1: ADR-033's runner-up claims measured); 2026-12-10 (status line, the S5-A11 box and its §6.1 row: the fast tier timed on `main` at `91d6b75`); 2026-12-07 (status line and the S5-A11 row of §6.1: ADR-040); 2026-11-23
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S5-R12 in v1.1 (ADR-022); built 2026-11-17 (slices 1–6; final-review fix wave): acceptance S5-A1 … A9 met, A12 met (2026-12-12: the owner accepted ADR-033, ADR-049), A10 met on the owner's Mac in Chrome (2026-12-14, ADR-051), A11 met on `main` at `91d6b75` (2026-12-10; its time limit is read against `make check-fast`, ADR-040); see §6.1. The spec is built, not accepted. Hosting is bounded by the owner's decisions of 2026-11-14 (ADR-025, ADR-026). Thresholds tagged `[estimate]` await the owner
+- **Last updated:** 2026-12-14 (S5-A10 and Q8), 2026-12-12 (status line, the S5-A12 box and its §6.1 row: ADR-033 accepted by ADR-049); 2026-12-12 (the S5-A12 row of §6.1: ADR-033's runner-up claims measured); 2026-12-10 (status line, the S5-A11 box and its §6.1 row: the fast tier timed on `main` at `91d6b75`); 2026-12-07 (status line and the S5-A11 row of §6.1: ADR-040); 2026-11-23
 - **Related:** `docs/05-prd.md` (FR-G1 … FR-G5, NFR-2, NFR-4), `docs/01-architecture.md` (§5 conventions, §6 contracts, §7 compositor), `docs/specs/S3-object-edit.md` (edit file `world2.edits/1`), `docs/specs/S8-single-image-worlds.md` (provenance view, v2.0), `memory/DECISIONS.md` (ADR-025, ADR-026), `src/world2/recon/gaussians.py`, `src/world2/sim/rollout.py`, `src/world2/proxy/program.py`
 
 ## 1. Intent
@@ -417,17 +417,17 @@ make viewer-e2e       # browser smoke test on a SimRoom bundle
       box (object 7): no typed pose of the box gives a complete edit (0 of 81 on the scan grid; the bin 76 of 81).
 - [x] **S5-A9** Room bundle: for five frames of one rollout with the robot's camera, box corners
       drawn by the viewer are within 2 px of their projection through `cameras.json`.
-- [ ] **S5-A10** Room bundle on the reference device: median ≥ 30 frames/s at 1280 × 720, first
+- [x] **S5-A10** The room bundle on the reference device delivers a median ≥ 30 frames/s at 1280 × 720, first
       frame ≤ 10 s from a local server, bundle ≤ 100 MB `[estimate]` (every file `bundle.json` lists,
       media included; data-only and viewer sizes reported); figures recorded. The bundle is
-      served from `127.0.0.1` on the reference device; FR-G4's 'local network' is read as this, and
-      the reference device (this Mac) is provisional, until the owner confirms them.
+      served from `127.0.0.1` on the owner's MacBookPro18,3 (Apple M1 Pro) in regular Google Chrome.
+      FR-G4 is measured on that local server.
 - [x] **S5-A11** `make check` passes without Node installed and within its time limit;
       `make viewer-check` passes.
 - [x] **S5-A12** `docs/01` has a viewer section; a runbook covers export, serve and bench; ADRs
       record the library choice and the bundle format; the glossary has the terms.
 
-### 6.1 Build state (2026-11-17)
+### 6.1 Build state (updated 2026-12-14)
 
 A box is ticked only when the test or recorded run named here exists at the commit that ticks it.
 Python tests are in `tests/viewer/`, viewer unit tests in `viewer/tests/` (`make viewer-check`), browser tests in
@@ -445,7 +445,7 @@ bundle is not in git (ADR-025, ADR-026).
 | S5-A7 | met | `smoke.spec.ts` (no console error, canvas not blank, object names, play advances, export validates, no request to another origin) in `make viewer-e2e`, 9 of 9 browser tests passing on the fix wave. Local runs only: CI runs `make viewer-check`, not the browser tests |
 | S5-A8 | met | `roundtrip.spec.ts` on SimRoom's bin (object 6) in `make viewer-e2e`, within 1 mm and 0.1°; function-level twin `test_viewer_edit_schema.py::test_viewer_edit_applies_where_previewed` |
 | S5-A9 | met | `corners.spec.ts` via `make viewer-e2e-room` on a room bundle exported after the fix wave with the viewer built at commit `9132b8c` (`bundle.json` sha256 `98e1b27340629ddc5fc66a2f9a45b7fee46146f3eec32e28f890f63a3ef035ea`): frames [0, 14, 29, 44, 59], 592 corners compared, largest per-frame error 2.571e-6 px (limit 2 px); the `offset-5cm` fault gives 9.75 px and fails the same check. The earlier room bundle (sha256 `fad18da4…eaf95`) carries the viewer built before the fix wave and is not the bundle of this figure. On SimRoom (`make viewer-e2e`): frames [0, 1, 3, 5, 7], 156 corners, largest 1.65e-6 px, fault 7.89 px |
-| S5-A10 | pending (owner bench) | the bench on the reference device (`docs/runbooks/viewer.md`); `docs/results/viewer.json` has no entry. Informational, not the criterion: the room bundle named under S5-A9 lists 47,077,726 bytes, of which the viewer app is 3,327,743 (data only 42,332,465) |
+| S5-A10 | met on 2026-12-14 | [Recorded bench](../results/viewer.md) on Apple M1 Pro, Chrome 158, 600,000 Gaussians, bundle `614e648a7451`. Median 59.88 fps, first frame 2.852 s, all files 47,085,019 bytes. The slowest 1% measured 29.94 fps. The criterion uses the median. |
 | S5-A11 | met (2026-12-10, on `main` at `91d6b75`; limit read against `make check-fast`, ADR-040) | `test_viewer_make.py::test_make_check_needs_no_node` walks `make check`'s targets for Node; `make check` and `make viewer-check` pass locally on the fix wave. Node-free half met on the merged tree (INT-1, 2026-11-23, `1699afc`): `make check` with `node`, `npm` and `npx` absent from `PATH` exits 0, 986 passed, generated blocks current. Time limit: `make check` took 1283 s, 745 s and 430 s wall (pytest median 425 s, best 376 s at low load; machine not idle), 3.1 times the 120 s limit at best. ADR-038 (proposed) moves the limit to `make check-fast`: 42 to 46 s wall, 848 tests, 141 marked slow (commit `d85f87e`, 2026-11-23, load 8 to 16). The owner accepted this with corrections on 2026-12-07 (ADR-040). On the branch with S4 integrated (`int/s4-adr-038-039`, merged since by PR #5 on 2026-12-10): `make check-fast` took 72 s, 40 s and 40 s wall, 1111 tests, 228 marked slow, and 40 s with `node`, `npm` and `npx` absent from `PATH` (2026-12-07, load average 18 falling to 8). On `main` at `91d6b75` (PR #5, merged 2026-12-10; clean tree, 2026-12-10): `make check-fast` took 39 s, 38 s and 37 s wall, each exit 0 with 1151 passed and 229 deselected of 1380 tests, and 38 s, exit 0, with `node`, `npm` and `npx` absent from `PATH` (1-minute load average 3.66 falling to 3.07; 5-minute 12.96 falling to 8.94). `test_make_check_needs_no_node` (`tests/viewer/test_viewer_make.py`) passes; `make check-record` at `91d6b75` exits 0 with 1379 passed, and CI run 48483506550 on `main` at `91d6b75` succeeds, `viewer` (`make viewer-check`) included. The box is ticked; the spec is not accepted |
 | S5-A12 | met (2026-12-12) | `docs/01` §10 (corrected 2026-11-17), the runbook `docs/runbooks/viewer.md` (export, serve, bench), ADR-032 (bundle format, still `proposed`), ADR-033 (library choice; accepted by the owner on 2026-12-12, ADR-049) and the glossary rows (viewer bundle, bundle hash, piece, bench mode, test hook, `first_frame_s`). Until that date the row read partly met, because ADR-033 was still `proposed`. Its two runner-up claims, unmeasured at the note of 2026-11-17 (`[verify]`), were measured on 2026-12-12 on SimRoom with PlayCanvas 2.23.3, and neither holds as written (note of that date): PlayCanvas renders every frame unless the app turns that off, and its camera takes an adapter built from public properties, with no private field |
 
@@ -471,7 +471,7 @@ Slices 1–4 do not depend on S3. No GPU time is needed at any point.
 | A web toolchain adds upkeep to a Python project | Isolated in `viewer/`, pinned by lockfile, own make targets, few dependencies. |
 | Mirrored or transposed coordinates | One golden fixture on an asymmetric scene, read by both sides. |
 | The room's labelled splat is not on the development machine `[verify]` | Slices 1 and 3–6 run on SimRoom; the room bundle needs one pull from Kaggle. |
-| **Owner:** which device is the reference device? | PRD default: the owner's laptop. Needed for S5-A10 only. |
+| Which device is the reference device? | Answered on 2026-12-14. The owner's M1 Pro Mac and Google Chrome (Q8, ADR-051). |
 | **Owner:** is a public demo of a benchmark scene wanted? | Not in this step, and not today: no release is public and no licence is chosen (ADR-026, 2026-11-14). If wanted later it needs an ADR that supersedes ADR-026, a licence check on the dataset `[verify]`, and the owner's word. |
 
 ## 9. Calls made by the designer, and what is left to the builder

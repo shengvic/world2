@@ -1,0 +1,590 @@
+{
+  "assigned_correctly": 583,
+  "diagnostic_only": true,
+  "dynamic_ids": [
+    7
+  ],
+  "excluded_object_points": 379,
+  "frames": 64,
+  "gt_program_sha256": "ab0af6e47a358e181f219bf395a7ab38baa951e48ef86822077babd7907cfb13",
+  "mask_pixels": 1572864,
+  "metrics_sha256": "ed45ae7ed992cf0d12e239ce1a3ebea816b31f7bd90cbfca3147fd7cf0187c45",
+  "objects": {
+    "0": {
+      "assigned_correctly": 150,
+      "assigned_other_points": 2,
+      "excluded": 116,
+      "name": "bed_0",
+      "overlap": {
+        "band_all": {
+          "exact": 0,
+          "median_iou": 0.6850393700787402,
+          "missed": 0,
+          "object_frames": 37,
+          "pooled_iou": 0.7401163658063553,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "band_static": {
+          "exact": 0,
+          "median_iou": 0.6850393700787402,
+          "missed": 0,
+          "object_frames": 37,
+          "pooled_iou": 0.7401163658063553,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "reference": {
+          "exact": 0,
+          "median_iou": 0.7209302325581395,
+          "missed": 0,
+          "object_frames": 37,
+          "pooled_iou": 0.7613450379407827,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "saved": {
+          "exact": 0,
+          "median_iou": 0.6934306569343066,
+          "missed": 0,
+          "object_frames": 37,
+          "pooled_iou": 0.6968880909634949,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "static_boxes": {
+          "exact": 0,
+          "median_iou": 0.8979591836734694,
+          "missed": 0,
+          "object_frames": 37,
+          "pooled_iou": 0.8873214907697666,
+          "spurious": 0,
+          "worst_iou": 0.3333333333333333
+        },
+        "static_boxes_with_reference": {
+          "exact": 13,
+          "median_iou": 0.9928057553956835,
+          "missed": 0,
+          "object_frames": 37,
+          "pooled_iou": 0.992790574995604,
+          "spurious": 0,
+          "worst_iou": 0.9629629629629629
+        }
+      },
+      "synthetic": 268
+    },
+    "1": {
+      "assigned_correctly": 129,
+      "assigned_other_points": 0,
+      "excluded": 73,
+      "name": "sofa_1",
+      "overlap": {
+        "band_all": {
+          "exact": 3,
+          "median_iou": 0.477207095709571,
+          "missed": 0,
+          "object_frames": 26,
+          "pooled_iou": 0.8940309860282637,
+          "spurious": 0,
+          "worst_iou": 0.35106382978723405
+        },
+        "band_static": {
+          "exact": 3,
+          "median_iou": 0.477207095709571,
+          "missed": 0,
+          "object_frames": 26,
+          "pooled_iou": 0.8940309860282637,
+          "spurious": 0,
+          "worst_iou": 0.35106382978723405
+        },
+        "reference": {
+          "exact": 3,
+          "median_iou": 0.477207095709571,
+          "missed": 0,
+          "object_frames": 26,
+          "pooled_iou": 0.8940309860282637,
+          "spurious": 0,
+          "worst_iou": 0.35106382978723405
+        },
+        "saved": {
+          "exact": 3,
+          "median_iou": 0.477207095709571,
+          "missed": 0,
+          "object_frames": 26,
+          "pooled_iou": 0.8753605769230769,
+          "spurious": 0,
+          "worst_iou": 0.24166666666666667
+        },
+        "static_boxes": {
+          "exact": 6,
+          "median_iou": 0.9688259109311741,
+          "missed": 0,
+          "object_frames": 26,
+          "pooled_iou": 0.9786307874950534,
+          "spurious": 0,
+          "worst_iou": 0.6502242152466368
+        },
+        "static_boxes_with_reference": {
+          "exact": 7,
+          "median_iou": 0.9867497367497368,
+          "missed": 0,
+          "object_frames": 26,
+          "pooled_iou": 0.9916834456797688,
+          "spurious": 0,
+          "worst_iou": 0.8904109589041096
+        }
+      },
+      "synthetic": 202
+    },
+    "2": {
+      "assigned_correctly": 100,
+      "assigned_other_points": 0,
+      "excluded": 50,
+      "name": "cabinet_2",
+      "overlap": {
+        "band_all": {
+          "exact": 0,
+          "median_iou": 0.49361702127659574,
+          "missed": 4,
+          "object_frames": 19,
+          "pooled_iou": 0.6689357104267963,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "band_static": {
+          "exact": 0,
+          "median_iou": 0.49361702127659574,
+          "missed": 4,
+          "object_frames": 19,
+          "pooled_iou": 0.6689357104267963,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "reference": {
+          "exact": 0,
+          "median_iou": 0.49361702127659574,
+          "missed": 4,
+          "object_frames": 19,
+          "pooled_iou": 0.6689357104267963,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "saved": {
+          "exact": 0,
+          "median_iou": 0.23214285714285715,
+          "missed": 5,
+          "object_frames": 19,
+          "pooled_iou": 0.6231978319783198,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "static_boxes": {
+          "exact": 0,
+          "median_iou": 0.9426018733312909,
+          "missed": 0,
+          "object_frames": 14,
+          "pooled_iou": 0.9262123409054294,
+          "spurious": 0,
+          "worst_iou": 0.25
+        },
+        "static_boxes_with_reference": {
+          "exact": 0,
+          "median_iou": 0.972972972972973,
+          "missed": 0,
+          "object_frames": 15,
+          "pooled_iou": 0.982769623484365,
+          "spurious": 1,
+          "worst_iou": 0.0
+        }
+      },
+      "synthetic": 150
+    },
+    "3": {
+      "assigned_correctly": 72,
+      "assigned_other_points": 12,
+      "excluded": 50,
+      "name": "desk_3",
+      "overlap": {
+        "band_all": {
+          "exact": 0,
+          "median_iou": 0.25757575757575757,
+          "missed": 1,
+          "object_frames": 23,
+          "pooled_iou": 0.4055793991416309,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "band_static": {
+          "exact": 0,
+          "median_iou": 0.25757575757575757,
+          "missed": 1,
+          "object_frames": 23,
+          "pooled_iou": 0.4055793991416309,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "reference": {
+          "exact": 0,
+          "median_iou": 0.527027027027027,
+          "missed": 1,
+          "object_frames": 23,
+          "pooled_iou": 0.5456403269754768,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "saved": {
+          "exact": 0,
+          "median_iou": 0.13333333333333333,
+          "missed": 1,
+          "object_frames": 23,
+          "pooled_iou": 0.31066571224051537,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "static_boxes": {
+          "exact": 0,
+          "median_iou": 0.24695121951219512,
+          "missed": 0,
+          "object_frames": 22,
+          "pooled_iou": 0.4955849889624724,
+          "spurious": 0,
+          "worst_iou": 0.1
+        },
+        "static_boxes_with_reference": {
+          "exact": 9,
+          "median_iou": 0.97336860670194,
+          "missed": 0,
+          "object_frames": 22,
+          "pooled_iou": 0.9703296703296703,
+          "spurious": 0,
+          "worst_iou": 0.9148936170212766
+        }
+      },
+      "synthetic": 144
+    },
+    "4": {
+      "assigned_correctly": 65,
+      "assigned_other_points": 0,
+      "excluded": 45,
+      "name": "table_4",
+      "overlap": {
+        "band_all": {
+          "exact": 0,
+          "median_iou": 0.8422459893048129,
+          "missed": 1,
+          "object_frames": 41,
+          "pooled_iou": 0.825844613809578,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "band_static": {
+          "exact": 0,
+          "median_iou": 0.8422459893048129,
+          "missed": 1,
+          "object_frames": 41,
+          "pooled_iou": 0.825844613809578,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "reference": {
+          "exact": 0,
+          "median_iou": 0.8422459893048129,
+          "missed": 1,
+          "object_frames": 41,
+          "pooled_iou": 0.825844613809578,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "saved": {
+          "exact": 0,
+          "median_iou": 0.7961432506887053,
+          "missed": 1,
+          "object_frames": 41,
+          "pooled_iou": 0.7787393953197062,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "static_boxes": {
+          "exact": 0,
+          "median_iou": 0.938045628521051,
+          "missed": 0,
+          "object_frames": 40,
+          "pooled_iou": 0.9356208478871311,
+          "spurious": 0,
+          "worst_iou": 0.7952755905511811
+        },
+        "static_boxes_with_reference": {
+          "exact": 4,
+          "median_iou": 0.9944475206103113,
+          "missed": 0,
+          "object_frames": 40,
+          "pooled_iou": 0.9930199137754054,
+          "spurious": 0,
+          "worst_iou": 0.9759036144578314
+        }
+      },
+      "synthetic": 110
+    },
+    "5": {
+      "assigned_correctly": 45,
+      "assigned_other_points": 0,
+      "excluded": 21,
+      "name": "chair_5",
+      "overlap": {
+        "band_all": {
+          "exact": 0,
+          "median_iou": 0.8681318681318682,
+          "missed": 2,
+          "object_frames": 33,
+          "pooled_iou": 0.8201050030883261,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "band_static": {
+          "exact": 0,
+          "median_iou": 0.8681318681318682,
+          "missed": 2,
+          "object_frames": 33,
+          "pooled_iou": 0.8201050030883261,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "reference": {
+          "exact": 0,
+          "median_iou": 0.8742393509127789,
+          "missed": 2,
+          "object_frames": 33,
+          "pooled_iou": 0.8276129833825128,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "saved": {
+          "exact": 0,
+          "median_iou": 0.8228571428571428,
+          "missed": 2,
+          "object_frames": 33,
+          "pooled_iou": 0.7746061456871003,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "static_boxes": {
+          "exact": 0,
+          "median_iou": 0.9297520661157025,
+          "missed": 0,
+          "object_frames": 31,
+          "pooled_iou": 0.9171963276836158,
+          "spurious": 0,
+          "worst_iou": 0.34375
+        },
+        "static_boxes_with_reference": {
+          "exact": 1,
+          "median_iou": 0.991304347826087,
+          "missed": 0,
+          "object_frames": 31,
+          "pooled_iou": 0.9834273624823695,
+          "spurious": 0,
+          "worst_iou": 0.6850393700787402
+        }
+      },
+      "synthetic": 78
+    },
+    "6": {
+      "assigned_correctly": 10,
+      "assigned_other_points": 2,
+      "excluded": 12,
+      "name": "box_6",
+      "overlap": {
+        "band_all": {
+          "exact": 0,
+          "median_iou": 0.6715918895599655,
+          "missed": 0,
+          "object_frames": 30,
+          "pooled_iou": 0.6757118927973199,
+          "spurious": 1,
+          "worst_iou": 0.0
+        },
+        "band_static": {
+          "exact": 0,
+          "median_iou": 0.6715918895599655,
+          "missed": 0,
+          "object_frames": 30,
+          "pooled_iou": 0.6757118927973199,
+          "spurious": 1,
+          "worst_iou": 0.0
+        },
+        "reference": {
+          "exact": 0,
+          "median_iou": 0.7102272727272727,
+          "missed": 0,
+          "object_frames": 30,
+          "pooled_iou": 0.7141335227272727,
+          "spurious": 1,
+          "worst_iou": 0.0
+        },
+        "saved": {
+          "exact": 0,
+          "median_iou": 0.5719193770041228,
+          "missed": 0,
+          "object_frames": 30,
+          "pooled_iou": 0.5817869415807561,
+          "spurious": 1,
+          "worst_iou": 0.0
+        },
+        "static_boxes": {
+          "exact": 0,
+          "median_iou": 0.7427272727272727,
+          "missed": 0,
+          "object_frames": 30,
+          "pooled_iou": 0.7347512038523274,
+          "spurious": 0,
+          "worst_iou": 0.125
+        },
+        "static_boxes_with_reference": {
+          "exact": 15,
+          "median_iou": 0.9968553459119497,
+          "missed": 0,
+          "object_frames": 30,
+          "pooled_iou": 0.989063867016623,
+          "spurious": 0,
+          "worst_iou": 0.2
+        }
+      },
+      "synthetic": 24
+    },
+    "7": {
+      "assigned_correctly": 12,
+      "assigned_other_points": 0,
+      "excluded": 12,
+      "name": "trash_bin_7",
+      "overlap": {
+        "band_all": {
+          "exact": 0,
+          "median_iou": 0.682890855457227,
+          "missed": 2,
+          "object_frames": 14,
+          "pooled_iou": 0.7370353373106929,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "band_static": {
+          "exact": 1,
+          "median_iou": 0.6486775818639798,
+          "missed": 4,
+          "object_frames": 14,
+          "pooled_iou": 0.71939736346516,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "reference": {
+          "exact": 0,
+          "median_iou": 0.682890855457227,
+          "missed": 2,
+          "object_frames": 14,
+          "pooled_iou": 0.7370353373106929,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "saved": {
+          "exact": 1,
+          "median_iou": 0.6486775818639798,
+          "missed": 4,
+          "object_frames": 14,
+          "pooled_iou": 0.7142184557438794,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "static_boxes": {
+          "exact": 1,
+          "median_iou": 0.6512711864406779,
+          "missed": 4,
+          "object_frames": 14,
+          "pooled_iou": 0.718957345971564,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "static_boxes_with_reference": {
+          "exact": 0,
+          "median_iou": 0.682890855457227,
+          "missed": 2,
+          "object_frames": 14,
+          "pooled_iou": 0.7418013856812933,
+          "spurious": 0,
+          "worst_iou": 0.0
+        }
+      },
+      "synthetic": 24
+    }
+  },
+  "overlap": {
+    "band_all": {
+      "exact": 3,
+      "mask_errors": 15217,
+      "median_iou": 0.7112299465240641,
+      "missed": 10,
+      "object_frames": 223,
+      "pooled_iou": 0.8049927594735561,
+      "spurious": 1,
+      "worst_iou": 0.0
+    },
+    "band_static": {
+      "exact": 4,
+      "mask_errors": 15240,
+      "median_iou": 0.7103448275862069,
+      "missed": 12,
+      "object_frames": 223,
+      "pooled_iou": 0.8045602605863192,
+      "spurious": 1,
+      "worst_iou": 0.0
+    },
+    "reference": {
+      "exact": 3,
+      "mask_errors": 14642,
+      "median_iou": 0.7375886524822695,
+      "missed": 10,
+      "object_frames": 223,
+      "pooled_iou": 0.8119879812013663,
+      "spurious": 1,
+      "worst_iou": 0.0
+    },
+    "saved": {
+      "exact": 4,
+      "mask_errors": 18176,
+      "median_iou": 0.6714285714285714,
+      "missed": 13,
+      "object_frames": 223,
+      "pooled_iou": 0.7660294780202098,
+      "spurious": 1,
+      "worst_iou": 0.0
+    },
+    "static_boxes": {
+      "exact": 7,
+      "mask_errors": 5180,
+      "median_iou": 0.9194179553938329,
+      "missed": 4,
+      "object_frames": 214,
+      "pooled_iou": 0.9216682544723193,
+      "spurious": 0,
+      "worst_iou": 0.0
+    },
+    "static_boxes_with_reference": {
+      "exact": 49,
+      "mask_errors": 1240,
+      "median_iou": 0.9917355371900827,
+      "missed": 2,
+      "object_frames": 215,
+      "pooled_iou": 0.981245935358974,
+      "spurious": 1,
+      "worst_iou": 0.0
+    }
+  },
+  "recon_sha256": "1760331d0b0733fb9938fae1457263d01a98d975e0055e0ab96bde1a90cef45f",
+  "restored": {
+    "band_all": 379,
+    "band_static": 367,
+    "reference": 417
+  },
+  "review_sha256": "aa8be204c1159798679f9f0234c70273964f99ebf39389ea155203365422e8d9",
+  "schema": "world2.simroom-ownership/1",
+  "spacing_m": 0.2,
+  "synthetic_object_points": 1000
+}

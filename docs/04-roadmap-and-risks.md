@@ -1,17 +1,100 @@
 # 04 — Roadmap, milestones and risks
 
-- **Status:** accepted (M0–M6 plan) — **M0–M6 done on mipnerf360_room, M0–M4 + M6 on mipnerf360_garden** (2026-11-09; §1 has status and actual GPU-hours per milestone). These are the milestone runs, not the audited state: the S1 acceptance reports of 2026-11-16 read `pending` on room, garden and simroom, with no gate failing (`docs/03` header, `docs/results/<scene>.acceptance.json`)
-- **Last updated:** 2026-11-16
+- **Status:** M0–M6 is the accepted historical plan. The owner set the capture priority on 2026-12-16. The release mapping below comes from [ADR-052](../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16). [ADR-053](../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16) sets the exit rules below, and the owner accepted both on 2026-12-16 ([ADR-054](../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)). No release has passed.
+- **Last updated:** 2026-12-16 (closure plan, ADR-054 rulings)
+
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `docs/05-prd.md`, `docs/specs/`, `memory/DECISIONS.md`, `memory/SESSION_LOG.md`
 
-## Current execution priority (2026-11-09)
+## Product roadmap
 
-Requirements, the definition of done and one spec per step are proposed in `docs/05-prd.md`
-(§6 roadmap, §8 definition of done) and `docs/specs/S1…S8` (ADR-021, 2026-11-13). The PRD also
-proposes a release plan (ADR-022, 2026-11-14): **v1.0** = steps 1–5 below, **v1.1** = step 6
-(360 footage) and the items carried from v1.0, **v2.0** = steps 7–8 (few-view and single-image
-worlds). Real-robot execution is a potential spinoff project, in no release. None of this
-changes the order or the gates below.
+**Install one measured zone, then test guided phone capture.** The v1.0 trial
+is internal. The project owner receives a private simulation of the existing living room.
+The [complex-zone claim](05-prd.md#proposed-zone-definitions) remains untested. Commercial
+installation would first require a paid contract and licence checks on every model and
+dataset used (ADR-027/028).
+
+| Release | Who does what | Evidence needed to advance |
+|---|---|---|
+| **v1.0 · One measured zone** | A trained operator delivers a stitched 360° installation with a scale check, private replay and coverage gaps. | Close S1–S5, including the separate [S4 phone control](specs/S4-phone-capture.md) and a paired A* edit report (FR-E8). Pass [S6](specs/S6-360-footage.md) independently. |
+| **v1.1 · Phone pilot** | Invited staff set up a [small site](05-prd.md#proposed-zone-definitions) by phone alone and check both baseline types. | Complete [S6b](specs/S6b-phone-at-scale.md), cross-site scale, edited-world latent planning (FR-E6) and carried work. Record the pilot decision, including a negative result. Expansion has a separate test below. |
+| **v2.0 · Explore sparse inputs** | Researchers test [few-view reconstruction](specs/S7-few-view-worlds.md) and [single-image completion](specs/S8-single-image-worlds.md). | Keep observed, unknown and generated regions distinguishable. Inferred content cannot confirm a site change. |
+
+### What happens next
+
+#### 1. v1.0 · Close the evidence gaps
+
+[PRD §8](05-prd.md#8-definition-of-done) requires a passing flat control, resolved binding
+verdicts for published scenes and completion of each P0 requirement. The
+[stored reports](results/) govern published status. The [f1214 comparison](runbooks/living-room-verification.md#10-acceptance-and-next-decisions)
+cannot replace the archived phone report. Its failures prevent using it to close S4.
+Logged rows need a disposition but do not decide a scene verdict. A separate P0 obligation
+can still block release. ADR-054 rules on S4, FR-E3 and FR-C5. The other actions and stop rules below are proposed.
+All remain subject to existing permissions.
+
+| Scene | Open item | Binding or logged | Next action | Responsible role | Proposed stop rule |
+|---|---|---|---|---|---|
+| [`living_room`, stored](results/living_room.acceptance.json) | `M4.planning` failed with no episodes. `M1.ply_opens`, `M1.resume_steps`, `M1.resume_psnr` and `M3.throughput` pending, plus shared rows below. | Binding | Preserve the report. Match the original PLY to ADR-051. S4 stays in v1.0 (ADR-054), probably relying on the C3 B exception. Diagnose and fix both f1214 misses before requesting a new flat run on unchanged code. No run is authorized. | Evaluation lead | Keep S4 open until one run passes M1–M4, including 20 completed goals. Re-scoring makes planning pending and credits only the original PLY. |
+| [f1214](results/living_room.campaign.json) | `M1.resume_psnr` failed at 0.33380 dB, limit 0.10 | Binding | Locate the first divergent operation on shared-prefix restarts. | Reconstruction engineer | Stop before a repeat until explained. Require every ADR-023 gap within limit. |
+| f1214 | `M2.mask_iou` failed at 0.49436, minimum 0.50 | Binding | Compare fitted and exported boxes, especially support changes to 39 and 76. | Proxy engineer | Keep the miss until the reported median meets the minimum. |
+| f1214 | `M1.ply_opens` pending by owner choice | Binding | Request a decision on the exact rebuilt file if reconsidered. | Project owner | Pending without its own matching attestation. The original approval covers different bytes. |
+| [Garden](results/mipnerf360_garden.acceptance.json) | `M1.resume_steps` and `M1.resume_psnr` pending | Binding | Obtain garden restart evidence under ADR-023. | Reconstruction engineer | Require equal final steps, exact restoration and all gaps ≤ 0.10 dB. |
+| Garden | `M3.throughput` pending | Binding | Verify the garden workload and allocation record. | Evaluation engineer | Require 1,000 × 64 frames within 4 GPU-hours. No credit from another scene. |
+| All scenes, including f1214 | `M3.silhouette_alignment` pending | Binding | Review [direct SimRoom discrepancies](results/simroom.silhouette.json) and the evidence hash. | Owner and reviewer | Pending until the matching ADR-051 attestation. Depth cannot substitute. |
+| [Room](results/mipnerf360_room.acceptance.json), garden, stored phone and f1214 | `M0.check_green` pending | Binding | Match local `make check-record` and CI to a clean release commit. | Maintainer | Stop on a stale SHA or missing check. [SimRoom](results/simroom.acceptance.json) excludes M0. |
+| Room | `S3.locality_psnr` failed at 37.81 dB against 40 dB `[estimate]` | Logged | Inspect the worst view and report the miss under S3-A10. | Edit engineer | Disclosure satisfies the reporting option. FR-E3 stays open until the inspection is recorded. Without a cheap fix, ADR-054 accepts a documented exception. |
+| Room | `M4.blocked_motion` pending, S2 exit `open` | Logged | Keep the default. Report the shortfall with the ADR-054 exception. | Planning lead and owner | No further S2 run for v1.0. FR-C5 has an accepted exception. The ceiling counts session wall hours (2.2444 of 4.0). |
+| Stored phone, f1214 | `S4.real_reloc_position` failed as stored, pending on re-score and candidate | Logged | Review the rendered control before attributing error to photos. | Evaluation engineer | S4-A9 allows a reported miss. Keep the position target unresolved while the control misses (ADR-048). |
+| Room and stored `living_room` | `M2.settle_displacement` failed on room. The stored phone report has no row. Re-scoring would give `fail` (1.4886 m, object 51). | Logged, non-binding | Inspect object support on both scenes. | Simulation engineer | Preserve the stored verdicts. Displacement alone does not block release. |
+| Garden | `M4.blocked_auroc` pending. | Logged | Document the absent garden head. | Simulation engineer | Retain the diagnostic. It does not block release. |
+
+The independent [survey](runbooks/living-room-verification.md#which-edit-can-be-identified-in-the-room)
+concerns original v3 object 20 (date: owner to set). Keep the second room and viewer variants on hold until the comparison distinguishes methods and
+the owner releases the hold. The simulation edit on object 64 is separate.
+
+#### 2. v1.0 · Rehearse, then install
+
+Check projection, grouping, masking and scale on fixtures. Rehearse capture only on an
+authorized registered export. After rehearsal and before the full S6 run, an **optional**
+small comparison needs separate authorization. Compare 360° and phone coverage of the
+same openings, width errors and effort. Reconsider the 360°-first assumption if the
+advantage is unclear. This cannot replace the full v1.1 comparison. A new living-room walk needs
+permission, measured camera height and an independent length ([Q11](05-prd.md#11-open-questions)).
+Review S6 independently of S4. A result relying on C3 B is credited under
+the ADR-054 exception and must name it. Before relying on the FR-E8 report, run the CPU study
+of grid resolution and inflation at door widths.
+
+#### 3. v1.1 · Compare installations
+
+In one authorized unchanged zone, alternate the order of full 360° and phone walks. Build
+independently against common withheld measurements. Compare opening errors, missing area,
+labour, retakes and cost. Phone-only setup at a different place remains a separate requirement.
+
+#### 4. v1.1 · Decide whether to expand
+
+Under the agreed [pilot protocol](specs/S6b-phone-at-scale.md#6-does-this-scale), count every
+assignment and failed attempt. A complete, safe trial with a recorded decision can close
+FR-K8 even if the answer is no. Missing evidence leaves exit open. Under ADR-054,
+a pilot with a safety failure stays on record and cannot qualify. Record the cause,
+verify the fix and obtain owner authorization before a new pilot. Judge it separately
+without pooling results. Expand only if quality, completion and timing meet the agreed
+limits and both visits per assignment and cost per verified outcome fall versus matched
+repeat 360° surveys.
+
+The proposed [five-sprint plan](superpowers/plans/2026-12-16-capture-sprints.md) assigns
+owners, tests and completion criteria to each step. Use private Kaggle T4s for GPU stages
+and private Kaggle CPU workers for large test batches. Keep focused checks, privacy review,
+the local acceptance record and the reference browser measurement on the MacBook.
+
+The PRD links [site requests](05-prd.md#which-capture-does-a-site-need) to [release criteria](05-prd.md#8-definition-of-done). The free T4 remains the reference.
+This plan grants no additional data access, GPU time, spending or public distribution.
+The [world-state research plan](09-world-state-roadmap.md) addresses what a measurement can
+support. Its experiments do not add product releases.
+
+### Historical execution plan (November 2026)
+
+The following notes preserve the original milestones and engineering sequence. The
+[record of decisions](../memory/DECISIONS.md) retains the original release proposal
+(ADR-022) and the revised allocation (ADR-052).
 
 Owner decisions of 2026-11-14 (accepted): the resume and depth gates are measured under named
 protocols, with thresholds unchanged (ADR-023, ADR-024; `docs/03` §2). The step-4 capture is a
@@ -65,6 +148,13 @@ Planned ≈ 35 GPU-hours over 3–4 weeks; **used ≈ 21 GPU-hours in one week**
 
 ## 2. Cut order if behind
 
+Defer direct raw `.insv` import and learned masking first. Keep the stitched export, basic
+privacy masking and the independent measurement in v1.0. Limit the v1.1 pilot to invited staff
+and a narrow set of devices before expanding it. A release remains open if its evidence,
+review or rollback checks are missing. Record any further change of priority by ADR.
+
+**Original M0–M6 cut order (archived)**
+
 1. M5 refiner entirely (the splat compositor stays the renderer) — *moot since 2026-11-08: M5 exit criteria met on room (ADR-012); the refiner remains optional and per scene.*
 2. Object meshes / CoACD (boxes only, as Mundo).
 3. G1 humanoid (keep Go2 or the built-in diff-drive base).
@@ -76,6 +166,9 @@ Planned ≈ 35 GPU-hours over 3–4 weeks; **used ≈ 21 GPU-hours in one week**
 
 | Risk | Mitigation |
 |---|---|
+| A 360° turn in place looks complete but has no depth baseline | Require a translated walk, grouped views, a held-out reference length and explicit gaps at handoff. |
+| Phone device changes or missing views look like scene changes | Calibrate sessions separately, compare fixed landmarks and use unchanged and occluded controls. Refer ambiguous areas for recapture. |
+| Many submissions lead to few verified updates | Measure retakes, unfilled assignments, review time and actual visits per task. Batch approved changes into revisions and retain the last approved version. |
 | Python 3.13 on Kaggle and in the dev environment vs 3.11 in CI | CI matrix 3.11 + 3.13; pin nothing without cp313 wheels (`pycolmap`, `open3d`, `coacd` `[verify]` at smoke time); `uv pip install --system` on Kaggle, never `uv sync` |
 | gsplat / torch combination unknown on Kaggle | wheel cache dataset; JIT build fallback (≈ 5–10 min `[estimate]`); gsplat kernels are fp32 (T4 ≈ 8 TFLOPS fp32); expect 6–10 GB with `cap_max` ≤ 1M and ≤ 1k px |
 | No bf16 / flash-attention 2 on sm_75 | V-JEPA and SAM 2 under `torch.autocast(float16)` with SDPA; NaN checks in the smoke kernel; predictor trained fp32 |
@@ -85,18 +178,14 @@ Planned ≈ 35 GPU-hours over 3–4 weeks; **used ≈ 21 GPU-hours in one week**
 | Kaggle quota is wall time; sessions end | `-t` on every push, in-stage `--max-minutes`, `TimeBudget` checkpoints, ping-pong kernels, fp16 / mp4 outputs under 20 GB |
 | Refiner memory on 16 GB | fixed prompt embedding precomputed and the text encoder dropped; fp32 master weights + GradScaler; gradient checkpointing; strict go/no-go from the probe — measured 3.3 GB at 17×256×256 (headroom for batch > 1, 33 frames or 384 px); the open risk is now quality: 40 probe steps leave the conditioning path untrained, and a LoRA run of several GPU-hours is needed before LPIPS can be judged |
 | Model downloads blocked in the dev environment | all downloads happen inside Kaggle into `world2-models`; tests use random-weight stand-ins |
-| Mundo code lands and differs from our reading | `docs/00-mundo-analysis.md` §7 lists what to re-check; the proxy export keeps formats comparable |
+| A comparison with Mundo uses a different capture or benchmark | Check the [published inference code](https://github.com/Luo-Yihang/Mundo) against `docs/00-mundo-analysis.md` §7. Keep performance claims tied to our own runs. |
 
 ## 4. Longer roadmap (after M6)
 
-Where these items now sit (PRD §4 and §6, ADR-022, proposed): **single-image worlds** are release
-v2.0 (specs S7 and S8); **360 footage**, not listed here before, is release v1.1 (spec S6); the
-**browser viewer** is release v1.0 (spec S5); **real robot policies** are a potential spinoff
-project (PRD §6), in no release and outside every definition of done. The other items are not
-scheduled.
+The viewer is part of the v1.0 installation handoff. S7 and S8 belong to v2.0. The
+following research ideas have no release date. Physical robot execution would require a
+separate project under [PRD §6](05-prd.md).
 
-- **Single-image worlds**: generate the unobserved parts (a generative 3D or video prior) when
-  fewer than ~10 views exist; today we require a dense capture.
 - **VLM refinement**: plug a vision-language model into the `Refiner` protocol for semantic fixes
   (missing objects, categories, articulation guesses) on top of the geometric loop.
 - **Articulated objects**: drawers, doors and lids as `mobility: articulated` with joint
@@ -105,7 +194,5 @@ scheduled.
   physics refinement (MuJoCo MJX) of mass and friction from observed motion.
 - **Real robot policies**: use the world as a simulator for navigation and manipulation policies
   (SplatSim-style sim2real), evaluate on a real Go2 if available.
-- **Browser viewer**: a web splat viewer that loads `splats.ply` + `scene_program.json` and replays
-  rollouts (the world as a shareable asset).
 - **Refiner acceleration**: distillation or causal video models for interactive rendering of
   unobserved regions, if the M5 gate ever passes.

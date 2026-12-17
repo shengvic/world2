@@ -9,11 +9,32 @@ renderer is the splat (diffusion is an optional, gated refiner), the analysis-by
 quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute target: Kaggle T4.
 
 ## Current phase
+
+**Last updated** — 2026-12-17 (ADR-055: the repository may be public; no release is)
+
+- **Capture priority (ADR-052).** Start with managed 360°, then guided phone capture.
+  The owner accepted ADR-053 on 2026-12-16 ([ADR-054](memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)).
+  Keep the second room and viewer variants on hold pending an independent comparison
+  of original v3 object 20 (date: owner to set) and an owner decision. Preserve the closed
+  campaign. No new recording, transfer, GPU run or spending is authorized.
+- **Compute preference (owner, 2026-12-15).** Use private Kaggle jobs for heavy work, with
+  free T4 for GPU stages and CPU workers for large CPU runs. Keep the M1 Pro for orchestration,
+  focused checks and [lightweight review](docs/runbooks/kaggle-run.md#review-a-completed-run-on-a-busy-mac).
+  S5-A10 still measures regular Chrome on this Mac. The completed campaign stays closed.
+- **2026-12-15 update.** [Current verification record](docs/runbooks/living-room-verification.md).
+  The single private campaign `f1214` finished. All five receipts and 33 declared outputs verified.
+  The frozen phone chain reached 14/20 goals on C3 B. Throughput passed at 1.623 allocated GPU-hours.
+  The candidate fails restart quality (0.33380 dB) and mask IoU (0.49436). The owner explicitly
+  left the rebuilt PLY pending. Keep the [comparison](docs/results/living_room.campaign.json) separate
+  from the first phone report. The owner has no separate measurements yet. Use the R sheet for
+  object 20 first. Keep the original edit on 64 as a simulation test.
+  ADR-050 fixes directional appearance at the world-frame change. Rebuild downstream from recon.
+  ADR-051 records Q8, the three original PLY approvals and the binding direct silhouette review.
+  The room split for `M5.lpips` is `rollout`. The earlier session summaries below describe their own runs.
 - **Audited baseline (S1 built, 2026-11-16; not accepted):** the gate register `configs/gates.yaml` and
   `world2 acceptance` give one report per scene, `docs/results/<scene>.acceptance.json`; the README scoreboard and the
-  results-page gate blocks are generated from them (`make docs-check`). Since the S1 closure (2026-11-17; reports
-  regenerated 2026-12-12 UTC at `f977b87` (`main`, the merge of PR #17, CI green), with the S2, S3 and S4 gates and
-  `M2.settle_displacement`, from a clean tree; every other verdict as on 2026-11-23 at `8f177d4`) all three scenes read
+  results-page gate blocks are generated from them (`make docs-check`). The three S1 reports were
+  re-scored on 2026-12-14 at `1f834eb` with working-tree changes. All three scenes read
   `pending`: room 23 pass · 0 fail · 2 pending · 2 exception · 5 not in scope (the S4 gates; its page is built from
   the clean eval kernel `shengruan/world2-eval-mipnerf360-room-clean` v3, which mounts `refiner_probe`;
   `M6.report_regenerated` passes; 7 logged gates: `M4.blocked_auroc` passes, `M4.blocked_motion` is pending,
@@ -21,9 +42,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   pending · 1 exception · 13 not in scope (no refiner, no edit stage, no blocked-motion evaluation, no S4 gate; the
   logged `M2.settle_displacement` passes); simroom 3 pass · 1 pending · 1 exception · 34 not in scope. Exceptions:
   `M1.resume_psnr` (ADR-023, shared-prefix, 0.0746 dB vs default 0.1535 dB) and `M3.depth_alignment` (ADR-024,
-  dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). Open: `M1.ply_opens` (owner attestation),
-  `M3.silhouette_alignment` (owner decision), garden `M1.resume_*` and `M3.throughput` (no garden run).
-  `M0.check_green` passes on room and garden: `make check-record` wrote the record for `f977b87` from CI run
+  dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). The PLY checks closed on 2026-12-14.
+  The direct SimRoom check and garden `M1.resume_*` and `M3.throughput` are still open.
+  `M0.check_green` passed on room and garden at the earlier commit only. `make check-record` wrote the record for `f977b87` from CI run
   48950746406 (the push to `main`; the records for `9ca062d`, `9b66c11`, `91d6b75` and `8f177d4` are kept as
   `out/validation/check-record.<commit>.json`); it counts only while that commit is HEAD at report time, so a later
   commit needs a new record, and the commit that carries these reports is already later. Room blocked motion fails
@@ -54,8 +75,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   limits (pooled recall 0.2741, precision 0.0851; reverse recall 0.0) and `nohead` reaches one goal fewer, so
   the head is neither kept nor retired and no default changed (`docs/03` §4.5.1). The logged gate
   `M4.blocked_motion` reads `pending` on the room (not binding) and is not in scope elsewhere. ADR-035 is
-  proposed. GPU: 2.2444 session wall hours of the 4.0 h ceiling (4.4889 allocated hours on two T4s; the unit
-  awaits the owner).
+  proposed. GPU: 2.2444 session wall hours of the 4.0 h ceiling (4.4889 allocated hours on two T4s; the ceiling
+  counts session wall hours, ADR-054).
 - **S3 object edit (built and reviewed 2026-11-18, branch `s3/object-edit`; on `main`, not accepted):** plan
   `docs/superpowers/plans/2026-11-16-s3-object-edit.md`, Tasks 1–9, final review, one fix wave, re-review
   approved. The four S3 gates are in the register, logged (not binding until an ADR), and read the demo edit
@@ -71,7 +92,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   nor ADR-032. ADR-033's two unmeasured claims about the runner-up PlayCanvas were measured on SimRoom that day and
   neither holds as written (it renders every frame by default; its camera takes an adapter from public properties);
   the acceptance was made with that note in hand.
-  S5-A10 awaits the owner's bench on the reference device. The CI viewer job (`.github/workflows/ci.yml`) is on
+  S5-A10 met on 2026-12-14 at 59.88 fps, 2.852 s and 47.1 MB. The CI viewer job (`.github/workflows/ci.yml`) is on
   `main` and green (run 48950746406); no owner review of it is recorded.
 - **S4 own-place capture (built and reviewed 2026-12-04, final review and one fix wave 2026-12-05, branch `s4/phone-capture` in
   `.worktrees/s4-phone-capture`, removed 2026-12-10; on `main` since PR #5 (2026-12-10), not accepted):** plan
@@ -96,10 +117,10 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   part C up, and on 2026-12-11 the owner ruled as recommended and accepted ADR-046 (ADR-048, accepted): the four
   measured thresholds stay logged `[estimate]` (C1 A); `S4.real_reloc_position` is judged only when the rendered
   control meets the limit (C2 B); for drivable floor the CPU check of C's order sampled 2 of 20 goals on the stage's
-  seed, so E is not built, and option B (a coverage setting for this place) is built, not run (C3; ADR-048's notes
+  seed, so E is not built. The new comparison uses option B for this place (C3, ADR-048's notes
   of 2026-12-12): `coverage_min_frac` 0.005 for `living_room` in `rollouts` and `jepa_plan_eval`, and the drive
   breakdown `python -m world2.eval.drive_breakdown` that reads a pulled planning run by where the robot drove; the
-  GPU run waits for the owner's word (`docs/03` §4.8); a new logged gate `M2.settle_displacement` reads the
+  owner authorised the completed private free-T4 campaign subject to preflight. The logged gate `M2.settle_displacement` reads the
   largest settle displacement (C4 B). On `main` since PR #13 and #16 (2026-12-12): the stored room report reads it
   `fail` (0.3844 m) and garden `pass`; the stored `living_room` report has no row, and a report made again reads it
   `fail` (1.4886 m, object 51). None of it accepts S4 or a threshold, and every S4 gate stays logged. Since ADR-045
@@ -130,18 +151,27 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   run (1,000 × 64 frames, 1.587 allocated GPU-h) and step 2 scene reliability (masked naming kept
   off by default; garden re-localisation 20/20 vs 19/20, drift 0.0666 vs 0.1616 m). Scope and
   commands: `docs/runbooks/validation-first.md`, `docs/runbooks/scene-reliability.md`.
-- **Approved order:** finish validation, then scene reliability (masked naming, blocked-head diagnosis,
+- **Original approved engineering order (S1–S5):** finish validation, then scene reliability (masked naming, blocked-head diagnosis,
   garden re-localisation), object-edit demo/critic, fresh phone capture, browser viewer. Clean room
   retraining/evaluation is complete. Both GPU audit and shared-prefix diagnostic are inspected. The downloaded depth-filter
   comparison is verified; real-scene renderer defaults remain unchanged. The phone capture is made (S4, above).
 - **Requirements and specs (proposed 2026-11-13, ADR-021):** `docs/05-prd.md` holds the PRD and the
-  definition of done (§8); `docs/specs/S1…S8` specify roadmap steps 1–8. Gates in `docs/03` are
+  definition of done (§8); `docs/specs/` covers S1–S8, including S6b. Gates in `docs/03` are
   unchanged; numbers tagged `[estimate]` and the open questions in PRD §11 await the owner.
-- **Release plan (proposed 2026-11-14, ADR-022):** **v1.0** = steps 1–5 (S1–S5, one measured place);
-  **v1.1** = step 6 (S6, 360 footage) plus the second own-place scene, the scale check and planning
-  in an edited world; **v2.0** = steps 7–8 (S7 few-view worlds, S8 single-image worlds and
-  completion). Each release has its own definition of done in PRD §8. Real-robot execution is a
-  potential spinoff project (PRD §6): no release, no step, no gate, outside every definition of done.
+- **Releases (ADR-052/053, accepted by ADR-054).** v1.0 covers S1–S6 and one measured zone internally
+  for the project owner. The [living-room installation](docs/specs/S6-360-footage.md#69-rehearsal)
+  needs permission, camera height and an independent length. The flat control stays
+  separate. C3 B is an accepted third exception for v1.0 living-room results. Name it in each
+  report. S4 stays in v1.0: diagnose both f1214 misses before requesting a run. FR-E3 needs a
+  worst-view inspection first. FR-C5 has a documented exception.
+  Require the paired A* edit report (FR-E8), without a new gate. S6’s ≤ 6 GPU-hours
+  `[estimate]` is provisional until rehearsal. Raising it requires an ADR.
+  v1.1 adds [S6b](docs/specs/S6b-phone-at-scale.md), a different phone-only site,
+  cross-site scale and latent comparison after edits (FR-E6). A complete, safe pilot
+  with a recorded negative decision can close FR-K8. Missing evidence or safety failure
+  blocks exit. Expand only at agreed quality, completion and timing with fewer visits
+  and lower cost per verified outcome. v2.0 retains S7 and S8. See [PRD §8](docs/05-prd.md#8-definition-of-done).
+  Real-robot execution stays outside the releases.
 - **Owner decisions (accepted 2026-11-14, ADR-023…026):** the M1 resume gate is measured on the
   shared-prefix protocol and the M3 depth gate on the committed dense profile
   `configs/validation/synthetic-dense.yaml`; thresholds are unchanged. The run from the
@@ -149,8 +179,10 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   (PRD §6), outside every definition of done. Step-4 capture is a fresh phone clip, with a
   registered Insta360 clip in flat form as the second option. Private Kaggle upload is allowed;
   no image of the place goes in git; the room has nothing sensitive in view. No release is public
-  and no licence is chosen; the repo stays private. ADR-021 and ADR-022 stay proposed (Q1, Q2,
-  Q6–Q8, Q10–Q15 open).
+  and no licence is chosen. The repository itself may be public on GitHub: the owner switches it
+  for CI minutes (ADR-055, 2026-12-17, in place of ADR-026's "stays private"), so write every commit
+  as if anyone can read it. ADR-021 and ADR-022 stay proposed (Q1, Q2,
+  Q6–Q7, Q11–Q15 open; Q10 answered by ADR-054).
 - **Owner decisions (accepted 2026-11-16, ADR-027, ADR-028):** the owner records the step-4 clip to the
   guide (S4 §5); today a phone clip goes under `data/captures/` and is named by
   `capture.source.path`, because the capture registry does not take phone clips yet. Development
@@ -167,7 +199,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   ADR-044 (B1 to B4 accepted by ADR-045, part C ruled by ADR-048), ADR-045 (accepted 2026-12-09), ADR-046 (proposed
   2026-12-11, accepted by ADR-048: check the report's `gpu_hours.chain` against the evidence map), ADR-047 (proposed
   2026-12-11: ADR-044 part C written up for the owner's ruling), ADR-048 (accepted 2026-12-11: the owner's rulings
-  on ADR-046 and ADR-047) and ADR-049 (accepted 2026-12-12: the owner accepts ADR-033); ADR-034 is unused).
+  on ADR-046 and ADR-047) and ADR-049 (accepted 2026-12-12: the owner accepts ADR-033), ADR-050, ADR-051, ADR-052, ADR-053, ADR-054 (accepted 2026-12-16: the owner's rulings on ADR-053) and ADR-055 (accepted 2026-12-17:
+  the repository may be public on GitHub, which is not a release). ADR-034 is unused.
 
 ## Doc map
 | Doc | What it decides |
@@ -176,9 +209,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 | `docs/01-architecture.md` | Components, backend protocols, data contracts between stages |
 | `docs/02-kaggle-orchestration.md` | Stage kernels, datasets, chaining, resume, budgets |
 | `docs/03-eval-plan.md` | Metrics, gates per milestone, results tables |
-| `docs/04-roadmap-and-risks.md` | Milestones M0–M6, cut order, risks |
-| `docs/05-prd.md` | Product requirements: goals, personas, scope by release (v1.0 / v1.1 / v2.0), roadmap steps 1–8, requirements, definition of done per release, success metrics, open questions (proposed) |
-| `docs/specs/S1…S8-*.md` | One buildable spec per roadmap step (S1–S5 = v1.0, S6 = v1.1, S7–S8 = v2.0): requirements, contracts, acceptance criteria, build order (proposed) |
+| `docs/04-roadmap-and-risks.md` | Current capture roadmap, historical milestones M0–M6, cut order and risks |
+| `docs/05-prd.md` | Product roles, planned releases, requirements, exit criteria, metrics and open questions |
+| `docs/specs/S1…S8-*.md` | Proposed specs for S1–S6 (v1.0), S6b (v1.1), S7–S8 (v2.0), their contracts and acceptance criteria |
 | `docs/runbooks/kaggle-run.md` | Step-by-step: token, smoke, stages, pulling outputs |
 | `docs/runbooks/phone-capture.md` | Owner's phone-capture guide, scene file, pre-flight (`capture-check`), hand-over checklist |
 | `docs/runbooks/viewer.md` | Browser viewer: build, export, serve, bench, what a bundle may not be used for |

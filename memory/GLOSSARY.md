@@ -1,7 +1,7 @@
 # Glossary
 
 - **Status:** living document
-- **Last updated:** 2026-12-11 (settle displacement: the logged gate `M2.settle_displacement`, ADR-048 C4 B; `reloc_real`: the position gate reads the rendered control, ADR-048 C2 B; GPU-hours: the declared-chain check, ADR-046 built by ADR-048); 2026-12-04 (S4 terms: registered fraction, `soft_run`, `join`, `focal_aspect`, thin-floor path, `fixed_overlap`, `reloc_real` and its controls)
+- **Last updated:** 2026-12-16 (ADR-052 to ADR-054 and capture roles), 2026-12-11 (settle displacement: the logged gate `M2.settle_displacement`, ADR-048 C4 B; `reloc_real`: the position gate reads the rendered control, ADR-048 C2 B; GPU-hours: the declared-chain check, ADR-046 built by ADR-048); 2026-12-04 (S4 terms: registered fraction, `soft_run`, `join`, `focal_aspect`, thin-floor path, `fixed_overlap`, `reloc_real` and its controls)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`, `docs/05-prd.md`, `docs/specs/`
 
 | Term | Meaning in this repo |
@@ -65,8 +65,10 @@
 | **Legacy hash form** | A named historical way a scene program was hashed, with the object defaults that must hold for it to apply (today `pre-adr015`: without `cls_source` / `cls_confidence`). A rollout attaches to a program only through `current` or such a form (ADR-032). |
 | **Label overlay** | The object names of the name_objects program applied to a viewer bundle, only when that program differs from the proxy program in `name`, `cls`, `cls_source`, `cls_confidence` alone (ADR-032). |
 | **Reference device** | The one named machine on which viewer speed is judged (PRD §11 Q8). |
-| **Release** | A named set of roadmap steps with its own definition of done (PRD §4, §8; ADR-022). v1.0 = steps 1–5, v1.1 = step 6 and carried items, v2.0 = steps 7–8. Each includes the one before and never weakens its gates. |
+| **Release** | A set of steps with its own [exit criteria](../docs/05-prd.md#8-definition-of-done). ADR-052 and ADR-053, accepted by ADR-054, allocate S1–S6 and the paired A* report to v1.0, the phone pilot and latent comparison to v1.1 and S7–S8 to v2.0. Pilot exit and approval to expand are separate decisions. |
 | **Spinoff** | Work recorded in the PRD (§6) that is no release, has no step and no gate, and sits outside every definition of done. Today: real-robot execution. No requirement may be justified by the spinoff alone. |
+| **Site revision** | A proposed private, reviewed snapshot of one site and zone, identified by a revision ID, program hash and the evidence and replay they reference (S6 §6.11). |
+| **Phone setup / check** | In S6b a dense walk can create the first revision at a [small site](../docs/05-prd.md#proposed-zone-definitions). A targeted check needs an approved 360° or phone parent and cannot directly overwrite it. |
 | **Equirectangular / panorama frame** | A 360 image stored as a 2:1 rectangle (longitude × latitude). One sampled frame of 360 footage is a panorama frame (S6). |
 | **Cut view** | An ideal pinhole image cut from a panorama frame, with exactly known intrinsics and no distortion (S6 §6.3). Cut views are what the rest of the pipeline reads. |
 | **`views.json`** | Sidecar to `cameras.json` (`world2.views/1`) that records which cut views come from which panorama, their direction and masked fraction (S6). `cameras.json` is unchanged. |

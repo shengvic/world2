@@ -725,6 +725,11 @@ state, and the wording is left as it is. Before any future public release: an AD
 supersedes this one, a licence, a sanitising pass over history and docs, a licence check on
 every model and dataset shipped or shown, and no own-place data (ADR-025). Docs only.
 
+> Note 2026-12-17 (superseded in part): ADR-055 supersedes the clause "the repository stays
+> private". The owner switches the repository between private and public on GitHub to get free CI
+> minutes. The rest stands: no release is public and no licence is chosen. The text above is
+> unchanged.
+
 ## ADR-027 — Paid GPU is a fallback and a production path, not development work; the owner records the step-4 clip (accepted, 2026-11-16)
 
 **Context.** ADR-025 added a paid GPU rented on RunPod as a stricter privacy path, to follow
@@ -2986,3 +2991,336 @@ confirms no threshold.
 - A change of library from here is a new ADR that supersedes this one. Its cost is as ADR-033 states it: one
   adapter file rewritten against `RenderBackend`, and the bake-off run again.
 - Rollback: that superseding ADR. This ADR changes no code, no config, no gate and no stored report.
+
+## ADR-050 — Re-express directional colour in the aligned world frame (2026-12-14, implementation decision)
+
+**Context.** The owner requested a separate colour fix before running a new JEPA chain. At `1f834eb`,
+the similarity transform moved Gaussian centres, ellipsoids and cameras together while leaving the
+view-dependent colour lobes in the old axes. The CPU renderer normally uses only the constant term.
+A Cartesian-basis regression with a non-axis-aligned rotation, a scale and a translation failed on
+degrees 1, 2 and 3 despite unchanged projected pixels.
+
+**Decision.** For a change of coordinates x′ = s R x + t, s > 0, transform each real spherical harmonic
+band so that evaluating the new coefficients at d′ gives the old colour at Rᵀd′. The direction is
+from camera to centre. The constant term is copied exactly. Use double precision on a small, deterministic
+spherical quadrature per transform, followed by one batched linear map on the coefficients. No change to
+reconstruction training, the renderer, pose conventions, pixel intrinsics, opacity, or segmentation.
+Per-object motion and S3 edits keep the existing world-fixed lighting convention. A viewer piece exported
+in local coordinates needs the inverse frame change when keeping its directional bands.
+
+**Boundary.** The proxy stage alone bakes the reconstruction into the world frame. Mark its PT output
+`sh_frame: world2.world-sh/1` and refuse a second bake. Old proxy assets have no marker and remain
+historical, because the absence of a marker cannot prove their frame. Rebuild from the original recon
+source. Never patch a pulled proxy or reuse rollouts, features or weights across this change. PLY carries
+the baked values, not an extra instruction to rotate them.
+
+**Verification and rollback.** Check camera/colour equivariance, scale, inverse, PT and PLY, a negative
+control for object moves and a full-SH CUDA render before using new RGB for learning. Keep historical
+reports separate. To undo, revert the frame conversion and rebuild all dependent stages on a new run ID.
+This decision changes no acceptance threshold or scene verdict.
+
+## ADR-051 — Viewer device and direct SimRoom silhouette evidence (accepted, 2026-12-14)
+
+**Decision.** The World2 owner chose the Apple M1 Pro MacBookPro18,3 and regular Google Chrome for PRD Q8.
+Use the S5-A10 local benchmark and its existing targets. The first measurement is in
+[viewer results](../docs/results/viewer.md). This choice does not approve any new numerical target.
+
+The owner kept M3.silhouette_alignment binding. Require the saved `seg.npz` labels and an ID render of
+the proxy geometry at the same saved cameras, object poses and robot poses, checked against the recorded
+proxy video. Count the union for each visible object, including missed and extra objects. The earlier
+comparison with analytic boxes and the M3 depth result answer different questions. An owner attestation
+must identify the direct evidence file and hash. No IoU cutoff was chosen. Without a matching attestation
+the gate remains pending. The [direct review](../docs/results/simroom.silhouette.json) found disagreements.
+
+**Attestations.** The owner approved the three original recon v1 PLY files after Codex opened each
+locally in SuperSplat 3.10.2 and reported the editor counts. `configs/attestations.yaml` records the
+operator, approver and SHA-256 of each. Different bytes require their own review.
+
+**Consequences.** Keep one viewer reference and compare only runs with a recorded bundle identity.
+The silhouette decision provides no exception. To change either decision, record a new owner decision
+and retain the old evidence.
+
+### Implementation note, 2026-12-15 — scope of the C3 B comparison (ADR-048 and ADR-050)
+
+The owner authorised one private free-T4 campaign after preflight, including a separate resume
+comparison and the full 1,000 × 64 throughput workload. The owner explicitly permitted the
+documented blur warning if registration and the other checks passed. The main model registered
+552 of 610 frames against the required 549. All ten other checks passed. This permission applies
+to those two clips in this campaign. No threshold or scope changed.
+
+Keep the checked-in 0.005 cut and existing height policy for the fresh primary chain. The one CPU
+sweep on proxy v3 produced 20 sampled and 20 reached goals on seed 0 under C3 B. The height filter
+at the stage cut of 0.1 sampled 16. At 0.025 with height filtering, 16 of 20 reached the goal, using
+less weakly observed floor. Keep this combination as a research comparison. The sweep uses true poses
+and cannot supply M4. See the [one-room record](../docs/runbooks/living-room-verification.md).
+
+The comparison keeps the old program, endpoints and predictions fixed, with a separate control for
+common valid endpoints. Do not transfer IDs across reconstructions. Treat disagreements as hypotheses
+for a physical survey. No acceptance criterion, release default ruling or second-room rollout follows
+from this experiment. Preserve the first phone report and audit the new candidate separately.
+
+### Evidence scope, 2026-12-15 — owner follow-up to ADR-051
+
+The owner chose to leave the new living_room reconstruction pending. Codex opened its 600,000
+splats in local SuperSplat 3.10.2. The SHA-256 is
+`de211d07a8270e044fe4d8acfd539b7776c5b30379108481b23fd7874ffe7ae8`. No attestation is entered
+for that file. The three approvals of the original recon v1 files stand.
+
+The owner confirmed no separate physical measurements are available. Keep the first-room findings
+simulation-only. The R sheet concerns the original v3 object's ID 20. It has its own key, separate
+from the original edit on 64. Wait for an independently measured comparison that distinguishes
+the variants before adding a second room or a viewer switch. No further GPU run was authorised.
+
+### 2026-12-15 — Owner preference for heavy compute and local review
+
+Default to [private Kaggle jobs](../docs/runbooks/kaggle-run.md#review-a-completed-run-on-a-busy-mac)
+for heavy work. Use the M1 Pro for orchestration and lightweight review. The regular Chrome
+reference measurement in ADR-051 stays on the Mac. This choice leaves the existing compute
+budget and job approvals unchanged.
+
+## ADR-052 — 360° first for installation, phones for scale (2026-12-16)
+
+**Status.** Owner-directed product priority. The release allocation and acceptance plan below
+are proposed. This revises the capture sequence in ADR-022. It leaves the dated decisions and
+measurements in ADR-016, ADR-025, ADR-041, ADR-045, ADR-048 and ADR-051 intact.
+2026-12-16 — [ADR-053](#adr-053--installation-and-pilot-exits-2026-12-16) proposes revisions to the release criteria.
+2026-12-16 — [ADR-054](#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16) accepts the release allocation as ADR-053 revises it.
+
+**Context.** A trained operator can cover a complex zone in one visit. Requiring every site
+worker to carry the same camera would limit participation. The owner wants a managed 360°
+baseline first and a phone path for broader adoption. The [four phone recordings](../docs/runbooks/phone-capture.md)
+also show why staff need guidance. Only the fourth met the registration target in the initial
+trials. Several conditions changed between takes. This is evidence about one room.
+
+**Decision and proposed release mapping.**
+
+- **v1.0, managed 360° installation.** Keep S1–S5, including the original S4 flat phone trial
+  as a separate engineering control. Bring S6 and FR-H1–H7 forward from v1.1. A registered,
+  stitched 360° video must independently pass the real-scene checks. Add FR-H9 for the metric
+  check and the private site record. Use the method of S4 §6.6 on the installation now.
+  Direct raw `.insv` reading (FR-H8) and learned operator masking stay optional in v1.1.
+- **v1.1, guided phone capture at scale.** Insert [S6b](../docs/specs/S6b-phone-at-scale.md)
+  after S6 to keep the existing spec IDs stable. Group K covers phone-only setup of smaller
+  sites and targeted contributions against a reviewed revision. Separate calibration per
+  device, explicit review, a fallback survey and rollback protect the baseline. FR-F4 still
+  checks scale across places, FR-F5 requires a different place and FR-E6 measures planning
+  after an edit. A second device at one place cannot satisfy FR-F5.
+- **v2.0** retains S7 and S8. Few-view and generated scenes are separate from the evidence
+  used to update a measured site. Physical robot execution stays outside every release.
+
+**Consequences.** The current S4 guide and registration checks remain the flat path. Its fresh
+phone preference applied to that trial. A flat Insta360 export cannot meet S6. The same place
+can supply the two v1.0 comparisons with independent evidence. Keep every existing gate,
+threshold, historical result and exception. Product checks in the [PRD](../docs/05-prd.md)
+and [evaluation plan](../docs/03-eval-plan.md) add no binding entries to `configs/gates.yaml`.
+The change authorizes documentation only. Private data, the independent survey on original v3
+object 20, the hold on a second room and viewer variants, and GPU permissions remain as recorded.
+No release, customer capture, contributor access, public hosting or spend was approved.
+
+## ADR-053 — Installation and pilot exits (2026-12-16)
+
+**Status.** proposed. No owner ruling yet.
+
+**Context.** ADR-052 sets the capture order. The second-room hold limits the first trial,
+the phone comparison missed binding checks, and the pilot could find no savings.
+
+**Proposed changes and owner rulings requested** ([PRD Q10](../docs/05-prd.md#11-open-questions))
+
+- **D1.** Set the independent survey of original v3 object 20 (date: owner to set).
+  Keep the second room and viewer variants on hold pending a result that distinguishes the methods.
+- **D2.** Confirm v1.0 as an internal installation of one measured zone in the existing living
+  room, with the project owner as site owner. Treat C3 B as opt-in. Credit that depends on it
+  requires a separately accepted exception under PRD §8. ADR-023 and ADR-024 already
+  account for both exceptions under the §9 target of ≤ 2 `[estimate]`. C3 B would be the
+  third. If granting it, would the owner accept missing that target or change it by ADR?
+  Commercial work waits for a paid contract and model and dataset licence checks under ADR-027/028.
+- **D3.** Allow a complete, protocol-compliant pilot with a recorded negative decision to
+  satisfy FR-K8. Missing evidence leaves exit open. Confirm the Q17 restart rule after
+  a safety failure. Keep the failed pilot on record and ineligible for exit. Require a
+  recorded cause, verified fix and owner authorization before a new pilot. Judge it on
+  its own evidence without pooling results. Expand only at the agreed quality, completion
+  and timing, with fewer visits per assignment and lower cost per verified outcome.
+- **D4.** Require a report of A* before and after an edit on identical pairs in v1.0
+  (FR-E8, S3-R13/A13). Keep latent comparison with the frozen predictor in v1.1 (FR-E6).
+- **D5.** Should S4 remain a v1.0 requirement? Recommend keeping it. [f1214](../docs/runbooks/living-room-verification.md#10-acceptance-and-next-decisions)
+  cannot close S4. It failed `M1.resume_psnr` (0.33380 dB) and `M2.mask_iou` (0.49436).
+  Diagnose and fix both before requesting another complete flat phone-chain run. That run
+  must pass M1–M4 on unchanged code. The prior 3.0707 h across seven GPU stages is a
+  cost guide only. No run is authorized.
+- **D6.** How should v1.0 handle P0 FR-E3? The worst view reached 37.81 dB against
+  40 dB `[estimate]`. The logged locality miss leaves the requirement open.
+  - **Fix.** Correct the edit and show the worst view meets the target on remeasurement.
+  - **Exception.** Accept a scoped exception by ADR with the measured miss, rationale and
+    residual risk. Keep the failed result visible.
+  - **Defer.** Name a later release by ADR and revise the v1.0 exit and locality claim.
+- **D7.** How should v1.0 handle P0 FR-C5? The S2 exit is `open` (ADR-035). For any
+  option, settle the 4.0 h ceiling’s unit and record the outcome. The run used 2.2444
+  session wall hours (within budget) or 4.4889 allocated GPU-hours (over budget).
+  - **Fix.** Seek approval for a new plan and budget, correct the head and demonstrate
+    the S2 §6.6 keep criteria on untouched episodes.
+  - **Exit decision.** Record retirement and re-localisation by ADR with paired evidence
+    meeting §6.6, or accept a documented exception by ADR specifying the shortfall and risk.
+    Current evidence falls short because `nohead` reached one fewer goal.
+  - **Defer.** Name a later release by ADR, revise the v1.0 exit and document the
+    blocked-motion limit inherited by S4.
+
+**Consequences.** Review the proposed zone definitions and opening tolerance under Q11 and
+the pilot protocol under Q17. Revisit the provisional S6 compute target after rehearsal.
+An increase needs an ADR. A negative pilot keeps managed installation in place.
+
+**Unchanged.** Separate S4 and S6 evidence, all other release requirements, existing gates,
+thresholds, results, exceptions and permissions stand. No survey, capture, transfer, compute,
+spending, field expansion or release is authorized here.
+
+> Note 2026-12-16 (accepted): the owner accepted the recommendation on each of D1–D7 (ADR-054):
+> "accept as recommended, yes to a third exception, then commit". The text above is unchanged and
+> its status line stays as written. D1 still needs its date. ADR-054 also records two points this
+> ADR left out: the link between D5 and C3 B, and two further ADR-035 routes for D7.
+
+## ADR-054 — ADR-053 accepted: installation and pilot exits (accepted, 2026-12-16)
+
+**Context.** ADR-053 asked the owner to rule on D1–D7. The review of its second draft gave one
+recommendation per item and asked for a date for D1 and a yes or no on a third exception. On
+2026-12-16 the owner answered: "accept as recommended, yes to a third exception, then commit".
+No date came with the answer. ADRs are append-only, so ADR-053 keeps its text and gains a note.
+
+**Decision.**
+
+1. **D1, object 20 survey.** Accepted, with the date still to be set by the owner. The second
+   room and the viewer variants stay on hold until the survey of original v3 object 20
+   distinguishes the methods and the owner lifts the hold.
+2. **D2, v1.0 installation.** v1.0 is an internal installation of one measured zone, the existing
+   living room, with the project owner as site owner. C3 B (`coverage_min_frac` 0.005 for
+   `living_room`) counts as opt-in under PRD §8. **The owner accepts it as a third exception.**
+   - v1.0 results on the living room may be credited while depending on C3 B, for the S4 flat
+     control and for S6. Each report that does so names the setting and this ADR.
+   - It excepts the configuration only. `M4.planning` keeps its threshold and its 20 completed
+     goals, and every other gate applies unchanged. No other scene or release is covered.
+   - It goes past the PRD §9 target of ≤ 2 ADR exceptions `[estimate]`. The owner accepts that
+     miss. The target keeps its value and is reported as missed once a credited result uses C3 B.
+   - Nothing is credited today. f1214 used C3 B and still fails two binding gates.
+     `configs/gate_exceptions.yaml` gets no entry: it binds a gate to another protocol, and no
+     gate's protocol changes here.
+3. **D3, pilot exit and restart (Q17).** A complete, protocol-compliant pilot with a recorded
+   negative decision can close FR-K8. Missing evidence leaves exit open. A pilot with a safety
+   failure stays on record and never closes FR-K8. A new pilot needs a recorded cause, a verified
+   fix and owner authorization, and is judged on its own evidence without pooling. The rest of Q17
+   stays open.
+4. **D4, edit reports.** The paired A* report (FR-E8, S3-R13/A13) belongs to v1.0, without a
+   threshold or gate. The latent comparison with the frozen predictor (FR-E6) belongs to v1.1.
+   Before the FR-E8 report is relied on, a small CPU study measures how grid resolution and
+   inflation affect door-width passages. Changing the planner remains a separate code decision.
+5. **D5, S4 stays in v1.0.** Diagnose the f1214 misses, `M1.resume_psnr` (0.33380 dB against 0.10)
+   and `M2.mask_iou` (0.49436 against 0.50), before anyone requests another run.
+6. **D6, FR-E3.** Inspect the worst view of the room demo first (37.81 dB against 40 dB
+   `[estimate]`). If that finds a cheap fix, fix it and measure again. If it does not, a documented
+   exception is accepted for that demo, effective when a dated note here records the finding and
+   the remaining risk. FR-E3 stays open until then, and the failed value stays visible.
+7. **D7, FR-C5.** A documented exception is accepted for v1.0. Detection misses the keep limits
+   (pooled recall 0.2741, precision 0.0851, reverse recall 0.0) and the head is not retired either.
+   The default stays: `blocked_correction: head`, `cem.blocked_weight: 2.0`. The remaining risk is
+   that the planner's position estimate can count motion the world refused, and S4 inherits it.
+   The S2 ceiling of 4.0 h is counted in session wall hours, as its plan did. S2 used 2.2444 h, so
+   S2-A9 is met.
+8. **Q11, opening tolerance.** The ≤ 2 cm limit stays an unproven `[estimate]` until rehearsal.
+   Q11's export, walk, camera height and reference questions stay open.
+
+This answers PRD Q10. The release allocation of ADR-052, as ADR-053 revises it, is accepted with it.
+
+**Two points ADR-053 left out.**
+
+- **Keeping S4 probably means using the C3 B exception.** On f1214's reconstruction the default
+  0.1 cut leaves 0.15 m² of free floor after inflation and C3 B leaves 14.16 m². All 896 recorded
+  positions of its primary planning run lie outside the floor the default keeps
+  ([verification record](../docs/runbooks/living-room-verification.md#8-learning-planning-and-re-localisation-on-the-candidate)).
+  Another run on the same recording would probably need C3 B too. D5 and D2 are therefore linked.
+- **D7 had two more routes.** ADR-035 ("Paths out of `open`") also names a larger evaluation set
+  to resolve the one-goal difference, and a retire condition based on a paired interval instead of
+  "not worse". The measured difference `nohead` − `head` is −1 goal of 80, with a 95 % interval of
+  −4 to 2, so the data do not separate the arms.
+
+**What is not accepted.** No spec (S2, S3, S4, S6 and S6b stay unaccepted), no `[estimate]`
+threshold, and no ADR that was proposed before, ADR-035 included: only its ceiling unit is settled.
+No survey, capture, transfer, GPU run, spending, field expansion or release is authorized. S4 and S6
+keep separate evidence, and commercial work still waits for a paid contract and licence checks
+(ADR-027/028).
+
+**Alternatives.**
+
+- **Refuse the third exception and keep the target of ≤ 2:** not taken. With S4 kept, the flat
+  control would probably have no creditable planning result on the existing recording.
+- **Move S4 to a later release:** not taken. The flat control tests the pipeline separately from S6.
+- **Plan more S2 work, through either route above or a retrained head:** not taken for v1.0. Each
+  needs a new plan and GPU budget. Both stay available.
+
+**Consequences.**
+
+- v1.0 still needs the object 20 date, the D5 diagnoses, the D6 inspection, the door-width study,
+  the FR-E8 report and an S6 run with its own authorization.
+- Rollback: an ADR that supersedes this one. This ADR changes no code, no config, no gate and no
+  stored report.
+
+## ADR-055 — Repository visibility is not a release (accepted, 2026-12-17)
+
+**Context.** ADR-026 says "the repository stays private". On 2026-12-16 a check before a push found
+`shengvic/world2` public on GitHub, and the push was held. Asked, the owner said on 2026-12-17: "I
+made the repo originally private but changed to public occasionally due to limit free minutes of
+github private". CI runs the full suite on two Python versions plus the viewer job, on every pull
+request and on every push to `main`. The owner was given three options: correct the record, make
+the repository private before the push, or push with no record. The owner chose the first. ADRs are
+append-only, so ADR-026 keeps its text and gains a note.
+
+**Decision.**
+
+1. **Visibility is the owner's setting.** The repository may be public or private on GitHub, and
+   the owner may switch it for CI minutes. This supersedes one clause of ADR-026, "the repository
+   stays private", and nothing else in it.
+2. **Visibility is not a release.** No release is public and no licence is chosen. A public release
+   still needs what ADR-026 lists: an ADR, a licence, a sanitising pass over history and docs, a
+   licence check on every model and dataset shipped or shown, and no own-place data.
+3. **No image or raw data of the owner's place goes in git.** This is ADR-025 unchanged: no frame,
+   splat, render or thumbnail, and results pages for the place carry numbers only. Every commit is
+   written as if anyone can read it, because at times anyone can.
+
+**Evidence (read on 2026-12-17).**
+
+- GitHub reports the repository as public, created 2026-11-02, with 0 forks and 0 stars. The events
+  feed shows one public event, at creation. It keeps a limited window, so it does not record when
+  the visibility was switched.
+- Already on `main`: the numeric living-room results (`docs/results/living_room.md`, `.json` and
+  `.acceptance.json`), the scene and evidence configs, the phone-capture documents and eight
+  living-room kernel folders.
+- A scan of the 462 commits behind the two branches about to be pushed found no token or key
+  pattern, no credential file, and no image, video, splat or weights file except 28 PNG files of
+  the two Mip-NeRF 360 benchmark scenes under `docs/results/`.
+- Five commits of 2026-11-16 to 2026-11-18 hold a home-directory path with a local user name. The
+  tree no longer has it, and `tests/test_repo_hygiene.py` keeps it out. Commit metadata carries the
+  authors' names and email addresses, as in any git history.
+- Not done: the sanitising pass over history and docs, and the licence check on models and
+  datasets. ADR-026 asks for both before a release, and no release is made here.
+
+**Consequences.**
+
+- Anyone may have copied the repository while it was public. Setting it private later does not
+  recall a copy.
+- With no licence, nobody is granted the right to reuse the code. GitHub's terms still let other
+  users view and fork a public repository on GitHub `[verify]`.
+- PRD Q14 keeps its default: research-only model licences are acceptable while no release is
+  public. The repository holds no model weights. This is the orchestrator's reading, and the owner
+  has not ruled on it.
+- The benchmark PNG files are shown to anyone while the repository is public. The licence of the
+  Mip-NeRF 360 dataset has not been checked for that `[verify]`.
+- `CLAUDE.md` and PRD Q9 now say this. Other documents say "no release is public", which stays
+  true. `README.md` and `CLAUDE.md` still call world2 open-source: that remains the aim.
+- Rollback: the owner sets the repository private, and an ADR supersedes this one. This ADR
+  changes no code, no config, no gate and no stored report.
+
+**What is not accepted.** No release, no licence, no public hosting of any world (ADR-025, S5-R12),
+and no spec.
+
+**Alternatives.**
+
+- **Make the repository private and cut CI minutes** (for example `make check-fast` on pull
+  requests and the full suite on `main`): not taken. It stays available.
+- **Push with no record:** not taken. The documents would say private while the repository is
+  public.

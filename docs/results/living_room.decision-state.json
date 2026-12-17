@@ -1,0 +1,307 @@
+{
+  "schema": "world2.research.decision-state/1",
+  "status": "exploratory simulation, no gate or physical label",
+  "date": "2026-12-16",
+  "head": "1f834eb",
+  "inputs_sha256": {
+    "scene_program_sha256": "2c084799a0f17a521647636f7bdb6f589dfb9a8ae3e35689cd9cad74bcfd5446",
+    "splats_sha256": "e6ae5c7f61ab2015afe3ce68d279384dc6b60b728523b3ce4c74d9c2ffbe0447"
+  },
+  "file_sha256": {
+    "replay.py": "2da69fe66416e2ad2faca4b7a441fb5478d2a4c4229f34b5af56adc5116d2651",
+    "sensitivity.py": "c0aaf58a09f82aa82e23503cbb98fbd2f433e9b969507baa01a9ae274fe21a73",
+    "timing.py": "acf779e6c43204f0067159c348e4a1e09ccc32e0f4297b45622e487259ab5ed4",
+    "results.json": "7d506afb15e9950e7f61bd1bd7a346d8b7caa54fd6eca17ae32fac13ba862bdb",
+    "sensitivity.json": "e2a5d055f19df8f3b14ced10677cf9d8c50121bb759cdd1197fc2b149768d6d5",
+    "timing.json": "ba37c981c64a2ab9e3c840e8ebec541816a86b08365285f23312551511c3368e",
+    "src/world2/sim/occupancy.py": "7ca86d6e8b466e5863b46b0f69fcf373340fb47028852b3c4ccd6f953d167b34",
+    "src/world2/sim/robots.py": "4a54251575dae7afc957d0af737c4c6ba7e11618d64299fcd9916566bc16b402",
+    "src/world2/sim/actions.py": "61d94bacb8ca0752d9339eb7c007ab6cd8a97b4aefdb827b9241c700a2693a5f",
+    "src/world2/eval/drive_breakdown.py": "698bce09f0030665fd8e269dbae7564391b156aae8f1e49175149ad7dc902b72",
+    "src/world2/eval/planning_eval.py": "520267ab09c309bb74e9bb6acb98ea820ca89089a166cc8d7913cb621d52a220"
+  },
+  "protocol": {
+    "grid_m": 0.1,
+    "inflation_m": 0.35,
+    "coverage_min_frac": 0.005,
+    "frames_per_command": 2,
+    "fps": 12,
+    "decisions_per_goal_max": 40,
+    "goal_radius_m": 0.5,
+    "distinct_goals": 20,
+    "shift_directions": "cardinal, keep original cell",
+    "timing_warmups": 2
+  },
+  "replay": {
+    "scope": "f1214, one simulated grid, same 20 goals in four arms. No real-world labels.",
+    "metrics_sha256": "3ce5bc22bf2398610f05e455477f6ca21f54cb25c8fbfa2a7c215f96ec48e967",
+    "manifest_sha256": "7b40c7c20fd6521334beaef1226a501c9da193fafba43417e8087d2dfd800739",
+    "event": "At least one of two substeps is refused by the grid.",
+    "opposite_outcomes": "At least one same-cell cardinal shift swaps zero refusals with two or vice versa.",
+    "counts_across_correlated_arms": {
+      "commands": 1729,
+      "any_blocked": 154,
+      "center_false_clear": 77,
+      "center_false_block": 18,
+      "coarse_clear": 1370,
+      "refine": 359
+    },
+    "arms": {
+      "planning": {
+        "episodes": 20,
+        "astar_reached": 16,
+        "hybrid_reached": 14,
+        "both_reached": 11,
+        "commands": 438,
+        "any_blocked": 34,
+        "both_blocked": 27,
+        "center_false_clear": 28,
+        "center_false_block": 4,
+        "coarse_clear": 357,
+        "refine": 81,
+        "episodes_with_center_error": 5,
+        "largest_episode_center_errors": 26,
+        "opposite_outcomes_by_cm": {
+          "1": {
+            "commands": 9,
+            "episodes": 1
+          },
+          "2": {
+            "commands": 18,
+            "episodes": 1
+          },
+          "5": {
+            "commands": 27,
+            "episodes": 4
+          }
+        }
+      },
+      "planning_gt": {
+        "episodes": 20,
+        "astar_reached": 16,
+        "hybrid_reached": 15,
+        "both_reached": 12,
+        "commands": 416,
+        "any_blocked": 7,
+        "both_blocked": 4,
+        "center_false_clear": 3,
+        "center_false_block": 1,
+        "coarse_clear": 381,
+        "refine": 35,
+        "episodes_with_center_error": 3,
+        "largest_episode_center_errors": 2,
+        "opposite_outcomes_by_cm": {
+          "1": {
+            "commands": 1,
+            "episodes": 1
+          },
+          "2": {
+            "commands": 2,
+            "episodes": 2
+          },
+          "5": {
+            "commands": 4,
+            "episodes": 3
+          }
+        }
+      },
+      "planning_head": {
+        "episodes": 20,
+        "astar_reached": 16,
+        "hybrid_reached": 16,
+        "both_reached": 12,
+        "commands": 428,
+        "any_blocked": 56,
+        "both_blocked": 36,
+        "center_false_clear": 32,
+        "center_false_block": 6,
+        "coarse_clear": 305,
+        "refine": 123,
+        "episodes_with_center_error": 9,
+        "largest_episode_center_errors": 17,
+        "opposite_outcomes_by_cm": {
+          "1": {
+            "commands": 18,
+            "episodes": 7
+          },
+          "2": {
+            "commands": 23,
+            "episodes": 6
+          },
+          "5": {
+            "commands": 36,
+            "episodes": 9
+          }
+        }
+      },
+      "planning_noreloc": {
+        "episodes": 20,
+        "astar_reached": 16,
+        "hybrid_reached": 13,
+        "both_reached": 11,
+        "commands": 447,
+        "any_blocked": 57,
+        "both_blocked": 37,
+        "center_false_clear": 14,
+        "center_false_block": 7,
+        "coarse_clear": 327,
+        "refine": 120,
+        "episodes_with_center_error": 6,
+        "largest_episode_center_errors": 8,
+        "opposite_outcomes_by_cm": {
+          "1": {
+            "commands": 4,
+            "episodes": 2
+          },
+          "2": {
+            "commands": 7,
+            "episodes": 4
+          },
+          "5": {
+            "commands": 19,
+            "episodes": 6
+          }
+        }
+      }
+    }
+  },
+  "sensitivity": {
+    "scope": "f1214. Same grid as results.json. Correlated arms, simulated labels.",
+    "attribution": "First veto per command. Masks dilated separately.",
+    "uncertainty": "Half cell + cm per axis + yaw chord bound. Hypothetical.",
+    "robot_radius_m": 0.3,
+    "totals": {
+      "commands": 1729,
+      "clear_observed": 1575,
+      "geometry_only": 148,
+      "coverage_only": 6,
+      "both": 0,
+      "outside": 0,
+      "certified_0cm_0deg": 1370,
+      "certified_0cm_5deg": 1336,
+      "certified_2cm_0deg": 1193,
+      "certified_2cm_5deg": 1142,
+      "certified_5cm_0deg": 967,
+      "certified_5cm_5deg": 919
+    },
+    "arms": {
+      "planning": {
+        "commands": 438,
+        "clear_observed": 404,
+        "geometry_only": 33,
+        "coverage_only": 1,
+        "both": 0,
+        "outside": 0,
+        "certified_0cm_0deg": 357,
+        "certified_0cm_5deg": 351,
+        "certified_2cm_0deg": 309,
+        "certified_2cm_5deg": 298,
+        "certified_5cm_0deg": 248,
+        "certified_5cm_5deg": 238
+      },
+      "planning_gt": {
+        "commands": 416,
+        "clear_observed": 409,
+        "geometry_only": 7,
+        "coverage_only": 0,
+        "both": 0,
+        "outside": 0,
+        "certified_0cm_0deg": 381,
+        "certified_0cm_5deg": 374,
+        "certified_2cm_0deg": 345,
+        "certified_2cm_5deg": 335,
+        "certified_5cm_0deg": 285,
+        "certified_5cm_5deg": 265
+      },
+      "planning_head": {
+        "commands": 428,
+        "clear_observed": 372,
+        "geometry_only": 56,
+        "coverage_only": 0,
+        "both": 0,
+        "outside": 0,
+        "certified_0cm_0deg": 305,
+        "certified_0cm_5deg": 296,
+        "certified_2cm_0deg": 258,
+        "certified_2cm_5deg": 247,
+        "certified_5cm_0deg": 217,
+        "certified_5cm_5deg": 210
+      },
+      "planning_noreloc": {
+        "commands": 447,
+        "clear_observed": 390,
+        "geometry_only": 52,
+        "coverage_only": 5,
+        "both": 0,
+        "outside": 0,
+        "certified_0cm_0deg": 327,
+        "certified_0cm_5deg": 315,
+        "certified_2cm_0deg": 281,
+        "certified_2cm_5deg": 262,
+        "certified_5cm_0deg": 217,
+        "certified_5cm_5deg": 206
+      }
+    }
+  },
+  "timing": {
+    "python": "3.13.7",
+    "platform": [
+      "Darwin",
+      "arm64"
+    ],
+    "n": 1729,
+    "rounds": 20,
+    "unit": "microseconds/command, Python, CPU, both poses and cells already available",
+    "median": {
+      "exact": 4.86183024869867,
+      "adaptive": 9.55427038750723
+    },
+    "adaptive_slower_rounds": 20,
+    "times": {
+      "exact": [
+        4.84224985540775,
+        4.878928282244072,
+        4.854058415268941,
+        4.942524580682475,
+        4.869602082128398,
+        4.982961827646038,
+        4.757711393869289,
+        4.723105841526894,
+        4.82085020242915,
+        5.059716599190283,
+        4.936379410063621,
+        4.801498554077502,
+        4.891796992481203,
+        4.729997686524002,
+        4.784051474840949,
+        4.941126662810873,
+        4.782123770965876,
+        4.9037981492192015,
+        4.869939271255061,
+        4.698452862926547
+      ],
+      "adaptive": [
+        9.744096009253903,
+        9.320006940427993,
+        9.461032388663968,
+        9.598299016772701,
+        9.667582417582418,
+        9.502458068247542,
+        9.906448814343552,
+        9.386663389242337,
+        9.81427125506073,
+        9.699175824175825,
+        9.38863967611336,
+        9.514772700983228,
+        9.593768074031232,
+        9.782027183342972,
+        9.598587622903413,
+        9.77099016772701,
+        9.344997108155003,
+        9.396303065355697,
+        9.30855986119144,
+        9.27523134759977
+      ]
+    }
+  }
+}
