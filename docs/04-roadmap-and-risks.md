@@ -70,7 +70,9 @@ the owner releases the hold. The simulation edit on object 64 is separate.
 
 #### 2. v1.0 · Rehearse, then install
 
-Check projection, grouping, masking and scale on fixtures. Rehearse capture only on an
+[S6 Sprint 1](specs/S6-360-footage.md#63-cutting-views) covers projection and repeatable
+extraction on synthetic fixtures. Next, split by source panorama, propagate masks through
+training and scoring, then check shared poses, movement and scale. Rehearse capture only on an
 authorized registered export. After rehearsal and before the full S6 run, an **optional**
 small comparison needs separate authorization. Compare 360° and phone coverage of the
 same openings, width errors and effort. Reconsider the 360°-first assumption if the

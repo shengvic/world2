@@ -9,6 +9,9 @@ source:
   # clip requires explicit pinhole and provenance. Keep actual export records private.
   #   projection: auto
   #   provenance: {projection: equirectangular, note: ..., original_sha256: ..., export_sha256: ...}
+  # Private cut-views only (S6 §6.3). The original and export digests are required.
+  #   views: {size: 960, fov_deg: 90, rings: [{pitch_deg: 0, count: 8}, {pitch_deg: -45, count: 4}]}
+  #   mask: {nadir_deg: 35, operator_yaw_deg: null, skip_view_above: 0.5}
   # Lens (S4 §6.3; photos/video with pose_source colmap, or a colmap_dir model with distortion terms):
   # first, a fit with two focal lengths whose fy ÷ fx (focal_aspect) lies outside 0.90 to 1.10 fails in
   # every undistort mode ("the fitted lens has unequal focal lengths"); use RADIAL or loops at several heights.

@@ -3489,3 +3489,20 @@ tests then passed, and the scorer verified every evidence file. Both the saved a
 freshly generated programs had digest prefix `d24d5e70e9db`, mean 3D IoU 0.99414,
 minimum 0.98210 and 8/8 class-correct matches. Preserve the original phone report
 and keep the new PLY review pending.
+
+## 2026-12-19 — Cut and replay synthetic panoramas (ADR-065)
+
+- Began S6 Sprint 1 on synthetic fixtures. The first test run reproduced the missing
+  cutter. The next exposed the missing CLI. Two additional controls reproduced a crop
+  and digest swap and a masked fraction of 0.30000000000000004 at a 30% limit. Replay
+  now regenerates digests without writing. The threshold uses the direct masked count.
+- All 87 projection and view cases passed on Python 3.11 and 3.13. Direct full-image
+  PSNR in ring order was 45.4121, 46.5419, 45.1159, 46.5608, 46.4350, 46.4278,
+  47.0299, 45.6187, 47.6725, 46.6416, 46.2475 and 46.6298 dB. Each mirrored
+  control scored below 30 dB. A second CLI check using a 4096 × 2048 synthetic MP4V
+  frame verified all 12 JPEGs, 12 masks and the sidecar with identical bytes on
+  repeat. The encoded views scored 36.43–37.22 dB against the independent cameras.
+- Opened [draft PR #24](https://github.com/shengvic/world2/pull/24) for CI. Kept the
+  new phone PLY and the exact SimRoom owner decision pending. Provided a local offline
+  walkthrough with the three room representations, recorded edit and all 209 direct
+  silhouette comparisons. No registered footage entered the synthetic checks.

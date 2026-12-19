@@ -39,6 +39,11 @@ field evidence.
 
 ## Status
 
+[360° capture](docs/specs/S6-360-footage.md#63-cutting-views) now checks projection and cuts
+a documented panorama into calibrated perspective views. The 12 synthetic views scored
+45.12–47.67 dB against direct renders. `world2 cut-views --verify` checks the original
+decoder indices and replays the export. Spherical training and real-site acceptance remain open.
+
 Acceptance is measured gate by gate against `configs/gates.yaml` and recorded in one report per scene,
 `docs/results/<scene>.acceptance.json` ([`simroom`](docs/results/simroom.acceptance.json),
 [`mipnerf360_room`](docs/results/mipnerf360_room.acceptance.json),

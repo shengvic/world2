@@ -2,7 +2,7 @@
 
 > **For agentic workers** — Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` on authorized implementation. Steps are checkboxes.
 
-**Status** — Proposed, unbuilt. **Last updated** — 2026-12-16 (ADR-054). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
+**Status** — Sprint 1 implemented on synthetic fixtures. Sprints 2–4 remain open. **Last updated** — 2026-12-19 (ADR-064 and ADR-065). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
 
 **Goal** — Install one measured zone internally for the project owner, preserving flat outputs. Under [ADR-054](../../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16) the zone is the living room. The [complex-zone claim](../../05-prd.md#proposed-zone-definitions) is untested.
 
@@ -38,10 +38,10 @@
 
 **Interface** — `resolve_projection(source: Path, declared: str, evidence: ProjectionEvidence) -> Literal["pinhole", "equirectangular"]`. Use a typed record for dimensions, metadata projection, documented provenance and export hash. Invalid evidence raises `CaptureRejected` with an actionable reason.
 
-- [ ] Add `test_projection_matrix` for ordinary flat, confirmed spherical, declared flat 2:1 with documented provenance, missing or contradictory evidence, a forced-flat sphere, and raw `.insv`. Exercise both `capture-check` and capture execution, including `preflight=report` and supplied poses.
-- [ ] Run `uv run pytest -q tests/test_s6_projection.py` and observe the current rejection of supported spherical input or missing resolver.
-- [ ] Resolve projection before any flat resize or optional preflight. Aspect within 2% of 2:1 is a candidate. Require evidence. Reject ambiguous and unsupported combinations with export instructions. Preserve the existing flat path. Until camera solving is ready, block downstream completion for a sphere.
-- [ ] Rerun the module with `tests/test_preflight.py tests/test_capture_no_torch.py tests/test_multi_clip.py`. Require the expected route and no frame writes for rejected inputs. Review the S6 §6.2 changes and prepare `Capture: resolve projections before flat ingest`.
+- [x] Add `test_projection_matrix` for ordinary flat, confirmed spherical, declared flat 2:1 with documented provenance, missing or contradictory evidence, a forced-flat sphere, and raw `.insv`. Exercise both `capture-check` and capture execution, including `preflight=report` and supplied poses.
+- [x] Run `uv run pytest -q tests/test_s6_projection.py` and observe the current rejection of supported spherical input or missing resolver.
+- [x] Resolve projection before any flat resize or optional preflight. Aspect within 2% of 2:1 is a candidate. Require evidence. Reject ambiguous and unsupported combinations with export instructions. Preserve the existing flat path. Until camera solving is ready, block downstream completion for a sphere.
+- [x] Rerun the module with `tests/test_preflight.py tests/test_capture_no_torch.py tests/test_multi_clip.py`. Require the expected route and no frame writes for rejected inputs. Review the S6 §6.2 changes and prepare `Capture: resolve projections before flat ingest`.
 
 ### Task 2 — Cut views and preserve source identity
 
@@ -51,7 +51,7 @@
 
 Agree the shared identity before parallel work. In the [S6 §6.3 example](../../specs/S6-360-footage.md#63-cutting-views), `p000120_v00.jpg` belongs to panorama `p000120`. Resolve this label through the capture manifest to the original decoded frame index and export digest. Do not confuse sequential sample numbers with decoder indices. As a fixture, let both `p000120_v00.jpg` and `p000120_v01.jpg` map to original frame 480 of one digest. Both must enter the same split. A different export with index 480 is a different group.
 
-- [ ] Write `test_direct_view_agreement` and `test_repeatable_export`. Render a synthetic SimRoom sphere and independently render reference cameras at its centre. Include a seam crossing, horizontal and downward views. A zero-error match may report infinite PSNR in the test only.
+- [x] Write `test_direct_view_agreement` and `test_repeatable_export`. Render a synthetic SimRoom sphere and independently render reference cameras at its centre. Include a seam crossing, horizontal and downward views. A zero-error match may report infinite PSNR in the test only.
 
 ```python
 assert len(views) == 12
@@ -62,9 +62,9 @@ assert first_names == second_names and first_index_bytes == second_index_bytes
 assert first_crop_sha256s == second_crop_sha256s
 ```
 
-- [ ] Run `uv run pytest -q tests/test_s6_views.py`. Confirm the cutter and index do not yet satisfy the assertions.
-- [ ] Freeze the sampled source indices before filtering. Implement S6 §6.3 using rotations of OpenCV rays, horizontal wrap, vertical bounds and area sampling for downscaling. Start with eight level and four downward views, 90° field of view and 960 px squares. Retain original frame numbers. Record skipped or fully dropped samples.
-- [ ] Rerun both Sprint 1 modules on a private CPU worker when available. Compare each crop independently with its direct render, check deterministic names and bytes, and verify a changed export invalidates the manifest. Review S6 §§6.1–6.3 and prepare `Capture: derive calibrated views from stitched panoramas`.
+- [x] Run `uv run pytest -q tests/test_s6_views.py`. Confirm the cutter and index do not yet satisfy the assertions.
+- [x] Freeze the sampled source indices before filtering. Implement S6 §6.3 using rotations of OpenCV rays, horizontal wrap, vertical bounds and area sampling for downscaling. Start with eight level and four downward views, 90° field of view and 960 px squares. Retain original frame numbers. Record skipped or fully dropped samples.
+- [x] Rerun both Sprint 1 modules on a private CPU worker when available. Compare each crop independently with its direct render, check deterministic names and bytes, and verify a changed export invalidates the manifest. Review S6 §§6.1–6.3 and prepare `Capture: derive calibrated views from stitched panoramas`.
 
 ## Sprint 2
 

@@ -3776,3 +3776,18 @@ and the CPU acceptance calculation both call `match_objects`. Recomputing the sc
 from each pair of programs gave the same eight matches. Keep the archived 7/8
 measurement, the independent 52-camera pose control, the dense depth exception and
 the original gate register unchanged. Recovery does not decide ADR-051.
+
+## ADR-065 — Preserve source identity in private panorama exports (2026-12-19)
+
+Use a separate `world2 cut-views` command until pose solving and the training split support
+shared camera centres. Preserve the existing stage and the pose contract. The private
+`world2.views/1` sidecar carries the source record, settings, sample order, calibrated
+directions, file digests and every reason for filtering. A sample number addresses the
+ordered source table. Only the export digest plus original decoder index identifies a
+parent across crops. Keep a deleted or blurred sample in the table.
+
+The original source digest comes from the operator's record. Check the stitched export
+locally and replay its crops in memory on verification. A changed decoder, substituted
+frame, shifted sampling order or missing mask requires a new export. Treat geometric
+masks as validity data. The original pixels remain private. These choices implement S6
+§§6.1–6.3 and leave all release thresholds, real-data permissions and owner reviews intact.

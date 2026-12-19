@@ -111,6 +111,11 @@ is present only when the stage filled it, so other manifests keep their shape.
   value of `unresolved` or `equirectangular`. Only the latter includes `export_sha256`. A
   confirmed sphere produces a warning until the spherical quality and pose checks exist.
   A failed decision blocks frame writes, even with supplied poses or report mode.
+- **Panorama extraction (ADR-065).** `world2 cut-views` accepts one confirmed MP4 with a private
+  export record and writes [calibrated crops, masks and a source index](specs/S6-360-footage.md#63-cutting-views).
+  `capture.panorama` maps pinhole rays to a wrapped, vertically bounded panorama. `capture.views`
+  fixes source indices before filtering. It records all directions and checks them against an
+  in-memory replay with `--verify`. The command does not enter the stage graph or write poses.
 - **Capture settings (S4 §6.1).** `world2.capture.settings.capture_settings` reads, once per run,
   `source.{min_sharpness, camera_model, undistort, matcher, target_frames, max_side}` and the top-level
   `min_registered_frac`, `preflight`, `preflight_thresholds`; an unknown value raises `ValueError`

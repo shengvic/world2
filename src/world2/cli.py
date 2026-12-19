@@ -510,6 +510,38 @@ def colmap(
     typer.echo(f"registered {sm.n_registered}/{sm.n_images} images, {sm.points_xyz.shape[0]} points → {out}")
 
 
+@app.command("cut-views")
+def cut_views(
+    scene: Annotated[str, typer.Option("--scene", help="scene with one documented, stitched equirectangular MP4")],
+    out: Annotated[Path, typer.Option("--out", help="private export directory for frames and views.json")],
+    configs: Annotated[Path | None, typer.Option("--configs", help="configs root (default: repo configs/)")] = None,
+    verify: Annotated[
+        bool, typer.Option("--verify", help="verify existing crops, masks and source without writing")
+    ] = False,
+) -> None:
+    """Cut calibrated views from a panorama or verify a previous export. Does not estimate poses."""
+    import cv2
+
+    from world2.capture.views import export_views, verify_views
+    from world2.stages import load_stage_config
+
+    try:
+        cfg = load_stage_config("capture", scene, configs_root=configs)
+        index = verify_views(cfg, out) if verify else export_views(cfg, out)
+    except (OSError, RuntimeError, TypeError, ValueError, cv2.error) as exc:
+        typer.echo(f"cut-views {scene}: {exc}", err=True)
+        raise typer.Exit(2) from None
+    action = "verified" if verify else "wrote"
+    views = "view" if len(index.frames) == 1 else "views"
+    parents = "panorama" if len(index.panoramas) == 1 else "panoramas"
+    typer.echo(
+        f"{action} {len(index.frames)} {views} from {len(index.panoramas)} {parents}, {len(index.skipped)} skipped"
+    )
+    if not index.frames:
+        typer.echo("No usable views. Inspect the sharpness and masking settings.", err=True)
+        raise typer.Exit(1)
+
+
 @app.command("capture-check")
 def capture_check(
     scene: Annotated[str, typer.Option("--scene", help="scene whose capture.source is checked")],
