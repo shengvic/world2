@@ -78,7 +78,7 @@ all four arms. The full run and the repeat have distinct measurements.
 | Lens | COLMAP fits `SIMPLE_RADIAL`; `read_pycolmap_reconstruction` keeps focal length and centre and **drops the distortion term**; nothing undistorts the frames | a wide lens is treated as a pinhole. Verified in `capture/sparse_model.py` and `capture/colmap.py` |
 | Registration check | stage records `n_frames` and `registered`; the run counts as `ok` when `registered > 0` | no threshold, no diagnosis |
 | Capture registry | captures resolved by ID from the shared drive, hashed before ingest, ingest recorded (ADR-020) | `scan` reads four fixed Insta360 folders and only `.mp4` and `.insv`; a capture named by ID must be an `.mp4`. A phone clip is not picked up (checked in `capture/sli_sources.py` and `stages.py`, 2026-11-16). Until that is built, a phone clip is named by `path` (§5) |
-| Registered captures | 22 files, all Insta360: 10 raw `.insv` (refused), 12 `.mp4` | at least one `.mp4` is 7680 × 3840 equirectangular (unsupported until S6); the flat 3840 × 2176 clips are wide-angle. No ordinary phone clip exists. Decided (ADR-025): a fresh phone clip is the source; a registered flat clip is the second option |
+| Registered captures | 22 files, all Insta360: 10 raw `.insv` (refused), 12 `.mp4` | at least one `.mp4` is 7680 × 3840 equirectangular (S6 only); the flat 3840 × 2176 clips are wide-angle. No ordinary phone clip exists. Decided (ADR-025): a fresh phone clip is the source; a registered flat clip is the second option |
 | Scale | `proxy.metric_scale: camera_height` assumes the camera sits 1.5 m above the floor | assumption never checked against a tape measure |
 | Re-localisation | `relocalize` pulls a planar pose (x, y, yaw) toward the best photometric match; used on rendered frames only | never run against a real photo |
 
@@ -303,15 +303,15 @@ uv run world2 capture-check --scene <name> [--out out/preflight]
   per check, the value, the threshold and one plain sentence; `soft_runs` lists every soft stretch
   over the warn level (clip, start, end and length in seconds).
 - Exit code 0 for pass or warn, 1 for fail, 2 for a configuration or source error.
-- The capture stage runs the same checks first when COLMAP fits the poses (kind `video` or
-  `photos` with `pose_source: colmap`); a run with supplied poses never reaches COLMAP and records
-  pre-flight as not checked. With `preflight: enforce` it stops on a fail,
-  before COLMAP. With `report` it records the result and continues.
+- The [S6 projection check](S6-360-footage.md#62-projection) runs on every video before
+  any flat resize, even with supplied poses or `preflight: report`. With a verified flat
+  input, supplied poses skip quality checks. Otherwise `enforce` stops on a failed check
+  before COLMAP and `report` records the quality failure and proceeds.
 
 | Check | Measure | Warn | Fail `[estimate]` |
 |---|---|---|---|
 | Format | opens; duration, frame rate, size | under 60 s | does not open; `.insv` |
-| Projection | width ÷ height | — | 2:1 within 2 %: "equirectangular 360 footage is not supported" |
+| Projection | dimensions, tags, declaration and export record | confirmed sphere needs S6 | unresolved or conflicting evidence, including undocumented 2:1 video within 2 % |
 | Orientation | frame width and height as decoded (after the phone's rotation) | taller than wide (portrait): a portrait frame sees less to each side | no fail level |
 | Frame count | frames kept after sampling and the blur filter | under 150 | under 80 |
 | Sharpness | share of sampled frames below `min_sharpness` | over 20 % | over 40 % |
@@ -343,10 +343,9 @@ as follows, with the thresholds of the table:
   one clip, and does not appear for `path` or `capture`.
 
 The Orientation check is not run on a photo folder, which may mix orientations; the report marks
-it not checked. The projection row describes the current S4 flat check. The proposed v1.0
-dispatcher in S6 §§6.2 and 6.7 resolves 2:1 candidates before flat ingest. A confirmed
-sphere takes the 360° path. An ambiguous file must be resolved before it can enter either
-path. The existing S4 rejection remains the regression test for flat-only handling.
+it not checked. The video decision is independent of the flat quality thresholds.
+An ambiguous 2:1 video stops with export instructions. A documented 2:1 flat export
+also requires `source.projection: pinhole`. S4 never processes a known sphere.
 
 - Thresholds live in `configs/capture.yaml` under `preflight_thresholds:` (`preflight:` holds the
   mode); a scene file may override them key by key.

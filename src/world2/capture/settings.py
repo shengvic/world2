@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from world2.capture.projection import ProjectionProvenance
 
 
 class CaptureRejected(RuntimeError):  # noqa: N818 - name fixed by the S4 plan
@@ -36,6 +39,8 @@ class CaptureSettings:
     matcher: str = "exhaustive"
     target_frames: int = 120
     max_side: int = 1024
+    projection: str = "auto"
+    provenance: ProjectionProvenance | None = None
 
 
 def _choice(key: str, value: Any, allowed: tuple[str, ...]) -> str:
@@ -56,13 +61,26 @@ def _undistort(value: Any) -> Literal["auto"] | bool:
 
 def capture_settings(cfg: dict[str, Any]) -> CaptureSettings:
     """Reads ``cfg["source"]`` (lens, sampling, matcher) and the top level (gate and pre-flight), §6.1."""
+    from world2.capture.projection import ProjectionProvenance
+
     d = CaptureSettings()
     src = cfg.get("source") or {}
     frac = float(cfg.get("min_registered_frac", d.min_registered_frac))
     if not 0.0 <= frac <= 1.0:
         raise ValueError(f"capture min_registered_frac: {frac!r} is not in [0, 1]")
     preflight = _choice("preflight", cfg.get("preflight", d.preflight), PREFLIGHT_MODES)
+    record = src.get("provenance")
+    if src.get("kind") not in (None, "video") and (record is not None or src.get("projection") == "equirectangular"):
+        raise CaptureRejected("Spherical projection and export provenance require a video source.")
+    try:
+        provenance = ProjectionProvenance.model_validate(record) if record is not None else None
+    except ValueError as exc:
+        raise CaptureRejected(
+            "Invalid projection provenance. Supply projection, note, original_sha256 and export_sha256."
+        ) from exc
     return CaptureSettings(
+        projection=src.get("projection", "auto"),
+        provenance=provenance,
         min_sharpness=float(src.get("min_sharpness", d.min_sharpness)),
         camera_model=_choice("camera_model", src.get("camera_model", d.camera_model), CAMERA_MODELS),
         undistort=_undistort(src.get("undistort", d.undistort)),

@@ -3453,3 +3453,28 @@ private inputs. Job records and checks are under `out/reloc-20261218/`.
   receipt hash. All acceptance file hashes verified.
   Raw inputs, jobs, prior reports, logs, index and checks are under
   `out/garden-verification-20261219/`. No PLY was reviewed and no attestation changed.
+
+## 2026-12-19 — Integrate the repaired pipelines and resolve video projection (ADR-064)
+
+- Replayed the saved SimRoom segmentation against an independent proxy pass. The JSON
+  matched the 19 December file byte for byte. A fresh CPU pipeline also reproduced
+  all 209 mask comparisons, 64 camera frames, video checks and rollout digests.
+  PyTorch used a new temporary ZIP root for each checkpoint. Every archive member
+  and all seven tensors per stage matched the earlier capture, reconstruction and proxy.
+  Keep the original evidence file and the separate new PLY review unchanged.
+- The first 38 routing cases reproduced the missing resolver and flat-path bypasses.
+  Tested explicit and inferred projection, metadata conflicts, changed export bytes,
+  registered inputs, report mode and supplied poses. Added checks for decoding errors,
+  malformed provenance and invalid source kinds. A broken registered clip retains its
+  zero-frame failure record. Ordinary flat clips still support quality warnings and
+  a report-only rehearsal. No registered footage was read for the synthetic tests.
+- Checked all 209 rows against the independent projected masks and provided a
+  local viewer with the proxy recording, both masks and their differences. The
+  five-pixel desk in rollout 2, frame 1 has one saved-only pixel at (51, 1).
+  The largest difference is the desk in rollout 1, frame 7 with 22 proxy-only
+  pixels. The history of the original-pose diagnostic remains separate.
+- An initial full check with one CPU thread changed S2 planning values on this Mac.
+  Repeating the same seeded planning test with one and six Torch threads gave mean
+  drift 0.7796559136 m and 0.7796559703 m. The normal six-thread result matched
+  the original reference. All five affected checks passed at the default. The
+  golden files, comparison tolerances and planner defaults were left intact.

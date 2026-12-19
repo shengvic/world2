@@ -489,8 +489,13 @@ def ingest(
 ) -> None:
     """Photos folder or video → frames/images (+meta.json)."""
     from world2.capture.ingest import ingest as _ingest
+    from world2.capture.settings import CaptureRejected
 
-    meta = _ingest(source, out, max_side, target_frames)
+    try:
+        meta = _ingest(source, out, max_side, target_frames)
+    except CaptureRejected as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
     typer.echo(f"{meta['n_frames']} frames → {out}")
 
 

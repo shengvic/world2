@@ -148,14 +148,14 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         # A registered capture id resolves on the shared data root and is hashed before any frame is written.
         sources, sli_root = resolve_capture_sources(src)
         multi = src.get("paths") is not None
-        # Frames of an earlier run would be taken for this run's (S4 §6.3): the originals an undistorted run kept,
-        # and ingested frames this run does not overwrite (a shorter re-run). Nothing in either is resume state.
-        shutil.rmtree(frames / "distorted", ignore_errors=True)
-        shutil.rmtree(frames / "images", ignore_errors=True)
         if multi:
             check_clip_sizes(sources)  # one shared camera needs one frame size (S4 §6.1)
         preflight_source: Path | list[Path] = sources if multi else sources[0]
         preflight_status = _capture_preflight(ctx, settings, kind, preflight_source, pose_source, sli_root, capture_id)
+        # Frames of an earlier run would be taken for this run's (S4 §6.3): the originals an undistorted run kept,
+        # and ingested frames this run does not overwrite (a shorter re-run). Nothing in either is resume state.
+        shutil.rmtree(frames / "distorted", ignore_errors=True)
+        shutil.rmtree(frames / "images", ignore_errors=True)
         if multi:
             meta = ingest_clips(
                 sources,
@@ -163,6 +163,7 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
                 max_side=settings.max_side,
                 target_frames=settings.target_frames,
                 min_sharpness=settings.min_sharpness,
+                settings=settings,
             )
         else:
             meta = ingest(
@@ -171,6 +172,7 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
                 max_side=settings.max_side,
                 target_frames=settings.target_frames,
                 min_sharpness=settings.min_sharpness,
+                settings=settings,
             )
     elif kind == "dataset":
         meta = ingest(src["images"], frames, max_side=settings.max_side)
@@ -266,24 +268,28 @@ def _capture_preflight(
 ) -> str:
     """Pre-flight inside the stage (S4 §6.2), before ingest and COLMAP; returns the status for the metrics.
 
-    It runs only when COLMAP fits the poses (plan ruling 4): supplied poses never reach COLMAP, so the run
+    Projection is always resolved. Other checks run only when COLMAP fits the poses, so a supplied pose run
     records pre-flight as not checked. Under ``enforce`` a fail writes the failed registry record (when a
     capture id was used) and stops the stage; under ``report`` the stage carries on. A list (a ``paths``
     source) gets the multi-clip report.
     """
-    from world2.capture.preflight import failed_checks, run_preflight, write_preflight
+    from world2.capture.preflight import failed_checks, projection_report, run_preflight, write_preflight
 
     if pose_source in ("cameras_json", "colmap_dir"):
-        reason = f"poses supplied by pose_source: {pose_source}; pre-flight runs only before COLMAP"
-        ctx.diagnostics["preflight"] = {"status": "not_checked", "reason": reason}
-        (ctx.out / "preflight.json").unlink(missing_ok=True)  # a report from an earlier run would mislead
-        return "not_checked"
-    report = run_preflight(source_path, kind, settings)
+        report = projection_report(source_path, kind, settings)
+        if report is None:
+            reason = f"poses supplied by pose_source: {pose_source}; pre-flight runs only before COLMAP"
+            ctx.diagnostics["preflight"] = {"status": "not_checked", "reason": reason}
+            (ctx.out / "preflight.json").unlink(missing_ok=True)
+            return "not_checked"
+    else:
+        report = run_preflight(source_path, kind, settings)
     write_preflight(report, ctx.out / "preflight.json")
     ctx.diagnostics["preflight"] = report
     failed = failed_checks(report)
     log.info("capture %s: pre-flight %s%s", ctx.scene, report["status"], f" ({', '.join(failed)})" if failed else "")
-    if report["status"] == "fail" and settings.preflight == "enforce":
+    blocked = report.get("projection") in ("equirectangular", "unresolved")
+    if blocked or (report["status"] == "fail" and settings.preflight == "enforce"):
         params = {
             "scene": ctx.scene,
             "max_side": settings.max_side,
@@ -294,6 +300,10 @@ def _capture_preflight(
             "preflight_failed": failed,
         }
         sentences = "; ".join(f"{c['name']}: {c['sentence']}" for c in report["checks"] if c["status"] == "fail")
+        if blocked:
+            params["n_frames"] = 0
+            issue = next(c for c in report["checks"] if c["status"] in ("fail", "warn"))
+            _reject_capture(ctx, sli_root, capture_id, params, issue["sentence"])
         _reject_capture(
             ctx,
             sli_root,

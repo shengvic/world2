@@ -3750,3 +3750,20 @@ Use the separate 1,000 × 64 job on Garden proxy v2 for throughput only. Its 1.4
 GPU-hours include both T4s through export inspection. The historical proxy predates
 ADR-050. Keep its original learning data separate. The new measurements leave
 thresholds, the original recon v1 approval and all pending reviews unchanged.
+
+## ADR-064 — Resolve video projection before flat ingest (2026-12-19)
+
+S4 quality checks can run in report mode or be skipped with supplied poses. Neither
+case supplies evidence that a file is flat. Under [S6 §6.2](../docs/specs/S6-360-footage.md#62-projection)
+every video entry point now checks projection first. OpenCV provides the decoded
+dimensions. FFmpeg provides container tags and spherical side data. A 2:1 aspect
+within 2 % is only a candidate. The projection declaration cannot override conflicting
+signals. A 2:1 flat input needs both an explicit pinhole declaration and documented
+provenance matching the bytes. Raw dual-fisheye video needs a stitched export.
+
+A confirmed sphere may be identified before spherical pose solving exists.
+`capture-check` warns and the capture stage stops. Neither route certifies spherical
+quality. The old S4 path for ordinary videos still supports report mode. A registered
+clip that cannot be decoded keeps a failed zero-frame record, including with supplied
+poses. The stage now raises a rejection in that case. Existing flat camera, mask and
+scene-program contracts and all acceptance thresholds are unchanged.

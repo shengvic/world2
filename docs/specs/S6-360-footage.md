@@ -1,7 +1,7 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
-- **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Unbuilt. Thresholds tagged `[estimate]` await confirmation.
-- **Last updated:** 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
+- **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing is implemented. Full installation remains open. Thresholds tagged `[estimate]` await confirmation.
+- **Last updated:** 2026-12-19 (projection routing), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
 ## 1. Intent
@@ -21,8 +21,8 @@ workflow. S4 remains a separate flat control. It can use the same physical place
 | Piece | What exists | Gap |
 |---|---|---|
 | Registry | 22 captures: 10 raw `.insv` and 12 `.mp4`; at least one `.mp4` is a 7680 × 3840 equirectangular export (ADR-020) | None of the 360 captures can be used |
-| `.insv` | Refused in `stage_capture`: "needs exporting first" | Stays refused in P0. Direct reading is P1 |
-| Equirectangular `.mp4` | The S4 pre-flight rejects a 2:1 candidate by default | Extension-based decoding without a projection check risks treating it as a flat image |
+| `.insv` | The reader asks for a stitched MP4 | Stays refused in P0. Direct reading is P1 |
+| Equirectangular `.mp4` | All video entry points check projection before flat ingest (ADR-064) | Spherical quality checks and pose solving remain open |
 | View cutting | — | No step turns a panorama into pinhole views |
 | Poses | `run_colmap(..., single_camera=True, camera_model="SIMPLE_RADIAL")`; intrinsics are estimated | No fixed intrinsics; no grouping of views that share a centre. pycolmap 4.2.1 exposes `Rig`, `RigConfig` and `apply_rig_config` (names seen; behaviour `[verify]`) |
 | Hold-out | Every `val_every`-th image, by image index | Views of one panorama would land on both sides of the split |
@@ -138,8 +138,8 @@ in every direction, including reflections. Narrow the zone or stop if privacy is
 
 ### 6.1 Scene file
 
-Proposed configuration after implementation. The new keys below do not enable 360° input
-in the current build. Use the measured values for the actual scene.
+The projection keys below apply now. Pose solving and installation settings describe
+future work. Use the measured values for the actual scene.
 
 ```yaml
 # configs/scene/<name>.yaml
@@ -148,7 +148,12 @@ capture:
   source:
     kind: video
     capture: <registered capture ID>     # or  path: data/captures/<file>.mp4
-    projection: auto                     # new: auto | equirectangular | pinhole
+    projection: auto                     # auto | equirectangular | pinhole
+    provenance:                          # private record of the particular export
+      projection: equirectangular
+      note: <documented export settings>
+      original_sha256: <digest of the source recording>
+      export_sha256: <digest of this MP4>
     target_frames: 120                   # sample source panoramas before cutting views
     min_sharpness: 20.0
     matcher: sequential
@@ -183,17 +188,27 @@ the format. Never copy them into evidence. Existing flat scenes retain their cur
 
 ### 6.2 Projection
 
-- Check the container metadata, declared projection and source provenance. A width to height
-  ratio of 2 within 2 % flags a possible panorama. An aspect ratio alone cannot resolve an
-  ambiguous flat export.
-- In `auto`, route a confirmed stitched sphere through S6. A flat clip with no conflicting
-  evidence retains S4 behavior. On ambiguous or conflicting evidence, stop and ask for the
-  correct export or an explicit, supported projection with provenance. Never allow a
-  `pinhole` override to flatten a known sphere, including in a rehearsal.
-- A verified flat 2:1 export needs documented flat provenance and an explicit declaration.
-  A missing key cannot bypass the check. Refuse raw `.insv` with export instructions in P0.
-- Record the decision and inputs, original and export hashes, decoder, sample indices,
-  crop layout, mask and split settings. A changed export invalidates all dependent evidence.
+`world2 capture-check` and the capture stage decide from the decoded dimensions, the
+container tags or spherical side data exposed by FFmpeg, and the private scene record.
+The standalone flat writer also checks projection. A width within 2 % of twice the
+height, including both endpoints, marks a candidate. The rule applies before flat
+quality thresholds, regardless of report mode or supplied poses.
+
+| Input | Required evidence | Result |
+|---|---|---|
+| Ordinary flat video | No conflicting signal | Existing flat path |
+| 2:1 flat export | Explicit `pinhole` and matching flat provenance | Existing flat path |
+| Stitched 2:1 MP4 | Equirectangular metadata or matching export record, with `auto` or `equirectangular` | S6 only |
+| Ambiguous, unsupported or conflicting | Includes changed export bytes, a forced-flat sphere and raw `.insv` | Stop before writing frames and explain how to export |
+
+A declaration alone cannot establish the projection of a 2:1 file. The export record
+requires a description and two lowercase SHA-256 digests. The reader rehashes the MP4.
+The original digest comes from the operator's record. Checking the original recording
+is a separate provenance step. A replaced export invalidates downstream evidence.
+
+For a confirmed sphere `capture-check` currently returns a warning with the export hash
+and leaves the flat image checks unmeasured. It cannot certify the quality checks in
+§6.7. Capture stops before assigning camera poses or starting reconstruction.
 
 ### 6.3 Cutting views
 
@@ -421,7 +436,7 @@ Only aggregate, numbers-only findings belong in the repository.
 
 ## 7. Acceptance criteria
 
-- [ ] **S6-A1** CPU fixtures route a confirmed stitched sphere and an ordinary flat clip
+- [x] **S6-A1** CPU fixtures route a confirmed stitched sphere and an ordinary flat clip
   correctly. Refuse conflicting declarations, ambiguous 2:1 input and attempts to force a
   known panorama through the flat path. Require documented provenance for a flat 2:1 export.
   Raw `.insv` returns instructions for exporting a stitched MP4.

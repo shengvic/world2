@@ -13,6 +13,8 @@ from typing import Any
 import cv2
 import numpy as np
 
+from world2.capture.projection import first_frame_size, require_flat
+from world2.capture.settings import CaptureSettings
 from world2.common.io import save_json, sha256_file
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".JPG", ".JPEG", ".PNG", ".heic"}
@@ -67,10 +69,18 @@ def _sample_video(
 
 
 def ingest(
-    source: Path | str, out_dir: Path | str, max_side: int = 1024, target_frames: int = 120, min_sharpness: float = 20.0
+    source: Path | str,
+    out_dir: Path | str,
+    max_side: int = 1024,
+    target_frames: int = 120,
+    min_sharpness: float = 20.0,
+    *,
+    settings: CaptureSettings | None = None,
 ) -> dict[str, Any]:
     """Copy/resize photos, or sample frames from a video (uniformly, skipping blurry ones)."""
     source = Path(source)
+    if not source.is_dir():
+        require_flat(source, settings or CaptureSettings())
     out = Path(out_dir)
     images = out / "images"
     images.mkdir(parents=True, exist_ok=True)
@@ -104,24 +114,12 @@ def ingest(
     return meta
 
 
-def _first_frame_size(path: Path) -> tuple[int, int] | None:
-    """``(width, height)`` of a clip's first frame as cv2 decodes it (after a phone clip's automatic rotation)."""
-    cap = cv2.VideoCapture(str(path))
-    try:
-        if not cap.isOpened():
-            return None
-        ok, frame = cap.read()
-        return (int(frame.shape[1]), int(frame.shape[0])) if ok and frame is not None else None
-    finally:
-        cap.release()
-
-
 def check_clip_sizes(paths: Sequence[Path]) -> None:
     """Raise ``ValueError`` when the clips that decode do not all give frames of one size.
 
     A clip that does not open or gives no frame is skipped: pre-flight's format check reports it.
     """
-    sizes = [(Path(p), size) for p in paths if (size := _first_frame_size(Path(p))) is not None]
+    sizes = [(Path(p), size) for p in paths if (size := first_frame_size(Path(p))) is not None]
     if len({size for _, size in sizes}) > 1:
         listed = ", ".join(f"{p.name} {w}x{h}" for p, (w, h) in sizes)
         raise ValueError(
@@ -135,6 +133,8 @@ def ingest_clips(
     max_side: int = 1024,
     target_frames: int = 120,
     min_sharpness: float = 20.0,
+    *,
+    settings: CaptureSettings | None = None,
 ) -> dict[str, Any]:
     """Sample several clips of one place into one ``images/`` folder (S4 §6.1).
 
@@ -145,6 +145,7 @@ def ingest_clips(
     if not paths:
         raise ValueError("ingest_clips: no clip given")
     for p in paths:
+        require_flat(p, settings or CaptureSettings())
         if p.suffix not in VIDEO_EXTS:
             raise ValueError(f"unsupported source {p}")
     check_clip_sizes(paths)
@@ -156,7 +157,7 @@ def ingest_clips(
     clips: list[dict[str, Any]] = []
     written: list[str] = []
     for p, n in zip(paths, counts, strict=True):
-        size = _first_frame_size(p)
+        size = first_frame_size(p)
         cap = cv2.VideoCapture(str(p))
         fps = cap.get(cv2.CAP_PROP_FPS)
         rotation = int(cap.get(cv2.CAP_PROP_ORIENTATION_META))

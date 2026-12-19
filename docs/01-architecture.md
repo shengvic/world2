@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-12-19 (SimRoom surface boxes, ownership and render caches), 2026-12-18 (sparse floor check, goal sampling and depth localization), 2026-12-17 (ordered reconstruction, mask-guided fitting and edit comparison), 2026-12-14 (ADR-050 directional colour and the saved proxy frame), 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-12-19 (projection decisions, SimRoom surface boxes, ownership and render caches), 2026-12-18 (sparse floor check, goal sampling and depth localization), 2026-12-17 (ordered reconstruction, mask-guided fitting and edit comparison), 2026-12-14 (ADR-050 directional colour and the saved proxy frame), 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-027, ADR-028 for the own-place capture and the T4; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -104,6 +104,13 @@ is present only when the stage filled it, so other manifests keep their shape.
   adds `capture_id` / `ingest_id` to the manifest metrics. A record that cannot be written is logged
   and reported as `ingest_error` in the metrics; it does not fail the stage. Directory ingest skips
   `._*` AppleDouble sidecars.
+- **Projection before ingest (ADR-064).** The video reader checks the decoded first frame, the
+  bundled FFmpeg's projection tags and spherical side data, the scene declaration and any
+  hash-bound export record. See [S6 §6.2](specs/S6-360-footage.md#62-projection). Unresolved
+  and spherical inputs return early in `world2.preflight/1` with an additional `projection`
+  value of `unresolved` or `equirectangular`. Only the latter includes `export_sha256`. A
+  confirmed sphere produces a warning until the spherical quality and pose checks exist.
+  A failed decision blocks frame writes, even with supplied poses or report mode.
 - **Capture settings (S4 §6.1).** `world2.capture.settings.capture_settings` reads, once per run,
   `source.{min_sharpness, camera_model, undistort, matcher, target_frames, max_side}` and the top-level
   `min_registered_frac`, `preflight`, `preflight_thresholds`; an unknown value raises `ValueError`
@@ -138,7 +145,7 @@ is present only when the stage filled it, so other manifests keep their shape.
   model may grow through every frame it links to, so mapping time grows with the number of models COLMAP
   starts; that is why the number is bounded. The registration gate above still counts the largest model.
 - **Pre-flight (S4 §6.2).** `world2.capture.preflight.run_preflight(source, kind, settings)` checks a
-  `video` file or `photos` folder on CPU (numpy and cv2; no pycolmap) and never raises on a bad file.
+  `video` file or `photos` folder on CPU (FFmpeg, numpy and cv2) and never raises on a bad file.
   Report `preflight.json`, schema `world2.preflight/1`: `schema`, `source` (file name only), `kind`,
   `status` (`pass | warn | fail`: fail if any check fails, else warn if any warns), `seconds`,
   `checks` (in order format, projection, orientation, frame_count, sharpness, soft_run, exposure, overlap,
@@ -154,7 +161,7 @@ is present only when the stage filled it, so other manifests keep their shape.
   `capture.preflight_thresholds` in `configs/capture.yaml` (the §6.2 table), mirrored by
   `DEFAULT_THRESHOLDS` (a test keeps them equal); a scene's partial mapping is merged over it key by
   key, and an unknown check or key raises `ValueError`. The projection comparison is inclusive
-  (`|w/h − 2| ≤ 0.02 × 2`: 2 × 1.02 fails); every other comparison is strict (exactly 150 kept frames
+  (`|w/h − 2| ≤ 0.02 × 2`: 2 × 1.02 is a candidate); every other comparison is strict (exactly 150 kept frames
   does not warn). `orientation` (thresholds `{}`, warn only, no fail level) reads the size of the first decoded
   full-resolution frame, after cv2's automatic rotation of a phone clip: value `[w, h]`, `warn` when taller
   than wide (portrait), else `pass` (a square frame passes); `not_checked` with value `None` for a photo folder,
@@ -190,8 +197,8 @@ is present only when the stage filled it, so other manifests keep their shape.
   `preflight_status` in the metrics. `capture.preflight: enforce` (default) stops on a fail with
   `CaptureRejected` naming the failed checks, after appending a `failed` registry record when a
   capture ID was used (params `scene`, `max_side`, `target_frames`, `pose_source`, `min_sharpness`,
-  `preflight_status`, `preflight_failed`); `report` records it and continues. Supplied poses
-  (`cameras_json`, `colmap_dir`) run no pre-flight and record `diagnostics.preflight =
+  `preflight_status`, `preflight_failed`). For resolved flat input, `report` continues after
+  a quality failure. Supplied poses (`cameras_json`, `colmap_dir`) skip flat quality checks and record `diagnostics.preflight =
   {status: not_checked, reason}` and `preflight_status: not_checked`; `simroom`, `fetched` and
   `dataset` record nothing. Synthetic test clips (`world2.capture.synthetic_clip`, fixture values):
   SimRoom boxes ray-cast with seeded two-scale value noise (0.05 m and 0.2 m cells), field of view

@@ -344,6 +344,10 @@ def test_stage_with_no_frames_is_recorded_as_failed(
     src = _clip_source(data_root, tmp_path, monkeypatch)
     _write(data_root, f"{CAM01}/broken.mp4", b"not a video")
     sli.scan(data_root)
-    _run_capture_stage(tmp_path / "ws", "demo", {**src, "capture": "broken"})
+    from world2.capture.settings import CaptureRejected
+
+    with pytest.raises(CaptureRejected, match=r"broken[.]mp4"):
+        _run_capture_stage(tmp_path / "ws", "demo", {**src, "capture": "broken"})
+    assert not (tmp_path / "ws/artifacts/capture/demo/frames").exists()
     (rec,) = sli.read_ingests(data_root, "world2")
     assert rec["status"] == "failed" and rec["params"]["n_frames"] == 0
