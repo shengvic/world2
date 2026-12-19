@@ -18,10 +18,19 @@ capture:
     undistort: auto
   min_registered_frac: 0.9
   preflight: enforce
-recon: {max_steps: 7000, cap_max: 600000}
-proxy: {segmenter: sam2, align: floor, metric_scale: camera_height, camera_height_m: 1.40}
-# The coverage mask's cut for this place (ADR-048, C3 option B), equal in rollouts and jepa_plan_eval; a
-# test holds them equal. At the stage default (0.1) the planning grid has 0.72 m² free and the stage's seed
-# samples no goal; at 0.005 it has 20.52 m² free and 20 of 20 goals (docs/03 §4.8). Rollback: delete both keys.
+recon: {max_steps: 7000, cap_max: 600000, ordered_gradients: true}
+proxy:
+  segmenter: sam2
+  align: floor
+  verify_floor_candidate: true
+  metric_scale: camera_height
+  camera_height_m: 1.40
+  mask_guided_support: true
+# C3 B (ADR-054 D2) uses the same cut for rollouts and planning. Remove both coverage keys to restore 0.1.
+# On the corrected r1217 floor the original draw filled 18/20. Keep its distinct pairs, then fill
+# gaps from the remaining eligible pairs before driving (ADR-058). Recheck with experiments/goal_sampling.py.
 rollouts: {n_rollouts: 300, coverage_min_frac: 0.005}
-jepa_plan_eval: {coverage_min_frac: 0.005}
+# Constrain CEM's first commands along the route on the same drive grid (ADR-060).
+jepa_plan_eval: {coverage_min_frac: 0.005, fill_missing_goals: true, route_guidance: true}
+# Real photos only. Planning keeps its own localization protocol.
+reloc_real: {search: sift_depth}

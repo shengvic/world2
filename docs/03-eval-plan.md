@@ -1,16 +1,17 @@
 # 03 — Evaluation plan and results
 
 - **Status:** accepted gates. [Review on 2026-12-15](runbooks/living-room-verification.md) at `1f834eb` with local changes. Room, garden and SimRoom each have pending gates. The retained phone report predates ADR-043. The owner approved the three original PLY files. Direct silhouette evidence is required (ADR-051).
-- **Last updated:** 2026-12-16 (installation and pilot criteria in §1.1, accepted by ADR-054), 2026-12-15 (separate phone comparison in §4.8), 2026-12-14 (original PLYs, direct silhouettes, M5 split and one-room verification), 2026-12-12 (Status, after the merges of PR #13 to #17: the acceptance reports of room, garden and simroom regenerated at `f977b87` with the record for that commit, now with the logged `M2.settle_displacement`; §4.8: the stored room and garden reports carry that row; §4.8: ADR-048 C3 B built, not run: `coverage_min_frac` 0.005 for `living_room` in `rollouts` and `jepa_plan_eval`, why, its price and its rollback, and how to read the run with the drive breakdown; §4.8, after review: the render check's hole result restated (inconclusive for B and C2, 6 % of C2's frames over 5 % see-through), and the drive breakdown checks a run's `replay_inputs` record, which `jepa_plan_eval` now writes, and otherwise says what it did not verify; §4.8: the CPU check for ADR-048 C3 E sampled 2 of 20 goals, so option B is next); 2026-12-11 (§2 and §4.8: a logged gate `M2.settle_displacement` on the largest settle displacement, ADR-048 C4 B; §2 and §4.8: `S4.real_reloc_position` is judged only when its rendered control meets the limit, else `pending`, ADR-048 C2 B; §2 and §4.8: `S4.gpu_hours` is pending when the report's declared chain differs from the evidence map's, ADR-046 built by ADR-048; Related and §4.8: ADR-044 part C ruled by the owner, ADR-048, accepted; Status, after PR #9: the acceptance reports of room, garden and simroom regenerated at `9ca062d` with the record for that commit; §2 `M4.planning`: a value read under a gate exception is held to the same count of completed goals, as ADR-045 holds one for `S4.gpu_hours` to a complete sum; Related and §4.8: ADR-044 part C written up for the owner's ruling as ADR-047, proposed); 2026-12-10 (Status, after PR #7: the acceptance reports of room, garden and simroom regenerated at `9b66c11` with the record for that commit; after PR #5: the same at `91d6b75`, and living_room on `main` via PR #5); 2026-12-09 (§2 and §4.8: `S4.gpu_hours` is judged only on a complete sum, else `pending`, ADR-045; Related and §4.8: ADR-044 B1 to B4 accepted by ADR-045, part C open; the stored `living_room` reports are unchanged); 2026-12-07 (§2: `M4.planning` is judged on 20 completed goals, else `pending`, ADR-043; §4.8: the planning and re-localisation readings after ADR-041 and ADR-043; the stored `living_room` reports are unchanged; Related and §4.8: ADR-044 in place of ADR-042); 2026-12-05 (§4.8: where the planning diagnosis is kept); 2026-12-04 (living_room: the state sentence, the rows of §4.2 to §4.5 and §4.8)
+- **Last updated:** 2026-12-19 (Garden restart and throughput, SimRoom direct silhouette check), 2026-12-18 (floor, names, goal sampling, r1218, real-photo localization and route guidance), 2026-12-17 (paired room drives, locality replay, phone diagnostics and full S4 run r1217), 2026-12-16 (installation and pilot criteria in §1.1, accepted by ADR-054), 2026-12-15 (separate phone comparison in §4.8), 2026-12-14 (original PLYs, direct silhouettes, M5 split and one-room verification), 2026-12-12 (Status, after the merges of PR #13 to #17: the acceptance reports of room, garden and simroom regenerated at `f977b87` with the record for that commit, now with the logged `M2.settle_displacement`; §4.8: the stored room and garden reports carry that row; §4.8: ADR-048 C3 B built, not run: `coverage_min_frac` 0.005 for `living_room` in `rollouts` and `jepa_plan_eval`, why, its price and its rollback, and how to read the run with the drive breakdown; §4.8, after review: the render check's hole result restated (inconclusive for B and C2, 6 % of C2's frames over 5 % see-through), and the drive breakdown checks a run's `replay_inputs` record, which `jepa_plan_eval` now writes, and otherwise says what it did not verify; §4.8: the CPU check for ADR-048 C3 E sampled 2 of 20 goals, so option B is next); 2026-12-11 (§2 and §4.8: a logged gate `M2.settle_displacement` on the largest settle displacement, ADR-048 C4 B; §2 and §4.8: `S4.real_reloc_position` is judged only when its rendered control meets the limit, else `pending`, ADR-048 C2 B; §2 and §4.8: `S4.gpu_hours` is pending when the report's declared chain differs from the evidence map's, ADR-046 built by ADR-048; Related and §4.8: ADR-044 part C ruled by the owner, ADR-048, accepted; Status, after PR #9: the acceptance reports of room, garden and simroom regenerated at `9ca062d` with the record for that commit; §2 `M4.planning`: a value read under a gate exception is held to the same count of completed goals, as ADR-045 holds one for `S4.gpu_hours` to a complete sum; Related and §4.8: ADR-044 part C written up for the owner's ruling as ADR-047, proposed); 2026-12-10 (Status, after PR #7: the acceptance reports of room, garden and simroom regenerated at `9b66c11` with the record for that commit; after PR #5: the same at `91d6b75`, and living_room on `main` via PR #5); 2026-12-09 (§2 and §4.8: `S4.gpu_hours` is judged only on a complete sum, else `pending`, ADR-045; Related and §4.8: ADR-044 B1 to B4 accepted by ADR-045, part C open; the stored `living_room` reports are unchanged); 2026-12-07 (§2: `M4.planning` is judged on 20 completed goals, else `pending`, ADR-043; §4.8: the planning and re-localisation readings after ADR-041 and ADR-043; the stored `living_room` reports are unchanged; Related and §4.8: ADR-044 in place of ADR-042); 2026-12-05 (§4.8: where the planning diagnosis is kept); 2026-12-04 (living_room: the state sentence, the rows of §4.2 to §4.5 and §4.8)
 - **Related:** `configs/gates.yaml` (gate register, IDs in §2), `docs/04-roadmap-and-risks.md`, `docs/02-kaggle-orchestration.md`, `docs/results/README.md`, `src/world2/eval/`, `docs/05-prd.md` (requirements; definition of done per release in §8; proposed, ADR-021 and ADR-022; releases accepted, ADR-052 to ADR-054), `docs/specs/S1-audited-baseline.md` (gate register, acceptance report and the two gates that fail as written; proposed), `memory/DECISIONS.md` (ADR-023 and ADR-024: the two accepted gate exceptions, §2), `docs/specs/S3-object-edit.md` (the four logged S3 gates, §2 and §4.7; ADR-029, proposed), `docs/specs/S2-blocked-motion.md` (the logged gate `M4.blocked_motion`, §2 and §4.5.1; ADR-035, proposed), `docs/specs/S4-phone-capture.md` (the five logged S4 gates, §2 and S4 §6.5; ADR-021, proposed; the S4 thresholds as measured on `living_room`, §4.8; ADR-041, accepted measurement record; ADR-044, the contract changes, in place of ADR-042: its B1 to B4 accepted by ADR-045 on 2026-12-09, its part C written up as ADR-047 (proposed) and ruled by the owner on 2026-12-11, ADR-048 (accepted); ADR-045, accepted: `S4.gpu_hours` is judged only on a complete sum; ADR-043, accepted: `M4.planning` needs 20 completed goals, strict report JSON, the re-localisation resume key)
 
 ## Acceptance audit (2026-11-09, in progress)
 
 The milestone labels above describe historical runs, not verified completion of
 all acceptance rows. A fresh audit is tracked in `docs/runbooks/validation-first.md`.
-SimRoom recovery requires matching class as well as IoU; geometry-only matches
-are now reported separately. The revised CPU pipeline recovers 7/8 objects (87.5%),
-passing the unchanged 80% gate. COLMAP on an independent textured ray-cast SimRoom
+SimRoom recovery requires matching class as well as IoU. Geometry-only matches
+are reported separately. The archived CPU run recovered 7/8 objects (87.5%).
+The [19 December run](results/simroom.md) recovered 8/8. Both pass the unchanged
+80% gate. COLMAP on an independent textured ray-cast SimRoom
 reference registers 52/52 views with median error 0.000984 m / 0.0167° after Sim(3)
 alignment, passing the pose limits. The 96×72 splat smoke capture registers no views;
 these are distinct fixtures, recorded in `out/validation/synthetic-acceptance.json`.
@@ -67,7 +68,7 @@ S6b has field results. Freeze measurement protocols before evaluating acceptance
 | Evidence | Comparison | Interpretation |
 |---|---|---|
 | v1.0 [S4](specs/S4-phone-capture.md) | Keep the archived flat control, re-score and f1214 candidate separate (§4.8). | S6 cannot replace S4. The S4 scale row stays logged for v1.1. Results relying on C3 B are credited under the ADR-054 exception and must name it. |
-| v1.0 [FR-E8](specs/S3-object-edit.md#55-metrics) | Execute A* on identical start/goal pairs before and after an edit. Report goals reached, path changes and refusals over all requests. | Report only, no performance gate. Study door-width passages on CPU first (ADR-054). Locality missed at 37.81 dB against 40 dB `[estimate]`. The impossible-edit critic was negative at AUROC 0.573. |
+| v1.0 [FR-E8](specs/S3-object-edit.md#55-metrics) | Execute A* on identical start/goal pairs before and after an edit. Report goals reached, path changes and refusals over all requests. | Report only, no performance gate. The [door-width study](results/door-width.md) preceded the [room comparison](results/mipnerf360_room.edit-comparison.md) (ADR-054). Locality missed at 37.81 dB against 40 dB `[estimate]`. The impossible-edit critic was negative at AUROC 0.573. |
 | v1.0 [S6](specs/S6-360-footage.md) | One measured zone internally for the project owner. Count unique panoramas solved in one model over all sampled before filtering. Record rejections, directions, masks and held-out pixel counts. Verify M1–M4 independently. | The living-room walk needs authorization, camera height and an independent length. Shared source frames across splits, missing groups or missing masks invalidate scoring. Rehearsal cannot close S6. |
 | v1.0 FR-H9 and v1.1 FR-F4 | Scale by camera height. Triangulate a withheld taped length from translated centres for the installation, then each own-place scene (S4 §6.6). Separately check each clearance opening under [S6 §6.8](specs/S6-360-footage.md#68-the-run-and-its-gates). | Missing units, tape or parallax leaves scale pending. Report misses against 10 % `[estimate]`. Under Q11, withhold simulated clearance for unresolved uncertainty or error above the proposed 2 cm `[estimate]`. The limit has no derivation yet. A* blocked the exact 0.82 m synthetic door. |
 | v1.1 [S6b](specs/S6b-phone-at-scale.md) setup | At a different [small site](05-prd.md#proposed-zone-definitions), verify a full phone-only build, independent scale, private handoff and real-scene reports. | A second device cannot meet FR-F5. Count each 360° fallback. A second room and viewer variants remain on hold pending the independent object 20 check and owner decision. |
@@ -100,16 +101,16 @@ operator visits per assignment and cost per verified outcome against matched 360
 | `M1.colmap_position`<br>`M1.colmap_rotation` | M1 | COLMAP accuracy on SimRoom renders | pose error < 2 cm translation / 1° rotation after Sim(3) alignment to GT | `eval.recon_metrics.pose_error` |
 | `M1.resume_steps`<br>`M1.resume_psnr` | M1 | resumability | kill at 2k steps, re-run, identical final step count and PSNR within 0.1 dB | `recon` resume test |
 | `M2.simroom_recovery` | M2 | SimRoom object recovery | ≥ 80 % of GT objects recovered with 3D IoU ≥ 0.5 | `eval.proxy_metrics` |
-| `M2.named_objects`<br>`M2.mask_iou` | M2 | real-scene proxy | ≥ 6 named objects; median proxy-vs-mask IoU ≥ 0.5 across views — **passed on mipnerf360_room (24 named of 67 by the CLIP pass, ADR-015; IoU 0.53) and mipnerf360_garden (28 named of 39, 12 of them wrong — see §4.3; IoU 0.58)** | `proxy/metrics.json`, `name_objects/metrics.json` |
+| `M2.named_objects`<br>`M2.mask_iou` | M2 | real-scene proxy | ≥ 6 named objects and median fitted mask IoU ≥ 0.5 across objects after averaging valid views per object — **passed on mipnerf360_room (24 named of 67 by the CLIP pass, ADR-015; IoU 0.53) and mipnerf360_garden (28 named of 39, 12 of them wrong — see §4.3; IoU 0.58)** | `proxy/metrics.json`, `name_objects/metrics.json` |
 | `M2.mjcf_settles` | M2 | program → MJCF | `scene.xml` loads; `settle()` ends with all dynamic objects at rest | `eval.sim_sanity` |
 | `M2.settle_displacement` | M2 | settle displacement (logged, not binding) | the largest distance a dynamic object's centre moves during `settle()` ≤ 0.05 m `[estimate]` (ADR-048, C4 B); rotation is not read, so a box that tips over in place passes; a scene with no dynamic object selects no value and reads pending; logged only until an ADR | `eval.sim_sanity` (`moved`: each dynamic object's distance; the gate reads the largest) |
 | `M3.determinism` | M3 | determinism | same seed → byte-identical `rollout.npz` | `eval.sim_sanity` (`deterministic`: two settles end in the same MuJoCo state hash); `tests/test_sim_rollout_render.py` |
 | `M3.penetration` | M3 | contacts | max penetration ≤ 2 cm after a 2 s settle (MuJoCo soft contacts under stacked boxes); velocities ≈ 0 | `eval.sim_sanity` |
 | `M3.silhouette_alignment`<br>`M3.depth_alignment` | M3 | render alignment | object silhouettes in `seg.npz` match the proxy render; depth consistent with rasterized depth (median abs diff < 2 cm on SimRoom) | `eval.video_metrics` |
-| `M3.throughput` | M3 | throughput | 1000 rollouts × 64 frames rendered within the 4 GPU-h budget | kernel log |
+| `M3.throughput` | M3 | throughput | 1000 rollouts × 64 frames rendered within the 4 GPU-h budget | kernel log and [Garden audit](results/mipnerf360_garden.throughput.json) |
 | `M4.latent_gain` | M4 | latent prediction | error at horizon 4 beats the copy-last baseline by ≥ 30 % | `jepa/metrics.json` |
 | `M4.pose_error` | M4 | pose head | held-out position error of the predictor's pose head at the planning horizon < 0.3 m (prerequisite for the metric planning objective; planning still runs when it fails) | `jepa/plan_eval.json` |
-| `M4.planning` | M4 | planning | success ≥ 50 % on 20 navigation goals (reach within 0.5 m) **dead-reckoned** (start pose + commanded heading + the pose head's translation, ADR-014; the true-pose run is the ablation); A* baseline reported alongside; fewer than 20 completed episodes is pending, never pass or fail (`planning.n_goals`; 0 completed: not measurable); a value read under a gate exception is held to the same count, on the exception's own evidence file | `jepa/plan_eval.json` |
+| `M4.planning` | M4 | planning | Reach within 0.5 m on ≥ 50 % of 20 goals. Use **dead reckoning** with the start pose, commanded heading and pose head's translation (ADR-014), plus route guidance on the living room (ADR-060). Report the true-pose ablation and executed A* separately. Below 20 completed drives (`planning.n_goals`) the gate stays pending. Zero is unmeasurable. Apply the same count to a gate exception on its own evidence file. | `jepa/plan_eval.json` |
 | `M4.critic_auroc` | M4 | critic | AUROC ≥ 0.8 separating real rollouts from corrupted ones (shuffled frames, teleported objects) | `jepa/metrics.json` |
 | `M4.blocked_auroc` | M4 | blocked-step head (logged, not binding) | held-out AUROC ≥ 0.8 separating blocked from free steps; logged only, planning runs anyway (ADR-013) | `jepa/metrics.json` |
 | `M4.blocked_motion` | M4 | blocked motion in closed loop (logged, not binding) | the S2 decision closes the step (`closed` true): the head is kept or retired by the S2 §6.6 rule on evaluation episodes; `false` (step open, probe measured) fails; `null` (probe pending or an input missing) and a missing decision file read pending; logged only until the owner accepts ADR-035 | `blocked-decision.json` (`closed`) |
@@ -132,18 +133,23 @@ the column and the register differ.
 
 ### Accepted exceptions (2026-11-14)
 
-Two gates in the table fail as written. The owner accepted an exception for each on 2026-11-14.
+Two gates failed as written on the original room audit. The owner accepted an exception for each on 2026-11-14.
 The thresholds above do not change. What changes is the protocol the measurement is taken under.
 The result under the default protocol stays in the report beside it
 (`docs/specs/S1-audited-baseline.md` §6). Both are registered in `configs/gate_exceptions.yaml`;
-the State column below is read from the acceptance reports of 2026-11-16
-(`docs/results/mipnerf360_room.acceptance.json`, gates `M1.resume_psnr` and `M3.depth_alignment`;
-the depth gate is measured on the reference scene `simroom` and reads the same in all three reports).
+the State column uses the [room](results/mipnerf360_room.acceptance.json) and
+[Garden](results/mipnerf360_garden.acceptance.json) reports. All three S1 reports
+use the depth measurement on the reference scene `simroom`.
 
 | Gate | As written | Accepted protocol | State |
 |---|---|---|---|
-| M1 resumability | Two independent runs differ by 0.1535 dB, above 0.1 dB | **Shared-prefix protocol (ADR-023):** continue one run, and restart twice from a byte-identical step-2,000 checkpoint with exact restoration of optimizer, schedule, strategy and random-number state. Same final step count; every pairwise PSNR difference ≤ 0.1 dB. The independent-run difference is reported as the noise floor and is not gated | Status **`exception`** on mipnerf360_room. Exception value: 0.0746 dB, the largest of the three shared-prefix differences (0.0108, 0.0746 and 0.0639 dB at step 7,000; `out/validation/gpu-diagnostic-audit.json`, kernel `shengruan/world2-validation-diagnose-room-1111`). Default value beside it: 0.1535 dB (`recon_resume`, kernel `shengruan/world2-validation-room-1111`), which still fails 0.1 dB. `M1.resume_steps` passes. On mipnerf360_garden both resume gates are `pending` (no garden run) |
+| M1 resumability | Two independent runs differ by 0.1535 dB, above 0.1 dB | **Shared-prefix protocol (ADR-023):** continue one run, and restart twice from a byte-identical step-2,000 checkpoint with exact restoration of optimizer, schedule, strategy and random-number state. Same final step count; every pairwise PSNR difference ≤ 0.1 dB. The independent-run difference is reported as the noise floor and is not gated | Status **`exception`** on mipnerf360_room. Exception value: 0.0746 dB, the largest of the three shared-prefix differences (0.0108, 0.0746 and 0.0639 dB at step 7,000; `out/validation/gpu-diagnostic-audit.json`, kernel `shengruan/world2-validation-diagnose-room-1111`). Default value beside it: 0.1535 dB (`recon_resume`, kernel `shengruan/world2-validation-room-1111`), which still fails 0.1 dB. `M1.resume_steps` passes. [Garden](results/mipnerf360_garden.verification.md) passes both gates directly. All runs finished at step 7,000. The independent gap was 0.05946 dB and the largest shared gap was 0.03992 dB. |
 | M3 render alignment (depth) | With the default smoothing (0.3) at 0.03 m proxy spacing, 8 of 20 views pass; worst per-view median 2.36 cm | **Dense profile (ADR-024):** the committed file `configs/validation/synthetic-dense.yaml` (0.03 m spacing, `renderer_eps2d: 0.05`, the 20 recorded views), read with no command-line override. Median absolute difference < 2 cm on every view. Renderer defaults stay at 0.3 (ADR-019) | Status **`exception`** (reference scene simroom). Exception value: worst per-view median 1.745 cm (0.017452 m), 20 of 20 views, from one run of the committed profile `configs/validation/synthetic-dense.yaml` with no override: kernel `shengruan/world2-synthetic-dense-alignment-simroom` v1, `world2-src` v58 at commit 70f0b10, Tesla T4 (evidence `metrics.json`, key `dense.worst_view_median_m`; profile hash recorded in the report). Default value beside it: 2.362 cm (0.023625 m), 8 of 20 views (key `default.worst_view_median_m`), which still fails 2 cm. The earlier override measurement (`out/validation/depth-filter-audit.json`) is history |
+
+The [Garden throughput job](results/mipnerf360_garden.verification.md#throughput) rendered
+1,000 fresh rollouts of 64 frames on the original proxy v2. The timer included setup,
+simulation, export and inspection. Two T4s allocated for 2,528.84 seconds used **1.40491
+GPU-hours** against the 4 GPU-hour limit. The original 200 training rollouts remain separate.
 
 Known limit that follows from ADR-024: the depth channel of real-scene rollouts is outside this
 gate. Proxy objects are rendered at the scene's own spacing with smoothing 0.3, so depth at object
@@ -159,8 +165,11 @@ it does, a new ADR supersedes ADR-024.
   report median translation error (m) and median rotation error (degrees).
 - **3D IoU**: axis-aligned IoU between the recovered box and the GT box in the world frame; an
   object counts as recovered when its best-matching box has IoU ≥ 0.5 and the same class.
-- **Mask IoU**: for each view, IoU between the rendered proxy silhouette of an object and the
-  segmentation mask assigned to it; the per-object median over views is reported.
+- **Mask IoU** uses the projected fitted box silhouette and the union of its assigned masks in
+  each view. The implementation averages valid member views per object, with zero if none
+  project, then takes the median across objects with targets. This corrects the earlier prose
+  describing a median over views. The gate calculation is unchanged. Report exported boxes
+  separately, and check sensitivity to counting invalid projections as zero.
 - **Penetration**: `-min(contact.dist)` over all contacts after `settle()`.
 - **Latent error**: mean L1 between predicted and encoded latent tokens at horizon h, normalised
   by the copy-last baseline (predict `z_t` for `z_{t+h}`).
@@ -228,7 +237,7 @@ garden and living_room. See [the attestations](../configs/attestations.yaml) for
 
 | Scene | Objects found | Recovered (IoU ≥ 0.5) | Median mask IoU | Settles |
 |---|---|---|---|---|
-| simroom | — | — | — | — |
+| [simroom, CPU, 2026-12-19](results/simroom.md#cabinet-and-desk) | 8 boxes, 2 dynamic | 8/8 with matching class | 0.683 against capture masks at fit and export | yes |
 | living_room (proxy **v3**, 2026-12-04; S4, §4.8) | 69 boxes (10 dynamic; 87 raw boxes, 4 walls; no GT); `name_objects` v2 (CLIP, CPU) names 11 of 69 (table 4, bush 2, box, cabinet, sofa, television, trash_bin; mean p 0.452; "bush" indoors is wrong); floor polygon 129.36 m², far larger than the room (the bounds follow the splat's extent); ceiling at the 2.6 m default | n/a (no GT) | **0.511** (mean 0.292 → 0.496 by refinement; ≥ 0.5 passes narrowly) | yes as `M2.mjcf_settles` reads it (deterministic, 0.04 mm penetration, 1.8 mm/s), **but object 51 moves 1.489 m and object 25 moves 0.114 m during the settle** (`sim_sanity.moved`). Kernels v1 (killed for memory) and v2 (settle failed: 8.1 m/s, object 46 moved 15.79 m) are not used; fixes in §4.8 |
 | mipnerf360_room (proxy v2, 2026-11-04) | 67 boxes (9 dynamic; no GT) | n/a (no GT) | 0.53 (37/67 ≥ 0.5; mean 0.29 → 0.51 by refinement) | yes (2 s settle: 0.1 mm penetration, 3 mm/s) |
 | mipnerf360_garden (proxy v2, 2026-11-07, `layout: open`) | 39 boxes (5 dynamic; no GT; no names — SAM 2 gives none): table top, hedges / ivy wall as tall boxes, bench, planters, the vase and ball; v1 had lifted the lawn/patio into a 5.8 × 5.6 × 0.35 m slab (fixed: room-sized thin boxes are ground) | n/a (no GT) | **0.58** (26/39 ≥ 0.5; mean 0.34 → 0.55 by refinement) | yes (2 s settle: 0.01 mm penetration, deterministic); floor polygon 67 m² (16-vertex hull of the dense lawn), 0 walls, no ceiling; robot grid 27.7 m² free in one patch |
@@ -239,11 +248,19 @@ garden and living_room. See [the attestations](../configs/attestations.yaml) for
 
 | Scene | Rollouts | Deterministic | Max penetration (mm) | Depth diff (cm) | Frames/s |
 |---|---|---|---|---|---|
-| simroom | — | — | — | — | — |
+| [simroom, CPU, 2026-12-19](results/simroom.md#direct-silhouette-review) | 4 × 16 frames, 64 × 48 | yes | 0.0133 | — | — |
 | living_room (rollouts v1, 2026-12-04; S4, §4.8) | 300 × 60 frames on 2 × T4: 135 A* + 108 press + 57 random walks; stopped in 46 % of frames, turning 36 %, blocked 11.5 % (108 rollouts, 2 071 steps); mean speed 0.137 m/s; the coverage mask blocks 63.6 % of the robot's grid (measured in a local diagnosis, 2026-12-04), so the robot moves in small pieces of floor | yes (`sim_sanity.deterministic`) | 0.04 (2 s settle, 1.8 mm/s) | n/a | ≈ 12 per T4 (18 000 frames, stage 743.00 s on 2 × T4) |
 | mipnerf360_room (rollouts **v5**, 2026-11-06) | 300 × 60 frames as v4, policy mix 94 A* (random start heading) + 206 random walks: turning in 55 % of frames (v4: 4 %), stopped 10 %, reversing 3.5 %, full speed 15 % (v4: 61 %) | yes (replayed open-loop segments; pre-simulated on the robot grid, 0 blocked steps in walks) | 0.1 (2 s settle, 2.7 mm/s) | n/a | ≈ 8 per T4 (stage 1127 s on 2 × T4) |
 | mipnerf360_garden (rollouts v1, 2026-11-07, open layout) | 200 × 60 frames (5 s at 12 fps, 256 × 192, follow / first / orbit) on 2 × T4: 65 A* + 135 random walks, turning 42 % of frames, stopped 3 %, reversing 3.6 %, full speed 23 %; robot and cameras on the covered lawn (coverage mask blocks 39 % of the grid) | yes (pulled r00000–r00005 replay locally with identical actions and robot poses; object poses within 1e-11) | 0.01 (2 s settle, deterministic) | n/a | ≈ 12 per T4 (0.08 s/frame; stage 805 s on 2 × T4) |
 | mipnerf360_room (rollouts v4, 2026-11-05) | 300 × 60 frames (5 s at 12 fps, 256 × 192, follow / first / orbit) on 2 × T4 | yes (pulled `rollout.npz` = local CPU re-sim bit-exactly) | 0.1 (2 s settle, 2.7 mm/s) | n/a (no GT; robot-pixel depth 0.1–0.2 m in front of the robot centre, as its box front face) | ≈ 8 per T4 (rgb+depth, seg, proxy; 0.12 s/frame) |
+
+**Direct SimRoom silhouettes, 2026-12-19.** The [surface fit](results/simroom.md) recovered
+8/8 objects in a fresh CPU run. The [saved comparison](results/simroom.silhouette-surfaces.json)
+measured median IoU 0.992, pooled 0.990 and minimum 0.800 across 209 unions in 64 frames.
+There were no missing or extra masks. At the original poses the two changes together reduced
+binary mask errors from 18,176 to 692 with one extra pixel. Median IoU on 24 new views rose
+from 0.749 to 0.992. Only the direct file is eligible for the pending ADR-051 owner decision.
+Keep the archived 7/8 recovery with the original reference run.
 
 **Direct SimRoom silhouettes, 2026-12-14.** On 64 saved CPU frames the [direct comparison](results/simroom.silhouette.json)
 found median object-frame IoU 0.671, pooled 0.766, worst 0 and 13 missed appearances. This is a different
@@ -256,7 +273,7 @@ original reconstruction at 256 × 192 on the same poses still gave 13 misses and
 
 | Scene | Latent error h=1 / h=4 (vs copy-last) | Pose head (held-out, at the horizon) | Planning success (CEM / A*) | Critic AUROC |
 |---|---|---|---|---|
-| simroom | — | — | — | — |
+| simroom, tiny CPU smoke test, 2026-12-19 | 0.398 vs 0.402 at h=1, horizon 2 | 0.099 m | 0/2 vs 1/2, ten steps per goal | 0.667 |
 | living_room (jepa_train v1, jepa_plan_eval v1, `split: rollout`, 2026-12-04; S4, §4.8) | **−44 % / −38 %** vs copy-last (630 held-out windows; h = 6: −35 %); window split, not the gate's: −44 % at h = 4 | **0.067 m / 2.4°** (gate ✓); blocked head AUROC 0.96 (precision 0.76, recall 0.78; gate ≥ 0.8 ✓, logged); window split, not the gate's: 0.018 m, blocked AUROC 0.996 | **No episode ran: 0 of 20 requested goals could be sampled in each of the four arms** (`n_skipped_goals` 20, `n_goals` 0); `success_rate` 0.0 is a reading from zero episodes and fails the binding gate (the page prints 0 / 0); A* 0 / 0. Cause, measured in a local diagnosis (2026-12-04): under 1 m² of free floor at the stage's 0.35 m inflation (§4.8). The passing M4 gates were measured on rollouts confined to those small pieces of floor and say less than the same gates on the room | **0.84** (shuffle 0.98, reverse 0.99, wrong actions 0.55; 30 clips) |
 | mipnerf360_garden (jepa v1 predictor, **v7 planner**, ADR-010, 2026-11-07) | as above (same predictor) | as above: 0.028 m / 1.4° (gate ✓); closed-loop one-step error 0.032 m dead-reckoned / 0.029 m true pose (current-step frame) | **Dead-reckoned 17 / 20** (misses 3, 16, 19: 5 / 27 / 50 blocked moves, drift 0.78 / 0.59 / 2.44 m at the end; hits drift 0.10–0.50 m; mean closest 0.57 m from 2.31 m) vs **true-pose ablation 20 / 20 with 0 blocked moves** (mean closest 0.46 m; goal 19 goes round the table along a 3-corner A* path, 3.43 m for 2.91 m straight) vs A* 20 / 20 — gate ✓, and the ≥ 17 / 20 dead-reckoned target met on this scene | as above (0.92) |
 | mipnerf360_garden (jepa v1 = v6 config, open layout, 2026-11-07) | 0.40 / 0.46 vs copy-last 0.70 / 0.85 → **−42 % / −44 %** (held-out, horizon 6, 16 k steps on 4 200 windows; all windows −43 % / −46 %; h = 6: −41 %) | **0.028 m / 1.4°** at h = 6 in rollout mode (robot moved 0.58 m; 0.014 m / 0.9° at h = 1), 420 held-out windows; gate < 0.3 m ✓; closed-loop one-step error 0.05–0.12 m on free goals, 0.27–0.38 m on goals pressed against obstacles | **16 / 20** (same default protocol as room v6) vs A* 20 / 20 — **gate ≥ 10 / 20 ✓ (and ≥ 50 %)**; mean closest 0.64 m from 2.31 m (longer goals than room's 1.59 m: open lawn); the 16 hits need 8–27 steps and 0.9–2.6 m of driving with no blocked moves (goal 17: 12), the 4 misses stop 0.9–2.5 m away with 50–73 blocked moves of 80 (the table / hedge band, as room's misses) | **0.92** (shuffle 1.00, reverse 1.00, wrong actions 0.75; 200 clips) |
@@ -384,12 +401,22 @@ The four S3 gates are logged until an ADR; the critic has no threshold (`thresho
 
 | Scene / run | Edit | Locality PSNR (min / median, dB) | Hole fraction | Residue max | Settle penetration | Determinism / source unchanged | Order check | Clips | Source |
 |---|---|---|---|---|---|---|---|---|---|
+| [simroom, CPU, 2026-12-19](results/simroom.md#downstream-edit) | `simroom-e2e` move 6, remove 7, add box 8 | **44.01** (view 2) / 50.87 | 0.0 | unmeasurable | 0.0000133 m | pass / true | 100 dB | orbit 6 of 8 kept, drive at site 7 after skipping 6 (unreachable) | `out/sim-alignment-20261219/final313/artifacts/edit/simroom/simroom-e2e/metrics.json` |
 | simroom, CPU e2e (`make e2e-cpu` on this branch, 2026-11-17) | `simroom-e2e`: move 6, remove 7, add box 8 (proxy appearance) | **41.40** (view 5) / 44.35: pass | 0.0 | 0.499 (warn) | 0.0000133 m: pass | pass / true | 100 dB | orbit 7 of 8 kept (64 × 48); drive at site 8 (add), sites 6 (`unreachable`) and 7 (`no_route`) skipped | `out/e2e/artifacts/edit/simroom/simroom-e2e/metrics.json` |
 | mipnerf360_room, `shengruan/world2-edit-mipnerf360-room-s3demo-v2` (world2-src v63, T4, 2026-11-17) | `demo`: move 26 (3 124 Gaussians), remove 18 (4 508) | **37.81** (view 8) / 66.86: **fail** (< 40 `[estimate]`) | 0.00012 | 0.894 (object 26; warn) | 0.000106 m: pass | pass / true | 100 dB | orbit 24 of 24 kept (256 × 192, 1 occluded); drive at site 18 (remove), site 26 (move) skipped `no_route` | `s3/r2b-demo-20261117/artifacts/edit/mipnerf360_room/demo/metrics.json` (index `…/mipnerf360_room/metrics.json`, the register's `edit_metrics`) |
 
 The first room run, `-s3demo-v1` (`s3/r2-demo-20261117`), ended `partial` (manifest status) and is not used.
 The room locality gate fails as measured: three views of 24 fall below 40 dB (views 0, 2 and 8: 39.89, 39.16 and
 37.81 dB; minimum 37.81 dB at view 8); the threshold is an `[estimate]` and stays unchanged here.
+
+**Inspection and comparison, 17 December.** The [T4 replay](results/mipnerf360_room.edit-comparison.md#worst-view-fr-e3)
+matched every view. In view 8 foreground proxy 10 hides the entire projection of 26, while
+the visible splat changes when 26 moves. A full refit made the minimum worse (33.89 dB).
+ADR-054 D6 applies only to the original demo. Its logged failure stays visible.
+
+After the [door-width study](results/door-width.md), [paired drives](results/mipnerf360_room.edit-comparison.md)
+reached 15/20 before and 16/20 after. Two initial plans changed, none were gained or lost,
+and neither side refused a request. Only request 6 changed outcome. FR-E8 is a report only.
 
 **Critic pairs (S3 §5.6), room `-s3demo-v2`.** Impossible positive, seeded bootstrap interval, no threshold.
 
@@ -418,6 +445,91 @@ C3 B, and M3 used 1.623 allocated GPU-hours for 64,000 frames. The largest share
 gap was 0.33380 dB (limit 0.10). Median object IoU was 0.49436 (minimum 0.50). The same code
 ran throughout. [The audit](runbooks/living-room-verification.md#9-work-completed-and-time-used)
 keeps the generated candidate report and workload separate from the archived evidence below.
+
+**Component checks, 2026-12-17.** In the [private repair runs](results/living_room.repair.md),
+all three shared-prefix PSNR gaps and the independent interruption gap were 0.00000 dB on a T4.
+On the f1214 splat the old median IoU dropped from 0.49436 at fit to 0.47215 at export.
+Refitting gave 0.55904 at both steps. The new reconstruction and proxy together gave 0.53420
+at both steps. The test ended at proxy. The new PLY needs its own review. Both prior reports stand.
+
+**Full run r1217, 2026-12-17.** The [new comparison](results/living_room.r1217.md)
+uses both fixes, a fresh solve and C3 B (`coverage_min_frac = 0.005`, ADR-054 D2).
+All restart gaps were zero. Mask IoU (0.49959545 at fit and export) and named objects
+(0 against 6 required) failed. The planner reached 20/20 in a single 0.88 m² region.
+The separate workload used 0.7949 allocated GPU-hours. The primary chain used
+2.3608 stage hours. The [measurements](results/living_room.r1217.json) preserve
+the floor warning and separate replay. The new PLY remains pending.
+
+**Floor check, 2026-12-18.** [Replaying r1217 through naming](results/living_room.floor.md)
+with the guarded sparse fit reduced the below-floor fraction from 22.17% to 0.89%.
+The private Kaggle CPU proxy scored 0.55996 at fit and export. CLIP named 13 of 82
+boxes. Two IDs used identical crops. The local replay matched the earlier sparse diagnostic.
+Both proxies sampled 18/20 requests under C3 B (0.005, ADR-054 D2). On the original sparse
+grid 93 of the 100 draws for the two skipped requests exceeded 3 m. These are sampling
+results only. `M4.planning` still requires 20 completed episodes. The PLY review stays pending.
+
+**Living-room goal sampling (ADR-058).** With `fill_missing_goals` enabled, first
+finish the unmodified seed-0 draw. Preserve each first distinct ordered pair and
+its yaw. Fill skips and repeats uniformly from the remaining eligible ordered pairs
+on the same grid. Freeze the panel for all four arms before driving. The
+[offline audit](../experiments/goal_sampling.py) checks endpoints, headings and
+the available pair count. The corrected r1217 local and Kaggle grids each supplied
+20 distinct pairs across every seed from 0 through 99. The original draw filled
+20 slots on 29 and 25 of those seeds respectively. Evaluation still uses only seed 0.
+Report requested, sampled, completed and reached counts separately.
+
+**Full run r1218, 2026-12-18.** The [private T4 comparison](results/living_room.r1218.md)
+registered 565/610 frames. Restart gaps were zero. Median IoU was 0.57560 at fit
+and export. CLIP named 14/80. The new proxy supplied 20 distinct pairs on the
+initial seed-0 draw under C3 B (0.005, ADR-054 D2). All four arms completed all
+20 drives and the headline reached 17. On the two earlier corrected proxies,
+the sampler filled the original two gaps on each. The default 0.1 cut still
+admitted zero eligible pairs on all three grids. S4 totalled 2.8812 stage hours.
+The separate throughput test used 1.3937 allocated GPU-hours. The
+[numeric record](results/living_room.r1218.json) has 21 binding passes, zero failures,
+two pending and one exception. The new PLY and shared silhouette await review.
+
+**Real-photo component check, 2026-12-18 (ADR-059).** The [paired T4 comparison](results/living_room.localization.md)
+kept the r1218 map, registered cameras and offsets. The old grid increased position error
+on 31 of the 40 rendered controls in its first pass. Using rendered depth and mutual SIFT
+matches brought the real-photo median from 0.25847 m and 3.514° to 0.00164 m and 0.017°.
+The remaining 31 validation views measured 0.00150 m and 0.010° separately. The rendered
+control met 0.10 m on both panels, so both logged S4 rows pass for each new record.
+Every no-offset control stayed within 0.10 m and 5°. These are errors against COLMAP
+in one capture. The [measurements](results/living_room.localization.json) also cover
+the three missed drives. Even the simulator pose left goals 3, 4 and 18 unreached.
+Those trials leave the r1218 results and pending reviews unchanged.
+
+**Guided planning (ADR-060).** In the living room, constrain CEM's first
+command before prediction. Check the route against the same drive grid,
+using the known start and commanded motion. Keep the learned pose estimate
+for scoring. The executed A* baseline still has true-pose feedback. The
+[paired check](runbooks/living-room-verification.md#check-route-guidance)
+keeps the original checkpoint, map, starts, goals and headings. Verify
+all 20, including every previously successful drive. Separately report
+a direct-command control and how often the learned ranking chooses a
+different command. A fresh run measures the whole system on its new proxy.
+Its success rate cannot isolate a change in the predictor.
+
+**Matched inference (ADR-062).** The archived validation curves left the
+predictor in training mode. This changed the attention implementation even
+with zero dropout. Compare both controllers directly on the same checkpoint
+in evaluation mode. In the [matched control](runbooks/living-room-verification.md#check-predictor-mode-on-a-repeat),
+the unguided planner still missed 3, 4 and 18. The [three-stage repeat](results/living_room.t1218.md#repeating-the-corrected-stages)
+verified evaluation mode after validation. All 512 headline commands
+and the prediction traces matched the independent evaluation. All four
+variants again reached 20/20. Keep the original full-run scores separate.
+
+**Full run t1218, 2026-12-18.** The [paired and fresh results](results/living_room.t1218.md)
+show 20/20 on the same r1218 episodes and 20/20 on a new map under C3 B.
+The three ablations also reached 20/20. All 80 fresh drives had zero
+blocked frames. Closed-loop AUROC for predicting blocks is undefined.
+The held-out rollout test is separate. One headline finish was less than
+a micrometre inside the strict 0.50 m radius. Report the unrounded distance.
+The direct option alone reached 20/20 on each map in fewer commands.
+The fresh run has 21 binding passes, no failures, two pending reviews
+(including its own PLY) and one exception. Keep the later photo retries
+(ADR-061) separate from the measurements used for that verdict.
 
 **Original phone run.** The owner's living room, a phone capture of two landscape clips (`docs/specs/S4-phone-capture.md`; the four
 recordings and the chain in `docs/runbooks/phone-capture.md` §10). Each number below is read from the pulled

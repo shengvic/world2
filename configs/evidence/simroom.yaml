@@ -11,7 +11,8 @@ stages: [proxy, synthetic_pose, synthetic_dense_alignment]
 synthetic: null
 sources:
   silhouette_review:
-    path: docs/results/simroom.silhouette.json
+    # ADR-051 still requires an owner attestation against these exact bytes.
+    path: docs/results/simroom.silhouette-surfaces.json
     base: repo
     kernel: null
   synthetic_acceptance:

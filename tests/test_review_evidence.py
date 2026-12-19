@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from world2.common.io import load_json, sha256_file
+from world2.common.io import load_json, sha256_file, sha256_json
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "configs"
@@ -65,3 +65,101 @@ def test_direct_simroom_evidence_backs_any_silhouette_approval() -> None:
         if a["gate"] == name:
             assert a["scene"] == "simroom" and a["source"] == "silhouette_review"
             assert a["sha256"] == sha256_file(path)
+
+
+def test_simroom_surface_controls_refer_to_the_two_distinct_reviews() -> None:
+    from world2.eval.silhouette_alignment import _summary
+
+    results = ROOT / "docs/results"
+    prior = load_json(results / "simroom.silhouette.json")
+    direct = results / "simroom.silhouette-surfaces.json"
+    latest = load_json(direct)
+    replay = load_json(results / "simroom.surfaces-controls.json")
+    paired = load_json(results / "simroom.surfaces-comparison.json")
+    assert sha256_file(direct) == replay["review_sha256"] == paired["after_review_sha256"]
+    # A reserialized .pt can differ. Every original run, including its saved inputs
+    # and count rows, must match the archived reference.
+    assert paired["before_runs_sha256"] == sha256_json(prior["runs"])
+    assert paired["before_program_sha256"] == prior["sha256"]["scene_program.json"]
+    assert replay["replayed_frames_exact"] == latest["frames"] == 64
+    assert replay["variants"]["same_boxes"]["pooled_iou"] == 1.0
+    for review, report in ((prior, paired["original_poses"]["results"]["original"]), (latest, paired["fresh"])):
+        rows = [r for run in review["runs"] for r in run["counts"]]
+        assert _summary(rows).items() <= report.items()
+        assert report["mask_errors"] == sum(r["union"] - r["intersection"] for r in rows)
+    own = paired["ownership"]
+    for key in ("before", "after"):
+        scores = own[key]
+        assert sum(obj[f"{key}_correct"] for obj in own["objects"].values()) == scores["correct"]
+        assert scores["correct"] + scores["unassigned"] + scores["wrong_object"] == own["object_samples"]
+    assert own["after"]["architecture_assigned"] == 0
+    assert own["after"]["correct"] == own["object_samples"]
+
+
+def test_reconstruction_and_box_repairs_use_matching_inputs_and_scores() -> None:
+    """Bind numeric-only evidence to the frozen campaign and to the actual new reconstruction."""
+    results = ROOT / "docs/results"
+    archived = results / "living_room.campaign.json"
+    old = load_json(archived)
+    restart = load_json(results / "living_room.restart.json")
+    boxes = load_json(results / "living_room.boxes.json")
+    assert restart["f1214"]["comparison_sha256"] == sha256_file(archived)
+    assert restart["source_archive_sha256"] == old["source_archive_sha256"]
+    assert old["support"]["input_sha256"].items() <= boxes["inputs_sha256"].items()
+    original, new = boxes["f1214_reconstruction"], boxes["ordered_reconstruction"]
+    assert original["all"]["legacy_fit"]["median"] == old["support"]["before_median"]
+    assert original["all"]["legacy_export"]["median"] == old["support"]["exported_median"]
+    outputs = restart["jobs"]["sample"]["verified_sha256"]
+    assert new["recon_sha256"] == outputs["artifacts/recon/living_room/splats.pt"]
+    gates = restart["component_gate_checks"]
+    assert new["all"]["bounded_fit"]["median"] == gates["M2.mask_iou"]["value"]
+    for comparison in (original, new):
+        assert comparison["geometry_comparison"]["max_abs_tensor_delta"]["object_ids"] == 0
+        columns = dict(zip(boxes["per_object_columns"], zip(*comparison["per_object"], strict=True), strict=True))
+        assert list(columns.pop("object_id")) == list(range(len(comparison["per_object"])))
+        for name, scores in columns.items():
+            summary = comparison["all"][name]
+            assert np.median(scores) == summary["median"]
+            assert sum(v >= 0.5 for v in scores) == summary["at_least_half"]
+        for key in ("all", "held_out"):
+            summary = comparison[key]
+            assert summary["fit_cameras"] == (120 if key == "all" else 96)
+            assert summary["score_cameras"] == (120 if key == "all" else 24)
+            assert summary["guarded_export"]["median"] >= gates["M2.mask_iou"]["threshold"]
+            assert summary["guarded_sanity"]["ok"] and summary["guarded_sanity"]["n_dynamic"] > 0
+
+    roles = ("full", "resume-a", "resume-b")
+    for role in roles[1:]:
+        assert restart["restore_state_reports"][role]["exact"]
+        assert restart["copies"][role] == restart["shared_prefix_sha256_verified"]
+    workers = restart["workers"]
+    assert {w["steps"] for w in workers.values()} == {restart["steps_all"]} == {7000}
+    for i, a in enumerate(roles):
+        for b in roles[i + 1 :]:
+            expected = abs(workers[a]["psnr"] - workers[b]["psnr"])
+            assert (
+                restart["paired_psnr_differences_db"][f"{a}_vs_{b}"] == expected <= gates["M1.resume_psnr"]["threshold"]
+            )
+    assert restart["same_eval_cameras_and_configs"] and restart["same_views_as_f1214"]
+    assert restart["evaluation"]["all_five_per_view_results_equal"]
+    views = restart["evaluation"]["per_view_in_order"]
+    assert len(views) == 8 and sum(v["psnr"] for v in views) / 8 == workers["full"]["psnr"]
+
+
+def test_locality_replay_keeps_the_recorded_miss_and_all_cameras() -> None:
+    results = ROOT / "docs/results"
+    stage = load_json(results / "mipnerf360_room.json")["stages"]["edit"]
+    original = stage["edits"]["demo"]["metrics"]["locality_psnr_db"]
+    audit = load_json(results / "mipnerf360_room.locality.json")
+    assert audit["locality_psnr_db"] == original
+    assert audit["views"] == len(original["per_view"]) == 24
+    failed = [i for i, score in enumerate(original["per_view"]) if score < original["threshold_db"]]
+    assert [row["view"] for row in audit["failed_views"]] == failed == [0, 2, 8]
+    assert not original["pass"] and original["worst_view"] == 8
+    for control in audit["controls_same_mask"].values():
+        assert len(control["per_view"]) == audit["views"]
+        assert control["threshold_db"] == original["threshold_db"]
+    assert (
+        audit["refit_diagnostic"]["before_sha"]
+        != load_json(results / "mipnerf360_room.edit-comparison.json")["worlds"]["before"]["program_sha"]
+    )

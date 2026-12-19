@@ -159,7 +159,7 @@ def _run_e2e_edit(ws: Workspace, scene: str, out: Path) -> None:
     path = (out / "edits" / f"{edits.name}.json").resolve()
     edits.save(path)
     # gap #23: the critic branch runs on the real e2e upstreams (rollouts, jepa_features, jepa_train)
-    # SimRoom proxy objects hold 12-152 Gaussians, below the room default of 500 (fallback object list, no scan)
+    # SimRoom proxy objects hold fewer than the room default of 500 Gaussians (fallback object list, no scan).
     critic = ["critic_enabled=true", "critic_pairs=3", "critic_max_tries=9", "critic_min_gaussians=50"]
     cfg = stages.load_stage_config("edit", scene, [f"edits={path}", *critic])
     stages.run("edit", scene, cfg, ws, TimeBudget.unlimited())
@@ -189,18 +189,27 @@ def _run_e2e_edit(ws: Workspace, scene: str, out: Path) -> None:
         failures.append("determinism")
     if drive.get("crosses_edit_site") is not True:
         failures.append("drive does not cross the edit site")
-    # ruling 16b: the box site has no waypoint, the bin site no route, the crate site is driven
-    box, binn = (int(getattr(op, "id", -1)) for op in edits.ops[:2])
-    want = [{"id": box, "kind": "move", "reason": "unreachable"}, {"id": binn, "kind": "remove", "reason": "no_route"}]
-    if drive.get("site_kind") != "add" or drive.get("sites_skipped") != want:
-        got = f"{drive.get('site_kind')}, {drive.get('sites_skipped')}"
-        failures.append(f"drive site and skipped sites: got {got}; expected add, {want}")
+    # Ruling 16b, first feasible site in operation order. The measured boxes admit
+    # the bin route, as does the reference room. Older proxies needed the crate.
+    box, bin_id = (int(getattr(op, "id", -1)) for op in edits.ops[:2])
+    skipped = [{"id": box, "kind": "move", "reason": "unreachable"}]
+    if all(o.source == "lift+faces" for o in program.objects):
+        expected = (bin_id, "remove", skipped)
+    else:
+        skipped.append({"id": bin_id, "kind": "remove", "reason": "no_route"})
+        expected = (max(o.id for o in program.objects) + 1, "add", skipped)
+    actual = (drive.get("site_id"), drive.get("site_kind"), drive.get("sites_skipped"))
+    if actual != expected:
+        failures.append(f"drive site and skipped sites: got {actual}, expected {expected}")
     if settle["gate_applies"] and settle["pass"] is not True:
         failures.append("settle gate")
     # R2-fix: the dry plan is the stage's own planning path, so the two agree
     plan = plan_edit(program, edits, cfg)
-    got_plan = (plan["orbit"]["kept"], plan["drive"]["site"]["id"], plan["drive"]["sites_skipped"])
-    got_stage = (m["clips"]["orbit_kept"], drive.get("site_id"), drive.get("sites_skipped"))
+    planned = plan["drive"]
+    fields = ("sites_skipped", "candidate", "crossing_frames")
+    got_plan = (plan["orbit"]["kept"], planned["site"], *(planned[k] for k in fields))
+    site = {"id": drive.get("site_id"), "kind": drive.get("site_kind")}
+    got_stage = (m["clips"]["orbit_kept"], site, *(drive.get(k) for k in fields))
     if got_plan != got_stage:
         failures.append(f"dry plan {got_plan} differs from the stage {got_stage}")
     c = m.get("critic")
@@ -1068,6 +1077,35 @@ def edit_pick(
     n_pass = int(s.get("n_pass", 0))
     if n_pass < 2:
         typer.echo(f"only {n_pass} object(s) pass the locality threshold: the owner may veto before R2")
+
+
+@app.command("edit-compare")
+def edit_compare(
+    program: Annotated[Path, typer.Option("--program", help="original scene_program.json")],
+    edits: Annotated[Path, typer.Option("--edits", help="world2.edits/1 file")],
+    requests: Annotated[Path, typer.Option("--requests", help="frozen world2.edit-requests/1 file")],
+    out: Annotated[Path, typer.Option("--out", help="world2.edit-comparison/1 report")],
+) -> None:
+    """Run the same A* requests before and after a scene edit on CPU. Refusals stay in the report."""
+    from world2.common.io import save_json_strict, sha256_bytes
+    from world2.eval.edit_comparison import EditRequests, compare_edits
+    from world2.proxy.edit import EditFile
+    from world2.proxy.program import SceneProgram
+
+    try:
+        if out.resolve() in {p.resolve() for p in (program, edits, requests)}:
+            raise ValueError("the report must be separate from all three inputs")
+        raw = requests.read_bytes()
+        frozen = EditRequests.model_validate_json(raw)
+        result = compare_edits(SceneProgram.load(program), EditFile.load(edits), frozen)
+        result["requests_file_sha256"] = sha256_bytes(raw)
+        save_json_strict(out, result)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"world2 edit-compare: {exc}", err=True)
+        raise typer.Exit(2) from None
+    for side, counts in result["counts"].items():
+        typer.echo(f"{side} reached {counts['reached']}/{counts['requested']}, refused {counts['refused']}")
+    typer.echo(f"wrote {out}")
 
 
 @app.command("edit-plan")

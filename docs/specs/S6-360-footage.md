@@ -1,7 +1,7 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
 - **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Unbuilt. Thresholds tagged `[estimate]` await confirmation.
-- **Last updated:** 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
+- **Last updated:** 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
 ## 1. Intent
@@ -338,7 +338,9 @@ remain proposed. A warning or a rehearsal does not override privacy or geometry 
   0.70 to 0.90 m. It treated the 0.82 m door as blocked even with its exact width.
   The first route appeared at 0.91 m. At 0.95 m, 20 of 40 trials passed. The narrowest
   width that passed all 40 was 1.00 m. These results apply only to this synthetic wall.
-  A planner refusal alone cannot rule out physical passage.
+  The [18,360-case study](../results/door-width.md) also varied inflation and resolution.
+  At 5 cm resolution with the same 5 cm margin, all 40 placements of the 0.82 m door
+  had a route. A planner refusal alone cannot rule out physical passage.
 - Width error matters most near the effective minimum. Check visibility, pose, grid
   alignment and the actual route. Withhold clearance if evidence is missing, error exceeds
   the proposed limit or uncertainty could change the decision. Never certify physical

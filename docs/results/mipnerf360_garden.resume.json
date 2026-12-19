@@ -1,0 +1,65 @@
+{
+  "backend": "gsplat",
+  "copies": {
+    "resume-a": "98efc2068a90abec14b99ab5552f381ed6e3d73eae5e0e4fa0bb442dff9b0cec",
+    "resume-b": "98efc2068a90abec14b99ab5552f381ed6e3d73eae5e0e4fa0bb442dff9b0cec"
+  },
+  "paired_psnr_differences_db": {
+    "full_vs_resume-a": 0.0386655330657959,
+    "full_vs_resume-b": 0.039920806884765625,
+    "resume-a_vs_resume-b": 0.0012552738189697266
+  },
+  "restore_state_reports": {
+    "resume-a": {
+      "exact": true,
+      "fields": {
+        "config": true,
+        "cuda_rng": true,
+        "optimizers": true,
+        "rng": true,
+        "scheduler": true,
+        "strategy": true,
+        "torch_rng": true,
+        "version": true
+      }
+    },
+    "resume-b": {
+      "exact": true,
+      "fields": {
+        "config": true,
+        "cuda_rng": true,
+        "optimizers": true,
+        "rng": true,
+        "scheduler": true,
+        "strategy": true,
+        "torch_rng": true,
+        "version": true
+      }
+    }
+  },
+  "resume": {
+    "full_psnr": 25.142566204071045,
+    "full_steps": 7000,
+    "interrupted_step": 2000,
+    "noop_psnr": 25.083109617233276,
+    "noop_steps": 7000,
+    "psnr_delta_db": 0.059456586837768555,
+    "resumed_psnr": 25.083109617233276,
+    "resumed_steps": 7000
+  },
+  "same_eval_cameras_and_configs": true,
+  "scene": "mipnerf360_garden",
+  "shared_prefix_sha256_verified": "98efc2068a90abec14b99ab5552f381ed6e3d73eae5e0e4fa0bb442dff9b0cec",
+  "source": "da9bd4454a2f7ea9d7aaf5b78dfe9bba7d286274+worktree.d7b5650eb616db31",
+  "steps_all": 7000,
+  "views": [
+    "DSC07956",
+    "DSC07964",
+    "DSC07972",
+    "DSC07980",
+    "DSC07988",
+    "DSC07996",
+    "DSC08004",
+    "DSC08012"
+  ]
+}

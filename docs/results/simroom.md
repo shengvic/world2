@@ -1,15 +1,110 @@
 # Results — simroom
 
-- **Status:** generated; the block below is written by `world2 docs-sync` from `simroom.acceptance.json`
-  (the synthetic SimRoom reference: gates other scenes take by reference are measured here), nothing is typed by hand
-- **Last updated:** 2026-12-14
+The [direct review](simroom.silhouette-surfaces.json) from 19 December 2026 has **zero missed
+or extra masks** across 64 saved frames. Both the shared silhouette decision and the new phone PLY
+review remain pending. The generated gate table at the end retains the 14 December acceptance run.
+
+The [capture-mask and corner-pixel diagnosis](simroom.diagnosis.md) compares the boxes with
+the physical reference and traces the one extra appearance on the original poses to step 112.
+
 - **Related:** `docs/specs/S1-audited-baseline.md` (§5.4), `configs/gates.yaml` (the register),
   `docs/03-eval-plan.md` (gates), `README.md` (scoreboard)
 
-The [direct silhouette check](simroom.silhouette.json) compared saved labels with projected
-proxy IDs in 64 frames. Median IoU was 0.671 across 223 nonempty unions, with 13 misses and
-one extra mask. [Examples](simroom.silhouette.svg) and [controls](../runbooks/living-room-verification.md#1-what-changed-in-the-audit)
-document the disagreement. This binding review remains pending.
+## Direct silhouette review
+
+The CPU pipeline saved labels from the reconstructed Gaussians. A separate render assigned IDs
+to the exported boxes at the same cameras, robot poses and object poses. The review includes
+every object visible on either side, even for one pixel. Python 3.11 and 3.13 produced identical
+counts and rollout files.
+
+| Saved run at 64 × 48 | Object–frame unions | Median IoU | Pooled IoU | Lowest IoU | Missing / extra | Exact masks |
+|---|---:|---:|---:|---:|---:|---:|
+| [14 December](simroom.silhouette.json) | 223 | 0.671 | 0.766 | 0 | 13 / 1 | 4 |
+| [19 December](simroom.silhouette-surfaces.json) | 209 | **0.992** | **0.990** | 0.800 | **0 / 0** | 45 |
+
+The lowest new score is the desk in rollout 2, frame 1. Four of five pixels overlap. Across the full
+run, 731 binary mask pixels differ. The maximum mean absolute difference between the rendered proxy
+colour and its saved video was 0.01074 on a 0–1 scale. The [controls](simroom.surfaces-controls.json)
+replayed every saved segmentation exactly. Using the same geometry for both passes gave IoU 1
+throughout. At 256 × 192 the independent passes gave median IoU 0.988 and pooled IoU 0.990 over
+210 unions, with no missing or extra masks. The minimum was 0.500 for a partially visible box
+in rollout 1, frame 2.
+
+**For owner review under ADR-051**, the SHA-256 of [the direct file](simroom.silhouette-surfaces.json) is
+`4d79216fb690ffbfb3ff0f36dfdcae884c2ed92f8800b96e4d931d422232521f`.
+There is no numerical approval threshold. The [prior examples](simroom.silhouette.svg) and
+[original controls](simroom.silhouette-controls.json) remain available.
+
+## Cabinet and desk
+
+The coarse image masks include splat fringes. Fitting their outline expanded the cabinet to
+1.981 m high. The initial desk group also contained 12 chair samples. Fitting all six measured
+faces restored the physical dimensions. Settling preserved the fitted dimensions and silhouette
+scores at export. The chair could move again once the desk stopped overlapping it.
+
+| Object | Original exported size, m | New exported size, m | Reference size, m | 3D IoU before → after | Correct ownership |
+|---|---|---|---|---:|---:|
+| Cabinet | 0.785 × 0.576 × 1.981 | 0.800 × 0.501 × 1.800 | 0.800 × 0.500 × 1.800 | 0.611 → 0.993 | 100 → 150 of 150 |
+| Desk | 1.233 × 0.940 × 0.844 | 1.400 × 0.701 × 0.751 | 1.400 × 0.700 × 0.750 | 0.582 → 0.995 | 72 → 144 of 144 |
+
+![The worst original cabinet and desk masks before fitting, after fitting, and after ownership correction](simroom.surfaces.svg)
+
+The [paired experiment](simroom.surfaces-comparison.json) found **1,000 of 1,000** object
+samples correctly assigned, up from 583. It restored 401 unassigned samples, including 379 in
+the structural exclusion band, and corrected 16 wrong owners. None of the 5,022 room samples
+became furniture. Only the label tensor changed in the reconstructed splats. The synthetic
+reference boxes and labels were used for scoring. The fit used the multi-view groups and the
+signed surface normals of the synthetic sampler.
+
+The new CPU run recovered 8/8 classes and boxes at the existing 0.50 3D IoU criterion, up from
+7/8. Mean 3D IoU rose from 0.646 to 0.994. The separate projected-hull score against coarse
+capture masks fell from 0.781 to 0.683, the same at fit and export. The real-scene mask gate
+and real-scene fitting path are unchanged.
+
+The proxy also recovered all eight objects and assigned all 1,000 samples correctly in six
+runs with fewer mask views. With the trained reconstruction fixed, we left out every fourth
+view in turn (four sets of 12) and then used even or odd views alone (two sets of eight).
+No room samples became furniture in any run.
+
+## Replaying the same views
+
+Correcting geometry changes the simulated routes. To isolate each contribution, the comparison
+also held the original cameras, robot, object poses and mobility fixed. A change of object ID
+counts twice among the 1,572,864 binary mask pixels. Visibility can change the number of unions.
+
+| Original 64 poses | Nonempty unions | Median IoU | Pooled IoU | Different mask pixels | Missing / extra |
+|---|---:|---:|---:|---:|---:|
+| Original | 223 | 0.671 | 0.766 | 18,176 | 13 / 1 |
+| Cabinet and desk geometry only | 219 | 0.691 | 0.802 | 14,745 | 9 / 1 |
+| All geometry only | 213 | 0.917 | 0.924 | 5,025 | 3 / 1 |
+| Ownership only | 223 | 0.738 | 0.812 | 14,642 | 10 / 1 |
+| Both changes | 213 | **0.992** | **0.989** | **692** | **0 / 1** |
+
+The remaining extra cabinet pixel is at the bottom left of rollout 0, frame 0. It persisted
+when the replay used reference boxes and original labels. Restoring either the pre-training
+centres or the scales removed that pixel in diagnostic replays. All reported comparisons keep
+the trained tensors. Over the original poses, cabinet pooled IoU increased from 0.623 to 0.988
+and desk pooled IoU from 0.311 to 0.972.
+
+A second check used 24 new cameras, half looking in from above and half looking out from near
+the centre. None coincided with a capture or rollout camera. Median IoU rose from 0.749 to
+0.992 and mismatched pixels fell from 16,205 to 424. The new minimum was 0.889, with no misses
+or extras. See the [reproduction steps](../runbooks/living-room-verification.md#simroom-surface-fit-and-ownership).
+
+## Downstream edit
+
+Both the recovered and reference rooms chose the bin removal as the first reachable edit site.
+The robot crossed it in frames 10–15. The 30 cm added cube has two samples per edge. Matching
+their footprint to the 15 cm cell pitch raised worst-view locality from 38.32 to **44.01 dB**
+on the six retained cameras. With the original masks held fixed it reached 43.94 dB. The masks
+did not grow. The source remained unchanged, and determinism and settling passed. Residue
+was unmeasurable because neither box had any opacity mass inside its 10% smaller interior
+before the edit. The [recorded real-room edit](mipnerf360_room.edit-comparison.md) is separate.
+
+## Archived acceptance run
+
+The generated table below still reports the original 7/8 recovery alongside its independent
+camera and dense-depth evidence. The new CPU runs checked recovery separately.
 
 <!-- acceptance:start -->
 ## Acceptance gates

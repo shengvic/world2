@@ -1033,6 +1033,13 @@ def real_reloc_settings(cfg: dict[str, Any] | None) -> list[str]:
         if m is not None and deg is not None
         else f"Reference poses are COLMAP's; the start offsets are {NOT_RECORDED}."
     )
+    if cfg.get("search") == "sift_depth":
+        depth = _as_dict(cfg.get("sift_depth"))
+        iterations = _num(depth.get("iterations"), "{:.0f}")
+        seed = cfg.get("seed")
+        draw = f" The start offsets use seed {seed}." if type(seed) is int else ""
+        return [start, "", f"Mutual SIFT matches and rendered depth guide up to {iterations} updates. "
+                f"Each update must improve the RGB match.{draw}"]  # fmt: skip
     coarse, fine = _grid(cfg.get("reloc")), _grid(cfg.get("reloc_fine"))
     search = f"steps of {coarse}" if coarse is not None else f"steps {NOT_RECORDED}"
     if fine is not None:
@@ -1103,6 +1110,10 @@ def real_reloc_section(report: dict[str, Any]) -> list[str]:
         within = f"{float(step['position_m']):g} m and {float(step['rotation_deg']):g}°"
     else:
         within = f"the step is {NOT_RECORDED}"
+    if cfg and cfg.get("search") == "sift_depth":
+        percentage = _num(100 * share if _finite(share) else None, "{:.0f}")
+        return [*lines, f"With no offset, {percentage}% of the {_num(rr.get('n_frames'), '{:.0f}')} held-out "
+                f"poses stayed within {within}.", ""]  # fmt: skip
     lines += [
         f"{_num(rr.get('n_frames'), '{:.0f}')} held-out frames; control_no_offset within one search step "
         f"({within}): {_num(100 * share if _finite(share) else None, '{:.0f}')} %.",

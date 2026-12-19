@@ -103,6 +103,7 @@ def cem_plan(
     past_actions: torch.Tensor | None = None,
     goal_pose: torch.Tensor | None = None,
     collision: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    project_first: Callable[[torch.Tensor], torch.Tensor] | None = None,
 ) -> Plan:
     """z_ctx (C,N,D) normalised latents of the context frames; z_goal (N,D). ``prev_actions``
     (≤ H, A) warm-start the sampling mean; ``past_actions`` (C-1, A) are the actions that produced
@@ -117,7 +118,8 @@ def cem_plan(
     in the frame of the *last* context step (``rebase_pose`` by ``context_pose``). With a blocked
     head and ``cfg.blocked_weight`` > 0 the cost adds ``blocked_weight ×`` the mean predicted blocked
     probability of the sample's actions (ADR-013). Returns the best action sequence, its cost, its
-    predicted poses, blocked probabilities and the cost terms."""
+    predicted poses, blocked probabilities and the cost terms. ``project_first`` constrains the
+    first action of each sample before rollout, scoring, elite selection and the CEM update."""
     a_dim = model.cfg.action_dim
     g = torch.Generator(device="cpu").manual_seed(cfg.seed)
     low = torch.as_tensor(cfg.action_low, dtype=torch.float32).expand(a_dim).clone()
@@ -145,6 +147,11 @@ def cem_plan(
             torch.maximum(mean[None] + std[None] * torch.randn(cfg.n_samples, cfg.horizon, a_dim, generator=g), low),
             high,
         )
+        if project_first is not None:
+            first = project_first(samples[:, 0])
+            if first.shape != samples[:, 0].shape or not ((first >= low) & (first <= high)).all():
+                raise ValueError("projected commands must match the sample shape and action bounds")
+            samples[:, 0] = first
         ctx = z_ctx[None].expand(cfg.n_samples, -1, -1, -1).to(device)
         past = past_one[None].expand(cfg.n_samples, -1, -1)
         acts = torch.cat([past, samples], 1).to(device)

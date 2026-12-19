@@ -2,8 +2,8 @@
 
 The floor is the lowest well-supported RANSAC plane (``fit_floor``); when no RANSAC plane holds enough of the
 points (a floor seen thinly, with floaters beneath it) the thin-floor path (``fit_thin_floor``) takes over, on
-the capture's sparse points when it has them (``load_floor_support``). ``floor_fit_diagnostics`` records what
-the fit did for the proxy manifest."""
+the capture's sparse points when it has them (``load_floor_support``). A scene can also check a candidate
+against those tracks before setting metric scale. ``floor_fit_diagnostics`` records the decision."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ THIN_FLOOR_SPAN_IQR = 6.0  # the window search starts this many IQRs under the m
 THIN_FLOOR_LSQ_MIN_POINTS = 10  # fewest window points a least-squares round needs
 FLOOR_BELOW_REL = 0.03  # a check point counts as under the floor beyond this share of the median camera height
 FLOOR_BELOW_WARN = 0.10  # [estimate] share of check points under the floor that raises points_below_floor
+FLOOR_PEAK_MARGIN = 3.0  # [estimate] excess centre support required in units of sqrt(window count)
 
 
 @dataclass
@@ -36,6 +37,7 @@ class Plane:
     path: str = "candidate"  # "candidate" (RANSAC) or "thin_floor"
     band: float = 0.0  # thin-floor window width (capture units); 0 on the RANSAC path
     support_used: bool = False  # the thin-floor path was fitted on the support points
+    candidate_check: dict[str, Any] | None = None  # only when a sparse warning triggered a comparison
 
     def distance(self, pts: np.ndarray) -> np.ndarray:
         return pts @ self.normal + self.offset
@@ -86,6 +88,10 @@ def _normal_cone(up: np.ndarray, max_deg: float, step: float, n_az: int) -> list
     return out
 
 
+class _NoFloorWindowError(ValueError):
+    """No window in the thin-floor search lies below every camera."""
+
+
 def fit_thin_floor(
     points: np.ndarray, up: np.ndarray, above: np.ndarray | None = None, max_tilt_deg: float = 30.0
 ) -> Plane:
@@ -104,7 +110,8 @@ def fit_thin_floor(
     b = iqr / THIN_FLOOR_BAND_DIV
     f = b / 2
     best: tuple[float, np.ndarray, float] | None = None
-    for n in _normal_cone(up, THIN_FLOOR_CONE_DEG, THIN_FLOOR_CONE_STEP_DEG, THIN_FLOOR_CONE_AZIMUTHS):
+    cone_deg = min(THIN_FLOOR_CONE_DEG, max_tilt_deg)
+    for n in _normal_cone(up, cone_deg, THIN_FLOOR_CONE_STEP_DEG, THIN_FLOOR_CONE_AZIMUTHS):
         h = pts @ n
         lo = np.median(h) - THIN_FLOOR_SPAN_IQR * iqr
         edges = lo + f * np.arange(int(np.ceil(2 * THIN_FLOOR_SPAN_IQR * iqr / f)) + 1)
@@ -122,7 +129,7 @@ def fit_thin_floor(
         if best is None or score[i] > best[0]:
             best = (float(score[i]), n, float(edges[i] + f))
     if best is None:
-        raise ValueError("fit_floor: no floor window lies below every camera")
+        raise _NoFloorWindowError("fit_floor: no floor window lies below every camera")
     _, n, lv = best
     for _ in range(THIN_FLOOR_LSQ_ROUNDS):
         sel = pts[np.abs(pts @ n - lv) < b / 2]
@@ -149,6 +156,8 @@ def fit_floor(
     above_margin: float = 0.3,
     cluster_height: float = 0.2,
     support: np.ndarray | None = None,
+    *,
+    verify_candidate: bool = False,
 ) -> Plane:
     """RANSAC plane whose normal is near ``up_hint``; among good planes prefer the lowest (floor).
 
@@ -163,7 +172,9 @@ def fit_floor(
     When no candidate exists (a floor seen thinly, with floaters beneath it) the thin-floor plane
     (``fit_thin_floor``) is returned instead, fitted on ``support`` (e.g. the capture's sparse points)
     when it holds at least ``THIN_FLOOR_MIN_SUPPORT`` finite ``(n, 3)`` rows, else on the searched
-    points. ``support`` never changes a candidate result."""
+    points. With ``verify_candidate``, sparse tracks can also challenge a refined RANSAC candidate
+    that leaves too many tracks below it. Only a distinct lower surface with independent support
+    and clearance under all cameras can replace it."""
     from scipy.spatial import cKDTree
 
     pts_all = np.asarray(points, dtype=np.float64)
@@ -229,6 +240,20 @@ def fit_floor(
         if nrm @ up < 0:
             nrm = -nrm
         best = Plane(nrm, float(-nrm @ c), int(inl_pts.shape[0]))
+    if verify_candidate and support is not None and above_pts is not None and len(above_pts):
+        sparse = _finite_xyz(support)
+        if sparse is not None:
+            return _check_candidate(
+                best,
+                sparse,
+                up,
+                above_pts,
+                above_margin=above_margin,
+                cluster_height=cluster_height,
+                max_tilt_deg=max_tilt_deg,
+                tol=tol,
+                seed=seed,
+            )
     return best
 
 
@@ -276,7 +301,7 @@ def floor_fit_diagnostics(
         warnings.append("cameras_below_floor")
     if plane.path == "thin_floor" and not plane.support_used:
         warnings.append("thin_floor_on_gaussians")
-    return {
+    result: dict[str, Any] = {
         "path": plane.path,
         "fit_points": "sparse_points" if plane.support_used else "gaussians",
         "check_points": check_name,
@@ -289,6 +314,101 @@ def floor_fit_diagnostics(
         "below_frac": below_frac,
         "warnings": warnings,
     }
+    if plane.candidate_check is not None:
+        result["candidate_check"] = plane.candidate_check
+    return result
+
+
+def _height_peak(plane: Plane, points: np.ndarray) -> tuple[int, int, bool]:
+    """Uniform heights give equal expected counts in the centre half and both outer quarters."""
+    distances = np.abs(plane.distance(points))
+    window = int(np.count_nonzero(distances <= plane.band / 2))
+    centre = int(np.count_nonzero(distances <= plane.band / 4))
+    return window, centre, bool(2 * centre - window > FLOOR_PEAK_MARGIN * np.sqrt(window))
+
+
+def _surface_width(plane: Plane, points: np.ndarray) -> float:
+    """Shorter interquartile span of the central tracks along the two in-plane principal axes."""
+    core = points[np.abs(plane.distance(points)) <= plane.band / 4]
+    if len(core) < THIN_FLOOR_LSQ_MIN_POINTS:
+        return 0.0
+    xy = core @ floor_alignment(plane)[:2, :3].T
+    xy -= np.median(xy, axis=0)
+    _, _, axes = np.linalg.svd(xy, full_matrices=False)
+    lo, hi = np.percentile(xy @ axes.T, [25, 75], axis=0)
+    return float(np.min(hi - lo))
+
+
+def _check_candidate(
+    candidate: Plane,
+    sparse: np.ndarray,
+    up: np.ndarray,
+    cameras: np.ndarray,
+    *,
+    above_margin: float,
+    cluster_height: float,
+    max_tilt_deg: float,
+    tol: float,
+    seed: int,
+) -> Plane:
+    """Resolve a sparse-point warning before applying alignment, layout or the height prior."""
+    original = floor_fit_diagnostics(candidate, up, cameras, sparse, "sparse_points")
+    if "points_below_floor" not in original["warnings"]:
+        return candidate
+
+    # The two fits count inliers in different clouds. Check both on the same sparse tracks.
+    comparison: dict[str, Any] = {"candidate": original, "alternative": None}
+
+    def select(plane: Plane, reason: str) -> Plane:
+        plane.candidate_check = {**comparison, "selected": plane.path, "reason": reason}
+        return plane
+
+    try:
+        thin = fit_thin_floor(sparse, up, cameras, max_tilt_deg)
+    except _NoFloorWindowError:
+        # This is a second opinion. Without a RANSAC candidate the original error still propagates.
+        return select(candidate, "no_sparse_window")
+    thin.support_used = True
+    alternative = floor_fit_diagnostics(thin, up, cameras, sparse, "sparse_points")
+    comparison["alternative"] = alternative
+    if alternative["warnings"]:
+        return select(candidate, "sparse_fit_warning")
+    heights = thin.distance(cameras)
+    if np.min(heights) <= above_margin:
+        return select(candidate, "insufficient_camera_clearance")
+    # Keep the better-supported face of the same slab, as in the RANSAC search above.
+    if np.median(heights - candidate.distance(cameras)) <= cluster_height:
+        return select(candidate, "same_or_higher_layer")
+    # A thin strip of tracks mixed with outliers can have full matrix rank. Require the central
+    # support to span more than its thickness along both axes, even for an exact (zero-band) plane.
+    width = _surface_width(thin, sparse)
+    comparison["surface_width"] = round(width, 6)
+    if width <= max(thin.band, tol):
+        return select(candidate, "insufficient_plane_support")
+    window, centre, peak = _height_peak(thin, sparse)
+    comparison["window_points"] = window
+    comparison["centre_points"] = centre
+    if not peak:
+        return select(candidate, "no_height_peak")
+    # Searching many normals and heights can find an accidental peak. Repeat the search on
+    # half the tracks and score that plane on the other half, without moving its window.
+    train, test = np.array_split(np.random.default_rng(seed).permutation(sparse), 2)
+    try:
+        pilot = fit_thin_floor(train, up, cameras, max_tilt_deg)
+    except _NoFloorWindowError:
+        return select(candidate, "no_validation_window")
+    window, centre, peak = _height_peak(pilot, test)
+    delta = float(np.max(np.abs(heights - pilot.distance(cameras))))
+    comparison["validation"] = {
+        "seed": seed,
+        "n_test": len(test),
+        "window_points": window,
+        "centre_points": centre,
+        "max_clearance_delta": round(delta, 6),
+    }
+    if not peak or delta > max(thin.band / 2, tol):
+        return select(candidate, "unconfirmed_height_peak")
+    return select(thin, "lower_sparse_floor")
 
 
 def min_area_rectangle(

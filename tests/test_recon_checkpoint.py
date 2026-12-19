@@ -56,3 +56,49 @@ def test_resume_rejects_missing_state_or_changed_schedule() -> None:
     saved = recon._capture_gsplat_training({"means": opt}, sched, rng, {}, cfg)
     with pytest.raises(ValueError, match="config"):
         recon._restore_gsplat_training(saved, {"means": opt}, sched, rng, recon.ReconConfig(max_steps=16))
+
+
+def test_old_checkpoint_does_not_switch_to_ordered_updates_mid_run() -> None:
+    import pytest
+
+    cfg = recon.ReconConfig()
+    opt = torch.optim.Adam([torch.nn.Parameter(torch.ones(2))])
+    sched = torch.optim.lr_scheduler.ExponentialLR(opt, gamma=0.9)
+    rng = np.random.default_rng(42)
+    saved = recon._capture_gsplat_training({"means": opt}, sched, rng, {}, cfg)
+    del saved["config"]["ordered_gradients"]
+    assert recon._restore_gsplat_training(saved, {"means": opt}, sched, rng, cfg) == {}
+    with pytest.raises(ValueError, match="config changed"):
+        recon._restore_gsplat_training(saved, {"means": opt}, sched, rng, recon.ReconConfig(ordered_gradients=True))
+
+
+def test_tile_gradient_order_repeated_indices_and_invisible_rows() -> None:
+    from world2.recon.ordered import _PerTile
+
+    rows = torch.randn(6, 3, dtype=torch.double, requires_grad=True)
+    indices = torch.tensor([3, 0, 1, 3, 0, 3], dtype=torch.int32)
+    counts = torch.bincount(indices, minlength=len(rows)).int()
+    assert torch.autograd.gradcheck(_PerTile.apply, (rows, indices, counts))
+    expanded = _PerTile.apply(rows, indices, counts)
+    assert torch.equal(expanded, rows[indices])
+    expanded.sum().backward()
+    assert torch.equal(rows.grad, counts[:, None].expand_as(rows))
+    empty = _PerTile.apply(rows, indices[:0], torch.zeros_like(counts))
+    assert torch.equal(torch.autograd.grad(empty.sum(), rows)[0], torch.zeros_like(rows))
+
+
+def test_restore_replays_multinomial_and_sampling_mode_is_scoped() -> None:
+    from world2.recon.ordered import OrderedSampling
+
+    cfg = recon.ReconConfig(ordered_gradients=True)
+    opt = torch.optim.Adam([torch.nn.Parameter(torch.ones(1))])
+    sched = torch.optim.lr_scheduler.ExponentialLR(opt, gamma=0.9)
+    rng = np.random.default_rng(5)
+    saved = recon._capture_gsplat_training({"means": opt}, sched, rng, {}, cfg)
+    weights = torch.linspace(0.0, 1.0, 78)
+    expected = torch.multinomial(weights, 100, replacement=True)
+    noise = torch.randn(10)
+    recon._restore_gsplat_training(saved, {"means": opt}, sched, rng, cfg)
+    with OrderedSampling():
+        assert torch.equal(torch.multinomial(weights, 100, replacement=True), expected)
+        assert torch.equal(torch.randn(10), noise)

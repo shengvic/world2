@@ -1,7 +1,8 @@
 """Analysis-by-synthesis refinement of box proxies (ADR-007).
 
-``GeometricRefiner`` optimises each object's (x, y, yaw, sx, sy, sz) so the projected box silhouette
-matches the lifted 2D masks across views (mean IoU). ``VlmRefiner`` is the interface for a semantic
+``GeometricRefiner`` optimises each object's (x, y, yaw, sx, sy, sz) and optionally its bottom height
+so the projected box silhouette matches the lifted 2D masks across views (mean IoU).
+``VlmRefiner`` is the interface for a semantic
 agent (missing objects, wrong classes) and is intentionally not implemented in v1.
 """
 
@@ -17,6 +18,7 @@ from scipy.optimize import minimize
 from scipy.spatial import ConvexHull
 
 from world2.common.camera import Camera
+from world2.proxy.objects import SUPPORT_TOL, settle_mobility
 from world2.proxy.program import Pose, SceneObject, SceneProgram, box_corners
 from world2.proxy.segment import ViewMasks
 
@@ -41,8 +43,8 @@ def box_silhouette(cam: Camera, size: np.ndarray, pos: np.ndarray, yaw: float) -
 
 
 def mask_iou(a: np.ndarray, b: np.ndarray) -> float:
-    inter = np.logical_and(a, b).sum()
-    union = np.logical_or(a, b).sum()
+    inter = int(np.count_nonzero(np.logical_and(a, b)))
+    union = int(np.count_nonzero(np.logical_or(a, b)))
     return float(inter / union) if union else 0.0
 
 
@@ -78,6 +80,7 @@ class GeometricRefiner:
         max_views: int | None = 16,
         max_fev: int | None = 400,
         max_yaw: float = np.pi / 4,
+        fit_bottom: bool = False,
     ) -> None:
         self.max_iter = max_iter
         self.min_views = min_views
@@ -86,6 +89,7 @@ class GeometricRefiner:
         self.max_views = max_views
         self.max_fev = max_fev
         self.max_yaw = max_yaw
+        self.fit_bottom = fit_bottom
 
     def _targets(
         self, obj_members: list[tuple[str, int]], views: dict[str, ViewMasks], max_views: int | None = None
@@ -105,16 +109,15 @@ class GeometricRefiner:
     def _score(
         self, params: np.ndarray, obj: SceneObject, targets: dict[str, np.ndarray], cams: dict[str, Camera]
     ) -> float:
-        x, y, yaw, sx, sy, sz = params
+        x, y, yaw, sx, sy, sz = params[:6]
         size = np.array([sx, sy, sz])
-        pos = np.array([x, y, obj.pose.pos[2] + (sz - obj.bbox_size()[2]) / 2])
-        ious = []
-        for name, target in targets.items():
-            sil = box_silhouette(cams[name], size, pos, yaw)
-            if sil is None:
-                continue
-            ious.append(mask_iou(sil, target))
-        return float(np.mean(ious)) if ious else 0.0
+        z = params[6] + sz / 2 if self.fit_bottom else obj.pose.pos[2] + (sz - obj.bbox_size()[2]) / 2
+        pos = np.array([x, y, z])
+        ious = _view_ious(size, pos, yaw, targets, cams)
+        # An adjustable bottom must not improve the fit by moving a corner behind a camera.
+        if self.fit_bottom and targets:
+            return sum(ious) / len(targets)
+        return _mean_iou(ious)
 
     def _neg_score(
         self,
@@ -145,24 +148,38 @@ class GeometricRefiner:
                 continue
             size0 = np.asarray(obj.bbox_size())
             p0 = np.array([obj.pose.pos[0], obj.pose.pos[1], obj.pose.yaw, *size0])
-            before = self._score(p0, obj, targets, cmap)
             lo = np.array(
                 [p0[0] - self.max_shift, p0[1] - self.max_shift, p0[2] - self.max_yaw, *(size0 * (1 - self.max_scale))]
             )
             hi = np.array(
                 [p0[0] + self.max_shift, p0[1] + self.max_shift, p0[2] + self.max_yaw, *(size0 * (1 + self.max_scale))]
             )
+            bounds = None
+            if self.fit_bottom:
+                # Floor contacts stay put. An elevated fit may move within one support
+                # tolerance but cannot enter the floor band and be left floating there.
+                bottom = obj.pose.pos[2] - size0[2] / 2
+                shift = min(self.max_shift, SUPPORT_TOL, max(0.0, bottom - SUPPORT_TOL - 1e-6))
+                p0, lo, hi = np.append(p0, bottom), np.append(lo, bottom - shift), np.append(hi, bottom + shift)
+                # Tell Powell where the bounds are. Clipping alone creates flat regions
+                # in the line search and can strand it on a poor face of the box.
+                bounds = list(zip(lo, hi, strict=True))
+            before = self._score(p0, obj, targets, cmap)
             objective = functools.partial(self._neg_score, obj=obj, targets=targets, cams=cmap, lo=lo, hi=hi)
-            options: dict[str, float] = {"maxiter": self.max_iter, "xtol": 1e-2, "ftol": 1e-3}
+            options: dict[str, float] = {
+                "maxiter": self.max_iter,
+                "xtol": 1e-3 if self.fit_bottom else 1e-2,
+                "ftol": 1e-3,
+            }
             if self.max_fev is not None:
                 options["maxfev"] = self.max_fev
-            res = minimize(objective, p0, method="Powell", options=options)
+            res = minimize(objective, p0, method="Powell", bounds=bounds, options=options)
             p1 = np.clip(res.x, lo, hi)
             after = self._score(p1, obj, targets, cmap)
             if after <= before + 1e-4:
                 p1, after = p0, before
             sz_new = float(p1[5])
-            z_new = obj.pose.pos[2] + (sz_new - size0[2]) / 2
+            z_new = p1[6] + sz_new / 2 if self.fit_bottom else obj.pose.pos[2] + (sz_new - size0[2]) / 2
             new_obj = obj.model_copy(
                 update={
                     "pose": Pose.from_yaw([float(p1[0]), float(p1[1]), float(z_new)], float(p1[2])),
@@ -186,6 +203,55 @@ class VlmRefiner:
         membership: dict[int, list[tuple[str, int]]],
     ) -> tuple[SceneProgram, list[RefineReport]]:
         raise NotImplementedError("VlmRefiner is a v2 item: see docs/04-roadmap-and-risks.md")
+
+
+def _view_ious(
+    size: np.ndarray, pos: np.ndarray, yaw: float, targets: dict[str, np.ndarray], cams: dict[str, Camera]
+) -> list[float]:
+    ious = []
+    for name, target in targets.items():
+        sil = box_silhouette(cams[name], size, pos, yaw)
+        if sil is not None:
+            ious.append(mask_iou(sil, target))
+    return ious
+
+
+def _mean_iou(ious: list[float]) -> float:
+    return float(np.mean(ious)) if ious else 0.0
+
+
+def settle_with_masks(
+    program: SceneProgram, views: list[ViewMasks], cams: list[Camera], membership: dict[int, list[tuple[str, int]]]
+) -> tuple[list[SceneObject], dict[str, int], list[dict[str, float | bool]]]:
+    """Check proposed supports against every member view, including ones outside the fit cap."""
+    ref = GeometricRefiner()
+    vmap = {v.name: v for v in views}
+    cmap = {c.name: c for c in cams}
+    checks: list[dict[str, float | bool]] = []
+
+    def accept(fitted: SceneObject, proposed: SceneObject) -> bool:
+        targets = ref._targets(membership.get(fitted.id, []), vmap)
+        if not targets:
+            return True
+        size = np.asarray(fitted.bbox_size())
+        before = _view_ious(size, np.asarray(fitted.pose.pos), fitted.pose.yaw, targets, cmap)
+        after = _view_ious(size, np.asarray(proposed.pose.pos), proposed.pose.yaw, targets, cmap)
+        a, b = _mean_iou(before), _mean_iou(after)
+        # Check the registered metric and the same denominator on both sides.
+        accepted = b >= a and sum(after) >= sum(before)
+        checks.append(
+            {
+                "object_id": fitted.id,
+                "dz_m": proposed.pose.pos[2] - fitted.pose.pos[2],
+                "fitted_iou": a,
+                "proposed_iou": b,
+                "accepted": accepted,
+            }
+        )
+        return accepted
+
+    objects, counts = settle_mobility(program.objects, accept_support=accept)
+    return objects, counts, checks
 
 
 def proxy_mask_agreement(

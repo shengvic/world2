@@ -1,13 +1,13 @@
 # S3 — Object-edit demo (roadmap step 3)
 
-- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); built and reviewed 2026-11-18, on `main` since PR #3 (`int/v1.0`, merged by the owner on 2026-11-23, which accepts no spec), not accepted: the four S3 gates are in the register, logged (not binding until an ADR) and read the demo edit by name; on the room demo `-s3demo-v2` (move 26, remove 18) `S3.locality_psnr` fails (37.81 dB) and the critic on impossible edits is negative (AUROC 0.573, interval 0.454–0.684, 23 valid pairs); ADR-029, ADR-030 and ADR-031 are proposed; amendments (m)–(p) await the owner. [ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16) accepts S3-R13 for v1.0. The report is outstanding, and a CPU study of door-width passages comes first. For FR-E3 it asks for an inspection of the worst view before a documented exception applies. Thresholds tagged `[estimate]` await the owner.
-- **Last updated:** 2026-12-16 (paired A* report, ADR-054 rulings), 2026-12-12 (Status: on `main` since PR #3); 2026-11-18 (Status: built and merged locally); 2026-11-17 (amendments (m)–(s), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged; (s) the S3 gates read the demo edit by name; first critic result and ADR-030, proposed)
+- **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); built and reviewed 2026-11-18, on `main` since PR #3 (`int/v1.0`, merged by the owner on 2026-11-23, which accepts no spec), not accepted: the four S3 gates are in the register, logged (not binding until an ADR) and read the demo edit by name; on the room demo `-s3demo-v2` (move 26, remove 18) `S3.locality_psnr` fails (37.81 dB) and the critic on impossible edits is negative (AUROC 0.573, interval 0.454–0.684, 23 valid pairs); ADR-029, ADR-030 and ADR-031 are proposed; amendments (m)–(p) await the owner. [ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16) accepts S3-R13 for v1.0. The [paired report and view 8 inspection](../results/mipnerf360_room.edit-comparison.md) are complete. The documented exception for FR-E3 covers only this demo. Thresholds tagged `[estimate]` await the owner.
+- **Last updated:** 2026-12-19 (SimRoom surface fit and added-box scale), 2026-12-17 (S3-A13 report and D6 inspection), 2026-12-16 (paired A* report, ADR-054 rulings), 2026-12-12 (Status: on `main` since PR #3); 2026-11-18 (Status: built and merged locally); 2026-11-17 (amendments (m)–(s), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged; (s) the S3 gates read the demo edit by name; first critic result and ADR-030, proposed)
 - **Related:** `docs/05-prd.md` (FR-E1 … FR-E8), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
 
 ## 1. Intent
 
 An edit file moves, removes or adds an object on a copy. One command produces the
-edited world, paired video and metrics. The proposed v1.0 report also shows what
+edited world, paired video and metrics. The v1.0 report also shows what
 happens when A* tries the same journeys in both layouts. Latent planning waits for v1.1.
 
 ## 2. Where things stand
@@ -15,8 +15,10 @@ happens when A* tries the same journeys in both layouts. Latent planning waits f
 The room demo produced an edit and a drive. Locality missed at 37.81 dB against 40 dB
 `[estimate]` and the impossible-edit critic was negative (AUROC 0.573). Use placement and
 settle checks for plausibility. The [one-room simulation panels](../runbooks/living-room-verification.md#5-stage-2-started-in-one-room)
-provide useful controls. Neither a selected demo drive nor those diagnostics establishes
-the proposed paired release report.
+provide useful controls. The [door-width study](../results/door-width.md) preceded
+the [20-request comparison](../results/mipnerf360_room.edit-comparison.md). The robot
+reached 15 goals before the edit and 16 after it. A* changed two plans and refused none.
+The registered locality failure remains visible under the ADR-054 D6 exception.
 
 **Pre-build snapshot (November 2026)**
 
@@ -231,6 +233,12 @@ artifacts/edit/<scene>/<edit name>/
   2026-11-17 (ruling 16b):* the added crate stands at the clearance-maximising free cell of the before
   robot grid (largest distance from its centre to the nearest occupied cell centre; ties to the lowest row,
   then column), not in a doorway.
+  With the [19 December surface fit](../results/simroom.md#downstream-edit), the bin removal is the
+  first feasible site. The earlier proxy required the added crate. The smoke check compares the
+  dry plan with the executed site's ID, kind, skipped reasons, candidate and crossing frames.
+  For newly sampled primitives in this synthetic profile, scale the appearance and proxy Gaussians
+  by the largest actual grid pitch. Keep copies of reconstructed splats at their original scales.
+  The locality mask rule, threshold and ranking of drive candidates stay unchanged.
 - *Amended 2026-11-17 (g):* a file with no edit site (`primary_site` gives `None`, e.g. a file whose
   only adds are removed again; Task 8's `set` ops) skips the orbit, drive, image metrics, settle and
   `compare.mp4`. It writes `site: null`, `clips: null`, `locality_psnr_db: null` and
@@ -362,6 +370,13 @@ beside each such refusal when known. A refusal alone cannot rule out physical pa
 This report adds no threshold or gate. S3-R9 adds the latent planner with the original
 predictor frozen in v1.1.
 
+Run `world2 edit-compare` with the base program, edit file, frozen requests and a separate
+output path as in the [room example](../results/mipnerf360_room.edit-comparison.md#what-stayed-fixed).
+The path length measures the initial plan from the exact requested start. The report also
+records actual travel after controller interventions. Each drive uses its own simulator,
+the same 2 s settle as its grid, true pose feedback, 80 frames at 12 Hz and a strict
+distance below 0.5 m at any frame including the last.
+
 ### 5.6 Critic on impossible edits
 
 The question: does prediction energy rise when the video shows something that cannot happen?
@@ -479,10 +494,11 @@ Everything except the critic part and real-scene rendering runs on CPU.
       interval; remote outputs were downloaded and recomputed locally.
 - [ ] **S3-A12** `docs/01` describes the edit file and the `edit` stage; `docs/03` lists the edit
       measurements; the glossary has the terms; an ADR records the format.
-- [ ] **S3-A13** Run A* on the original and edited worlds. Verify identical start/goal lists
+- [x] **S3-A13** Run A* on the original and edited worlds. Verify identical start/goal lists
   and inspect the S3-R13 report for goals reached, path changes and refusals. Include a
   CPU fixture where an edit blocks a request. Keep the refusal in the denominator. Check
-  report completeness only, with no minimum success rate.
+  report completeness only, with no minimum success rate. The [20 pairs](../results/mipnerf360_room.edit-comparison.json)
+  and [CPU fixtures](../../tests/test_edit_comparison.py) cover this on 2026-12-17.
 
 ## 7. Build order
 

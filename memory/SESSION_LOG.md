@@ -2935,3 +2935,521 @@ in this tree (ADR-036).]
   and commit the lock. Kaggle is unchanged (`uv pip install --system`, no lock).
 - Next: `make check-record` on the merge commit, once its CI run on `main` has finished. The record
   is under `out/` and is not in git.
+
+## 2026-12-17 — Phone restart and mask repairs, room locality, doors and FR-E8
+
+The owner requested both f1214 repairs, a look at the first divergent operation with
+a private Kaggle T4 if needed, the room edit's worst view, a door-width study and
+then the paired report. Worktree based on `da9bd44`. [ADR-056](DECISIONS.md#adr-056--phone-repairs-and-room-edit-evidence-2026-12-17)
+records the engineering choices and the dated ADR-054 D6 finding.
+
+- **Phone boxes.** Recovered the old fit and reproduced all 600,000 assignments. Five
+  support changes took the median from 0.49436 to 0.47215. The largest losses were
+  on 39 and 76. Use stable ties for equal lift counts. On the phone enable bounded
+  refinement with adjustable elevated bottoms and check proposed supports against
+  all member masks. Keep the registered fit score and report the export separately.
+  [The two replays](../docs/results/living_room.repair.md) scored 0.55904 on 79 old
+  objects and 0.53420 on 84 new ones at both steps. The 24-camera refinement holdout
+  scored 0.56117 and 0.51797. The lift used all views. Mobility changed. With C3 B,
+  nine of the old requests have a blocked endpoint on the old splat after refitting.
+  No downstream score carries over.
+- **T4 restart.** The saved logs show step 2,200 at four decimals. The diagnostic replay
+  first differed at step 2,001 in the SSIM image-product convolution's backward pass.
+  Tests on fixed inputs also isolated unordered pixel and direction derivatives and
+  differences in the multinomial draw. The first ordered version failed gradient parity.
+  Splitting the colour contributions passed that test but the trace still differed at
+  sampling. Using the restored CPU generator there completed the repair. The short
+  trace matched through step 2,200. In the separate full trial the three shared-prefix
+  PSNR gaps and the independent interruption gap were all zero at step 7,000. Five
+  evaluations matched per camera, including a no-op reload. Verified all 24 output
+  hashes and matched the 600,000 checkpoint Gaussians to both exports. The new PLY
+  remains pending. The [numeric evidence](../docs/results/living_room.restart.json)
+  records the overlays and hashes. The four completed scripts used 0.983 session-hours
+  on T4 pairs (1.966 allocated GPU-hours). The earlier failed gradient test stopped at
+  about 74 s without a receipt. These diagnostics are outside full-chain accounting.
+- **Room.** Two separate T4 orbit jobs took 102 s and 135 s. All 24 original scores
+  matched. Foreground box 10 hides box 26 in view 8. Moving 26 alone reproduces the
+  loss. The score remains 37.81034 dB against 40 dB. The first CPU replay stopped at
+  a support mismatch. Checking the archived exporter with its own overlap rule
+  reproduced the old poses. Refitting raised mask agreement but dropped the minimum
+  to 33.88563 dB. Keep the original demo. D6 covers this demo only.
+- **Navigation.** Ran the [door-width study](../docs/results/door-width.md) first.
+  For the 82 cm gap the default grid admitted 0/40 placements and the 5 cm grid
+  admitted 40/40 at the same margin. No planner change. Added `world2 edit-compare`
+  and the [paired room report](../docs/results/mipnerf360_room.edit-comparison.md).
+  The same 20 requests reached 15 goals before and 16 after. Plans 0 and 6 changed.
+  No refusals. Only 6 gained a reached goal. Removing 18 alone reproduced every
+  after-drive record. The original settle still moved object 11 by 0.384 m.
+- **Validation.** `make check` passed on Python 3.11 and 3.13 (1,599 passed and
+  three deselected on each). SimRoom CPU end to end and acceptance passed on both.
+  Both interpreters reproduced the study and paired JSON byte for byte. Forcing
+  one CPU thread in an earlier local run changed five S2 reference comparisons
+  at the last decimal places. Both normal checks passed without touching tolerances
+  or reference data. Rechecked the phone evidence with `acceptance --verify`. The
+  component report is pending, with zero binding failures. No archived reports,
+  gate thresholds, attestations or generated scoreboard blocks changed.
+- **Private review.** The standalone `phone-report.html` and `room-report.html` and
+  the private inputs and logs stay under ignored `out/repair-20261217/`. Browser
+  checks covered all 1,171 original object observations and the 20 paired drives,
+  the three failed views and doorway controls. Git-facing phone results are numeric.
+- **Open.** S4 still needs a complete consistent chain and its own approvals. The
+  prior campaign stays closed. No new recording, upload, full run or release follows
+  from the checks. The hold on another place and the independent object 20 survey
+  are unchanged. Better ownership and foreground geometry remain open for future edits.
+
+## 2026-12-17 — Full S4 phone pipeline with both fixes, r1217
+
+- **Scope.** The owner requested the complete T4 run with both fixes and left the
+  new PLY review pending. [Comparison](../docs/results/living_room.r1217.md) and
+  [measurements](../docs/results/living_room.r1217.json). The source was
+  `da9bd4454a2f7ea9d7aaf5b78dfe9bba7d286274+worktree.8aca561adc5f13d6`. New local
+  capture on the same two clips registered 549/610. Both raw clips stayed local.
+  All 193 source files and 616 capture files matched the private dataset download.
+  The five private Kaggle jobs used version 1. GPU jobs each reported two Tesla T4s.
+  The checks below refer only to this run and the shared repository and SimRoom gates.
+- **Both fixes.** Ordered gradients gave zero PSNR gap for the independent restart
+  and all three comparisons from a shared step-2,000 checkpoint. The eight evaluation
+  views matched in all five evaluations. Mask-guided fitting raised median IoU from
+  0.25923 to 0.49959545. The exported median was identical. The local replay matched
+  all 600,000 object assignments. No support move was proposed. Nine of 19 objects
+  cleared 0.50. Naming accepted zero, with a maximum confidence of 0.3362.
+- **Floor.** The plane left 22.17% of the sparse points below the threshold and 67 of
+  88 preliminary boxes fell outside the room. With only the estimator switched to the
+  sparse fallback, a local replay retained 82 boxes, reached 0.56091 at fit and export
+  and sampled 18 of 20 goals. That diagnostic stops at sampling. None of its outputs
+  fed the full chain.
+- **Learning and evaluation.** 300 × 60 training frames, 300 V-JEPA 2 feature sequences,
+  16,000 predictor steps on the rollout split. Dead reckoning and all three controls
+  reached 20/20 using C3 B (`coverage_min_frac = 0.005`, ADR-054 D2). All requests
+  were in one 0.88 m² component. The default sampled zero. The local drive breakdown
+  matched the T4 output byte for byte. Real-photo position remains pending under ADR-048
+  because the rendered control missed with 0.3281 m. Real medians were 0.3270 m and
+  3.37°. The primary GPU stages used 2.3608 h. The separate 1,000 × 64 benchmark
+  passed at 0.7949 allocated GPU-hours.
+- **Verification.** All five receipts and 33 declared outputs verified under ignored
+  `out/s4-full-20261217/`. The private report is `candidate-acceptance/report.md`.
+  Re-scoring matched the first record apart from its timestamp. The rerendered Markdown
+  and JSON matched byte for byte. `acceptance --verify`, `make docs-check`,
+  `git diff --check`, 317 focused tests and `make check-fast` (1,369 passed) succeeded.
+  The shared CI record is for clean `da9bd4454a2f` and does not cover the working-tree fixes.
+- **Open.** Acceptance failed with 19 binding passes, 2 failures (mask IoU and naming),
+  2 pending (new PLY and shared silhouette review) and 1 depth exception. The PLY was
+  hashed only. No attestation, gate, archived report, scoreboard or original evidence
+  map changed. Investigate floor selection before attributing the result to better
+  planning. The hold on the second place and the original object 20 survey are unchanged.
+
+## 2026-12-18 — Check the floor, names and skipped planning requests (ADR-057)
+
+- **Scope.** The owner requested a floor fix, a naming check and an explanation for
+  the sparse 18/20 draw. Kept the r1217 PLY review pending. Reused the fixed r1217
+  reconstruction, capture, masks and model cache. The full campaign remains closed.
+- **Cause and change.** One plane met the 5% RANSAC cutoff (3,260 of 60,000).
+  Its warning had no effect on alignment. `living_room` now enables
+  `proxy.verify_floor_candidate`. A sparse alternative must clear the warning,
+  increase clearance, span two directions and reproduce its peak in held-out
+  tracks. The initial normal search also respects smaller caller tilt limits.
+  The count below the floor cutoff fell from 13,429 to 539 out of 60,585 tracks.
+  Five held-out folds gave 519 of 60,585. The other two reconstructions kept
+  identical planes. The 1.40 m scale prior still lacks an independent measurement.
+- **Controls.** A full-rank strip and an accidental height peak in uniform clutter
+  defeated the initial check. After adding the span and split checks, all 300
+  spurious controls retained the candidate and all 200 floor controls selected
+  the lower layer. Regression tests include a rotated capture, a same-slab
+  lower face, insufficient clearance and a missing window.
+- **Results.** [Floor, naming and sampling](../docs/results/living_room.floor.md)
+  and the [measurements](../docs/results/living_room.floor.json). Private Kaggle CPU
+  `world2-floor-living-room-p1218` v2 ran the final code
+  `da9bd4454a2f+worktree.b65c493e46b9684e`. Verified all 12 inputs and 18 outputs.
+  Its program, object assignments, labels and named program matched the initial
+  v1 comparison. Both fitted and exported medians were 0.55995636 on Kaggle and
+  0.56091033 locally. All 600,000 assignment rows matched on each replay. The
+  local program reproduced the original sparse diagnostic byte for byte.
+- **Naming.** The original CLIP rows reproduced exactly. With the corrected
+  proxy, 13/82 passed the unchanged criteria, up from 0/19. Verified 410
+  corrected crop selections. Of the 65 crops for accepted labels, 46 were
+  distinct image windows. Two box IDs shared all five. The backpack label
+  came from projected bounds and is visually ambiguous. The count alone cannot
+  establish accuracy. No geometry, physics or ID changed during naming.
+- **Sampling.** The [offline audit](../experiments/goal_sampling.py) reproduced
+  the original sparse 18/20 draw under C3 B (0.005, ADR-054 D2). At seed 0,
+  requests 13 and 14 spent 100 attempts on 93 too far, four too close and
+  three disconnected. The grid had 170,628 feasible ordered pairs. On the
+  corrected Kaggle proxy, requests 8 and 17 exhausted their 50 attempts.
+  Swapping four footprints into the local program reproduced the 50 changed
+  cells and the Kaggle draw. The default cut gave zero eligible pairs.
+  No draw, gate, rollout or planning setting changed. No corrected drives ran.
+- **Verification.** `make check` passed 1,615 CPU tests under Python 3.13. The
+  focused Python 3.11 run passed 166 tests. All three two-cut sampling audits
+  matched across versions. The isolated SimRoom end-to-end target and acceptance
+  verification passed. The component map keeps learning and drive results out.
+  Mask IoU, naming and settling passed. Planning and the new PLY review remain
+  pending. All 20 preserved hashes matched, including the original full report,
+  acceptance evidence, thresholds and attestations. Private checks and receipts
+  are under ignored `out/floor-20261218/`.
+- **Timing control.** The first naming pass on v2 took 972 seconds. A separate
+  private Kaggle CPU job, `world2-floor-cached-p1218` v1, staged eight verified
+  CLIP files on worker-local storage. Its original and corrected passes took
+  52 and 68 seconds. Verified 14 JSON outputs and matched all eight comparison
+  hashes against v2. The different worker prevents attributing the delay to
+  storage alone. Both jobs finished. Control receipts are under ignored
+  `out/floor-cache-20261218/`.
+
+## 2026-12-18 — Complete the goal draw and rerun S4 on Kaggle T4 (ADR-058)
+
+The owner requested 20/20 sampled goals, another full S4 run and a pending PLY
+review. [r1218](../docs/results/living_room.r1218.md) uses the same two private
+clips. Its [measurements](../docs/results/living_room.r1218.json) and private
+workspace `out/s4-full-20261218/` are separate from the earlier campaigns.
+
+- **Sampling.** Enable `jepa_plan_eval.fill_missing_goals` only for
+  `living_room`. Finish the original draw, retain each first distinct ordered
+  pair in place and fill skips and repeats from remaining eligible pairs
+  before any drive. All four arms receive the same episodes. The distance
+  band, yaw, seed, grid, budget and success rules stay fixed. On the two
+  corrected r1217 grids, seed 0 kept all 18 valid episodes and filled
+  indices 13 and 14 locally, 8 and 17 on the Kaggle proxy. The default
+  0.1 cut still admits zero eligible pairs.
+- **Controls.** Compared the archived sampler in a separate process with
+  the new one over seeds 0–99 on both corrected proxies and the fresh solve.
+  All 5,751 valid episodes matched, including paths and headings. Filled
+  the remaining 249 slots. All 300 sets now have 20 distinct pairs.
+  Confirmed the 160 route inputs on the unmodified f1214 and r1217 proxies.
+  A separate A* census over 300 small grids and 107,255 ordered pairs
+  checked directional exclusions and genuine shortages.
+- **Capture.** The first solve registered 548/610 and failed before upload.
+  An isolated second solve registered 565/610 under the same 90% minimum.
+  Keypoints, descriptors and 6,110,131 raw matches agreed by image name.
+  Geometric verification differed on 12,575 pairs. The exact cause of the
+  variation remains unknown. All 193 source and 616 prepared capture files
+  matched the private round trip. The raw clips stayed local. The frozen
+  runtime is `da9bd4454a2f7ea9d7aaf5b78dfe9bba7d286274+worktree.c00576ef30795801`.
+- **Reconstruction and proxy.** The T4 run reached 27.33453 dB and 0.92929
+  SSIM at 7,000 steps. All four restart gaps were zero. The floor guard
+  reduced the fraction of low tracks from 17.94% to 0.78%. All 600,000
+  assignments matched. Median mask IoU was 0.57560 at fit and export.
+  No candidate box was pruned outside the room. CLIP named 14/80 with 14
+  distinct crop sets. Reproduced all 400 crop choices.
+- **Driving.** On C3 B (0.005, ADR-054 D2) the fresh grid had 20.31 m² free.
+  Seed 0 already filled the 20 slots. The four arms each completed 20 drives.
+  The headline reached 17, without re-localisation 16, pose-head heading 19
+  and true pose 17. Executed A* missed the same three goals as the headline.
+  The local breakdown matched the remote bytes. Real-photo median position
+  error was 25.85 cm and the rendered control missed at 23.14 cm. Position
+  stays pending under ADR-048. Real-photo yaw passed at 3.51°.
+- **Offline verification.** Added `--plan-metrics` to the sampler audit.
+  Python 3.11 and 3.13 reproduced all 80 inputs. In the true-pose arm,
+  one action had one blocked frame and none had two. The majority label
+  therefore had no positives. The first local comparison stopped at the
+  undefined AUROC. Applied the strict report writer to source metrics,
+  capture and real-photo summaries in `phone_audit.py`. The verifier now
+  compares the converted values and every replacement path. It verified
+  all three full campaigns. Both local tools stayed outside the frozen
+  runtime and uploaded payload. No remote output changed.
+- **Jobs.** Verified all five private Kaggle jobs at v1 and 33 declared
+  outputs. The source and capture used `shengruan/world2-lr-r1218/1`.
+  Each of the three GPU jobs reported two T4s. Naming and evaluation used
+  CPU workers. The seven GPU stages in the ten-stage chain totalled 2.8812
+  hours. The independent 1,000 × 64 workload took 2,508.6 seconds with
+  setup and inspection, or 1.3937 allocated GPU-hours. Total script time
+  for GPU jobs was 4.1157 hours or 8.2313 device-hours, including controls.
+- **Acceptance.** The separate map gave 21 binding passes, zero failures,
+  two pending and one exception (SimRoom depth, ADR-024). The new PLY and
+  the shared SimRoom silhouette stay pending. The PLY hash is
+  `987547c9a5f7437c8dc8f9cf4f0335b0616acbf0ff92b4dcee419f4828d6d859`.
+  No PLY review took place. The clean-base CI record does not cover the
+  uncommitted work. No prior gate register, report or attestation changed.
+- **Verification.** Final `make check` on Python 3.13 passed 1,626 tests
+  with three GPU tests deselected. The isolated SimRoom `make e2e-cpu`
+  and acceptance passed. Python 3.11 passed the focused planning, S2 and
+  audit tests. Independently verified the five receipts and regenerated
+  the acceptance results under both versions. Every gate record agreed.
+  Rendering the same evidence and acceptance record gave byte-identical
+  JSON and Markdown. The numeric summary matched on regeneration. Checked
+  47 figures in the narrative against that summary and rechecked all 29
+  preserved hashes.
+
+## 2026-12-18 — Diagnose missed drives and fix real-photo localization (ADR-059)
+
+The owner asked about goals 3, 4 and 18 on r1218, requested a real-photo
+localization fix and left PLY review pending. The [component report](../docs/results/living_room.localization.md)
+and [numbers](../docs/results/living_room.localization.json) use the existing
+private inputs. Job records and checks are under `out/reloc-20261218/`.
+
+- **Navigation.** Replayed all 80 saved drives. Both the headline and the
+  true-pose control missed the same three. The headline switched between
+  forward and reverse 13, 15 and 14 times on those drives. No successful
+  drive switched more than six times. Extra clearance disconnected six
+  routes. The fallback uses waypoints from the execution grid while the
+  cost still uses the extra 10 cm. In the true-pose replay, 16, 13 and 18
+  of 40 segments to the target crossed occupied cells.
+- **Controls.** The executed A* baseline repeated the same refusals at
+  objects 8 and 11. Doubling the time raised blocked moves from 150 to 390
+  without reaching another goal. Turning first reached 20/20 with zero
+  blocks in that diagnostic. On the six disconnected routes, dropping
+  the extra planner margin recovered goal 18 but raised blocked moves
+  from 29 to 83. The production planner remains at 17/20.
+- **Localization.** Traced all 40 archived rendered controls on private
+  T4. The first grid pass increased position error on 31. Twelve could
+  no longer recover even with optimal remaining steps. The new
+  `sift_depth` search uses mutual SIFT matches, rendered camera-axis depth
+  and a bounded planar fit. It verifies each accepted update by rendering.
+  Only `living_room` opts in. The search has its own resume key. The
+  original grid and planner remain available with their prior settings.
+- **Real photos.** Used renders of the first 40 cameras to choose the
+  solver. Froze `reloc.48030318fbd77777` and passed 160 rendered trials
+  before using the new solver on photos. On the same 40 photos, median
+  position fell from 25.85 cm to 1.64 mm and yaw from 3.514° to 0.017°.
+  On the remaining 31 views, medians were 1.50 mm and 0.010°. Every view
+  met both limits with both controls. Both logged S4 checks passed on
+  each panel. COLMAP is the reference for one capture.
+- **Inputs.** All 616 prepared capture files matched. The private CPU
+  check reproduced all 71 T4 image and camera fingerprints. No overlap
+  with the 494 training images by file, decoded pixels or resized pixels.
+  On the Mac, hashes first differed during resize and the camera transform.
+  An exact area comparison bounded the image difference below 0.41 of an
+  8-bit level. Both Python versions reproduced all 213 cached rows from
+  matching keys and rejected the grid and the different Mac fingerprints.
+- **Waypoint trial.** Tested the same six routes on private T4 with the
+  original margin. When a blocked cell hid an intermediate target, shortened
+  lookahead in 5 cm steps until a target was visible. The two fresh control
+  runs matched except for timing. Both reproduced all six archived outcomes
+  with five different action sequences. Shorter lookahead changed targets
+  first at decisions 11, 0 and 9 on goals 3, 4 and 18. The first different
+  commands came at 12, 10 and 10. Blocked moves fell from 29 to one, with
+  no additional goals reached. Every action on the three successful routes
+  stayed the same.
+- **Scope and cost.** Eight private Kaggle T4 jobs totalled 0.977 hours of
+  script time, or 1.955 allocated GPU-hours. The CPU input check took 84.7 s.
+  All nine receipts and 17 files verified. The six changed source and config
+  files matched the photo job exactly. These are component measurements.
+  The original full run, evidence maps, thresholds, exceptions and all
+  attestations remain unchanged. The r1218 PLY and shared silhouette await
+  review. No new capture or PLY review took place.
+- **Verification.** The final `make check` passed 1,651 tests with three
+  GPU tests deselected on Python 3.13. Python 3.11 passed 113 focused tests.
+  Earlier CPU thread limits changed five S2 golden values by less than
+  0.0000001. Both ordinary full runs passed without changing references or
+  tolerances. Isolated SimRoom `e2e-cpu` and acceptance passed. Both Python
+  versions agreed on the original 80 drives, the 24 new drives and the photo
+  comparisons. All four evidence maps verified on both versions. The photo
+  reports rendered identically. Checked 126 table entries in the component
+  report and 35 protected file hashes. A low-priority `make check-fast`
+  took 153 s. The ordinary repeat took 56 s. After the last trial tests,
+  the final ordinary run passed 1,419 tests in 85.6 s including all checks.
+
+## 2026-12-18 — Guided planning and full S4 run t1218 (ADR-060 to ADR-062)
+
+- **Request.** Reach all 20 goals, repeat S4 on private Kaggle T4 and leave
+  the PLY review pending. The [comparison](../docs/results/living_room.t1218.md)
+  and [numeric record](../docs/results/living_room.t1218.json) separate the
+  original panel, fresh reconstruction and downstream checks.
+- **Planner.** Bound the first action of every CEM sample before rollout.
+  Check intermediate frames against a corridor and budget for later turns.
+  The guide uses only the start, grid and command history. Keep model
+  scoring and execution separate. Only the living room opts in. Independent
+  replay on Python 3.11 and 3.13 verified 20 paired and 80 fresh guided
+  drives. A separate stress test exposed a near-alignment error on seed 22.
+  A midpoint correction recovered the turn and preserved every scored
+  drive. Synthetic success was 6,000/6,000 on t1218 and 5,922/6,000 on
+  r1218. Eight routes exceeded the conservative step estimate.
+- **Matched test.** On the same r1218 checkpoint, map, starts and headings,
+  the evaluation-mode control again missed 3, 4 and 18. Guidance reached
+  20/20, with blocked frames down from 30 to zero. A* reached 17/20.
+  Direct steering also reached 20/20 in 346 commands against 490 for CEM.
+  The first guided job failed while writing an undefined AUROC after all
+  drives. The repeat verified all 20 printed outcomes and stored a null.
+  An unguided setup attempt expected a photo-only workspace. It stopped
+  before driving. The corrected setup verified the planning inputs.
+- **Full run.** Capture registered 551/610 locally. The two clips stayed
+  local. All five private jobs and 33 outputs verified, including the
+  throughput workload. Restart gaps were zero. Median mask IoU was 0.58958
+  at fit and export. CLIP named 9/72 objects. C3 B gave 18.36 m² free and
+  all 20 distinct pairs at seed 0. The default cut offered none. Every
+  guided arm reached 20/20 with zero blocks. The headline issued 491
+  commands. Goal 15 crossed the strict threshold by less than one nanometre
+  of simulated distance. Keep that caveat with the score. The stage sum
+  was 2.9273 h. Throughput took 1.37024 allocated GPU-hours. The T4 jobs
+  used 4.1404 h of script time and 8.2808 device-hours across both devices.
+- **Photos.** Logged medians passed. Separate T4 checks recovered two
+  ambiguous first fits on different real and rendered views. Depth v2
+  reached both per-view limits on the same 40 photos and on 27/29 remaining
+  t1218 views. Two had insufficient matches. Every r1218 photo and every
+  rendered and zero-offset control passed. The two maps share footage.
+- **Predictor mode.** The guide agreed on all 196,608 first commands in
+  the paired projection check. Fresh evaluation of the same checkpoint
+  took 512 commands, differing on 16 of 20 drives. The first horizon
+  check switched the model to training. A T4 comparison localized the
+  difference to the first transformer layer and reproduced all 20 initial
+  probabilities in each mode. Restore the prior mode through validation
+  and preserve unfused attention for the unguided stage's critic and
+  planner. Two SimRoom numeric comparisons caught an initial change. The
+  original reference files and tolerances stay intact.
+- **Repeat completed on 2026-12-19, local time.** The corrected T4 job
+  reused t1218 inputs through training and repeated planning, real photos
+  and evaluation. All four variants stayed in evaluation mode. All 80
+  drives succeeded again, with zero blocked frames. The 512 headline
+  commands and predictions matched the standalone evaluation run. Only
+  four of 20 command sequences matched the original training-mode stage.
+  Goal 2 finished just inside the radius with one decision left. The
+  separate 70-digit replay verified all 80. The empty photo cache
+  reproduced all 40 photos and both controls. The new stage sum was
+  2.8999 h including reused stages. Eight completed supplemental jobs
+  supplied 32 verified outputs and used 4.7326 allocated GPU-hours,
+  excluding the two failed attempts. The later local attention change
+  only affects unguided planning. Both Python versions confirmed the
+  guided branch was unchanged.
+- **Disposition.** Both records have 21 binding passes, zero failures,
+  two pending reviews and one existing depth exception. S4 stays open.
+  Keep both the new PLY review and shared SimRoom silhouette pending.
+  Use separate comparison maps. No threshold, reference, evidence map
+  or attestation in the archive changed. The repository check on record
+  covers the clean base commit. Local tests and private runs cover the
+  uncommitted changes.
+- **Checks.** Python 3.13 passed `make check-fast` (1,459 tests) and
+  `make check` (1,693 tests, three GPU tests deselected). The isolated
+  SimRoom CPU run and acceptance verification passed. Python 3.11 passed
+  287 focused tests in two disjoint groups. Both interpreters reproduced
+  the planner and real-photo comparisons. A 70-digit kinematic replay
+  confirmed the strict successes. An independent line–square intersection
+  check found zero contacts in all 4,018 full-run frame segments on the
+  drive grid. The extra scoring band is a preference. The headline path
+  touched it on 198 segments. Verified 48 unchanged archived files and
+  matched the two intentionally changed photo modules against the frozen
+  version 1 code and the private version 2 submission.
+  Both report formats matched byte for byte across Python versions for
+  each run. The final audit checked 134 data cells in ten tables, their
+  evidence hashes, local links and both pending review records.
+
+## 2026-12-19 — SimRoom surface alignment (ADR-063)
+
+- **Request.** Fix cabinet and desk geometry first, then Gaussian ownership. Keep
+  the new PLY review pending. Worked locally with the synthetic CPU renderer.
+  Preserved the original evidence, approvals, thresholds and phone runs.
+- **Diagnosis.** The original CPU run reproduced the archived program and all
+  223 object–frame unions, including all 13 misses and one extra mask. The
+  cabinet reached 1.981 m instead of 1.8 m. The desk lift included 12 chair samples.
+  With the original poses fixed, correcting just those two shapes reduced differing
+  binary mask pixels from 18,176 to 14,745. Correcting all shapes left 5,025.
+- **Change.** Fit supported boxes from oriented samples, then reconcile ownership.
+  The cabinet and desk reached 0.993 and 0.995 3D IoU. All 1,000 object rows now
+  have the correct ID, up from 583. Of the 401 missing labels, 379 were in the
+  structural exclusion band. Sixteen more had the wrong owner. No room samples
+  moved to furniture. The trained tensors other than IDs matched exactly.
+  Fit and export agreed. Capture-mask hull IoU fell from 0.781 to 0.683.
+  Disable with `-o fit_surface_boxes=false` at the proxy stage. That replay matched
+  every original rollout hash and count row. Reusing a copy of the old workspace
+  also reproduced the fresh outputs after archiving incompatible caches.
+- **Measurements.** The [new direct review](../docs/results/simroom.silhouette-surfaces.json)
+  has SHA-256 `4d79216fb690ffbfb3ff0f36dfdcae884c2ed92f8800b96e4d931d422232521f`.
+  The two Python versions produced identical render inputs, rollouts and counts.
+  A rewritten Torch archive can have a different file hash. Median IoU rose from
+  0.671 to 0.992. The 64 fresh frames had 209 nonempty unions, 45 exact matches
+  and zero missed or extra masks. Replaying saved labels matched all 64 frames.
+  The same-geometry control scored 1 throughout. At 256 × 192 there were no misses
+  or extras and the minimum was 0.500. In the [paired comparison](../docs/results/simroom.md)
+  the original 64 poses retained 692 differing mask pixels including one extra
+  corner pixel, also present with reference geometry and labels. A further 24
+  cameras had 424 differences, with no misses or extras.
+- **Robustness.** The proxy recovered 8/8 with correct labels in every one of
+  four 12-view and two 8-view mask subsets of the fixed reconstruction. Regression
+  tests include decoy reference boxes, erased labels, shuffled rows and perturbed
+  coordinates. A separate seed-19 check of 256 individual boxes with random yaw,
+  3 mm centre noise and floor points under the bottom faces gave minimum 3D IoU
+  0.982 with zero ownership errors. The scratch scripts and local outputs are in
+  `out/sim-alignment-20261219/` under `work`, `baseline`, `final311` and `final313`.
+- **Downstream checks.** The chair is dynamic. Both the corrected and reference
+  room drive through the bin removal in frames 10–15. Using the actual sample
+  pitch of the added cube raised minimum locality from 38.32 to 44.01 dB across
+  six views, or 43.94 dB with the old masks frozen. The residue ratio was
+  unmeasurable. The tiny four-rollout smoke test reached 0/2 with CEM and 1/2
+  with executed A*. The held-out split had no positive blocked examples. These
+  figures are independent of the S4 run and the logged real-room edit.
+- **Review status.** Verified the two CPU acceptance reports and the combined
+  report. Recovery passed on 8/8. The stored camera and depth evidence retains
+  the prior 7/8 recovery, three passes, no failures, the ADR-024 exception and
+  a pending ADR-051 silhouette decision. The PLY review remains pending.
+- **Verification.** `make check` passed 1,705 tests on Python 3.13, with three
+  GPU tests deselected. Added a check that each resampled proxy has the observed
+  number of Gaussians. Removing the grid correction failed that check on the bed
+  and also changed the desk from 144 to 160 samples. All 11 surface tests then
+  passed on both versions with the correction enabled. The short decoy rollout
+  had 11 exact masks out of 18 and 0.996 pooled IoU. `make check-fast` passed
+  1,469 tests in 66 seconds including lint, typing and documentation. Python
+  3.11 passed 202 focused tests. Both ran the complete CPU pipeline, including
+  the edit. The independent audit matched all report rows, artifact hashes and
+  the 43 local SimRoom links. No GPU run was needed.
+
+## 2026-12-19 — Diagnose SimRoom capture masks and the corner pixel (ADR-063)
+
+- **Scope.** Added the [paired diagnosis](../docs/results/simroom.diagnosis.md),
+  its [measurements](../docs/results/simroom.diagnosis.json) and
+  [mask overlays and trace](../docs/results/simroom.diagnosis.svg). Use
+  `experiments.simroom_diagnosis` with the two CPU workspaces described in
+  the [runbook](../docs/runbooks/living-room-verification.md#simroom-surface-fit-and-ownership).
+  No runtime, configuration, thresholds or acceptance sources changed.
+- **Capture.** Both branches started at median 0.69784. A fresh fit from the
+  saved lift matched all eight exported poses and dimensions in each branch.
+  For the same 74 scored pairs, 4,494 of 4,500 lost matches missed the physical
+  box. Unrounded projected hulls confirmed every ray classification. Reference
+  boxes score 0.68306 against the rendered masks, close to the fitted 0.68254.
+  Rendering the boxes as Gaussians gives 0.75979 before and 0.99771 after.
+- **Corner.** Cabinet ID 2 wins (0, 47) on the original rollout 0, frame 0.
+  The ray misses by 16.1 cm. All ten contributing cabinet centres are outside
+  the image. An uninterrupted CPU replay matched the 121 margins and all
+  seven final tensors. Optimizer hooks confirmed that rotations precede
+  scales. The step 112 scale update changes the margin from −0.001915 to
+  +0.002943. Cabinet-only or room-only scale updates suffice. No single row
+  suffices at that update. The strongest gain over all 120 steps is row 5557.
+- **Controls.** Changing the RGB training background alone leaves the extra
+  appearance and adds a miss. Both pre-quantisation controls have zero
+  misses or extras on the same 64 poses. The measured resolution, projection
+  clamp and SSIM controls apply to this synthetic fixture and seed.
+- **Artifacts and next steps.** Local scripts and replays are in
+  `out/sim-diagnosis-20261219/`. Inputs are `baseline`, `final311` and
+  `final313` under `out/sim-alignment-20261219/`. The direct 64 frames have
+  zero misses or extras. The ADR-051 owner decision remains pending on the
+  unchanged direct file. The separate PLY review stays pending.
+- **Verification.** The full `make check` run passed the 1,710 tests it
+  collected, with three GPU tests excluded. After adding five more CPU
+  regressions, `make check-fast` passed 1,479 tests in 60.18 seconds. All
+  32 focused tests passed on both Python 3.11 and 3.13. Ruff and explicit
+  mypy checks passed on both new Python files. The complete 3.13 report
+  matched the independent control results byte for byte with the 3.13
+  review hash. The two workspaces have different torch archive hashes and
+  identical measurements. The three existing acceptance reports verified.
+  The SVG reproduces all three mask crops, 121 margins and the 25 corner
+  values. The diagnostic refused to overwrite an existing output.
+
+## 2026-12-19 — Garden restart and throughput on Kaggle T4
+
+- **Scope.** Ran version 1 of the private kernels `world2-resume-garden-g1219`
+  and `world2-throughput-garden-g1219`. Both used the same 141-file snapshot
+  `da9bd44+worktree.d7b5650eb616db31`, wheels v8, PyTorch 2.11.0 with CUDA
+  13.0 and gsplat 1.5.3. Each received two Tesla T4s. The source archive and
+  submitted scripts matched the downloads. No training defaults changed.
+- **Restart.** Checked capture v1 and all 185 camera names. Five runs finished
+  at step 7,000. SIGKILL followed step 2,000 of the independent run and the
+  completed checkpoint reopened without training. The independent gap was
+  0.05946 dB. Both copies of the continuous run's checkpoint matched SHA-256
+  and restored all eight state fields. The ADR-023 gaps were 0.03867, 0.03992
+  and 0.00126 dB. Five of eight views had a spread over 0.10 dB, largest
+  0.30342 dB on `DSC07988`. The gate uses the differences of the means.
+- **Throughput.** The historical proxy v2 supplied 800,000 Gaussians. Each T4
+  rendered 500 fresh rollouts. Both exited successfully. Checked 64,000 frames,
+  the complete 1,000-entry index and 8,000 nonempty exports. Depth and segmentation
+  checks read the arrays. Video checks read container metadata. Setup through
+  inspection took 2,528.84 seconds or 1.40491 allocated GPU-hours.
+- **Report.** The [results and instructions](../docs/results/mipnerf360_garden.verification.md)
+  link both original JSON outputs and the audit. Only three rows changed against
+  a fresh score with the old map. The clean base record for CI run 49969083114
+  accounts for a fourth pass since 14 December. Garden now has 22 binding
+  passes, zero failures, one pending shared silhouette review and the ADR-024
+  depth exception. The original PLY approval stands. New PLY review stays pending.
+- **Verification.** The two downloads agreed on 24 files, including both job
+  receipts and logs. The 288 focused tests passed, including three new evidence
+  checks. `make check-fast` passed 1,482 tests, Ruff, mypy and documentation
+  checks. Five in-memory controls rejected a mismatched checkpoint copy, an
+  altered view score, an omitted GPU, an existing rollout input and a changed
+  receipt hash. All acceptance file hashes verified.
+  Raw inputs, jobs, prior reports, logs, index and checks are under
+  `out/garden-verification-20261219/`. No PLY was reviewed and no attestation changed.

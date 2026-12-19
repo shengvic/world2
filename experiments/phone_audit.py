@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import math
 import tarfile
@@ -12,8 +13,8 @@ from typing import Any
 
 import yaml
 
-from world2.common.io import load_json, save_json, sha256_file
-from world2.eval.report import STAGES
+from world2.common.io import NONFINITE_NULLS, finite_report, load_json, save_json, sha256_file
+from world2.eval.report import STAGES, collect_capture, collect_real_reloc
 
 SCENE = "living_room"
 JOB_STAGES = {
@@ -61,16 +62,17 @@ def verify_snapshot(root: Path, tag: str) -> dict[str, Any]:
         raise ValueError("capture ran on a different source")
     counts = {}
     for payload, folder in (("source", root / "snapshot"), ("capture", capture)):
-        seen = {}
+        seen: dict[str, str] = {}
         with tarfile.open(inputs / f"{payload}.payload") as t:
             for member in t:
                 key = member.name.removeprefix("world2/") if payload == "source" else member.name
                 if not member.isfile() or key in seen:
                     raise ValueError(f"unexpected {payload} entry")
                 data = t.extractfile(member)
-                if data is None:
+                if not isinstance(data, io.BufferedIOBase):
                     raise ValueError("missing archive entry")
-                seen[key] = hashlib.file_digest(data, "sha256").hexdigest()
+                with data:
+                    seen[key] = hashlib.file_digest(data, "sha256").hexdigest()
                 if seen[key] != sha256_file(_relative(folder, key)):
                     raise ValueError(f"snapshot differs from {payload} input")
         if payload == "source" and seen != freeze["files"]:
@@ -224,6 +226,7 @@ def validate_report(root: Path, tag: str) -> None:
     expected = set(STAGES) & set(config["stages"])
     if set(report["stages"]) != expected or set(report["sources"]) != expected:
         raise ValueError("missing or unexpected report stage")
+    metrics = {}
     for role in ("build", "names", "learn"):
         for stage in JOB_STAGES[role]:
             folder = root / f"remote/{role}/artifacts/{stage}/{SCENE}"
@@ -233,8 +236,21 @@ def validate_report(root: Path, tag: str) -> None:
                 raise ValueError(f"wrong upstream version or job for {stage}")
             if any(src[k] != manifest[k] for k in ("commit", "finished", "status")):
                 raise ValueError(f"manifest differs for {stage}")
-            if report["stages"][stage] != load_json(folder / "metrics.json"):
-                raise ValueError(f"report metrics differ for {stage}")
+            metrics[stage] = load_json(folder / "metrics.json")
+    # Mirror the strict report writer. A single-class AUROC becomes null with its exact path (ADR-043).
+    canonical = finite_report(
+        {
+            "stages": metrics,
+            "capture": collect_capture(root / "phone/artifacts", SCENE),
+            "real_reloc": collect_real_reloc(root / "remote/learn/artifacts", SCENE),
+        }
+    )
+    for stage, values in canonical["stages"].items():
+        if report["stages"][stage] != values:
+            raise ValueError(f"report metrics differ for {stage}")
+    for key in ("capture", "real_reloc", NONFINITE_NULLS):
+        if (key in report) != (key in canonical) or report.get(key) != canonical.get(key):
+            raise ValueError(f"report differs for {key}")
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ photos ─► COLMAP ─► gsplat ─► SAM2 masks ─► object Gaussians + b
 
 ## Capture roadmap
 
-**Last updated** — 2026-12-16 · [Accepted allocation](memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)
+**Last updated** — 2026-12-19 · [Accepted allocation](memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)
 
 The [product roadmap](docs/04-roadmap-and-risks.md#product-roadmap) and [PRD](docs/05-prd.md)
 define three releases. The [current phone guide](docs/runbooks/phone-capture.md) covers the
@@ -58,9 +58,14 @@ under protocols the owner accepted, with the default result kept beside them: `M
 ADR-023) and `M3.depth_alignment` (dense profile, ADR-024; `docs/03-eval-plan.md` §2).
 On 2026-12-14 the owner approved all three original PLY checks. The phone column still shows the first
 run. The [current review](docs/runbooks/living-room-verification.md) separates that record from its
-re-score and explains the colour fix, the C3 B decision and the single-room study. The direct SimRoom
-silhouette check remains binding and found discrepancies. Garden still needs resume and throughput.
-The CI record covers `f977b87`, so `M0.check_green` is pending on the later worktree. The
+re-score and explains the colour fix, the C3 B decision and the single-room study. The
+[19 December SimRoom check](docs/results/simroom.md) recovered 8/8 objects and measured median
+silhouette IoU 0.992 with no missing or extra masks in 64 fresh frames. It still awaits owner
+review. The [Garden T4 checks](docs/results/mipnerf360_garden.verification.md) passed.
+All runs finished at step 7,000, the largest shared-checkpoint PSNR gap was 0.03992 dB,
+and 64,000 frames used 1.40491 GPU-hours. The shared silhouette review is Garden's only
+pending binding gate. Garden's report uses the CI record for the clean base commit `da9bd44`.
+The other stored reports retain their earlier evidence. The
 [Chrome viewer measurement](docs/results/viewer.md) meets S5-A10 on the owner's M1 Pro Mac.
 
 **15 December phone comparison.** The [private candidate](docs/results/living_room.campaign.json)
@@ -69,6 +74,45 @@ ran from capture to report on unchanged product code. It reached **14/20 goals**
 excluded at the standard coverage cut. Restart PSNR and mask agreement missed their limits.
 The [comparison and next tests](docs/runbooks/living-room-verification.md#10-acceptance-and-next-decisions)
 are separate from the archived phone column below.
+
+**17 December checks.** The [phone repairs](docs/results/living_room.repair.md) brought all T4
+restart gaps to **0.00000 dB** and both fitted and exported mask IoU to **0.53420**. These
+checks ended at proxy. S4 and the new PLY review remain open. After the [door-width study](docs/results/door-width.md),
+the [paired room edit](docs/results/mipnerf360_room.edit-comparison.md) reached **15/20 goals before
+and 16/20 after**, with two plans changed and no refusals. The worst view still fails at
+**37.81 dB**. The ADR-054 D6 exception covers that demo only.
+
+**17 December full S4 run.** The [fresh camera solve and full T4 run](docs/results/living_room.r1217.md)
+with both fixes reproduced the restart result. Mask IoU missed at **0.49959545** for both fit
+and export, and naming missed at **0/19**. The planner reached 20/20 on one 0.88 m² region
+using C3 B (`coverage_min_frac = 0.005`, ADR-054 D2). S4 remains open. The new PLY review
+is pending. The scoreboard below retains the original phone run.
+
+**18 December floor check.** [Replaying the same capture and masks](docs/results/living_room.floor.md)
+with the corrected floor gave **0.55996** fitted and exported mask IoU on Kaggle CPU.
+CLIP named **13 of 82** boxes. The sampler filled **18/20** requests with C3 B
+(0.005, ADR-054 D2). No drives ran on this proxy. The PLY review remains pending.
+
+**18 December full S4 run.** The [goal sampling fix and T4 rerun](docs/results/living_room.r1218.md)
+filled both earlier 18/20 draws to **20/20**. The fresh solve already supplied 20 distinct
+pairs at seed 0. The planner completed all 20 drives and reached **17/20** under C3 B
+(0.005, ADR-054 D2). Fitted and exported IoU were both **0.57560**, CLIP named **14/80**
+objects and restart gaps were zero. The new PLY review stays pending. The scoreboard
+keeps the original run.
+
+**18 December localization check.** The [drive replay and photo comparison](docs/results/living_room.localization.md)
+found the same three misses with perfect pose feedback. The planner still reached **17/20**.
+Using map depth to match real photos reduced median position error from **25.85 cm to 1.64 mm**
+on the same 40 views. A separate 31 views from the same capture measured **1.50 mm**.
+All 71 met both the 10 cm and 5° limits relative to COLMAP. PLY review stays pending.
+
+**18 December planner fix and full S4 rerun.** [Route guidance on Kaggle T4](docs/results/living_room.t1218.md)
+recovered goals 3, 4 and 18 on the original r1218 routes, taking **17/20 to 20/20**.
+On a fresh reconstruction, all four planner variants reached **20/20** under C3 B
+(0.005, ADR-054 D2) with zero blocked frames. A direct steering control also reached
+20/20 in fewer commands. One headline finish was just inside 0.50 m. Restart gaps
+were zero, fitted and exported mask IoU were **0.58958**, and CLIP named **9/72**.
+The new PLY and shared silhouette reviews remain pending. S4 stays open.
 
 The milestone run of 2026-11-09 is kept below as history. See `memory/SESSION_LOG.md` for the day-by-day log and
 `docs/04-roadmap-and-risks.md` for what comes next.
@@ -116,14 +160,14 @@ Generated by `uv run world2 docs-sync` from `docs/results/*.acceptance.json`; do
 |---|---|---|---|---|
 | `M0.smoke_ok` | true · pass | true · pass | true · pass | not in scope |
 | `M0.smoke_minutes` | 81.78 · pass | 81.78 · pass | 81.78 · pass | not in scope |
-| `M0.check_green` | — · pending | — · pending | — · pending | not in scope |
+| `M0.check_green` | — · pending | true · pass | — · pending | not in scope |
 | `M1.psnr` | 27.63 · pass | 25.08 · pass | 31.87 · pass | not in scope |
 | `M1.ssim` | 0.9298 · pass | 0.802 · pass | 0.9375 · pass | not in scope |
 | `M1.ply_opens` | — · pending | true · pass | true · pass | not in scope |
 | `M1.colmap_position` | 0.0009841 · pass · via simroom | 0.0009841 · pass · via simroom | 0.0009841 · pass · via simroom | 0.0009841 · pass |
 | `M1.colmap_rotation` | 0.01668 · pass · via simroom | 0.01668 · pass · via simroom | 0.01668 · pass · via simroom | 0.01668 · pass |
-| `M1.resume_steps` | — · pending | — · pending | true · pass | not in scope |
-| `M1.resume_psnr` | — (ADR-023 shared-prefix; default —) · pending | — (ADR-023 shared-prefix; default —) · pending | 0.07464 (ADR-023 shared-prefix; default 0.1535) · exception | not in scope |
+| `M1.resume_steps` | — · pending | true · pass | true · pass | not in scope |
+| `M1.resume_psnr` | — (ADR-023 shared-prefix; default —) · pending | 0.03992 (ADR-023 shared-prefix; default 0.05946) · pass | 0.07464 (ADR-023 shared-prefix; default 0.1535) · exception | not in scope |
 | `M2.simroom_recovery` | 0.875 · pass · via simroom | 0.875 · pass · via simroom | 0.875 · pass · via simroom | 0.875 · pass |
 | `M2.named_objects` | 11 · pass | 28 · pass | 23 · pass | not in scope |
 | `M2.mask_iou` | 0.511 · pass | 0.5816 · pass | 0.5284 · pass | not in scope |
@@ -133,7 +177,7 @@ Generated by `uv run world2 docs-sync` from `docs/results/*.acceptance.json`; do
 | `M3.penetration` | 3.733e-05 · pass | 1.331e-05 · pass | 0.0001063 · pass | not in scope |
 | `M3.silhouette_alignment` | — · pending · via simroom | — · pending · via simroom | — · pending · via simroom | — · pending |
 | `M3.depth_alignment` | 0.01745 (ADR-024 dense-profile; default 0.02362) · exception · via simroom | 0.01745 (ADR-024 dense-profile; default 0.02362) · exception · via simroom | 0.01745 (ADR-024 dense-profile; default 0.02362) · exception · via simroom | 0.01745 (ADR-024 dense-profile; default 0.02362) · exception |
-| `M3.throughput` | — · pending | — · pending | 1.587 · pass | not in scope |
+| `M3.throughput` | — · pending | 1.405 · pass | 1.587 · pass | not in scope |
 | `M4.latent_gain` | 0.3798 · pass | 0.4438 · pass · legacy | 0.3501 · pass | not in scope |
 | `M4.pose_error` | 0.06706 · pass | 0.02784 · pass · legacy | 0.06521 · pass | not in scope |
 | `M4.planning` | 0 · fail | 1 · pass · 20 of 20 `planning.n_goals` · legacy | 1 · pass · 20 of 20 `planning.n_goals` | not in scope |
@@ -153,7 +197,7 @@ Generated by `uv run world2 docs-sync` from `docs/results/*.acceptance.json`; do
 | `S4.real_reloc_rotation` | 3.299 · pass · logged | not in scope | not in scope | not in scope |
 | `S4.scale_error` | not in scope | not in scope | not in scope | not in scope |
 | `S4.gpu_hours` | 2.254 · pass · logged | not in scope | not in scope | not in scope |
-| **Status** | **fail** · 16 pass · 1 fail · 6 pending · 1 exception · 9 not in scope | **pending** · 18 pass · 0 fail · 5 pending · 1 exception · 13 not in scope | **pending** · 23 pass · 0 fail · 2 pending · 2 exception · 5 not in scope | **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 34 not in scope |
+| **Status** | **fail** · 16 pass · 1 fail · 6 pending · 1 exception · 9 not in scope | **pending** · 22 pass · 0 fail · 1 pending · 1 exception · 13 not in scope | **pending** · 23 pass · 0 fail · 2 pending · 2 exception · 5 not in scope | **pending** · 3 pass · 0 fail · 1 pending · 1 exception · 34 not in scope |
 <!-- scoreboard:end -->
 
 ### 2026-11-09 milestone run (window split)

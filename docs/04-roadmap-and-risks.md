@@ -1,7 +1,7 @@
 # 04 — Roadmap, milestones and risks
 
 - **Status:** M0–M6 is the accepted historical plan. The owner set the capture priority on 2026-12-16. The release mapping below comes from [ADR-052](../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16). [ADR-053](../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16) sets the exit rules below, and the owner accepted both on 2026-12-16 ([ADR-054](../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)). No release has passed.
-- **Last updated:** 2026-12-17 (CI installs from `uv.lock`); 2026-12-16 (closure plan, ADR-054 rulings)
+- **Last updated:** 2026-12-19 (Garden verification and new SimRoom review evidence), 2026-12-18 (S4 rerun), 2026-12-17 (CI installs from `uv.lock`, phone repairs and paired edit report), 2026-12-16 (closure plan, ADR-054 rulings)
 
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `docs/05-prd.md`, `docs/specs/`, `memory/DECISIONS.md`, `memory/SESSION_LOG.md`
 
@@ -15,7 +15,7 @@ dataset used (ADR-027/028).
 
 | Release | Who does what | Evidence needed to advance |
 |---|---|---|
-| **v1.0 · One measured zone** | A trained operator delivers a stitched 360° installation with a scale check, private replay and coverage gaps. | Close S1–S5, including the separate [S4 phone control](specs/S4-phone-capture.md) and a paired A* edit report (FR-E8). Pass [S6](specs/S6-360-footage.md) independently. |
+| **v1.0 · One measured zone** | A trained operator delivers a stitched 360° installation with a scale check, private replay and coverage gaps. | Close S1–S5, including the separate [S4 phone control](specs/S4-phone-capture.md) and the [paired A* edit report](results/mipnerf360_room.edit-comparison.md) (FR-E8). Pass [S6](specs/S6-360-footage.md) independently. |
 | **v1.1 · Phone pilot** | Invited staff set up a [small site](05-prd.md#proposed-zone-definitions) by phone alone and check both baseline types. | Complete [S6b](specs/S6b-phone-at-scale.md), cross-site scale, edited-world latent planning (FR-E6) and carried work. Record the pilot decision, including a negative result. Expansion has a separate test below. |
 | **v2.0 · Explore sparse inputs** | Researchers test [few-view reconstruction](specs/S7-few-view-worlds.md) and [single-image completion](specs/S8-single-image-worlds.md). | Keep observed, unknown and generated regions distinguishable. Inferred content cannot confirm a site change. |
 
@@ -31,17 +31,34 @@ Logged rows need a disposition but do not decide a scene verdict. A separate P0 
 can still block release. ADR-054 rules on S4, FR-E3 and FR-C5. The other actions and stop rules below are proposed.
 All remain subject to existing permissions.
 
+The [Garden T4 verification](results/mipnerf360_garden.verification.md) closed the two
+restart checks and throughput. The independent and shared PSNR gaps were 0.05946 and
+0.03992 dB. The full workload used 1.40491 GPU-hours. The only pending binding row in
+the [Garden report](results/mipnerf360_garden.acceptance.json) is the shared silhouette review.
+
+The [t1218 run](results/living_room.t1218.md) reached all 20 goals with
+route guidance on both the r1218 panel and a fresh map. Direct commands
+did as well with fewer steps. One fresh finish had less than a micrometre
+to spare. The evidence covers C3 B (0.005, ADR-054 D2) in simulation.
+The default cut supplied no routes. The new PLY review remains pending
+by owner choice. The shared silhouette review also remains open. Preserve
+both reviews and the existing depth exception when comparing runs.
+
+The [r1218 comparison](results/living_room.r1218.md) passed restart quality,
+mask agreement, naming and planning. All 20 drives completed and 17 reached
+the goal under C3 B (0.005, ADR-054 D2). The new PLY review remains pending
+by owner choice. The shared silhouette review also remains open. Keep the
+earlier results below tied to their own reconstructions.
+
 | Scene | Open item | Binding or logged | Next action | Responsible role | Proposed stop rule |
 |---|---|---|---|---|---|
-| [`living_room`, stored](results/living_room.acceptance.json) | `M4.planning` failed with no episodes. `M1.ply_opens`, `M1.resume_steps`, `M1.resume_psnr` and `M3.throughput` pending, plus shared rows below. | Binding | Preserve the report. Match the original PLY to ADR-051. S4 stays in v1.0 (ADR-054), probably relying on the C3 B exception. Diagnose and fix both f1214 misses before requesting a new flat run on unchanged code. No run is authorized. | Evaluation lead | Keep S4 open until one run passes M1–M4, including 20 completed goals. Re-scoring makes planning pending and credits only the original PLY. |
-| [f1214](results/living_room.campaign.json) | `M1.resume_psnr` failed at 0.33380 dB, limit 0.10 | Binding | Locate the first divergent operation on shared-prefix restarts. | Reconstruction engineer | Stop before a repeat until explained. Require every ADR-023 gap within limit. |
-| f1214 | `M2.mask_iou` failed at 0.49436, minimum 0.50 | Binding | Compare fitted and exported boxes, especially support changes to 39 and 76. | Proxy engineer | Keep the miss until the reported median meets the minimum. |
+| [`living_room`, stored](results/living_room.acceptance.json) | `M4.planning` failed with no episodes. `M1.ply_opens`, `M1.resume_steps`, `M1.resume_psnr` and `M3.throughput` pending, plus shared rows below. | Binding | Preserve the report. Match the original PLY to ADR-051. S4 stays in v1.0 (ADR-054), probably relying on the C3 B exception. The [17 December component checks](results/living_room.repair.md) cleared both f1214 misses. A full flat run on unchanged code would need separate authorization. | Evaluation lead | Keep S4 open until one run passes M1–M4, including 20 completed goals. Re-scoring makes planning pending and credits only the original PLY. |
+| [f1214](results/living_room.campaign.json) | `M1.resume_psnr` failed at 0.33380 dB, limit 0.10 | Binding | The [T4 trace](results/living_room.repair.md#the-first-divergent-operation) first differed in the SSIM product convolution backward pass at step 2,001. Repaired gaps were zero. | Reconstruction engineer | Require every ADR-023 gap within limit on the same chain. |
+| f1214 | `M2.mask_iou` failed at 0.49436, minimum 0.50 | Binding | [Fit vs export](results/living_room.repair.md#fitted-versus-exported-boxes) fell from 0.49436 to 0.47215. Both reached 0.55904 on the old splat and 0.53420 on the new one. | Proxy engineer | Keep f1214 unchanged. Verify the median and object support on any new chain. |
 | f1214 | `M1.ply_opens` pending by owner choice | Binding | Request a decision on the exact rebuilt file if reconsidered. | Project owner | Pending without its own matching attestation. The original approval covers different bytes. |
-| [Garden](results/mipnerf360_garden.acceptance.json) | `M1.resume_steps` and `M1.resume_psnr` pending | Binding | Obtain garden restart evidence under ADR-023. | Reconstruction engineer | Require equal final steps, exact restoration and all gaps ≤ 0.10 dB. |
-| Garden | `M3.throughput` pending | Binding | Verify the garden workload and allocation record. | Evaluation engineer | Require 1,000 × 64 frames within 4 GPU-hours. No credit from another scene. |
-| All scenes, including f1214 | `M3.silhouette_alignment` pending | Binding | Review [direct SimRoom discrepancies](results/simroom.silhouette.json) and the evidence hash. | Owner and reviewer | Pending until the matching ADR-051 attestation. Depth cannot substitute. |
-| [Room](results/mipnerf360_room.acceptance.json), garden, stored phone and f1214 | `M0.check_green` pending | Binding | Match local `make check-record` and CI to a clean release commit. | Maintainer | Stop on a stale SHA or missing check. [SimRoom](results/simroom.acceptance.json) excludes M0. |
-| Room | `S3.locality_psnr` failed at 37.81 dB against 40 dB `[estimate]` | Logged | Inspect the worst view and report the miss under S3-A10. | Edit engineer | Disclosure satisfies the reporting option. FR-E3 stays open until the inspection is recorded. Without a cheap fix, ADR-054 accepts a documented exception. |
+| All scenes | `M3.silhouette_alignment` pending | Binding | Review the [new direct comparison and hash](results/simroom.md#direct-silhouette-review) with its [64 saved frames](results/simroom.silhouette-surfaces.json). | Owner and reviewer | Pending until the matching ADR-051 attestation. Depth cannot substitute. |
+| [Room](results/mipnerf360_room.acceptance.json), stored phone and f1214 | `M0.check_green` pending | Binding | Match local `make check-record` and CI to a clean release commit. | Maintainer | Stop on a stale SHA or missing check. [SimRoom](results/simroom.acceptance.json) excludes M0. |
+| Room | `S3.locality_psnr` failed at 37.81 dB against 40 dB `[estimate]` | Logged | Retain the [view 8 finding](results/mipnerf360_room.edit-comparison.md#worst-view-fr-e3). | Edit engineer | ADR-054 D6 covers this demo only. Better separation and visibility remain open. |
 | Room | `M4.blocked_motion` pending, S2 exit `open` | Logged | Keep the default. Report the shortfall with the ADR-054 exception. | Planning lead and owner | No further S2 run for v1.0. FR-C5 has an accepted exception. The ceiling counts session wall hours (2.2444 of 4.0). |
 | Stored phone, f1214 | `S4.real_reloc_position` failed as stored, pending on re-score and candidate | Logged | Review the rendered control before attributing error to photos. | Evaluation engineer | S4-A9 allows a reported miss. Keep the position target unresolved while the control misses (ADR-048). |
 | Room and stored `living_room` | `M2.settle_displacement` failed on room. The stored phone report has no row. Re-scoring would give `fail` (1.4886 m, object 51). | Logged, non-binding | Inspect object support on both scenes. | Simulation engineer | Preserve the stored verdicts. Displacement alone does not block release. |
@@ -60,8 +77,8 @@ same openings, width errors and effort. Reconsider the 360°-first assumption if
 advantage is unclear. This cannot replace the full v1.1 comparison. A new living-room walk needs
 permission, measured camera height and an independent length ([Q11](05-prd.md#11-open-questions)).
 Review S6 independently of S4. A result relying on C3 B is credited under
-the ADR-054 exception and must name it. Before relying on the FR-E8 report, run the CPU study
-of grid resolution and inflation at door widths.
+the ADR-054 exception and must name it. The [CPU doorway study](results/door-width.md) preceded
+the [FR-E8 report](results/mipnerf360_room.edit-comparison.md). The planner is unchanged.
 
 #### 3. v1.1 · Compare installations
 

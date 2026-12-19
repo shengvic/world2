@@ -1,0 +1,777 @@
+{
+  "after_review_sha256": "4d79216fb690ffbfb3ff0f36dfdcae884c2ed92f8800b96e4d931d422232521f",
+  "before_program_sha256": "6599252873e53185c60939a95e56ff10d2a810c23add5ae1fed5fac8064d241c",
+  "before_review_sha256": "b8211d9b66afb4f9ab18a84e226f19b2db488702848e800f99a93494884fb756",
+  "before_runs_sha256": "a9cc38395b9060e6e41678a204de992c5a9ab1e416ff0c870b791b073c7ad44d",
+  "fresh": {
+    "exact": 45,
+    "mask_errors": 731,
+    "median_iou": 0.9923444976076555,
+    "missed": 0,
+    "object_frames": 209,
+    "pooled_iou": 0.9903906825113051,
+    "spurious": 0,
+    "worst_iou": 0.8
+  },
+  "held_out": {
+    "after": {
+      "exact": 6,
+      "mask_errors": 424,
+      "median_iou": 0.9917695473251029,
+      "missed": 0,
+      "object_frames": 117,
+      "pooled_iou": 0.9916491048391862,
+      "spurious": 0,
+      "worst_iou": 0.8888888888888888
+    },
+    "before": {
+      "exact": 0,
+      "mask_errors": 16205,
+      "median_iou": 0.7490019734562601,
+      "missed": 4,
+      "object_frames": 120,
+      "pooled_iou": 0.7401587428846308,
+      "spurious": 0,
+      "worst_iou": 0.0
+    },
+    "camera_sha256": "3e26af6088e88b032a37b958101f8b11aef6f0775357aa5989e39422c3f7d4e6",
+    "n_views": 24
+  },
+  "original_poses": {
+    "binary_mask_pixels": 1572864,
+    "by_class": {
+      "bed": {
+        "all_geometry": {
+          "exact": 0,
+          "mask_errors": 643,
+          "median_iou": 0.8979591836734694,
+          "missed": 0,
+          "object_frames": 37,
+          "pooled_iou": 0.8879790940766551,
+          "spurious": 0,
+          "worst_iou": 0.6666666666666666
+        },
+        "both": {
+          "exact": 11,
+          "mask_errors": 43,
+          "median_iou": 0.9923664122137404,
+          "missed": 0,
+          "object_frames": 37,
+          "pooled_iou": 0.9924402250351617,
+          "spurious": 0,
+          "worst_iou": 0.5
+        },
+        "cabinet_desk_only": {
+          "exact": 0,
+          "mask_errors": 2026,
+          "median_iou": 0.6934306569343066,
+          "missed": 0,
+          "object_frames": 37,
+          "pooled_iou": 0.6968880909634949,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "original": {
+          "exact": 0,
+          "mask_errors": 2026,
+          "median_iou": 0.6934306569343066,
+          "missed": 0,
+          "object_frames": 37,
+          "pooled_iou": 0.6968880909634949,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "ownership_only": {
+          "exact": 0,
+          "mask_errors": 1604,
+          "median_iou": 0.7209302325581395,
+          "missed": 0,
+          "object_frames": 37,
+          "pooled_iou": 0.7613450379407827,
+          "spurious": 0,
+          "worst_iou": 0.0
+        }
+      },
+      "box": {
+        "all_geometry": {
+          "exact": 0,
+          "mask_errors": 658,
+          "median_iou": 0.7427272727272727,
+          "missed": 0,
+          "object_frames": 30,
+          "pooled_iou": 0.7358490566037735,
+          "spurious": 0,
+          "worst_iou": 0.125
+        },
+        "both": {
+          "exact": 14,
+          "mask_errors": 28,
+          "median_iou": 0.9905448717948718,
+          "missed": 0,
+          "object_frames": 30,
+          "pooled_iou": 0.9877622377622378,
+          "spurious": 0,
+          "worst_iou": 0.2
+        },
+        "cabinet_desk_only": {
+          "exact": 0,
+          "mask_errors": 1217,
+          "median_iou": 0.5719193770041228,
+          "missed": 0,
+          "object_frames": 30,
+          "pooled_iou": 0.5817869415807561,
+          "spurious": 1,
+          "worst_iou": 0.0
+        },
+        "original": {
+          "exact": 0,
+          "mask_errors": 1217,
+          "median_iou": 0.5719193770041228,
+          "missed": 0,
+          "object_frames": 30,
+          "pooled_iou": 0.5817869415807561,
+          "spurious": 1,
+          "worst_iou": 0.0
+        },
+        "ownership_only": {
+          "exact": 0,
+          "mask_errors": 805,
+          "median_iou": 0.7102272727272727,
+          "missed": 0,
+          "object_frames": 30,
+          "pooled_iou": 0.7141335227272727,
+          "spurious": 1,
+          "worst_iou": 0.0
+        }
+      },
+      "cabinet": {
+        "all_geometry": {
+          "exact": 0,
+          "mask_errors": 490,
+          "median_iou": 0.932512161927376,
+          "missed": 0,
+          "object_frames": 14,
+          "pooled_iou": 0.9216,
+          "spurious": 0,
+          "worst_iou": 0.25
+        },
+        "both": {
+          "exact": 0,
+          "mask_errors": 73,
+          "median_iou": 0.9917763157894737,
+          "missed": 0,
+          "object_frames": 15,
+          "pooled_iou": 0.9883591133790464,
+          "spurious": 1,
+          "worst_iou": 0.0
+        },
+        "cabinet_desk_only": {
+          "exact": 0,
+          "mask_errors": 483,
+          "median_iou": 0.9283366773160595,
+          "missed": 0,
+          "object_frames": 14,
+          "pooled_iou": 0.9224967907573812,
+          "spurious": 0,
+          "worst_iou": 0.25
+        },
+        "original": {
+          "exact": 0,
+          "mask_errors": 3476,
+          "median_iou": 0.23214285714285715,
+          "missed": 5,
+          "object_frames": 19,
+          "pooled_iou": 0.6231978319783198,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "ownership_only": {
+          "exact": 0,
+          "mask_errors": 3064,
+          "median_iou": 0.49361702127659574,
+          "missed": 4,
+          "object_frames": 19,
+          "pooled_iou": 0.6689357104267963,
+          "spurious": 0,
+          "worst_iou": 0.0
+        }
+      },
+      "chair": {
+        "all_geometry": {
+          "exact": 0,
+          "mask_errors": 931,
+          "median_iou": 0.9282296650717703,
+          "missed": 0,
+          "object_frames": 31,
+          "pooled_iou": 0.9177489177489178,
+          "spurious": 0,
+          "worst_iou": 0.35106382978723405
+        },
+        "both": {
+          "exact": 0,
+          "mask_errors": 195,
+          "median_iou": 0.9915254237288136,
+          "missed": 0,
+          "object_frames": 31,
+          "pooled_iou": 0.9828072650326221,
+          "spurious": 0,
+          "worst_iou": 0.6692913385826772
+        },
+        "cabinet_desk_only": {
+          "exact": 0,
+          "mask_errors": 2639,
+          "median_iou": 0.8413284132841329,
+          "missed": 2,
+          "object_frames": 33,
+          "pooled_iou": 0.7932790224032586,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "original": {
+          "exact": 0,
+          "mask_errors": 2890,
+          "median_iou": 0.8228571428571428,
+          "missed": 2,
+          "object_frames": 33,
+          "pooled_iou": 0.7746061456871003,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "ownership_only": {
+          "exact": 0,
+          "mask_errors": 2220,
+          "median_iou": 0.8742393509127789,
+          "missed": 2,
+          "object_frames": 33,
+          "pooled_iou": 0.8276129833825128,
+          "spurious": 0,
+          "worst_iou": 0.0
+        }
+      },
+      "desk": {
+        "all_geometry": {
+          "exact": 0,
+          "mask_errors": 458,
+          "median_iou": 0.24695121951219512,
+          "missed": 0,
+          "object_frames": 22,
+          "pooled_iou": 0.4961496149614962,
+          "spurious": 0,
+          "worst_iou": 0.1
+        },
+        "both": {
+          "exact": 8,
+          "mask_errors": 26,
+          "median_iou": 0.9788649706457926,
+          "missed": 0,
+          "object_frames": 22,
+          "pooled_iou": 0.9714912280701754,
+          "spurious": 0,
+          "worst_iou": 0.9230769230769231
+        },
+        "cabinet_desk_only": {
+          "exact": 0,
+          "mask_errors": 789,
+          "median_iou": 0.15031347962382446,
+          "missed": 2,
+          "object_frames": 24,
+          "pooled_iou": 0.324486301369863,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "original": {
+          "exact": 0,
+          "mask_errors": 963,
+          "median_iou": 0.13333333333333333,
+          "missed": 1,
+          "object_frames": 23,
+          "pooled_iou": 0.31066571224051537,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "ownership_only": {
+          "exact": 0,
+          "mask_errors": 667,
+          "median_iou": 0.527027027027027,
+          "missed": 1,
+          "object_frames": 23,
+          "pooled_iou": 0.5456403269754768,
+          "spurious": 0,
+          "worst_iou": 0.0
+        }
+      },
+      "sofa": {
+        "all_geometry": {
+          "exact": 6,
+          "mask_errors": 468,
+          "median_iou": 0.9688259109311741,
+          "missed": 0,
+          "object_frames": 26,
+          "pooled_iou": 0.9793878000440431,
+          "spurious": 0,
+          "worst_iou": 0.6559633027522935
+        },
+        "both": {
+          "exact": 7,
+          "mask_errors": 206,
+          "median_iou": 0.9871047275020786,
+          "missed": 0,
+          "object_frames": 26,
+          "pooled_iou": 0.9909748083242059,
+          "spurious": 0,
+          "worst_iou": 0.8904109589041096
+        },
+        "cabinet_desk_only": {
+          "exact": 3,
+          "mask_errors": 3111,
+          "median_iou": 0.477207095709571,
+          "missed": 0,
+          "object_frames": 26,
+          "pooled_iou": 0.8753605769230769,
+          "spurious": 0,
+          "worst_iou": 0.24166666666666667
+        },
+        "original": {
+          "exact": 3,
+          "mask_errors": 3111,
+          "median_iou": 0.477207095709571,
+          "missed": 0,
+          "object_frames": 26,
+          "pooled_iou": 0.8753605769230769,
+          "spurious": 0,
+          "worst_iou": 0.24166666666666667
+        },
+        "ownership_only": {
+          "exact": 3,
+          "mask_errors": 2647,
+          "median_iou": 0.477207095709571,
+          "missed": 0,
+          "object_frames": 26,
+          "pooled_iou": 0.8940309860282637,
+          "spurious": 0,
+          "worst_iou": 0.35106382978723405
+        }
+      },
+      "table": {
+        "all_geometry": {
+          "exact": 0,
+          "mask_errors": 950,
+          "median_iou": 0.938557737260402,
+          "missed": 0,
+          "object_frames": 40,
+          "pooled_iou": 0.9349804941482445,
+          "spurious": 0,
+          "worst_iou": 0.7829457364341085
+        },
+        "both": {
+          "exact": 5,
+          "mask_errors": 106,
+          "median_iou": 0.9945349484823169,
+          "missed": 0,
+          "object_frames": 40,
+          "pooled_iou": 0.992749658002736,
+          "spurious": 0,
+          "worst_iou": 0.9767441860465116
+        },
+        "cabinet_desk_only": {
+          "exact": 0,
+          "mask_errors": 3886,
+          "median_iou": 0.7961432506887053,
+          "missed": 1,
+          "object_frames": 41,
+          "pooled_iou": 0.7787393953197062,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "original": {
+          "exact": 0,
+          "mask_errors": 3886,
+          "median_iou": 0.7961432506887053,
+          "missed": 1,
+          "object_frames": 41,
+          "pooled_iou": 0.7787393953197062,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "ownership_only": {
+          "exact": 0,
+          "mask_errors": 3062,
+          "median_iou": 0.8422459893048129,
+          "missed": 1,
+          "object_frames": 41,
+          "pooled_iou": 0.825844613809578,
+          "spurious": 0,
+          "worst_iou": 0.0
+        }
+      },
+      "trash_bin": {
+        "all_geometry": {
+          "exact": 0,
+          "mask_errors": 427,
+          "median_iou": 0.7058823529411765,
+          "missed": 3,
+          "object_frames": 13,
+          "pooled_iou": 0.772145144076841,
+          "spurious": 1,
+          "worst_iou": 0.0
+        },
+        "both": {
+          "exact": 3,
+          "mask_errors": 15,
+          "median_iou": 0.9928473049591455,
+          "missed": 0,
+          "object_frames": 12,
+          "pooled_iou": 0.9915014164305949,
+          "spurious": 0,
+          "worst_iou": 0.6
+        },
+        "cabinet_desk_only": {
+          "exact": 1,
+          "mask_errors": 594,
+          "median_iou": 0.6512711864406779,
+          "missed": 4,
+          "object_frames": 14,
+          "pooled_iou": 0.7186167693036476,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "original": {
+          "exact": 1,
+          "mask_errors": 607,
+          "median_iou": 0.6486775818639798,
+          "missed": 4,
+          "object_frames": 14,
+          "pooled_iou": 0.7142184557438794,
+          "spurious": 0,
+          "worst_iou": 0.0
+        },
+        "ownership_only": {
+          "exact": 0,
+          "mask_errors": 573,
+          "median_iou": 0.682890855457227,
+          "missed": 2,
+          "object_frames": 14,
+          "pooled_iou": 0.7370353373106929,
+          "spurious": 0,
+          "worst_iou": 0.0
+        }
+      }
+    },
+    "frames": 64,
+    "largest_original_errors": {
+      "cabinet": {
+        "frame": 1,
+        "mask_errors": 774,
+        "rollout": "r00002"
+      },
+      "desk": {
+        "frame": 15,
+        "mask_errors": 64,
+        "rollout": "r00000"
+      }
+    },
+    "results": {
+      "all_geometry": {
+        "exact": 6,
+        "mask_errors": 5025,
+        "median_iou": 0.9166666666666666,
+        "missed": 3,
+        "object_frames": 213,
+        "pooled_iou": 0.9237469460841591,
+        "spurious": 1,
+        "worst_iou": 0.0
+      },
+      "both": {
+        "exact": 48,
+        "mask_errors": 692,
+        "median_iou": 0.9918200408997955,
+        "missed": 0,
+        "object_frames": 213,
+        "pooled_iou": 0.9894690386693248,
+        "spurious": 1,
+        "worst_iou": 0.0
+      },
+      "cabinet_desk_only": {
+        "exact": 4,
+        "mask_errors": 14745,
+        "median_iou": 0.6907894736842105,
+        "missed": 9,
+        "object_frames": 219,
+        "pooled_iou": 0.8017985321396887,
+        "spurious": 1,
+        "worst_iou": 0.0
+      },
+      "original": {
+        "exact": 4,
+        "mask_errors": 18176,
+        "median_iou": 0.6714285714285714,
+        "missed": 13,
+        "object_frames": 223,
+        "pooled_iou": 0.7660294780202098,
+        "spurious": 1,
+        "worst_iou": 0.0
+      },
+      "ownership_only": {
+        "exact": 3,
+        "mask_errors": 14642,
+        "median_iou": 0.7375886524822695,
+        "missed": 10,
+        "object_frames": 223,
+        "pooled_iou": 0.8119879812013663,
+        "spurious": 1,
+        "worst_iou": 0.0
+      }
+    }
+  },
+  "ownership": {
+    "after": {
+      "architecture_assigned": 0,
+      "correct": 1000,
+      "recovered_in_excluded_band": 379,
+      "unassigned": 0,
+      "wrong_object": 0
+    },
+    "before": {
+      "architecture_assigned": 0,
+      "correct": 583,
+      "recovered_in_excluded_band": 0,
+      "unassigned": 401,
+      "wrong_object": 16
+    },
+    "changed_labels": 417,
+    "object_samples": 1000,
+    "objects": {
+      "bed": {
+        "after_correct": 268,
+        "after_iou_3d": 0.9990284414780727,
+        "after_size_m": [
+          2.0,
+          1.6,
+          0.5002332329750061
+        ],
+        "before_correct": 150,
+        "before_iou_3d": 0.786492987266622,
+        "before_size_m": [
+          2.0609336560384146,
+          1.6059049111890324,
+          0.5571638956069946
+        ],
+        "excluded": 116,
+        "id": 0,
+        "points": 268,
+        "reference_size_m": [
+          2.0,
+          1.6,
+          0.5
+        ]
+      },
+      "box": {
+        "after_correct": 24,
+        "after_iou_3d": 0.9937441732736462,
+        "after_size_m": [
+          0.4,
+          0.4,
+          0.4
+        ],
+        "before_correct": 10,
+        "before_iou_3d": 0.5398375457834202,
+        "before_size_m": [
+          0.5397713381052018,
+          0.38775310086703907,
+          0.4564096781611443
+        ],
+        "excluded": 12,
+        "id": 6,
+        "points": 24,
+        "reference_size_m": [
+          0.4,
+          0.4,
+          0.4
+        ]
+      },
+      "cabinet": {
+        "after_correct": 150,
+        "after_iou_3d": 0.9933624052452307,
+        "after_size_m": [
+          0.8,
+          0.5012603998184204,
+          1.8
+        ],
+        "before_correct": 100,
+        "before_iou_3d": 0.6106286877005206,
+        "before_size_m": [
+          0.7848688712120055,
+          0.575803959131241,
+          1.9807244760990144
+        ],
+        "excluded": 50,
+        "id": 2,
+        "points": 150,
+        "reference_size_m": [
+          0.8,
+          0.5,
+          1.8
+        ]
+      },
+      "chair": {
+        "after_correct": 78,
+        "after_iou_3d": 0.9948505138136423,
+        "after_size_m": [
+          0.49903447773005105,
+          0.4991047117511981,
+          0.8991559743881226
+        ],
+        "before_correct": 45,
+        "before_iou_3d": 0.7008097553301913,
+        "before_size_m": [
+          0.5528107774233849,
+          0.5557034485456366,
+          0.991064688205719
+        ],
+        "excluded": 21,
+        "id": 5,
+        "points": 78,
+        "reference_size_m": [
+          0.5,
+          0.5,
+          0.9
+        ]
+      },
+      "desk": {
+        "after_correct": 144,
+        "after_iou_3d": 0.9949719991283176,
+        "after_size_m": [
+          1.4000000000000001,
+          0.7010106444358826,
+          0.751285046339035
+        ],
+        "before_correct": 72,
+        "before_iou_3d": 0.582119036045394,
+        "before_size_m": [
+          1.2332302243709565,
+          0.9399728901386261,
+          0.8439647117853164
+        ],
+        "excluded": 50,
+        "id": 3,
+        "points": 144,
+        "reference_size_m": [
+          1.4,
+          0.7,
+          0.75
+        ]
+      },
+      "sofa": {
+        "after_correct": 202,
+        "after_iou_3d": 0.9966763075154345,
+        "after_size_m": [
+          1.8,
+          0.9005942940711975,
+          0.8
+        ],
+        "before_correct": 129,
+        "before_iou_3d": 0.7401094766137999,
+        "before_size_m": [
+          1.9866915691494944,
+          0.8176397949457167,
+          0.8828170219659807
+        ],
+        "excluded": 73,
+        "id": 1,
+        "points": 202,
+        "reference_size_m": [
+          1.8,
+          0.9,
+          0.8
+        ]
+      },
+      "table": {
+        "after_correct": 110,
+        "after_iou_3d": 0.998355549356072,
+        "after_size_m": [
+          1.0,
+          1.0,
+          0.4500710070133209
+        ],
+        "before_correct": 65,
+        "before_iou_3d": 0.7182985143241386,
+        "before_size_m": [
+          1.1058393039939152,
+          1.1081747779098483,
+          0.4971999847888947
+        ],
+        "excluded": 45,
+        "id": 4,
+        "points": 110,
+        "reference_size_m": [
+          1.0,
+          1.0,
+          0.45
+        ]
+      },
+      "trash_bin": {
+        "after_correct": 24,
+        "after_iou_3d": 0.9820952414062212,
+        "after_size_m": [
+          0.298421710729599,
+          0.30031031370162964,
+          0.4
+        ],
+        "before_correct": 12,
+        "before_iou_3d": 0.48818183484336125,
+        "before_size_m": [
+          0.32961167752742765,
+          0.3188096487522127,
+          0.4417378130555153
+        ],
+        "excluded": 12,
+        "id": 7,
+        "points": 24,
+        "reference_size_m": [
+          0.3,
+          0.3,
+          0.4
+        ]
+      }
+    },
+    "room_samples": 5022
+  },
+  "proxy": {
+    "after": {
+      "mask_agreement_median": 0.6825409639291542,
+      "mask_agreement_median_before": 0.6978396437148309,
+      "mask_agreement_median_exported": 0.6825409639291542,
+      "n_dynamic": 2,
+      "recovered_frac": 1.0,
+      "sim_sanity": {
+        "deterministic": true,
+        "max_penetration": 1.3312698587092386e-05,
+        "max_speed": 5.979329306915525e-11,
+        "moved": {
+          "5": 1.3312698013199238e-05,
+          "7": 1.3312698593962088e-05
+        },
+        "n_dynamic": 2,
+        "ok": true
+      }
+    },
+    "before": {
+      "mask_agreement_median": 0.7812835355596652,
+      "mask_agreement_median_before": 0.6978396437148309,
+      "mask_agreement_median_exported": 0.7812835355596652,
+      "n_dynamic": 1,
+      "recovered_frac": 0.875,
+      "sim_sanity": {
+        "deterministic": true,
+        "max_penetration": 1.3312698677492296e-05,
+        "max_speed": 7.634695852154198e-11,
+        "moved": {
+          "7": 1.3312699423578932e-05
+        },
+        "n_dynamic": 1,
+        "ok": true
+      }
+    }
+  },
+  "schema": "world2.simroom-surfaces/1"
+}

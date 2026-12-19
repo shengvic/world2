@@ -632,6 +632,21 @@ def _resume_run(ws: Workspace, args: list[str], budget: TimeBudget) -> tuple[dic
     return load_json(d / "real-reloc.json"), load_json(d / "manifest.json")["diagnostics"]["resume"]
 
 
+@pytest.mark.slow
+def test_depth_stage_uses_complement_and_rejects_grid_cache(
+    tmp_path: Path, stage_ws: Workspace, stage_out: tuple[dict[str, Any], Path]
+) -> None:
+    ws = _resume_ws(tmp_path, stage_ws, stage_out)
+    args = ["min_frames=1", "search=sift_depth", "exclude_evenly_spaced=1"]
+    result, resume = _resume_run(ws, args, TimeBudget())
+    assert resume["n_cached"] == 0 and resume["rejected"]
+    assert result["frame_indices"] == [1] and result["n_done"] == 1
+    assert result["config"]["search"] == "sift_depth"
+    assert all("alignment" in result["arms"][arm]["per_frame"][0] for arm in ARMS)
+    again, reuse = _resume_run(ws, args, TimeBudget())
+    assert reuse["n_cached"] == 1 and again["arms"] == result["arms"]
+
+
 @pytest.mark.slow  # the stage fixtures (stage_ws, stage_out) take > 1 s to set up
 def test_record_states_what_it_was_made_on(stage_ws: Workspace, stage_out: tuple[dict[str, Any], Path]) -> None:
     """Provenance, added to `world2.real-reloc/1`: the chosen indices, the renderer's settings, the recon settings

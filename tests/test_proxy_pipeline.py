@@ -10,6 +10,23 @@ from world2.proxy.refine import GeometricRefiner, proxy_mask_agreement
 from world2.proxy.segment import load_masks, save_masks
 
 
+def test_lift_breaks_equal_size_ties_by_root() -> None:
+    from world2.common.camera import Camera
+    from world2.proxy.segment import ViewMasks
+    from world2.recon.gaussians import GaussianSet
+
+    sizes = np.arange(20) % 3 + 1
+    labels = np.repeat(np.arange(len(sizes)), sizes)
+    cam = Camera("front", len(labels), 1, 1, 1, 0.5, 0.5, np.eye(3), np.zeros(3))
+    xyz = np.column_stack((np.arange(len(labels)), np.zeros(len(labels)), np.ones(len(labels))))
+    gs = GaussianSet.from_points(xyz, np.ones_like(xyz))
+    view = ViewMasks(cam.name, labels[None].astype(np.int16))
+    result = lift_masks(gs, [view], [cam], min_views=1, min_gaussians=1)
+    ranked = sorted(range(len(sizes)), key=lambda i: (-sizes[i], i))
+    assert [g.members for g in result.groups] == [[(cam.name, i)] for i in ranked]
+    np.testing.assert_array_equal(result.object_ids, np.argsort(ranked)[labels])
+
+
 def _lift(rendered):  # type: ignore[no-untyped-def]
     room = rendered.room
     excl = architecture_mask(room.gaussians.means.numpy(), room.program.room, 0.2)
@@ -248,3 +265,85 @@ def test_box_iou_and_masks_io(tmp_path, rendered) -> None:  # type: ignore[no-un
         "box",
     }
     assert isinstance(SceneProgram.model_validate(rendered.room.program.model_dump()), SceneProgram)
+
+
+def test_support_is_checked_before_export_against_the_actual_masks() -> None:
+    from world2.common.camera import Camera
+    from world2.proxy.refine import box_silhouette, settle_with_masks
+    from world2.proxy.segment import ViewMasks
+
+    table = _box(4, (1.4, 1.1, 0.75), (0.0, 0.0, 0.375), "static")
+    book = _box(9, (0.3, 0.3, 0.2), (0.2, 0.1, 0.95))
+    program = SceneProgram(objects=[table, book])
+    cam = Camera.look_at("side", (0, -2, 1.0), (0, 0, 0.9), 240, 180)
+    for z, accepted in ((0.95, False), (0.85, True)):
+        mask = box_silhouette(cam, np.asarray(book.bbox_size()), np.array([0.2, 0.1, z]), 0.0)
+        assert mask is not None
+        views = [ViewMasks(cam.name, np.where(mask, 1, -1))]
+        result, counts, checks = settle_with_masks(program, views, [cam], {book.id: [(cam.name, 1)]})
+        assert len(checks) == 1 and checks[0]["accepted"] is accepted
+        assert counts["supported"] == int(accepted)
+        assert counts["fixed_unsupported"] == int(not accepted)
+        assert result[1].pose.pos[2] == pytest.approx(z)
+        assert result[1].mobility == ("dynamic" if accepted else "static")
+        assert result[1].id == book.id and book.pose.pos[2] == 0.95
+    # No observations means no evidence against an otherwise valid physical contact.
+    result, counts, checks = settle_with_masks(program, [], [], {})
+    assert not checks and counts["supported"] == 1
+    assert result[1].pose.pos[2] == pytest.approx(0.85)
+
+
+def test_rejected_support_does_not_move_the_support_for_another_box() -> None:
+    from world2.proxy.objects import settle_mobility
+
+    floor_box = _box(1, (1, 1, 0.5), (0, 0, 0.25), "static")
+    middle = _box(2, (0.6, 0.6, 0.3), (0, 0, 0.75))
+    upper = _box(3, (0.2, 0.2, 0.2), (0, 0, 1.08))
+    result, counts = settle_mobility([upper, middle, floor_box], accept_support=lambda o, proposed: o.id != 2)
+    assert counts["supported"] == counts["fixed_unsupported"] == 1
+    assert result[1].pose.pos[2] == 0.75
+    assert result[2].pose.pos[2] == pytest.approx(1.0)
+
+
+def test_bounded_refinement_recovers_height_and_keeps_floor_contacts() -> None:
+    from world2.common.camera import Camera
+    from world2.proxy.refine import box_silhouette
+    from world2.proxy.segment import ViewMasks
+
+    cams = [
+        Camera.look_at(str(i), eye, (0, 0, 0.6), 240, 180)
+        for i, eye in enumerate(((0, -2, 0.6), (2, 0, 0.6), (0, 2, 1.4)))
+    ]
+    for bottom in (0.0, 0.5):
+        box = _box(5, (0.5, 0.45, 0.4), (0, 0, bottom + 0.2))
+        views = []
+        for cam in cams:
+            mask = box_silhouette(cam, np.asarray(box.bbox_size()), np.array([0, 0, bottom + 0.3]), 0.0)
+            assert mask is not None
+            views.append(ViewMasks(cam.name, np.where(mask, 1, -1)))
+        refined, reports = GeometricRefiner(fit_bottom=True, max_shift=0.12).refine(
+            SceneProgram(objects=[box]), views, cams, {box.id: [(c.name, 1) for c in cams]}
+        )
+        obj = refined.objects[0]
+        assert reports[0].iou_after > reports[0].iou_before
+        z = obj.pose.pos[2] - obj.bbox_size()[2] / 2
+        if bottom:
+            assert bottom < z <= bottom + 0.12
+        else:
+            assert z == pytest.approx(0)
+        assert np.all(np.abs(np.asarray(obj.pose.pos[:2])) <= 0.12)
+
+
+def test_fit_cannot_improve_by_losing_a_camera() -> None:
+    from world2.common.camera import Camera
+    from world2.proxy.refine import box_silhouette
+
+    box = _box(1, (0.4, 0.5, 0.6), (0, 0, 0.3))
+    good = Camera.look_at("good", (0, -2, 0.3), (0, 0, 0.3), 64, 48)
+    bad = Camera.look_at("bad", (0, -2, 0.3), (0, -3, 0.3), 64, 48)
+    mask = box_silhouette(good, np.asarray(box.bbox_size()), np.asarray(box.pose.pos), 0.0)
+    assert mask is not None
+    params = np.array([0, 0, 0, *box.bbox_size()])
+    targets, cams = {"good": mask, "bad": mask}, {"good": good, "bad": bad}
+    assert GeometricRefiner()._score(params, box, targets, cams) == 1.0
+    assert GeometricRefiner(fit_bottom=True)._score(np.append(params, 0), box, targets, cams) == 0.5

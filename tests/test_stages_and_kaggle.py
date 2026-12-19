@@ -204,6 +204,13 @@ def test_capture_and_proxy_stages_end_to_end(tmp_path: Path, monkeypatch: pytest
     masks = load_npz(ws.artifacts / "proxy" / "simroom" / "masks.npz")
     assert prox5["n_views_used"] == 5 and len(masks) == 5 and prox5["n_views_total"] == 8
     assert prox5["mask_agreement_median"] is not None and len(prox5["per_object_iou"]) == prox5["n_objects"]
+    assert prox5["mask_agreement_geometry"] == "fitted"
+    assert prox5["mask_agreement_median_before"] is not None and prox5["mask_agreement_median_exported"] is not None
+    assert (
+        prox5["per_object_iou_before"].keys()
+        == prox5["per_object_iou"].keys()
+        == prox5["per_object_iou_exported"].keys()
+    )
     assert prox5["layout"] == "room" and prox5["n_walls"] == 4 and prox5["floor_area_m2"] == 30.0
     # the open layout on the same capture: floor polygon from the dense floor Gaussians, no walls
     ws_open = Workspace(tmp_path / "open")

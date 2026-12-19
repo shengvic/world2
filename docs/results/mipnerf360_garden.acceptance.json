@@ -2,8 +2,8 @@
   "counts": {
     "exception": 1,
     "fail": 0,
-    "pass": 18,
-    "pending": 5
+    "pass": 22,
+    "pending": 1
   },
   "gates": [
     {
@@ -50,18 +50,17 @@
         "comparator": "==",
         "evidence": {
           "key": "all_green",
-          "sha256": "382fc9c39820a5dad71d11a8441c0e5cedaee43e659a4873e6c4f175c37572d1",
+          "sha256": "81c1780ec55f8caf31318085c08db7e2f210613b31786f85f6f1271a6b7460ae",
           "source": "check_record"
         },
-        "passes": null,
-        "reason": "record is of commit f977b87c0f7fb63a914855fc2dbeed634538815b, HEAD is 1f834ebd1d37f63392e15622f5d79a3046b0c1b2",
+        "passes": true,
         "threshold": true,
-        "value": null
+        "value": true
       },
       "exception": null,
       "id": "M0.check_green",
       "split": null,
-      "status": "pending"
+      "status": "pass"
     },
     {
       "binding": true,
@@ -170,38 +169,40 @@
       "default": {
         "comparator": "==",
         "evidence": {
+          "base": "repo",
+          "kernel": "shengruan/world2-resume-garden-g1219",
           "keys": [
             "resume.full_steps",
             "resume.resumed_steps",
             "resume.noop_steps"
           ],
           "reduce": "all_equal",
-          "sha256": null,
+          "sha256": "a6edcb2f7da77d5df513f1122d9c93b4fd9f2c2ddd33b4700bc02b42c8226176",
           "source": "recon_resume"
         },
-        "passes": null,
-        "reason": "source recon_resume is not in the evidence map of mipnerf360_garden",
+        "passes": true,
         "threshold": true,
-        "value": null
+        "value": true
       },
       "exception": null,
       "id": "M1.resume_steps",
       "split": null,
-      "status": "pending"
+      "status": "pass"
     },
     {
       "binding": true,
       "default": {
         "comparator": "<=",
         "evidence": {
+          "base": "repo",
+          "kernel": "shengruan/world2-resume-garden-g1219",
           "key": "resume.psnr_delta_db",
-          "sha256": null,
+          "sha256": "a6edcb2f7da77d5df513f1122d9c93b4fd9f2c2ddd33b4700bc02b42c8226176",
           "source": "recon_resume"
         },
-        "passes": null,
-        "reason": "source recon_resume is not in the evidence map of mipnerf360_garden",
+        "passes": true,
         "threshold": 0.1,
-        "value": null
+        "value": 0.059456586837768555
       },
       "exception": {
         "adr": "ADR-023",
@@ -210,89 +211,95 @@
           {
             "comparator": "==",
             "evidence": {
+              "base": "repo",
+              "kernel": "shengruan/world2-resume-garden-g1219",
               "key": "shared_prefix_sha256_verified",
               "reduce": "is_sha256",
-              "sha256": null,
+              "sha256": "a6edcb2f7da77d5df513f1122d9c93b4fd9f2c2ddd33b4700bc02b42c8226176",
               "source": "gpu_diagnostic_audit"
             },
-            "passes": null,
-            "reason": "source gpu_diagnostic_audit is not in the evidence map of mipnerf360_garden",
+            "passes": true,
             "text": "restart twice from a byte-identical copy of its step-2,000 checkpoint",
             "threshold": true,
-            "value": null
+            "value": true
           },
           {
             "comparator": "==",
             "evidence": {
+              "base": "repo",
+              "kernel": "shengruan/world2-resume-garden-g1219",
               "key": "restore_state_reports.resume-a.exact",
-              "sha256": null,
+              "sha256": "a6edcb2f7da77d5df513f1122d9c93b4fd9f2c2ddd33b4700bc02b42c8226176",
               "source": "gpu_diagnostic_audit"
             },
-            "passes": null,
-            "reason": "source gpu_diagnostic_audit is not in the evidence map of mipnerf360_garden",
+            "passes": true,
             "text": "exact restoration of optimizer, schedule, strategy and RNG state (restart A)",
             "threshold": true,
-            "value": null
+            "value": true
           },
           {
             "comparator": "==",
             "evidence": {
+              "base": "repo",
+              "kernel": "shengruan/world2-resume-garden-g1219",
               "key": "restore_state_reports.resume-b.exact",
-              "sha256": null,
+              "sha256": "a6edcb2f7da77d5df513f1122d9c93b4fd9f2c2ddd33b4700bc02b42c8226176",
               "source": "gpu_diagnostic_audit"
             },
-            "passes": null,
-            "reason": "source gpu_diagnostic_audit is not in the evidence map of mipnerf360_garden",
+            "passes": true,
             "text": "exact restoration of optimizer, schedule, strategy and RNG state (restart B)",
             "threshold": true,
-            "value": null
+            "value": true
           },
           {
             "comparator": ">",
             "evidence": {
+              "base": "repo",
+              "kernel": "shengruan/world2-resume-garden-g1219",
               "key": "steps_all",
-              "sha256": null,
+              "sha256": "a6edcb2f7da77d5df513f1122d9c93b4fd9f2c2ddd33b4700bc02b42c8226176",
               "source": "gpu_diagnostic_audit"
             },
-            "passes": null,
-            "reason": "source gpu_diagnostic_audit is not in the evidence map of mipnerf360_garden",
+            "passes": true,
             "text": "the same final step count, past the step-2,000 restart",
             "threshold": 2000.0,
-            "value": null
+            "value": 7000
           },
           {
             "comparator": "==",
             "evidence": {
+              "base": "repo",
+              "kernel": "shengruan/world2-resume-garden-g1219",
               "key": "same_eval_cameras_and_configs",
-              "sha256": null,
+              "sha256": "a6edcb2f7da77d5df513f1122d9c93b4fd9f2c2ddd33b4700bc02b42c8226176",
               "source": "gpu_diagnostic_audit"
             },
-            "passes": null,
-            "reason": "source gpu_diagnostic_audit is not in the evidence map of mipnerf360_garden",
+            "passes": true,
             "text": "the same evaluation cameras and configuration for the three runs",
             "threshold": true,
-            "value": null
+            "value": true
           }
         ],
         "evidence": {
+          "base": "repo",
+          "kernel": "shengruan/world2-resume-garden-g1219",
           "keys": [
             "paired_psnr_differences_db.full_vs_resume-a",
             "paired_psnr_differences_db.full_vs_resume-b",
             "paired_psnr_differences_db.resume-a_vs_resume-b"
           ],
           "reduce": "max",
-          "sha256": null,
+          "sha256": "a6edcb2f7da77d5df513f1122d9c93b4fd9f2c2ddd33b4700bc02b42c8226176",
           "source": "gpu_diagnostic_audit"
         },
-        "passes": null,
+        "passes": true,
         "protocol": "shared-prefix",
-        "reason": "source gpu_diagnostic_audit is not in the evidence map of mipnerf360_garden",
         "threshold": 0.1,
-        "value": null
+        "value": 0.039920806884765625
       },
       "id": "M1.resume_psnr",
       "split": null,
-      "status": "pending"
+      "status": "pass"
     },
     {
       "binding": true,
@@ -495,19 +502,20 @@
       "default": {
         "comparator": "<=",
         "evidence": {
+          "base": "repo",
+          "kernel": "shengruan/world2-throughput-garden-g1219",
           "key": "allocated_gpu_hours",
-          "sha256": null,
+          "sha256": "415492b5648ee2ef457487279f93d26f38679c4b5ad6b8ec2812647bbc922b06",
           "source": "throughput_verification"
         },
-        "passes": null,
-        "reason": "source throughput_verification is not in the evidence map of mipnerf360_garden",
+        "passes": true,
         "threshold": 4.0,
-        "value": null
+        "value": 1.4049127949608697
       },
       "exception": null,
       "id": "M3.throughput",
       "split": null,
-      "status": "pending"
+      "status": "pass"
     },
     {
       "binding": true,
@@ -642,9 +650,9 @@
     }
   ],
   "generated": {
-    "commit": "1f834ebd1d37f63392e15622f5d79a3046b0c1b2",
+    "commit": "da9bd4454a2f7ea9d7aaf5b78dfe9bba7d286274",
     "dirty": true,
-    "when": "2026-12-14T15:54:05+00:00"
+    "when": "2026-12-19T10:45:26+00:00"
   },
   "not_in_scope": [
     {
