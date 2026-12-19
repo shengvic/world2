@@ -3524,3 +3524,16 @@ and keep the new PLY review pending.
   C3 B exception at 0.005 (ADR-054 D2). Added negative controls for other scenes,
   thresholds, mask settings and disagreement with the recorded configuration.
   Left the archived t1218 results and both pending owner decisions unchanged.
+
+## 2026-12-19 — Python 3.11 mask typing
+
+- [CI on 7aae737](https://github.com/shengvic/world2/actions/runs/50513246646)
+  exposed a NumPy 2.4.6 type error on Python 3.11 after the local Python 3.13 check
+  passed. Reproduced it with the locked 3.11 environment. Reducing the two subpixel
+  axes always leaves a 2D mask. Make that array return explicit without a type ignore.
+- Python 3.11 mypy then passed all 137 modules. Before and after the change, the
+  same 90 synthetic views on NumPy 2.4.6 had identical image bytes, mask bytes and
+  excluded fractions. The 12 JPEGs, 12 PNG masks and `views.json` from the MP4
+  control also matched the original export byte for byte.
+- The private CPU check of `7aae737` passed all 94 extraction tests. The second
+  job used only the pinned synthetic input and no GPU. No visual review status changed.

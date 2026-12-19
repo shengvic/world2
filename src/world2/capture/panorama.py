@@ -124,5 +124,6 @@ def cut_views(panorama: np.ndarray, layout: ViewLayout, mask: MaskSettings = Mas
             invalid = cone | (distance <= math.radians(width / 2))
         if samples > 1:
             crop = cv2.resize(crop, (size, size), interpolation=cv2.INTER_AREA)
-            invalid = invalid.reshape(size, samples, size, samples).any(axis=(1, 3))
+            # Keep the two image axes explicit. NumPy 2.4 types any() as also allowing a scalar.
+            invalid = np.asarray(invalid.reshape(size, samples, size, samples).any(axis=(1, 3)))
         yield CutView(crop, ~invalid, yaw, pitch, f, f, size / 2, size / 2)
