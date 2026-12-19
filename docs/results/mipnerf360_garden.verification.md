@@ -68,8 +68,10 @@ proxy, which predates the directional colour correction in ADR-050. No training 
 ## Scope
 
 Re-scoring the previous inputs first isolated the three changes made by these jobs.
-The [existing CI run](https://github.com/shengvic/world2/actions/runs/49969083114) accounts
+The [original CI run](https://github.com/shengvic/world2/actions/runs/49969083114) accounts
 for the fourth new pass since 14 December. It covers the clean base commit `da9bd44`.
+The current report uses [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556) at `03414bbc591b`.
+The gate outcomes are unchanged. SimRoom recovery now reads 8/8 from the proxy used for silhouette comparison.
 The GPU jobs used a worktree snapshot with local changes. The original reconstruction metrics,
 legacy M4 split and PLY attestation remain tied to the earlier artifacts. No new PLY was
 reviewed or approved. The pending phone PLY review is unchanged.

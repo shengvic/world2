@@ -50,7 +50,7 @@
         "comparator": "==",
         "evidence": {
           "key": "all_green",
-          "sha256": "81c1780ec55f8caf31318085c08db7e2f210613b31786f85f6f1271a6b7460ae",
+          "sha256": "f38246c9abd6ed163adf01f78015377668ea07cc5ebbda77c06901352a25f8e3",
           "source": "check_record"
         },
         "passes": true,
@@ -306,13 +306,14 @@
       "default": {
         "comparator": ">=",
         "evidence": {
-          "key": "gates.object_recovery.value",
-          "sha256": "0288dd18f2915c8eea67fe0df867317905f2863d59ff0d0e048475f9fbed94dd",
-          "source": "synthetic_acceptance"
+          "base": "repo",
+          "key": "proxy.after.recovered_frac",
+          "sha256": "fcfa39f9ad233fe9f03e76ed2308f4442831ebe2ab30fb305de258960201b46c",
+          "source": "surface_comparison"
         },
         "passes": true,
         "threshold": 0.8,
-        "value": 0.875
+        "value": 1.0
       },
       "exception": null,
       "id": "M2.simroom_recovery",
@@ -650,9 +651,9 @@
     }
   ],
   "generated": {
-    "commit": "da9bd4454a2f7ea9d7aaf5b78dfe9bba7d286274",
-    "dirty": true,
-    "when": "2026-12-19T10:45:26+00:00"
+    "commit": "03414bbc591b8202b25eab3a9c69024601c53933",
+    "dirty": false,
+    "when": "2026-12-19T17:46:39+00:00"
   },
   "not_in_scope": [
     {

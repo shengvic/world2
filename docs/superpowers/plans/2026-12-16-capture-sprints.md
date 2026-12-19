@@ -2,7 +2,7 @@
 
 > **For agentic workers** — Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` when implementation is requested. Track each step with its checkbox.
 
-**Status** — Proposed execution plan. **Last updated** — 2026-12-16 (release review). **Related** — [Roadmap](../../04-roadmap-and-risks.md#what-happens-next) · [ADR-052](../../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16)
+**Status** — Sprint 1 verified on synthetic data. The remaining sprints are proposed. **Last updated** — 2026-12-19. **Related** — [Roadmap](../../04-roadmap-and-risks.md#what-happens-next) · [ADR-052](../../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16)
 
 **Goal** — Under [ADR-054](../../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16), install one measured zone internally for the project owner. Then test phone-only setup and maintenance at [small sites](../../05-prd.md#proposed-zone-definitions).
 
@@ -16,17 +16,22 @@
 
 Sprint numbers below describe delivery order. S4, S6 and S6b are product spec IDs. These five sprints have different workloads. Estimate field time after rehearsal and pilot design.
 
-| Sprint and plan | Ready to start? | Evidence required to finish |
+| Sprint and plan | Status | Evidence required to finish |
 |---|---|---|
-| [1 · Ingest a panorama](2026-12-16-s6-installation.md#sprint-1) | Yes, with synthetic data | S6-A1–A3. Detect projection, compare each crop with a direct render, reproduce the same frame names and `views.json`. |
-| [2 · Separate training and validation](2026-12-16-s6-installation.md#sprint-2) | Test design now. Integrate after Sprint 1 defines the source ID. | S6-A5, A6 and the grouping and mask cases of A13. Zero shared panorama IDs. Changing a masked pixel leaves losses and scores unchanged. |
+| [1 · Ingest a panorama](2026-12-16-s6-installation.md#sprint-1) | Passed on [synthetic inputs](../../specs/S6-360-footage.md#63-cutting-views) | S6-A1–A3. Detect projection, compare each crop with a direct render, reproduce the same frame names and `views.json`. |
+| [2 · Separate training and validation](2026-12-16-s6-installation.md#sprint-2) | Ready for synthetic tests using the export digest and decoder index. | S6-A5, A6 and the grouping and mask cases of A13. Zero shared panorama IDs. Changing a masked pixel leaves losses and scores unchanged. |
 | [3 · Register and measure](2026-12-16-s6-installation.md#sprint-3) | Synthetic geometry can proceed. Real rehearsal needs Q11. | S6-A4, A7–A9 and CPU parts of A11 and A13. Preserve flat output. Inspect an authorized capture-only rehearsal. Only then consider a separately authorized small comparison before the full S6 run. |
 | [4 · Deliver one measured zone](2026-12-16-s6-installation.md#sprint-4) | Blocked for field execution | S6-A10–A12 and A14. Verify M1–M4, scale, opening claims, compute, coverage gaps, effort, cost, replay and private approval against one revision. Recheck all fourteen criteria. |
 | [5 · Test the phone workflow](2026-12-16-s6b-phone-pilot.md) | Fixture work can start after the site record stabilizes. Field work remains gated. | S6b-A1–A8, FR-F4/F5 and FR-E6. Verify the full paired comparison, a separate phone-only site, reviewed changes and rollback. Complete the matched pilot and record the decision. |
 
-**What exists today** — The PRD defines the release decisions. S6 and S6b specify product behavior, required evidence and build order. The current preflight rejects 2:1 candidates. The current reconstruction dataset splits by image index. No integrated spherical run or guided phone pilot has passed. Every checkbox in these three documents is prospective.
+**Current state.** The [Sprint 1 implementation](2026-12-16-s6-installation.md#sprint-1)
+routes projection first and records deterministic crops, masks and original source identities.
+The flat trainer still splits by image index. No real spherical installation or guided phone
+pilot has passed. The synthetic check for these two modules does not qualify the general
+validation worker below.
 
-**Next work package** — Specify the Sprint 1 source identity and write the failing routing and split tests. Prepare private CPU validation in parallel. Start with the small synthetic fixture. No new field data or GPU session is needed to design these tests.
+**Next work package** — Test whole-panorama splits and masked losses before integrating
+spherical training. Keep the real walk subject to Q11.
 
 ## Global constraints
 

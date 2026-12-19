@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1170" height="986" viewBox="0 0 1170 986" role="img" aria-labelledby="simroom-direct-title simroom-direct-desc">
+<title id="simroom-direct-title">Where SimRoom object outlines differ</title>
+<desc id="simroom-direct-desc">At the same camera poses the reconstructed and simulated masks share four of five pixels for the distant desk, 660 of 682 for the nearer desk and 961 of 970 for the cabinet.</desc>
+<metadata>simroom.silhouette-surfaces.json SHA-256 4d79216fb690ffbfb3ff0f36dfdcae884c2ed92f8800b96e4d931d422232521f</metadata>
+<rect width="100%" height="100%" fill="#f8faf9"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="36" y="36" font-size="13" fill="#006e6c" font-weight="700" letter-spacing="1.4">WORLD2   /   SIMROOM     •     DIRECT REVIEW     /     19 DEC 2026</text>
+<text x="35" y="81" font-size="34" fill="#152d33" font-weight="700">Where the two room models differ</text>
+<text x="36" y="114" font-size="18" fill="#405b61" font-weight="400">The saved mask shows the reconstructed object. The proxy mask shows its collision shape from the same camera.</text>
+<rect x="36" y="135" width="16" height="16" fill="#006e6c" rx="2"/>
+<text x="60" y="149" font-size="16" fill="#152d33" font-weight="600" >Both masks</text>
+<rect x="203" y="135" width="16" height="16" fill="#cb6818" rx="2"/>
+<text x="227" y="149" font-size="16" fill="#152d33" font-weight="600" >Proxy only</text>
+<rect x="348" y="135" width="16" height="16" fill="#924779" rx="2"/>
+<text x="372" y="149" font-size="16" fill="#152d33" font-weight="600" >Saved only</text>
+<text x="1132" y="149" font-size="15" fill="#405b61" font-weight="400" text-anchor="end">Each square represents one pixel.</text>
+<rect x="36" y="171" width="1096" height="1" fill="#b2cbcd" />
+<rect x="482" y="135" width="16" height="16" fill="#becfd2"/>
+<text x="506" y="149" font-size="16" fill="#152d33" font-weight="600">Other objects</text>
+<text x="296" y="205" font-size="19" fill="#154659" font-weight="700">Saved mask</text>
+<text x="586" y="205" font-size="19" fill="#154659" font-weight="700">Proxy mask</text>
+<text x="876" y="205" font-size="19" fill="#154659" font-weight="700">Overlap</text>
+<text x="36" y="245" font-size="15" fill="#405b61" font-weight="600">Lowest overlap</text>
+<text x="35" y="280" font-size="26" fill="#152d33" font-weight="700">Distant desk</text>
+<text x="36" y="308" font-size="17" fill="#405b61" font-weight="400">Rollout 2  ·  frame 1</text>
+<text x="36" y="350" font-size="21" fill="#154659" font-weight="700">4 of 5 pixels agree</text>
+<text x="36" y="379" font-size="16" fill="#152d33" font-weight="500">1 saved only</text>
+<text x="36" y="414" font-size="15" fill="#405b61" font-weight="400">Crop  ·  8 × 6 pixels</text>
+<rect x="296" y="224" width="256" height="192" fill="#e3edee"/>
+<g transform="translate(296,224)" shape-rendering="crispEdges" data-run="2" data-frame="1" data-object="3" data-col="0" data-area="47,0,8,6,32">
+<path d="M64 0h128v32h-128ZM128 32h32v32h-32Z" fill="#006e6c"/>
+<path d="M192 0h64v32h-64ZM160 32h96v32h-96ZM160 64h96v32h-96ZM160 96h96v32h-96ZM128 128h128v32h-128ZM160 160h96v32h-96Z" fill="#becfd2"/>
+<path d="M32 0v192M64 0v192M96 0v192M128 0v192M160 0v192M192 0v192M224 0v192M0 32h256M0 64h256M0 96h256M0 128h256M0 160h256" stroke="#fff" stroke-opacity="0.72" fill="none"/>
+</g>
+<text x="296" y="442" font-size="16" fill="#405b61" font-weight="500">5 pixels</text>
+<rect x="586" y="224" width="256" height="192" fill="#e3edee"/>
+<g transform="translate(586,224)" shape-rendering="crispEdges" data-run="2" data-frame="1" data-object="3" data-col="1" data-area="47,0,8,6,32">
+<path d="M64 0h128v32h-128Z" fill="#006e6c"/>
+<path d="M192 0h64v32h-64ZM160 32h96v32h-96ZM160 64h96v32h-96ZM160 96h96v32h-96ZM160 128h96v32h-96ZM160 160h96v32h-96Z" fill="#becfd2"/>
+<path d="M32 0v192M64 0v192M96 0v192M128 0v192M160 0v192M192 0v192M224 0v192M0 32h256M0 64h256M0 96h256M0 128h256M0 160h256" stroke="#fff" stroke-opacity="0.72" fill="none"/>
+</g>
+<text x="586" y="442" font-size="16" fill="#405b61" font-weight="500">4 pixels</text>
+<rect x="876" y="224" width="256" height="192" fill="#e3edee"/>
+<g transform="translate(876,224)" shape-rendering="crispEdges" data-run="2" data-frame="1" data-object="3" data-col="2" data-area="47,0,8,6,32">
+<path d="M64 0h128v32h-128Z" fill="#006e6c"/>
+<path d="M128 32h32v32h-32Z" fill="#924779"/>
+<path d="M32 0v192M64 0v192M96 0v192M128 0v192M160 0v192M192 0v192M224 0v192M0 32h256M0 64h256M0 96h256M0 128h256M0 160h256" stroke="#fff" stroke-opacity="0.72" fill="none"/>
+</g>
+<text x="876" y="442" font-size="16" fill="#154659" font-weight="700">IoU 0.800</text>
+<rect x="36" y="457" width="1096" height="1" fill="#c5d7d8"/>
+<text x="36" y="493" font-size="15" fill="#405b61" font-weight="600">Most differing pixels</text>
+<text x="35" y="528" font-size="26" fill="#152d33" font-weight="700">Nearby desk</text>
+<text x="36" y="556" font-size="17" fill="#405b61" font-weight="400">Rollout 1  ·  frame 7</text>
+<text x="36" y="598" font-size="21" fill="#154659" font-weight="700">660 of 682 pixels agree</text>
+<text x="36" y="627" font-size="16" fill="#152d33" font-weight="500">22 proxy only</text>
+<text x="36" y="662" font-size="15" fill="#405b61" font-weight="400">Crop  ·  42 × 32 pixels</text>
+<rect x="298" y="472" width="252" height="192" fill="#e3edee"/>
+<g transform="translate(298,472)" shape-rendering="crispEdges" data-run="1" data-frame="7" data-object="3" data-col="0" data-area="0,6,42,32,6">
+<path d="M174 0h78v6h-78ZM168 6h84v6h-84ZM162 12h90v6h-90ZM156 18h96v6h-96ZM156 24h96v6h-96ZM156 30h96v6h-96ZM156 36h96v6h-96ZM156 42h96v6h-96ZM162 48h90v6h-90ZM162 54h90v6h-90ZM162 60h90v6h-90ZM156 66h96v6h-96ZM156 72h96v6h-96ZM156 78h96v6h-96ZM156 84h96v6h-96ZM156 90h96v6h-96ZM156 96h96v6h-96ZM156 102h96v6h-96ZM156 108h96v6h-96ZM156 114h96v6h-96ZM156 120h96v6h-96ZM156 126h96v6h-96ZM156 132h96v6h-96ZM156 138h96v6h-96ZM156 144h96v6h-96ZM162 150h90v6h-90ZM168 156h84v6h-84ZM198 162h54v6h-54Z" fill="#becfd2"/>
+<path d="M0 12h60v6h-60ZM0 18h84v6h-84ZM0 24h114v6h-114ZM0 30h138v6h-138ZM0 36h156v6h-156ZM0 42h156v6h-156ZM0 48h162v6h-162ZM0 54h162v6h-162ZM0 60h162v6h-162ZM0 66h156v6h-156ZM0 72h156v6h-156ZM0 78h156v6h-156ZM0 84h156v6h-156ZM0 90h156v6h-156ZM0 96h156v6h-156ZM0 102h156v6h-156ZM0 108h156v6h-156ZM0 114h156v6h-156ZM0 120h156v6h-156ZM0 126h156v6h-156ZM0 132h156v6h-156ZM0 138h156v6h-156ZM0 144h150v6h-150ZM0 150h138v6h-138ZM0 156h132v6h-132ZM0 162h120v6h-120ZM0 168h108v6h-108ZM0 174h90v6h-90Z" fill="#006e6c"/>
+</g>
+<text x="298" y="690" font-size="16" fill="#405b61" font-weight="500">660 pixels</text>
+<rect x="588" y="472" width="252" height="192" fill="#e3edee"/>
+<g transform="translate(588,472)" shape-rendering="crispEdges" data-run="1" data-frame="7" data-object="3" data-col="1" data-area="0,6,42,32,6">
+<path d="M174 0h78v6h-78ZM168 6h84v6h-84ZM162 12h90v6h-90ZM156 18h96v6h-96ZM156 24h96v6h-96ZM156 30h96v6h-96ZM156 36h96v6h-96ZM162 42h90v6h-90ZM162 48h90v6h-90ZM162 54h90v6h-90ZM162 60h90v6h-90ZM162 66h90v6h-90ZM162 72h90v6h-90ZM162 78h90v6h-90ZM156 84h96v6h-96ZM156 90h96v6h-96ZM156 96h96v6h-96ZM156 102h96v6h-96ZM156 108h96v6h-96ZM156 114h96v6h-96ZM156 120h96v6h-96ZM156 126h96v6h-96ZM156 132h96v6h-96ZM156 138h96v6h-96ZM156 144h96v6h-96ZM162 150h90v6h-90ZM168 156h84v6h-84ZM198 162h54v6h-54Z" fill="#becfd2"/>
+<path d="M0 6h24v6h-24ZM0 12h72v6h-72ZM0 18h96v6h-96ZM0 24h120v6h-120ZM0 30h138v6h-138ZM0 36h156v6h-156ZM0 42h162v6h-162ZM0 48h162v6h-162ZM0 54h162v6h-162ZM0 60h162v6h-162ZM0 66h162v6h-162ZM0 72h162v6h-162ZM0 78h162v6h-162ZM0 84h156v6h-156ZM0 90h156v6h-156ZM0 96h156v6h-156ZM0 102h156v6h-156ZM0 108h156v6h-156ZM0 114h156v6h-156ZM0 120h156v6h-156ZM0 126h156v6h-156ZM0 132h156v6h-156ZM0 138h156v6h-156ZM0 144h150v6h-150ZM0 150h144v6h-144ZM0 156h132v6h-132ZM0 162h126v6h-126ZM0 168h114v6h-114ZM0 174h96v6h-96ZM0 180h30v6h-30Z" fill="#006e6c"/>
+</g>
+<text x="588" y="690" font-size="16" fill="#405b61" font-weight="500">682 pixels</text>
+<rect x="878" y="472" width="252" height="192" fill="#e3edee"/>
+<g transform="translate(878,472)" shape-rendering="crispEdges" data-run="1" data-frame="7" data-object="3" data-col="2" data-area="0,6,42,32,6">
+<path d="M0 6h24v6h-24ZM60 12h12v6h-12ZM84 18h12v6h-12ZM114 24h6v6h-6ZM156 42h6v6h-6ZM156 66h6v6h-6ZM156 72h6v6h-6ZM156 78h6v6h-6ZM138 150h6v6h-6ZM120 162h6v6h-6ZM108 168h6v6h-6ZM90 174h6v6h-6ZM0 180h30v6h-30Z" fill="#cb6818"/>
+<path d="M0 12h60v6h-60ZM0 18h84v6h-84ZM0 24h114v6h-114ZM0 30h138v6h-138ZM0 36h156v6h-156ZM0 42h156v6h-156ZM0 48h162v6h-162ZM0 54h162v6h-162ZM0 60h162v6h-162ZM0 66h156v6h-156ZM0 72h156v6h-156ZM0 78h156v6h-156ZM0 84h156v6h-156ZM0 90h156v6h-156ZM0 96h156v6h-156ZM0 102h156v6h-156ZM0 108h156v6h-156ZM0 114h156v6h-156ZM0 120h156v6h-156ZM0 126h156v6h-156ZM0 132h156v6h-156ZM0 138h156v6h-156ZM0 144h150v6h-150ZM0 150h138v6h-138ZM0 156h132v6h-132ZM0 162h120v6h-120ZM0 168h108v6h-108ZM0 174h90v6h-90Z" fill="#006e6c"/>
+</g>
+<text x="878" y="690" font-size="16" fill="#154659" font-weight="700">IoU 0.968</text>
+<rect x="36" y="705" width="1096" height="1" fill="#c5d7d8"/>
+<text x="36" y="741" font-size="15" fill="#405b61" font-weight="600">Largest cabinet difference</text>
+<text x="35" y="776" font-size="26" fill="#152d33" font-weight="700">Cabinet</text>
+<text x="36" y="804" font-size="17" fill="#405b61" font-weight="400">Rollout 2  ·  frame 10</text>
+<text x="36" y="846" font-size="21" fill="#154659" font-weight="700">961 of 970 pixels agree</text>
+<text x="36" y="875" font-size="16" fill="#152d33" font-weight="500">3 saved only  ·  6 proxy only</text>
+<text x="36" y="910" font-size="15" fill="#405b61" font-weight="400">Full frame  ·  64 × 48 pixels</text>
+<rect x="296" y="720" width="256" height="192" fill="#e3edee"/>
+<g transform="translate(296,720)" shape-rendering="crispEdges" data-run="2" data-frame="10" data-object="2" data-col="0" data-area="0,0,64,48,4">
+<path d="M0 0h72v4h-72ZM0 4h72v4h-72ZM0 8h72v4h-72ZM0 12h72v4h-72ZM0 16h72v4h-72ZM0 20h76v4h-76ZM0 24h76v4h-76ZM0 28h76v4h-76ZM0 32h76v4h-76ZM0 36h76v4h-76ZM0 40h76v4h-76ZM0 44h76v4h-76ZM0 48h80v4h-80ZM0 52h80v4h-80ZM0 56h80v4h-80ZM0 60h80v4h-80ZM0 64h80v4h-80ZM0 68h80v4h-80ZM0 72h80v4h-80ZM0 76h80v4h-80ZM0 80h80v4h-80ZM0 84h80v4h-80ZM0 88h80v4h-80ZM0 92h80v4h-80ZM0 96h84v4h-84ZM0 100h84v4h-84ZM0 104h84v4h-84ZM0 108h84v4h-84ZM0 112h84v4h-84ZM0 116h84v4h-84ZM0 120h84v4h-84ZM0 124h84v4h-84ZM0 128h84v4h-84ZM0 132h88v4h-88ZM0 136h88v4h-88ZM0 140h88v4h-88ZM0 144h88v4h-88ZM0 148h92v4h-92ZM0 152h92v4h-92ZM0 156h88v4h-88ZM0 160h88v4h-88ZM0 164h88v4h-88ZM0 168h84v4h-84ZM0 172h80v4h-80ZM0 176h76v4h-76ZM0 180h72v4h-72ZM0 184h68v4h-68ZM0 188h68v4h-68Z" fill="#006e6c"/>
+<path d="M164 16h56v4h-56ZM156 20h68v4h-68ZM156 24h68v4h-68ZM156 28h68v4h-68ZM152 32h68v4h-68ZM152 36h68v4h-68ZM152 40h68v4h-68ZM152 44h68v4h-68ZM152 48h64v4h-64ZM220 48h8v4h-8ZM152 52h104v4h-104ZM152 56h104v4h-104ZM120 60h4v4h-4ZM152 60h104v4h-104ZM108 64h36v4h-36ZM176 64h80v4h-80ZM104 68h44v4h-44ZM204 68h52v4h-52ZM100 72h52v4h-52ZM204 72h52v4h-52ZM96 76h56v4h-56ZM204 76h52v4h-52ZM96 80h56v4h-56ZM208 80h48v4h-48ZM96 84h56v4h-56ZM208 84h48v4h-48ZM96 88h56v4h-56ZM208 88h48v4h-48ZM96 92h56v4h-56ZM208 92h48v4h-48ZM100 96h48v4h-48ZM208 96h48v4h-48ZM100 100h44v4h-44ZM208 100h48v4h-48ZM108 104h8v4h-8ZM208 104h48v4h-48ZM208 108h48v4h-48ZM216 112h40v4h-40ZM236 116h20v4h-20Z" fill="#becfd2"/>
+</g>
+<text x="296" y="938" font-size="16" fill="#405b61" font-weight="500">964 pixels</text>
+<rect x="586" y="720" width="256" height="192" fill="#e3edee"/>
+<g transform="translate(586,720)" shape-rendering="crispEdges" data-run="2" data-frame="10" data-object="2" data-col="1" data-area="0,0,64,48,4">
+<path d="M0 0h72v4h-72ZM0 4h72v4h-72ZM0 8h72v4h-72ZM0 12h72v4h-72ZM0 16h76v4h-76ZM0 20h76v4h-76ZM0 24h76v4h-76ZM0 28h76v4h-76ZM0 32h76v4h-76ZM0 36h76v4h-76ZM0 40h76v4h-76ZM0 44h80v4h-80ZM0 48h80v4h-80ZM0 52h80v4h-80ZM0 56h80v4h-80ZM0 60h80v4h-80ZM0 64h80v4h-80ZM0 68h80v4h-80ZM0 72h80v4h-80ZM0 76h80v4h-80ZM0 80h80v4h-80ZM0 84h84v4h-84ZM0 88h84v4h-84ZM0 92h84v4h-84ZM0 96h84v4h-84ZM0 100h84v4h-84ZM0 104h84v4h-84ZM0 108h84v4h-84ZM0 112h84v4h-84ZM0 116h84v4h-84ZM0 120h84v4h-84ZM0 124h84v4h-84ZM0 128h88v4h-88ZM0 132h88v4h-88ZM0 136h88v4h-88ZM0 140h88v4h-88ZM0 144h88v4h-88ZM0 148h88v4h-88ZM0 152h92v4h-92ZM0 156h88v4h-88ZM0 160h88v4h-88ZM0 164h84v4h-84ZM0 168h84v4h-84ZM0 172h80v4h-80ZM0 176h76v4h-76ZM0 180h72v4h-72ZM0 184h68v4h-68ZM0 188h64v4h-64Z" fill="#006e6c"/>
+<path d="M164 16h56v4h-56ZM156 20h68v4h-68ZM156 24h68v4h-68ZM152 28h72v4h-72ZM152 32h68v4h-68ZM152 36h68v4h-68ZM152 40h68v4h-68ZM152 44h68v4h-68ZM152 48h64v4h-64ZM220 48h8v4h-8ZM152 52h104v4h-104ZM152 56h104v4h-104ZM120 60h4v4h-4ZM152 60h104v4h-104ZM108 64h36v4h-36ZM176 64h80v4h-80ZM104 68h44v4h-44ZM204 68h52v4h-52ZM100 72h52v4h-52ZM204 72h52v4h-52ZM96 76h56v4h-56ZM204 76h52v4h-52ZM96 80h56v4h-56ZM204 80h52v4h-52ZM96 84h56v4h-56ZM208 84h48v4h-48ZM96 88h56v4h-56ZM208 88h48v4h-48ZM96 92h56v4h-56ZM208 92h48v4h-48ZM100 96h48v4h-48ZM208 96h48v4h-48ZM100 100h44v4h-44ZM208 100h48v4h-48ZM108 104h8v4h-8ZM208 104h48v4h-48ZM208 108h48v4h-48ZM216 112h40v4h-40ZM236 116h20v4h-20Z" fill="#becfd2"/>
+</g>
+<text x="586" y="938" font-size="16" fill="#405b61" font-weight="500">967 pixels</text>
+<rect x="876" y="720" width="256" height="192" fill="#e3edee"/>
+<g transform="translate(876,720)" shape-rendering="crispEdges" data-run="2" data-frame="10" data-object="2" data-col="2" data-area="0,0,64,48,4">
+<path d="M0 0h72v4h-72ZM0 4h72v4h-72ZM0 8h72v4h-72ZM0 12h72v4h-72ZM0 16h72v4h-72ZM0 20h76v4h-76ZM0 24h76v4h-76ZM0 28h76v4h-76ZM0 32h76v4h-76ZM0 36h76v4h-76ZM0 40h76v4h-76ZM0 44h76v4h-76ZM0 48h80v4h-80ZM0 52h80v4h-80ZM0 56h80v4h-80ZM0 60h80v4h-80ZM0 64h80v4h-80ZM0 68h80v4h-80ZM0 72h80v4h-80ZM0 76h80v4h-80ZM0 80h80v4h-80ZM0 84h80v4h-80ZM0 88h80v4h-80ZM0 92h80v4h-80ZM0 96h84v4h-84ZM0 100h84v4h-84ZM0 104h84v4h-84ZM0 108h84v4h-84ZM0 112h84v4h-84ZM0 116h84v4h-84ZM0 120h84v4h-84ZM0 124h84v4h-84ZM0 128h84v4h-84ZM0 132h88v4h-88ZM0 136h88v4h-88ZM0 140h88v4h-88ZM0 144h88v4h-88ZM0 148h88v4h-88ZM0 152h92v4h-92ZM0 156h88v4h-88ZM0 160h88v4h-88ZM0 164h84v4h-84ZM0 168h84v4h-84ZM0 172h80v4h-80ZM0 176h76v4h-76ZM0 180h72v4h-72ZM0 184h68v4h-68ZM0 188h64v4h-64Z" fill="#006e6c"/>
+<path d="M72 16h4v4h-4ZM76 44h4v4h-4ZM80 84h4v4h-4ZM80 88h4v4h-4ZM80 92h4v4h-4ZM84 128h4v4h-4Z" fill="#cb6818"/>
+<path d="M88 148h4v4h-4ZM84 164h4v4h-4ZM64 188h4v4h-4Z" fill="#924779"/>
+</g>
+<text x="876" y="938" font-size="16" fill="#154659" font-weight="700">IoU 0.991</text>
+<rect x="36" y="954" width="1096" height="1" fill="#b2cbcd"/>
+<text x="36" y="975" font-size="14" fill="#405b61" font-weight="400">Source   /   simroom.silhouette-surfaces.json     ·     SHA-256  4d79216fb690</text>
+<text x="1132" y="975" font-size="14" fill="#405b61" font-weight="500" text-anchor="end">64 frames    /    209 visible object masks</text>
+</g>
+</svg>

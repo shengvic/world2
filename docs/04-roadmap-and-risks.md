@@ -31,6 +31,10 @@ Logged rows need a disposition but do not decide a scene verdict. A separate P0 
 can still block release. ADR-054 rules on S4, FR-E3 and FR-C5. The other actions and stop rules below are proposed.
 All remain subject to existing permissions.
 
+Room and Garden now have matching CI evidence on `03414bbc591b` in [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556).
+All three benchmark reports share one open binding check, the direct SimRoom owner review.
+The archived phone comparison retains its original evidence.
+
 The [Garden T4 verification](results/mipnerf360_garden.verification.md) closed the two
 restart checks and throughput. The independent and shared PSNR gaps were 0.05946 and
 0.03992 dB. The full workload used 1.40491 GPU-hours. The only pending binding row in
@@ -57,7 +61,7 @@ earlier results below tied to their own reconstructions.
 | f1214 | `M2.mask_iou` failed at 0.49436, minimum 0.50 | Binding | [Fit vs export](results/living_room.repair.md#fitted-versus-exported-boxes) fell from 0.49436 to 0.47215. Both reached 0.55904 on the old splat and 0.53420 on the new one. | Proxy engineer | Keep f1214 unchanged. Verify the median and object support on any new chain. |
 | f1214 | `M1.ply_opens` pending by owner choice | Binding | Request a decision on the exact rebuilt file if reconsidered. | Project owner | Pending without its own matching attestation. The original approval covers different bytes. |
 | All scenes | `M3.silhouette_alignment` pending | Binding | Review the [new direct comparison and hash](results/simroom.md#direct-silhouette-review) with its [64 saved frames](results/simroom.silhouette-surfaces.json). | Owner and reviewer | Pending until the matching ADR-051 attestation. Depth cannot substitute. |
-| [Room](results/mipnerf360_room.acceptance.json), stored phone and f1214 | `M0.check_green` pending | Binding | Match local `make check-record` and CI to a clean release commit. | Maintainer | Stop on a stale SHA or missing check. [SimRoom](results/simroom.acceptance.json) excludes M0. |
+| Stored phone and f1214 | `M0.check_green` pending in the historical evidence | Binding | Match local `make check-record` and CI to a clean release commit. | Maintainer | Stop on a stale SHA or missing check. [SimRoom](results/simroom.acceptance.json) excludes M0. |
 | Room | `S3.locality_psnr` failed at 37.81 dB against 40 dB `[estimate]` | Logged | Retain the [view 8 finding](results/mipnerf360_room.edit-comparison.md#worst-view-fr-e3). | Edit engineer | ADR-054 D6 covers this demo only. Better separation and visibility remain open. |
 | Room | `M4.blocked_motion` pending, S2 exit `open` | Logged | Keep the default. Report the shortfall with the ADR-054 exception. | Planning lead and owner | No further S2 run for v1.0. FR-C5 has an accepted exception. The ceiling counts session wall hours (2.2444 of 4.0). |
 | Stored phone, f1214 | `S4.real_reloc_position` failed as stored, pending on re-score and candidate | Logged | Review the rendered control before attributing error to photos. | Evaluation engineer | S4-A9 allows a reported miss. Keep the position target unresolved while the control misses (ADR-048). |

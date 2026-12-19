@@ -47,13 +47,14 @@
       "default": {
         "comparator": ">=",
         "evidence": {
-          "key": "gates.object_recovery.value",
-          "sha256": "0288dd18f2915c8eea67fe0df867317905f2863d59ff0d0e048475f9fbed94dd",
-          "source": "synthetic_acceptance"
+          "base": "repo",
+          "key": "proxy.after.recovered_frac",
+          "sha256": "fcfa39f9ad233fe9f03e76ed2308f4442831ebe2ab30fb305de258960201b46c",
+          "source": "surface_comparison"
         },
         "passes": true,
         "threshold": 0.8,
-        "value": 0.875
+        "value": 1.0
       },
       "exception": null,
       "id": "M2.simroom_recovery",
@@ -115,9 +116,9 @@
     }
   ],
   "generated": {
-    "commit": "1f834ebd1d37f63392e15622f5d79a3046b0c1b2",
-    "dirty": true,
-    "when": "2026-12-14T15:54:01+00:00"
+    "commit": "03414bbc591b8202b25eab3a9c69024601c53933",
+    "dirty": false,
+    "when": "2026-12-19T17:46:39+00:00"
   },
   "not_in_scope": [
     {

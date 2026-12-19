@@ -255,6 +255,10 @@ these results for the full run in its evidence map.
 
 ## 1. What changed in the audit
 
+The benchmark reports now use a clean commit with matching local and CI checks.
+See [benchmark verification](../results/README.md). Keep the historical scores below
+tied to their original evidence. No phone run or PLY review was repeated here.
+
 | Item | Evidence | Decision |
 |---|---|---|
 | Three recon v1 PLY files | Codex opened each in local SuperSplat 3.10.2. The editor displayed 600,000 Gaussians in room, 800,000 in garden and 600,000 in living_room. | The World2 owner approved those exact files. The [attestations](../../configs/attestations.yaml) bind the operator, owner and file hashes. The new phone file stays pending at the owner's request. |
@@ -318,7 +322,11 @@ geometry. Use the first row to reproduce the old comparison.
 ### SimRoom surface fit and ownership
 
 On 19 December, the [new direct check](../results/simroom.silhouette-surfaces.json) counted
-209 nonempty unions and no misses or extras. The [comparison](../results/simroom.md) also
+209 nonempty unions and no misses or extras. Review the [three direct examples](../results/simroom.direct.svg)
+at the saved poses. For a spatial check, take the symmetric difference separately for each
+object. At each differing pixel check whether the other mask includes the same ID in one of the
+four neighbouring cells that share an edge. Stay inside the image. Count a change from one
+furniture ID to another twice across masks and once across image locations. The [comparison](../results/simroom.md) also
 holds the original poses fixed, measures the desk and cabinet separately and checks 24 new
 views. The 64 original poses still show one extra corner pixel. The direct check remains
 pending owner review under ADR-051. The PLY is a separate pending review.

@@ -3537,3 +3537,35 @@ and keep the new PLY review pending.
   control also matched the original export byte for byte.
 - The private CPU check of `7aae737` passed all 94 extraction tests. The second
   job used only the pinned synthetic input and no GPU. No visual review status changed.
+
+## 2026-12-19 UTC — Integrate the synthetic checks and refresh the benchmark reports
+
+- [Draft PR #24](https://github.com/shengvic/world2/pull/24) remains open against
+  `main`. On clean source `03414bbc591b`, `make check-record` passed 1,821 CPU tests
+  with three GPU cases deselected. [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556)
+  passed on Python 3.11 and 3.13. Each ran 1,815 tests successfully, skipped six
+  and deselected three. Both end-to-end checks passed, as did the 168 viewer tests.
+  During report preparation `make check-fast` ran the same code in 108.58 seconds
+  (1,584 passed, 240 deselected).
+  The benchmark copies record the source commit tested before publication.
+- A fresh `make e2e-cpu` matched all 64 reviewed frames and 209 mask comparisons,
+  the program, cameras and edit video. The ZIP root names inside `splats.pt` differ
+  across saves. Every member payload and each of the seven tensors matched at capture,
+  reconstruction and proxy. The [review examples](../docs/results/simroom.direct.svg)
+  were checked against the two ID maps. Each of the 731 mask differences had a
+  four-connected neighbour with the same ID in the other pass.
+- Verified the earlier [S4](../docs/results/living_room.t1218.md) and
+  [Garden](../docs/results/mipnerf360_garden.verification.md) evidence separately.
+  The updated benchmark reports share the corrected 8/8 recovery source. Room has
+  24 binding passes, Garden 22 and SimRoom three. All three have zero binding
+  failures and await the same ADR-051 decision. The raw comparison, three earlier
+  PLY attestations, gate thresholds and exceptions are unchanged. The new phone
+  PLY review stays pending. Room view 8 remains a logged miss at 37.81 dB.
+- The private synthetic CPU worker v3 checked `03414bbc591b` on Python 3.13.18.
+  All 94 tests passed with 12 direct scores in 45.12–47.67 dB. The script used
+  40.70 seconds, 4 CPUs and no GPU. Verified the single versioned input,
+  all source files, test IDs and results. Rejected 11 altered receipt controls.
+  Input SHA-256 `e031498e128b2a091eff13dee490797d38fdab8daacd47b3fdd95d6cd1eb8479`.
+  Receipt SHA-256 `c7a55f5d329f7612f6d255b0c908541f842ce2e559453cc3527ec401d1fbba83`.
+  This run covers the two synthetic modules. Grouped hold-out, masked training,
+  camera solving, scale, coverage and field approval remain open.

@@ -294,6 +294,13 @@ one-frame MP4V and JPEG run on the development Mac measured 36.43–37.22 dB aft
 codecs. All 25 outputs matched byte for byte across two runs. These are synthetic checks.
 The proposed target remains an estimate and the real walk still needs a rehearsal.
 
+**Independent CPU check.** A private Kaggle worker at `03414bbc591b` passed all
+94 tests in the two Sprint 1 modules on Linux (Python 3.13.18, 4 CPUs, no GPU).
+The 12 direct comparisons ranged from 45.12 to 47.67 dB. The worker ran from a
+verified 49-file package of code, configuration and synthetic fixtures. The check
+compared every selected test ID with the passing IDs and verified the output log.
+It used no field footage. It covers extraction only.
+
 ### 6.4 Poses
 
 The views of one panorama share one centre and have known rotations between them. Two ways to use

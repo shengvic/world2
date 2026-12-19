@@ -16,6 +16,14 @@ comes from the `edit` stage, which the eval kernel does not mount: `world2 repor
 adds it (`docs/01-architecture.md` §6.6). An added stage is marked in the JSON (`sources.<stage>.added_by`) and on
 the page (named as added in the status line and in Sources).
 
+## Benchmark verification on 2026-12-19
+
+The [Room](mipnerf360_room.md), [Garden](mipnerf360_garden.md) and [SimRoom](simroom.md)
+reports use the same clean commit `03414bbc591b`. Local checks and [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556)
+passed. The three reports have zero binding failures and share one pending decision on
+the 64 SimRoom frames. The first phone report and subsequent runs retain their recorded
+evidence. The new PLY remains pending.
+
 ## Garden on 19 December 2026
 
 The [restart and throughput checks](mipnerf360_garden.verification.md) passed on private
