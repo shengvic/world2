@@ -103,8 +103,12 @@ before the edit. The [recorded real-room edit](mipnerf360_room.edit-comparison.m
 
 ## Archived acceptance run
 
-The generated table below still reports the original 7/8 recovery alongside its independent
-camera and dense-depth evidence. The new CPU runs checked recovery separately.
+The [14 December gate report](https://github.com/shengvic/world2/blob/106948c0b35a37e180fa652af2faba568f22bd34/docs/results/simroom.acceptance.json)
+recorded 7/8 objects. The full evidence map now reads the [19 December recovery](simroom.surfaces-comparison.json)
+from the same program as the direct review. The independent 52-camera test and the dense
+depth test retain their own sources. The CPU end-to-end run checks the proxy directly
+against ground truth. Both methods recovered all eight objects with the correct classes,
+at minimum 3D IoU 0.982. The generated table identifies its source by name and digest.
 
 <!-- acceptance:start -->
 ## Acceptance gates

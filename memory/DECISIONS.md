@@ -3767,3 +3767,12 @@ quality. The old S4 path for ordinary videos still supports report mode. A regis
 clip that cannot be decoded keeps a failed zero-frame record, including with supplied
 poses. The stage now raises a rejection in that case. Existing flat camera, mask and
 scene-program contracts and all acceptance thresholds are unchanged.
+
+### Implementation note, 2026-12-19 — SimRoom recovery evidence under ADR-063
+
+The full SimRoom map now reads M2 recovery from the checked-in surface comparison,
+which binds the exported program to the direct review by its SHA-256. The proxy stage
+and the CPU acceptance calculation both call `match_objects`. Recomputing the scores
+from each pair of programs gave the same eight matches. Keep the archived 7/8
+measurement, the independent 52-camera pose control, the dense depth exception and
+the original gate register unchanged. Recovery does not decide ADR-051.

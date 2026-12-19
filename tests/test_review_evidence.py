@@ -163,3 +163,21 @@ def test_locality_replay_keeps_the_recorded_miss_and_all_cameras() -> None:
         audit["refit_diagnostic"]["before_sha"]
         != load_json(results / "mipnerf360_room.edit-comparison.json")["worlds"]["before"]["program_sha"]
     )
+
+
+def test_simroom_recovery_and_direct_review_use_the_same_proxy() -> None:
+    mapping = yaml.safe_load((CONFIG / "evidence/simroom.yaml").read_text())
+    # The older 52-view COLMAP control remains independent of the saved rollout cameras.
+    assert mapping["sources"]["synthetic_acceptance"]["path"] == "validation/synthetic-acceptance.json"
+    assert not {"M1.colmap_position", "M1.colmap_rotation"} & mapping["overrides"].keys()
+    ref = mapping["overrides"]["M2.simroom_recovery"]
+    source = mapping["sources"][ref["source"]]
+    assert source["base"] == "repo" and ref["key"] == "proxy.after.recovered_frac"
+    pair = load_json(ROOT / source["path"])
+    direct = ROOT / mapping["sources"]["silhouette_review"]["path"]
+    assert pair["after_review_sha256"] == sha256_file(direct)
+    objects = pair["ownership"]["objects"]
+    assert len(objects) == len({o["id"] for o in objects.values()}) == 8
+    assert min(o["after_iou_3d"] for o in objects.values()) >= 0.5
+    assert pair["proxy"]["before"]["recovered_frac"] == 7 / 8
+    assert pair["proxy"]["after"]["recovered_frac"] == 8 / 8

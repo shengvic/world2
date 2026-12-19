@@ -196,7 +196,11 @@ Writes `out/acceptance/<scene>.json` and `.md`, and a copy without local paths t
   `--require-clean` makes that an error. Dirty means a tracked file differs from HEAD; the
   `docs/results/*.acceptance.json` copies that the command itself rewrites do not count, so the
   second and third scene runs are not dirtied by the first (untracked files never count).
-- `evaluate_synthetic` stays as the producer of the SimRoom evidence; the new command consumes it.
+- `evaluate_synthetic` supplies the independent SimRoom camera evidence and scores each CPU
+  end-to-end run. The full map reads object recovery from the 19 December
+  [surface comparison](../results/simroom.surfaces-comparison.json), which names the exact
+  silhouette review. Both producers use `match_objects` with class matching and 3D IoU ≥ 0.5.
+  Preserve the 52-camera fixture and the earlier recovery value in the original record.
 
 ### 5.4 Public pages
 

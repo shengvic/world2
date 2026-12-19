@@ -15,7 +15,14 @@ sources:
     path: docs/results/simroom.silhouette-surfaces.json
     base: repo
     kernel: null
+  # Same exported program as silhouette_review. The saved proxy metrics and
+  # evaluate_synthetic both use match_objects with the original class and IoU rules.
+  surface_comparison:
+    path: docs/results/simroom.surfaces-comparison.json
+    base: repo
+    kernel: null
   synthetic_acceptance:
+    # Preserve the independent 52-camera fixture and its archived object score.
     path: validation/synthetic-acceptance.json
     base: evidence
     kernel: null
@@ -27,4 +34,5 @@ sources:
     kernel: shengruan/world2-synthetic-dense-alignment-simroom
     split_key: null
     split: null
-overrides: {}
+overrides:
+  M2.simroom_recovery: {source: surface_comparison, key: proxy.after.recovered_frac}

@@ -14,7 +14,10 @@ The [19 December run](results/simroom.md) recovered 8/8. Both pass the unchanged
 80% gate. COLMAP on an independent textured ray-cast SimRoom
 reference registers 52/52 views with median error 0.000984 m / 0.0167° after Sim(3)
 alignment, passing the pose limits. The 96×72 splat smoke capture registers no views;
-these are distinct fixtures, recorded in `out/validation/synthetic-acceptance.json`.
+the camera evidence in `out/validation/synthetic-acceptance.json` comes from the
+independent fixture. The full SimRoom map reads recovery from
+[`proxy.after.recovered_frac`](results/simroom.surfaces-comparison.json).
+Its review hash identifies the same program as the saved silhouette comparison.
 Historical room holdouts contain training
 rollouts. Historical A* success is reachability by construction, not executed
 navigation. New reports disclose these distinctions; old result artifacts remain

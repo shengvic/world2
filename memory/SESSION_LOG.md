@@ -3478,3 +3478,14 @@ private inputs. Job records and checks are under `out/reloc-20261218/`.
   drift 0.7796559136 m and 0.7796559703 m. The normal six-thread result matched
   the original reference. All five affected checks passed at the default. The
   golden files, comparison tolerances and planner defaults were left intact.
+
+## 2026-12-19 — Bind SimRoom recovery to the direct review
+
+The previous full SimRoom map took both recovery and camera evidence from an older
+record. The new recovery reference points at the 19 December proxy in the paired
+surface study. The pose reference retains its previous hash. The corresponding
+regression first failed on the missing map entry. The 98 review and acceptance
+tests then passed, and the scorer verified every evidence file. Both the saved and
+freshly generated programs had digest prefix `d24d5e70e9db`, mean 3D IoU 0.99414,
+minimum 0.98210 and 8/8 class-correct matches. Preserve the original phone report
+and keep the new PLY review pending.
