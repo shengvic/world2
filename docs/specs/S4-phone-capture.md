@@ -432,6 +432,12 @@ frame names. The `dataset` kind runs no lens step. Steps, limits and fields as b
   how often the winner differs from the direct command. Keep the executed A* result
   separate. [Replay the controls](../runbooks/living-room-verification.md#check-route-guidance)
   to distinguish geometric feasibility from any measured benefit of learned ranking.
+- Record the planning overrides in `jepa_plan_eval` metrics under `planner_settings`.
+  The generated report names route guidance, goal replacement and the coverage setting.
+  Name C3 B (ADR-054 D2) only for `living_room` with the coverage mask enabled at 0.005.
+  Recover missing settings from the evaluated run's manifest. A conflict between the
+  metrics and that manifest stops the report. Current scene YAML cannot establish the
+  protocol of an earlier run.
 - For a paired test, keep the predictor in the same mode on both sides (ADR-062).
   The held-out metrics must restore its incoming mode. Compare the model's actual
   choices separately from the physical replay of recorded commands. Report the

@@ -190,9 +190,13 @@ the format. Never copy them into evidence. Existing flat scenes retain their cur
 
 `world2 capture-check` and the capture stage decide from the decoded dimensions, the
 container tags or spherical side data exposed by FFmpeg, and the private scene record.
-The standalone flat writer also checks projection. A width within 2 % of twice the
-height, including both endpoints, marks a candidate. The rule applies before flat
-quality thresholds, regardless of report mode or supplied poses.
+This includes `GSpherical:ProjectionType`. The standalone flat writer also checks
+projection. A width within 2 % of twice the height, including both endpoints, marks a
+candidate. When the decoder rotates by a quarter turn, check both the encoded and
+displayed dimensions. Only a correctly oriented panorama can go to the cutter. The
+rule applies before flat quality thresholds, regardless of report mode or supplied
+poses. After a failed replacement, the failed capture manifest blocks reconstruction
+and reporting in that workspace, even if files from the earlier capture remain.
 
 | Input | Required evidence | Result |
 |---|---|---|
@@ -236,7 +240,9 @@ Points that follow from this:
 
 **Private extraction.** Configure one stitched MP4 and its export record (§6.1). Metadata
 can identify a sphere for pre-flight. Cutting also needs the original digest and settings.
-The command reads the MP4 on this machine and requires a new or empty destination.
+Use a single `source.path` or `source.capture`. A clip list, even with one member,
+or an unknown registry entry is a configuration error. The command reads the MP4 on
+this machine and requires a new or empty destination.
 
 ```sh
 uv run world2 cut-views --scene synthetic --configs out/private/configs --out out/private/crops
@@ -264,7 +270,11 @@ invalid input or failed verification and 0 for a usable export.
 | `frames` | Filename → sample label, view number, yaw, pitch, masked fraction and SHA-256 of both JPEG and PNG |
 | `skipped` | Filename → reason and masked fraction, null for a panorama rejected before cutting |
 
-For example, with 484 frames and a target of 121, the stride is four. The sample
+For `n` decoder frames choose `k = min(n, target_frames)`. Freeze the zero-based
+indices `floor(i × n / k)` for `0 ≤ i < k` before any quality decision. For example,
+seven frames with a target of four give `[0, 1, 3, 5]`. This cap applies only to S6.
+
+With 484 frames and a target of 121, the stride is four. The sample
 `p000120` resolves to decoder frame 480. Both `p000120_v00.jpg` and `p000120_v01.jpg`
 use `(export_sha256, 480)` as their parent. Removing earlier directions never renumbers
 the samples. The index can show the intended split. Training still requires §6.6.

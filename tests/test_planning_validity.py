@@ -301,6 +301,12 @@ def test_guided_stage_executes_the_cem_winners_in_each_arm(
     variants = {"noreloc": {"reloc_every": 0}, "head": {"yaw_source": "head"}, "gt": {"localization": "gt"}}
     metrics, manifest = _run_plan_eval(root, monkeypatch, ablations=variants)
     assert manifest["status"] == "done"
+    assert metrics["planner_settings"] == {
+        "route_guidance": True,
+        "fill_missing_goals": True,
+        "coverage_mask": True,
+        "coverage_min_frac": 0.1,
+    }
     commands = []
     for arm in ("planning", "planning_noreloc", "planning_head", "planning_gt"):
         assert metrics[arm]["n_completed_goals"] == 2

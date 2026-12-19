@@ -3506,3 +3506,21 @@ and keep the new PLY review pending.
   new phone PLY and the exact SimRoom owner decision pending. Provided a local offline
   walkthrough with the three room representations, recorded edit and all 209 direct
   silhouette comparisons. No registered footage entered the synthetic checks.
+
+## 2026-12-19 — Verify the input and report boundaries
+
+- The private Kaggle CPU check of `bd3a632` passed all 87 synthetic tests on four
+  CPUs with no GPU. The 12 direct SimRoom comparisons ranged from 45.12 to 47.67 dB.
+- Reproduced a quarter turn hiding the encoded ratio and a namespaced spherical tag
+  contradicting a flat record. Both now stop before flat extraction. A rejected
+  replacement in the same workspace blocks reads of the previous capture. Checked
+  both reconstruction and report generation. The earlier files remain available.
+- Aligned the cutter and preflight on single exports. A malformed source or unknown
+  registry entry exits 2. The seven-frame regression now samples exactly four source
+  frames when asked for four. All 94 projection and view tests passed locally on
+  Python 3.11 and 3.13.
+- Regenerated a private planning report from the saved t1218 learning artifacts.
+  The generated text and JSON now record route guidance, goal replacement and the
+  C3 B exception at 0.005 (ADR-054 D2). Added negative controls for other scenes,
+  thresholds, mask settings and disagreement with the recorded configuration.
+  Left the archived t1218 results and both pending owner decisions unchanged.

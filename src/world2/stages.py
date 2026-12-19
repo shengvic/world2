@@ -58,7 +58,8 @@ class StageContext:
         self.diagnostics: dict[str, Any] = {}
 
     def input(self, stage: str, required: bool = True) -> Path | None:
-        d = find_input(stage, self.scene, self.ws)
+        # A rejected capture can still contain an earlier run's frames and cameras.
+        d = find_input(stage, self.scene, self.ws, require_done=stage == "capture")
         if d is None and required:
             raise FileNotFoundError(f"stage {self.stage} needs artifacts of {stage}/{self.scene}; run that stage first")
         if d is not None:
@@ -1522,6 +1523,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         pose_metrics,
         predictor_metrics,
     )
+    from world2.eval.report import planner_settings
     from world2.jepa.planner import CemConfig
     from world2.jepa.train import load_predictor
     from world2.proxy.program import SceneProgram
@@ -1541,6 +1543,10 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     out: dict[str, Any] = {
         "predictor": predictor_metrics(model, feats / "latents", context, horizon, ctx.device(), norm=ck.get("norm"))
     }
+
+    settings = planner_settings(ctx.scene, ctx.cfg)
+    if settings is not None:
+        out["planner_settings"] = settings
     guided = bool(ctx.cfg.get("route_guidance", False))
     with _planning_attention(guided):
         out["critic"] = critic_metrics(

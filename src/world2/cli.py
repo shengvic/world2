@@ -406,7 +406,11 @@ def report(
     with recording_reads() as reads:  # and no file read under --artifacts / --add-artifacts either (review M1)
         scene_file = configs_dir() / "scene" / f"{scene}.yaml"
         private = bool(load_yaml(scene_file).get("private", False)) if scene_file.exists() else False
-        rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene, private=private)
+        try:
+            rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene, private=private)
+        except ValueError as exc:
+            typer.echo(f"report: {exc}", err=True)
+            raise typer.Exit(2) from None
         if add_artifacts is not None:
             try:
                 kernels = _key_values(add_kernel or [], "--add-kernel", str)
@@ -528,7 +532,7 @@ def cut_views(
     try:
         cfg = load_stage_config("capture", scene, configs_root=configs)
         index = verify_views(cfg, out) if verify else export_views(cfg, out)
-    except (OSError, RuntimeError, TypeError, ValueError, cv2.error) as exc:
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError, cv2.error) as exc:
         typer.echo(f"cut-views {scene}: {exc}", err=True)
         raise typer.Exit(2) from None
     action = "verified" if verify else "wrote"

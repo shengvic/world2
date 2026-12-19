@@ -14,7 +14,6 @@ import cv2
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from world2.capture.ingest import frame_stride
 from world2.capture.panorama import CutView, MaskSettings, ViewLayout, cut_views
 from world2.capture.projection import SHA256, inspect_projection
 from world2.capture.settings import CaptureRejected, capture_settings
@@ -41,8 +40,10 @@ class ViewSource(_Record):
     min_sharpness: float = Field(ge=0)
 
     @property
-    def sampled(self) -> range:
-        return range(0, self.frame_count, frame_stride(self.frame_count, self.target_frames))
+    def sampled(self) -> tuple[int, ...]:
+        """The first frame in each equal interval. Freeze at most target_frames unique parents."""
+        count = min(self.frame_count, self.target_frames)
+        return tuple(i * self.frame_count // count for i in range(count))
 
 
 class Panorama(_Record):
@@ -111,7 +112,9 @@ class ViewIndex(_Record):
     @model_validator(mode="after")
     def _validate(self) -> Self:
         src = self.source
-        if abs(src.width - 2 * src.height) * 25 > src.height or len(self.panoramas) != len(src.sampled):
+        if abs(src.width - 2 * src.height) * 25 > src.height or len(self.panoramas) != min(
+            src.frame_count, src.target_frames
+        ):
             raise ValueError("Incorrect spherical dimensions or missing samples")
         if self.intrinsics != Intrinsics.for_layout(self.layout):
             raise ValueError("Intrinsics disagree with layout")
@@ -121,8 +124,8 @@ class ViewIndex(_Record):
             or self.frames.keys() & self.skipped.keys()
         ):
             raise ValueError("Incomplete or overlapping view inventory")
-        for sample, p in enumerate(self.panoramas):
-            if p.frame_index != src.sampled[sample]:
+        for sample, (p, frame_index) in enumerate(zip(self.panoramas, src.sampled, strict=True)):
+            if p.frame_index != frame_index:
                 raise ValueError("Duplicate, missing or reordered panorama")
             kept = False
             for i, (yaw, pitch) in enumerate(self.layout.angles()):
@@ -194,11 +197,11 @@ def read_views(path: Path, *, export: Path | None = None) -> ViewIndex:
 @contextmanager
 def _video(cfg: dict[str, Any]) -> Iterator[tuple[Path, cv2.VideoCapture, ViewSource, ViewLayout, MaskSettings]]:
     src = cfg.get("source") or {}
-    if src.get("kind") != "video":
+    if not isinstance(src, dict) or src.get("kind") != "video":
         raise CaptureRejected("cut-views requires a single stitched equirectangular video.")
+    if src.get("paths") is not None:
+        raise CaptureRejected("Use one stitched MP4 under path or capture, as for capture-check.")
     paths, _ = resolve_capture_sources(src)
-    if len(paths) != 1:
-        raise CaptureRejected("Use one stitched export per view index.")
     path = paths[0]
     settings = capture_settings(cfg)
     projection, proof = inspect_projection(path, settings)
@@ -271,7 +274,7 @@ def _extract(
     frames: dict[str, Frame] = {}
     skipped: dict[str, Skipped] = {}
     panoramas = []
-    sampled = source.sampled
+    sampled = {frame: i for i, frame in enumerate(source.sampled)}
     for frame in range(source.frame_count):
         if not cap.grab():
             raise CaptureRejected(f"Decode stopped at frame {frame} before the expected end of the export.")
@@ -280,7 +283,7 @@ def _extract(
         ok, pano = cap.retrieve()
         if not ok or pano is None or pano.shape[:2] != (source.height, source.width):
             raise CaptureRejected(f"Invalid panorama at frame {frame}. Check dimensions and decoder.")
-        sample = sampled.index(frame)
+        sample = sampled[frame]
         gray = cv2.cvtColor(pano, cv2.COLOR_BGR2GRAY)
         sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
         if sharp < source.min_sharpness:

@@ -454,3 +454,59 @@ def test_committed_room_and_garden_maps_put_every_s4_gate_out_of_scope(tmp_path:
         report = ar.build_report(gates, [], maps[scene], context, reference=maps["simroom"], generated=CLEAN)
         assert report["gates"] == [], scene
         assert report["not_in_scope"] == expected, scene
+
+
+def test_report_refuses_stale_metrics_from_a_failed_capture(tmp_path: Path) -> None:
+    art = tmp_path / "artifacts"
+    folder = _capture(art)
+    write_manifest(folder, "capture", SCENE, "failed", {"source": {"kind": "video"}}, [], {"error": "projection"})
+    with pytest.raises(ValueError, match=r"capture.*failed"):
+        rp.collect(art, SCENE, configs_root=_configs(tmp_path))
+    page = tmp_path / "summary.md"
+    result = CliRunner().invoke(app, ["report", "--scene", SCENE, "--artifacts", str(art), "--out", str(page)])
+    assert result.exit_code == 2 and "failed" in result.output and not page.exists()
+
+
+@pytest.mark.parametrize(
+    "scene,masked,cut,credit",
+    [
+        ("living_room", True, 0.005, True),
+        ("living_room", False, 0.005, False),
+        ("living_room", True, 0.1, False),
+        ("den", True, 0.005, False),
+    ],
+)
+def test_recovered_planning_settings_name_only_the_actual_exception(
+    tmp_path: Path, scene: str, masked: bool, cut: float, credit: bool
+) -> None:
+    art = tmp_path / "artifacts"
+    cfg = {"route_guidance": True, "coverage_mask": masked, "coverage_min_frac": cut, "fill_missing_goals": True}
+    planning = {
+        "n_goals": 20,
+        "success_rate": 1.0,
+        "localization": "deadreckon",
+        "per_goal": [{"route_guidance": {"decisions": 4}} for _ in range(20)],
+    }
+    _stage(art, "jepa_plan_eval", {"planning": planning}, cfg, scene=scene)
+    rep = rp.collect(art, scene, configs_root=_configs(tmp_path), private=True)
+    rec = rep["stages"]["jepa_plan_eval"]["planner_settings"]
+    assert rec["route_guidance"] is True and rec["coverage_mask"] is masked
+    assert rec["coverage_min_frac"] == (cut if masked else None)
+    assert rec["fill_missing_goals"] is True
+    page = rp.to_markdown(rep)
+    assert "route-guided CEM" in page and "first action" in page
+    for text in [page, json.dumps(rep)]:
+        assert ("C3 B" in text) == ("ADR-054 D2" in text) == credit
+        if credit:
+            assert "0.005" in text
+
+
+@pytest.mark.parametrize("config", [{}, {"coverage_min_frac": 0.1}, {"route_guidance": False}])
+def test_report_rejects_settings_that_disagree_with_the_planning_manifest(
+    tmp_path: Path, config: dict[str, Any]
+) -> None:
+    art = tmp_path / "artifacts"
+    reported = {"planner_settings": rp.planner_settings(SCENE, {"route_guidance": True})}
+    _stage(art, "jepa_plan_eval", reported, config)
+    with pytest.raises(ValueError, match="Planner settings disagree"):
+        rp.collect(art, SCENE, configs_root=_configs(tmp_path))

@@ -37,6 +37,7 @@ class ProjectionEvidence:
     metadata: str | None
     provenance: ProjectionProvenance | None
     export_sha256: str
+    quarter_turn: bool = False  # the decoder swapped the two encoded axes
 
 
 class VideoFormatError(CaptureRejected):
@@ -66,6 +67,9 @@ def resolve_projection(source: Path, declared: str, evidence: ProjectionEvidence
         if not candidate or source.suffix.lower() != ".mp4":
             raise CaptureRejected(f"Expected a 2:1 panorama for this projection. {EXPORT_INSTRUCTIONS}")
         return "equirectangular"
+    # Autorotation can hide a 2:1 stream. Require provenance for either orientation,
+    # but only a correctly displayed 2:1 frame can be cut as a panorama.
+    candidate = candidate or (evidence.quarter_turn and abs(h - 2 * w) * 25 <= w)
     if declared == "equirectangular" or (candidate and not (declared == "pinhole" and doc)):
         raise CaptureRejected(
             "Ambiguous projection. Confirm a stitched 360° .mp4 with metadata or export provenance. "
@@ -76,12 +80,21 @@ def resolve_projection(source: Path, declared: str, evidence: ProjectionEvidence
 
 def first_frame_size(path: Path) -> tuple[int, int] | None:
     """Actual decoded dimensions, including OpenCV's phone orientation correction."""
+    probe = _first_frame(path)
+    return probe[:2] if probe else None
+
+
+def _first_frame(path: Path) -> tuple[int, int, bool] | None:
     if path.suffix.lower() == ".insv":  # a multi-clip size check can run before preflight
         return None
     cap = cv2.VideoCapture(str(path))
     try:
         ok, frame = cap.read()
-        return (int(frame.shape[1]), int(frame.shape[0])) if ok and frame is not None else None
+        if not ok or frame is None:
+            return None
+        auto = cap.get(cv2.CAP_PROP_ORIENTATION_AUTO)
+        swapped = bool(auto) and round(cap.get(cv2.CAP_PROP_ORIENTATION_META)) % 180 == 90
+        return int(frame.shape[1]), int(frame.shape[0]), swapped
     finally:
         cap.release()
 
@@ -116,7 +129,8 @@ def _metadata(path: Path) -> str | None:
         ) from exc
     header = result.stderr.decode(errors="replace").split("Stream mapping:", 1)[0]
     signals = set()
-    for match in re.finditer(r"(?im)^\s*(?:projection(?:[ _-]?type)?|spherical)\s*:\s*(.+)$", header):
+    tags = r"(?im)^[ \t]*(?:(?:GSpherical:)?projection(?:[ _-]?type)?|spherical)[ \t]*:[ \t]*(.+)$"
+    for match in re.finditer(tags, header):
         value = match[1].strip().lower()
         if value == "equirectangular" or value.startswith("equirectangular ("):
             signals.add("equirectangular")
@@ -133,10 +147,11 @@ def inspect_projection(path: Path, settings: CaptureSettings) -> tuple[Projectio
     if path.suffix.lower() == ".insv":
         raise VideoFormatError(f"Raw .insv has no stitched projection. {EXPORT_INSTRUCTIONS}")
     try:
-        size = first_frame_size(path) if path.is_file() else None
+        size = _first_frame(path) if path.is_file() else None
         if size is None:
             raise VideoFormatError("Cannot decode a video frame. Check the export and video codec.")
-        evidence = ProjectionEvidence(*size, _metadata(path), settings.provenance, sha256_file(path))
+        w, h, swapped = size
+        evidence = ProjectionEvidence(w, h, _metadata(path), settings.provenance, sha256_file(path), swapped)
     except (OSError, cv2.error) as exc:
         raise VideoFormatError("Unable to inspect the video. Check the file and decoder.") from exc
     return resolve_projection(path, settings.projection, evidence), evidence

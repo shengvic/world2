@@ -394,3 +394,39 @@ def test_mask_at_threshold_is_retained(source: dict[str, Any], tmp_path: Path) -
 def test_field_of_view_must_produce_finite_intrinsics() -> None:
     with pytest.raises(ValueError):
         ViewLayout(fov_deg=1e-320)
+
+
+@pytest.mark.parametrize("bad", [{"kind": "video", "capture": "missing"}, ["wrong_kind"]])
+def test_invalid_cli_source_uses_config_error_exit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: Any) -> None:
+    configs = tmp_path / "configs"
+    (configs / "scene").mkdir(parents=True)
+    (configs / "scene/s.yaml").write_text(json.dumps({"capture": {"source": bad}}))
+    monkeypatch.setenv("SLI_DATA_ROOT", str(tmp_path))
+    out = tmp_path / "views"
+    args = ["cut-views", "--scene", "s", "--configs", str(configs), "--out", str(out)]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 2, (result.output, result.exception)
+    assert "cut-views s" in result.output
+    assert not out.exists()
+
+
+def test_single_element_clip_list_is_not_a_single_export(source: dict[str, Any], tmp_path: Path) -> None:
+    source["paths"] = [source.pop("path")]
+    with pytest.raises(CaptureRejected, match=r"path.*capture"):
+        export_views({"source": source}, tmp_path / "list")
+    assert not (tmp_path / "list").exists()
+
+
+def test_nondivisible_source_never_exceeds_the_sample_target(tmp_path: Path) -> None:
+    rng = np.random.default_rng(12)
+    frames = [rng.integers(0, 256, (64, 128, 3), dtype=np.uint8) for _ in range(7)]
+    frames[1][:] = 90
+    source = _source(write_clip(tmp_path / "nondivisible.mp4", frames, 3))
+    index = export_views({"source": source}, tmp_path / "export")
+    assert [p.frame_index for p in index.panoramas] == [0, 1, 3, 5]
+    assert index.panoramas[1].status == "blurred"
+    assert index.group("p000002_v00.jpg")[1] == 3
+    assert len(index.frames) + len(index.skipped) == 48
+    source.update(target_frames=120, views={"size": 12, "rings": [{"count": 1, "pitch_deg": 0}]})
+    all_frames = export_views({"source": source}, tmp_path / "all")
+    assert [p.frame_index for p in all_frames.panoramas] == list(range(7))

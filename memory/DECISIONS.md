@@ -3791,3 +3791,17 @@ locally and replay its crops in memory on verification. A changed decoder, subst
 frame, shifted sampling order or missing mask requires a new export. Treat geometric
 masks as validity data. The original pixels remain private. These choices implement S6
 §§6.1–6.3 and leave all release thresholds, real-data permissions and owner reviews intact.
+
+### Implementation notes for ADR-064 and ADR-065 (2026-12-19)
+
+- Apply the 2:1 candidate check on both sides of automatic quarter-turn rotation and
+  treat FFmpeg's `GSpherical:ProjectionType` as projection evidence. A local failed
+  capture takes precedence over earlier files and mounted copies. Leave those files
+  available for diagnosis.
+- For S6, take the first index in each of `min(n, target_frames)` equal intervals,
+  rounded down, before filtering. Reusing S4's fixed stride selected seven parents
+  for a target of four. This changes the S6 index on nondivisible clips. Recut any
+  such synthetic exports. Keep the S4 sampling protocol unchanged.
+- For ADR-054 D2 and ADR-060 through ADR-062, use the evaluated planning configuration
+  to disclose route guidance, goal replacement, coverage and the living-room exception.
+  Preserve archived metrics and stop on conflicting protocol records.

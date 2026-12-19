@@ -133,7 +133,8 @@ def test_projection_precedes_flat_ingest(
     assert json.loads((out / "manifest.json").read_text())["status"] == "failed"
 
 
-def test_reads_container_projection_before_accepting_flat_provenance(tmp_path: Path, wide: Path) -> None:
+@pytest.mark.parametrize("tag", ["projection", "GSpherical:ProjectionType"])
+def test_reads_container_projection_before_accepting_flat_provenance(tmp_path: Path, wide: Path, tag: str) -> None:
     tagged = tmp_path / "tagged.mp4"
     subprocess.run(
         [
@@ -145,7 +146,7 @@ def test_reads_container_projection_before_accepting_flat_provenance(tmp_path: P
             "-c",
             "copy",
             "-metadata",
-            "projection=equirectangular",
+            f"{tag}=equirectangular",
             "-movflags",
             "use_metadata_tags",
             str(tagged),
@@ -244,3 +245,76 @@ def test_raw_clip_in_list_never_reaches_decoder(tmp_path: Path, monkeypatch: pyt
     assert "stitched" in _capture_check(tmp_path, src, 1)["checks"][0]["sentence"]
     with pytest.raises(CaptureRejected, match="stitched"):
         _stage(tmp_path, src)
+
+
+def test_display_rotation_cannot_hide_an_encoded_candidate(tmp_path: Path, wide: Path) -> None:
+    from world2.capture.ingest import ingest
+    from world2.capture.projection import inspect_projection
+    from world2.capture.settings import capture_settings
+
+    def rotate(path: Path) -> Path:
+        dest = path.with_name("rotated_" + path.name)
+        subprocess.run(
+            [
+                imageio_ffmpeg.get_ffmpeg_exe(),
+                "-v",
+                "error",
+                "-display_rotation:v:0",
+                "90",
+                "-i",
+                str(path),
+                "-c",
+                "copy",
+                str(dest),
+            ],
+            check=True,
+        )
+        return dest
+
+    rotated = rotate(wide)
+    src = dict(kind="video", path=str(rotated), pose_source="cameras_json")
+    check = _capture_check(tmp_path, src, 1)
+    assert check["checks"][1]["status"] == "fail"
+    with pytest.raises(CaptureRejected, match="projection"):
+        ingest(rotated, tmp_path / "ingest")
+    with pytest.raises(CaptureRejected, match="projection"):
+        _stage(tmp_path, src)
+    assert not list(tmp_path.rglob("*.jpg"))
+
+    doc = dict(src, projection=FLAT, provenance=_record(rotated, FLAT))
+    assert inspect_projection(rotated, capture_settings({"source": doc}))[0] == FLAT
+    # A real phone video with portrait display and 16:9 encoded dimensions stays on the flat path.
+    ordinary = rotate(write_clip(tmp_path / "phone.mp4", [np.zeros((72, 128, 3), np.uint8)], 1))
+    assert inspect_projection(ordinary, capture_settings({}))[0] == FLAT
+
+
+def test_failed_replacement_cannot_supply_old_flat_frames(
+    tmp_path: Path, wide: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from world2.common.camera import Camera, save_cameras
+    from world2.stages import StageContext
+
+    cams = tmp_path / "cameras.json"
+    save_cameras(cams, [Camera(f"{i:05d}", 96, 64, 96, 96, 48, 32, np.eye(3), np.zeros(3)) for i in range(4)])
+    flat = write_clip(tmp_path / "flat.mp4", [np.full((64, 96, 3), i, np.uint8) for i in range(4)], 4)
+    src = dict(kind="video", path=str(flat), pose_source="cameras_json", cameras_json=str(cams), min_sharpness=0)
+    ws = Workspace(tmp_path)
+    assert _stage(tmp_path, src)["n_frames"] == 4
+    ctx = StageContext("recon", "s", {}, ws, TimeBudget())
+    folder = ctx.input("capture")
+    assert folder is not None and (folder / "cameras.json").is_file()
+    with pytest.raises(CaptureRejected):
+        _stage(tmp_path, dict(src, path=str(wide), provenance=_record(wide, SPHERE)))
+    assert json.loads((folder / "manifest.json").read_text())["status"] == "failed"
+    with pytest.raises(FileNotFoundError, match="capture"):
+        ctx.input("capture")
+    assert ctx.input("capture", required=False) is None
+    # A stale successful mount cannot silently override the failed local attempt.
+    mounted = tmp_path / "mounted"
+    other = mounted / "capture/s"
+    other.mkdir(parents=True)
+    (other / "manifest.json").write_text(json.dumps({"status": "done"}))
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(mounted))
+    with pytest.raises(FileNotFoundError, match="capture"):
+        ctx.input("capture")
+    assert _stage(tmp_path, src)["n_frames"] == 4 and ctx.input("capture") == folder

@@ -122,6 +122,8 @@ def collect_capture(artifacts: Path, scene: str) -> dict[str, Any] | None:
     if p is None:
         return None
     manifest = _as_dict(load_json(p))
+    if manifest.get("status") not in (None, "done"):
+        raise ValueError(f"capture for {scene} is {manifest['status']}. Complete it before reporting.")
     src = _as_dict(_as_dict(manifest.get("config")).get("source"))
     m = _as_dict(manifest.get("metrics"))
     paths = src.get("paths")
@@ -257,6 +259,25 @@ def kernel_of(path: Path | str) -> str | None:
     return None
 
 
+def planner_settings(scene: str, cfg: dict[str, Any]) -> dict[str, Any] | None:
+    """Disclose non-default planning controls from the actual run. Preserve legacy flat reports."""
+    guided = bool(cfg.get("route_guidance", False))
+    fill = bool(cfg.get("fill_missing_goals", False))
+    masked = bool(cfg.get("coverage_mask", True))
+    if not guided and not fill and masked and "coverage_min_frac" not in cfg:
+        return None
+    fraction = float(cfg.get("coverage_min_frac", 0.1)) if masked else None
+    controls: dict[str, Any] = {
+        "route_guidance": guided,
+        "fill_missing_goals": fill,
+        "coverage_mask": masked,
+        "coverage_min_frac": fraction,
+    }
+    if scene == "living_room" and fraction == 0.005:
+        controls["coverage_exception"] = "C3 B (ADR-054 D2)"
+    return controls
+
+
 def collect(
     artifacts: Path,
     scene: str,
@@ -287,6 +308,14 @@ def collect(
             continue
         report["stages"][stage] = load_json(p)
         m = read_manifest(p.parent) or {}
+        if stage == "jepa_plan_eval" and isinstance(m.get("config"), dict):
+            # Earlier metrics predate the disclosure. Never infer a past run from today's scene YAML.
+            controls = planner_settings(scene, m["config"])
+            metrics = report["stages"][stage]
+            if metrics.get("planner_settings", controls) != controls:
+                raise ValueError("Planner settings disagree with the run manifest.")
+            if controls is not None:
+                metrics["planner_settings"] = controls
         src: dict[str, Any] = {
             "path": str(p),
             "kernel": kernel_of(p),
@@ -1221,6 +1250,18 @@ def to_markdown(
             "Success = the robot base within 0.5 m of the goal; dead reckoning never reads the simulator's pose "
             "(ADR-010 / ADR-014); the true-pose column is the ablation."
         )
+        controls = _as_dict(pe.get("planner_settings"))
+        if controls.get("route_guidance"):
+            lines.append("The route-guided CEM planner constrains the first action of each candidate before scoring.")
+        if controls.get("fill_missing_goals"):
+            lines.append("The sampler replaces missing requests before driving and shares the panel across variants.")
+        if controls.get("coverage_mask") is False:
+            lines.append("The coverage mask was disabled.")
+        elif controls.get("coverage_min_frac") is not None:
+            note = f"Coverage used `coverage_min_frac={controls['coverage_min_frac']}`."
+            if controls.get("coverage_exception"):
+                note += f" This run uses the living-room configuration exception {controls['coverage_exception']}."
+            lines.append(note)
         lines.append("")
         lines += planning_table(pe)
     re_ = st.get("refiner_eval")
