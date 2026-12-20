@@ -90,8 +90,7 @@ def _load_ckpt(
         return None
     d = load_torch(p)
     meta = d.get("meta", {})
-    if any(meta.get(key) != ds.checkpoint_meta.get(key) for key in ("split_sha256", "inputs_sha256")):
-        raise ValueError("Reconstruction split or inputs changed. Use a fresh output directory.")
+    ds.require_model(meta)
     return int(d["step"]), d["params"], d.get("meta", {}), d.get("training")
 
 
@@ -104,6 +103,7 @@ def train_cpu(
     steps: int | None = None,
 ) -> GaussianSet:
     """Plain Adam fit with the CPU renderer (no densification). For tests and tiny scenes."""
+    ds.require_model(init.meta, initializer=True)
     budget = budget or TimeBudget.unlimited()
     run_dir.mkdir(parents=True, exist_ok=True)
     renderer = CpuSplatRenderer()
@@ -214,6 +214,7 @@ def train_gsplat(
 ) -> GaussianSet:
     """gsplat training with the MCMC strategy (CUDA). Checkpoints every ``checkpoint_every`` steps
     and on budget exhaustion; restores optimizer, schedule, strategy and RNG state."""
+    ds.require_model(init.meta, initializer=True)
     # SSIM uses depthwise convolutions. Their input gradients must also be reproducible.
     flags = (
         torch.backends.cudnn.flags(enabled=True, benchmark=False, deterministic=True)

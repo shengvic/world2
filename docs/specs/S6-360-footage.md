@@ -348,7 +348,9 @@ Either way:
 - **Where masks apply.** COLMAP uses a cleaned copy and a per-image feature mask.
   Segmentation sees cleaned pixels. Unobserved areas cast no foreground or background
   votes and contribute no area to box IoU. Object fitting and naming use training views.
-  Every held-out localization arm uses the observation's support.
+  Scale native synthetic labels to the calibrated image size with nearest-neighbour
+  sampling, then discard any label outside the resized support. Every held-out
+  localization arm uses the observation's support.
 - Record the masked fraction, skipped views and affected directions. Missing masks, no
   usable held-out pixels or a visible operator in the handoff block acceptance. Inspect
   outputs and retake when geometric masking fails. A learned mask is optional.
@@ -389,9 +391,13 @@ plants a shared source and checks that validation stops.
 
 The private recon manifest stores `view_split` with the stride, ordered registered names,
 sample and drop counts, and a digest covering the complete capture index and both
-assignments. A second digest binds the camera poses, resize scale and mask protocol. Checkpoints and
-evaluation use both digests. Changing the sample set, masks or assignments requires a
-fresh run. A change in JSON row order alone leaves both assignments unchanged.
+assignments. A second digest binds the camera poses, resize scale and mask protocol.
+Keep the poses with the indexed capture. Check both digests on checkpoints, previously
+fitted weights and evaluation inputs. The proxy carries the assignment so localization
+can recover the same stride and scale when only the proxy and capture are mounted.
+Reject a mismatched capture, manifest or model before scoring. Changing the sample set,
+masks or assignments requires a fresh fit. A change in JSON row order alone leaves both
+assignments unchanged.
 
 ### 6.7 Pre-flight for 360 footage
 

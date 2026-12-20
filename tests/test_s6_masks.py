@@ -297,7 +297,8 @@ def test_sam_clears_input_and_filters_using_supported_area() -> None:
 
 
 @pytest.mark.slow
-def test_proxy_naming_and_relocalization_follow_the_reconstruction(tmp_path: Path) -> None:
+@pytest.mark.parametrize("side", [32, 23])
+def test_proxy_naming_and_relocalization_follow_the_reconstruction(tmp_path: Path, side: int) -> None:
     from world2 import stages
     from world2.common.budget import TimeBudget
     from world2.common.io import load_json, save_npz
@@ -307,11 +308,13 @@ def test_proxy_naming_and_relocalization_follow_the_reconstruction(tmp_path: Pat
     ws = Workspace(tmp_path)
     cap = ws.stage_dir("capture", "sphere")
     index = posed_export(cap)
-    train, val = reconstruction_sets(cap, val_every=3)
-    labels = {Path(name).stem: np.full((32, 32), 3, np.int16) for name in index.frames}
+    train, val = reconstruction_sets(cap, val_every=3, max_image_side=side)
+    labels = {
+        Path(name).stem: np.where(_valid(cap, Path(name).stem).numpy(), 3, 11).astype(np.int16) for name in index.frames
+    }
     save_npz(cap / "gt/masks.npz", **labels)
     budget = TimeBudget.unlimited()
-    cfg = {"max_steps": 1, "renderer": "cpu", "backend": "cpu", "sh_degree": 0, "val_every": 3}
+    cfg = {"max_steps": 1, "renderer": "cpu", "backend": "cpu", "sh_degree": 0, "val_every": 3, "max_image_side": side}
     stages.run("recon", "sphere", cfg, ws, budget)
     prox = ws.stage_dir("proxy", "sphere")
     # A stale unmasked segmentation from the same filenames may not be used.
@@ -322,8 +325,10 @@ def test_proxy_naming_and_relocalization_follow_the_reconstruction(tmp_path: Pat
     assert load_json(prox / "manifest.json")["view_split"] == train.split_record
     views = load_masks(prox / "masks.npz")
     assert [v.name for v in views] == [c.name for c in train.cameras]
-    for v in views:
-        np.testing.assert_array_equal(v.valid, _valid(cap, v.name).numpy())
+    for v, item in zip(views, train, strict=True):
+        assert v.labels.shape == (side, side)
+        np.testing.assert_array_equal(v.valid, item.valid.numpy())
+        assert v.segment_ids() == [0]
         assert (v.labels[~v.valid] == -1).all()
     photo = read_image(prox / "renders" / f"{views[0].name}_photo.png")
     assert not photo[~views[0].valid].any() and photo[views[0].valid].any()
@@ -339,7 +344,7 @@ def test_proxy_naming_and_relocalization_follow_the_reconstruction(tmp_path: Pat
     assert result["n_held_out"] == len(val)
     (name,) = result["frames"]
     assert name in {c.name for c in val.cameras}
-    assert result["valid_pixels"] == {name: int(_valid(cap, name).sum())}
+    assert result["valid_pixels"] == {name: next(int(x.valid.sum()) for x in val if x.camera.name == name)}
 
 
 def test_object_crops_cannot_fall_back_to_an_excluded_projection() -> None:

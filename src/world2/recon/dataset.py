@@ -81,6 +81,17 @@ class ColmapDataset:
             downscale = side_cap_scale(side, side, max_image_side)
         root = Path(cameras_json).parent
         self.index = capture_views(root, projection=projection)
+        # A copied pose file (or an alias to the images) must not turn a known
+        # spherical capture into an unmasked, image-index-split dataset.
+        if self.index is None:
+            for folder in {self.images_dir, self.images_dir.resolve()}:
+                frames = folder.parent
+                if (
+                    frames.name == "frames"
+                    and frames.parent.resolve() != root.resolve()
+                    and capture_views(frames.parent) is not None
+                ):
+                    raise ValueError("Use camera poses from the same spherical capture as frames/images")
         self.view_split: ViewSplit | None = None
         self.split_record: dict[str, Any] | None = None
         self.checkpoint_meta: dict[str, str] = {}
@@ -125,6 +136,14 @@ class ColmapDataset:
         saved = (manifest or {}).get("view_split")
         if self.split_record != saved or (saved is not None and (manifest or {}).get("status") != "done"):
             raise ValueError("A matching completed reconstruction and panorama split are required")
+
+    def require_model(self, meta: dict[str, Any], *, initializer: bool = False) -> None:
+        """Check both directions. Only a fresh initializer can lack an existing model identity."""
+        keys = ("split_sha256", "inputs_sha256")
+        if initializer and not any(k in meta for k in (*keys, "backend", "steps")):
+            return
+        if any(meta.get(k) != self.checkpoint_meta.get(k) for k in keys):
+            raise ValueError("Model split or inputs differ from this capture and assignment")
 
     def __len__(self) -> int:
         return len(self.cameras)
@@ -187,8 +206,7 @@ def fitting_photos(
         projection=projection,
     )
     ds.require_reconstruction(manifest)
-    if any(model_meta.get(k) != ds.checkpoint_meta.get(k) for k in ("split_sha256", "inputs_sha256")):
-        raise ValueError("The model and the fitting split or inputs differ")
+    ds.require_model(model_meta)
     return ds
 
 

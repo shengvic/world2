@@ -3608,3 +3608,16 @@ and keep the new PLY review pending.
   matched all 64 saved frames and 209 object-frame comparisons, all three
   sets of splat tensors and the edit comparison video. PLY and SimRoom reviews
   remain pending. Field registration and scale remain open.
+
+## 2026-12-20 — Close S6 split and mask gaps found after the first T4 run
+
+- Reproduced a copied pose file losing the spherical index, fitted weights taking
+  a different split, and a proxy being scored with a replacement flat capture.
+  Both trainers check prior model identity. A proxy and its matching capture
+  can reproduce the held-out set without a separate reconstruction mount.
+- A 23 px resolution cap exposed native 32 px segmentation labels. Resize
+  categorical labels with nearest-neighbour sampling and apply image support
+  afterwards. The same proxy, naming and localization test covers both sizes.
+- Eight of ten targeted cases failed before the changes. The first T4 result
+  covers the earlier source. Repeat the synthetic T4 verification with a
+  mismatched warm start as a separate control. Leave both reviews pending.

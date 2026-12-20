@@ -48,16 +48,25 @@ class SyntheticSegmenter:
         names: dict[int, str] | None = None,
         shuffle: bool = False,
         seed: int = 0,
+        *,
+        native_size: int | None = None,
     ) -> None:
+        self.native_size = native_size
         self.label_maps = label_maps
         self.names = names or {}
         self.shuffle = shuffle
         self.rng = np.random.default_rng(seed)
 
     def segment(self, image: np.ndarray, name: str, *, valid: np.ndarray | None = None) -> ViewMasks:
-        labels = self.label_maps[name].astype(np.int16)
+        labels: np.ndarray = self.label_maps[name].astype(np.int16)
         if valid is not None:
             check_valid_pixels(valid, image.shape[:2])
+            # Native labels are categorical. Only resample when the source
+            # calibration is known. Apply the stricter image footprint afterwards.
+            if labels.shape != valid.shape and labels.shape == (self.native_size, self.native_size):
+                import cv2
+
+                labels = cv2.resize(labels, (valid.shape[1], valid.shape[0]), interpolation=cv2.INTER_NEAREST_EXACT)
             check_valid_pixels(valid, labels.shape)
             labels[~valid] = -1
         names: dict[int, str] = {}

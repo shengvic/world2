@@ -86,6 +86,10 @@ def test_grouped_gsplat_training_and_restart(tmp_path: Path, record_property: Re
     other, _ = reconstruction_sets(root, val_every=7, max_image_side=40)
     with pytest.raises(ValueError, match=r"split|inputs"):
         train_gsplat(cfg, other, init, restart)
+    # Starting a new job from existing weights must enforce the same split as a checkpoint.
+    with pytest.raises(ValueError, match=r"split|inputs"):
+        train_gsplat(cfg, other, clean, tmp_path / "warm")
+    assert not (tmp_path / "warm/ckpt_latest.pt").exists()
     resumed = train_gsplat(cfg, train, init, restart)
     assert resumed.meta["steps"] == cfg.max_steps
     restart_diff = _compare(clean, resumed)
@@ -105,6 +109,7 @@ def test_grouped_gsplat_training_and_restart(tmp_path: Path, record_property: Re
             "steps": cfg.max_steps,
             "interrupted_after": partial.meta["steps"],
             "changed_split_rejected": True,
+            "changed_initializer_rejected": True,
         },
     )
 

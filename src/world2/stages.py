@@ -745,7 +745,8 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     gt_masks = cap / "gt" / "masks.npz"
     if seg_kind == "synthetic" or (seg_kind == "auto" and gt_masks.exists()):
         names = {o.id: o.cls for o in gt_program.objects} if gt_program else {}
-        segmenter: Any = SyntheticSegmenter(load_npz(gt_masks), names=names, shuffle=True)
+        native_size = photos.index.layout.size if photos.index is not None else None
+        segmenter: Any = SyntheticSegmenter(load_npz(gt_masks), names=names, shuffle=True, native_size=native_size)
     else:
         segmenter = Sam2Segmenter(
             model_id=ctx.cfg.get("sam2_model", "facebook/sam2.1-hiera-small"), device=ctx.device()
@@ -2280,18 +2281,31 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     cap = ctx.input("capture")
     prox = ctx.input("proxy")
     assert cap is not None and prox is not None
-    # the held-out frames are recon's val split, picked and scaled with the settings the producing recon run used
-    # (its manifest's config); the repository's recon config only when no recon artifact states them
+    # Kaggle normally mounts the proxy and capture without a separate recon.
+    # The spherical proxy preserves the producing split, including its effective resize.
     rec = ctx.input("recon", required=False)
     recon_manifest = read_manifest(rec) if rec is not None else None
-    recon_set, warnings = rr.effective_recon_settings(
-        recon_manifest,
-        load_stage_config("recon", ctx.scene),
-        ReconConfig().model_dump(include=set(rr.RECON_KEYS)),
-        proxy_manifest=read_manifest(prox),
-    )
-    for w in warnings:
-        log.warning("reloc_real: %s", w)
+    proxy_manifest = read_manifest(prox)
+    proxy_split = (proxy_manifest or {}).get("view_split")
+    if rec is None and proxy_split is not None:
+        if not isinstance(proxy_split, dict) or not {"downscale", "val_every"} <= proxy_split.keys():
+            raise ValueError("Incomplete panorama split in proxy manifest")
+        val_every = proxy_split["val_every"]
+        recon_set: dict[str, Any] = {
+            "downscale": proxy_split["downscale"],
+            "max_image_side": None,
+            "source": "proxy panorama split",
+        }
+    else:
+        recon_set, warnings = rr.effective_recon_settings(
+            recon_manifest,
+            load_stage_config("recon", ctx.scene),
+            ReconConfig().model_dump(include=set(rr.RECON_KEYS)),
+            proxy_manifest=proxy_manifest,
+        )
+        for w in warnings:
+            log.warning("reloc_real: %s", w)
+        val_every = ((recon_manifest or {}).get("config") or {}).get("val_every", 8)
     images = cap / "frames" / "images"
     ds_val = ColmapDataset(
         cap / "cameras.json",
@@ -2299,10 +2313,12 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
         "val",
         downscale=recon_set["downscale"],
         max_image_side=recon_set["max_image_side"],
-        val_every=((recon_manifest or {}).get("config") or {}).get("val_every", 8),
+        val_every=val_every,
         projection=ctx.cfg.get("projection", "auto"),
     )
-    ds_val.require_reconstruction(recon_manifest)
+    if rec is not None:
+        ds_val.require_reconstruction(recon_manifest)
+    ds_val.require_reconstruction(proxy_manifest)
     if ds_val.split_record is not None:
         ctx.manifest_extra["view_split"] = ds_val.split_record
     n_held_out = len(ds_val)
@@ -2312,15 +2328,12 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     program = SceneProgram.load(prox / "scene_program.json")
     T = np.asarray(program.world_T_recon, dtype=np.float64)
     gs = GaussianSet.load_pt(prox / "splats.pt")  # the whole splat in the world frame, with object ids
+    ds_val.require_model(gs.meta)
     renderer = ctx.renderer()
 
     def render(cam: Any) -> RenderOutput:
         return renderer.render(gs, cam)
 
-    if ds_val.view_split is not None:
-        ds_val.require_reconstruction(read_manifest(prox))
-        if any(gs.meta.get(k) != v for k, v in ds_val.checkpoint_meta.items()):
-            raise ValueError("The proxy was built from a different split or inputs")
     validity: dict[str, np.ndarray] = {}
     frames: list[tuple[str, np.ndarray, Any]] = []
     for i in idx:

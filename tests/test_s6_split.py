@@ -254,3 +254,91 @@ def test_process_restart_with_panorama_split(tmp_path: Path) -> None:
     assert result["view_split"]["digest"] == views.split_views(index, 8).digest
     assert result["view_split"]["val"] == ["p000000_v00.jpg", "p000000_v01.jpg"]
     assert result["gate_ok"] and result["psnr_delta_db"] < 0.001
+
+
+@pytest.mark.parametrize("alias", [False, True])
+def test_copied_camera_file_cannot_hide_the_image_index(tmp_path: Path, alias: bool) -> None:
+    cap = tmp_path / "capture"
+    posed_export(cap)
+    cameras = tmp_path / "other_poses.json"
+    cameras.write_bytes((cap / "cameras.json").read_bytes())
+    images = cap / "frames/images"
+    if alias:
+        (tmp_path / "alias").symlink_to(images, target_is_directory=True)
+        images = tmp_path / "alias"
+    with pytest.raises(ValueError, match=r"capture|views\.json"):
+        ColmapDataset(cameras, images)
+
+
+@pytest.mark.parametrize("case", ["proxy-only", "flat-substitution", "stripped-manifest", "stripped-model"])
+def test_proxy_only_localization_binds_both_identities(tmp_path: Path, case: str) -> None:
+    from world2 import stages
+    from world2.common.budget import TimeBudget
+    from world2.common.io import save_json
+    from world2.common.paths import Workspace
+    from world2.proxy.program import SceneProgram
+    from world2.recon.dataset import reconstruction_sets
+    from world2.recon.init import init_random
+
+    ws = Workspace(tmp_path)
+    cap, prox = (ws.stage_dir(stage, "sphere") for stage in ("capture", "proxy"))
+    posed_export(cap)
+    train, val = reconstruction_sets(cap, val_every=3, max_image_side=24)
+    model = init_random(train.centre(), train.scene_scale(), n=16, sh_degree=0)
+    if case != "stripped-model":
+        model.meta.update(train.checkpoint_meta)
+    model.save_pt(prox / "splats.pt")
+    SceneProgram().save(prox / "scene_program.json")
+    manifest = {"status": "done", "view_split": train.split_record}
+    if case == "stripped-manifest":
+        del manifest["view_split"]
+    save_json(prox / "manifest.json", manifest)
+    if case in ("flat-substitution", "stripped-manifest"):
+        # A new capture can retain the old names while omitting the panorama files.
+        (cap / "views.json").rename(tmp_path / "original.json")
+        (cap / "frames/masks").rename(tmp_path / "original-masks")
+        save_json(cap / "manifest.json", {"status": "done", "config": {"source": {"projection": "pinhole"}}})
+    cfg = {"renderer": "cpu", "min_frames": 1, "search": "sift_depth"}
+    if case != "proxy-only":
+        with pytest.raises(ValueError, match=r"split|inputs|spherical"):
+            stages.run("reloc_real", "sphere", cfg, ws, TimeBudget.unlimited())
+        return
+    stages.run("reloc_real", "sphere", cfg, ws, TimeBudget.unlimited())
+    rec = load_json(ws.stage_dir("reloc_real", "sphere") / "real-reloc.json")
+    assert rec["frames"] == [item.camera.name for item in val]
+    assert rec["valid_pixels"] == {item.camera.name: int(item.valid.sum()) for item in val}
+    assert rec["recon_settings"]["downscale"] == val.downscale
+    assert "proxy" in rec["recon_settings"]["source"]
+
+
+@pytest.mark.parametrize("backend", ["cpu", "gsplat"])
+def test_warm_start_cannot_relabel_a_fitted_model(tmp_path: Path, backend: str) -> None:
+    from world2.recon.dataset import reconstruction_sets
+    from world2.recon.eval import evaluate_nvs
+    from world2.recon.init import init_random
+    from world2.recon.train import ReconConfig, train_cpu, train_gsplat
+    from world2.render.backend import CpuSplatRenderer
+
+    cap = tmp_path / "capture"
+    posed_export(cap)
+    initial, _ = reconstruction_sets(cap, val_every=3)
+    train, val = reconstruction_sets(cap, val_every=2)
+    assert set(initial.view_split.train) & set(val.view_split.val)
+    init = init_random(initial.centre(), initial.scene_scale(), n=12, sh_degree=0)
+    cfg = ReconConfig(max_steps=6, backend="cpu", sh_degree=0)
+    fitted = train_cpu(cfg, initial, init, tmp_path / "first")
+    with pytest.raises(ValueError, match=r"split|inputs"):
+        evaluate_nvs(fitted, val, CpuSplatRenderer())
+    fit = train_cpu if backend == "cpu" else train_gsplat
+    for tags in (
+        fitted.meta.copy(),
+        {"split_sha256": train.checkpoint_meta["split_sha256"]},
+        {"backend": "cpu", "steps": 6},
+    ):
+        fitted.meta = tags
+        with pytest.raises(ValueError, match=r"split|inputs"):
+            fit(cfg.model_copy(update={"backend": backend}), train, fitted, tmp_path / "second")
+        assert not (tmp_path / "second/ckpt_latest.pt").exists()
+    compatible = train_cpu(cfg, initial, init, tmp_path / "compatible", steps=1)
+    continued = train_cpu(cfg, initial, compatible, tmp_path / "continued", steps=1)
+    assert continued.meta["split_sha256"] == initial.view_split.digest
