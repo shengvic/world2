@@ -4,7 +4,7 @@ It predicts what ``ingest`` will keep (plan ruling 8), then tests format, projec
 count, sharpness, soft stretches, exposure, overlap, parallax and loop closure against the §6.2 table
 (``DEFAULT_THRESHOLDS``, equal to ``configs/capture.yaml`` ``preflight_thresholds``; a scene's partial
 mapping is merged over it key by key). It never raises on a bad file: it reports ``fail`` (ruling 11).
-numpy and cv2 only.
+Video projection is checked with the bundled FFmpeg before flat checks use numpy and cv2.
 
 Several clips of one place (a ``paths`` source) give one pooled report with an eleventh check, ``join``: the
 clips are sampled with the shared stride of ``ingest_clips``, neighbour pairs never span two clips, and
@@ -26,7 +26,8 @@ import cv2
 import numpy as np
 
 from world2.capture.ingest import IMAGE_EXTS, frame_stride, video_frame_count
-from world2.capture.settings import CaptureSettings
+from world2.capture.projection import VideoFormatError, inspect_projection
+from world2.capture.settings import CaptureRejected, CaptureSettings
 
 SCHEMA = "world2.preflight/1"
 CHECKS = (
@@ -192,9 +193,6 @@ def _decode_photos(path: Path) -> tuple[_Sample | None, str]:
 def _check_format(
     path: Path, kind: str, settings: CaptureSettings, th: dict[str, Any], stride: int | None = None
 ) -> tuple[dict, _Sample | None]:
-    if kind == "video" and path.suffix.lower() == ".insv":
-        msg = f"{path.name} is an Insta360 .insv file; export it to a flat .mp4 first"
-        return _entry("format", "fail", path.suffix, th, msg), None
     try:
         sample, why = _decode_photos(path) if kind == "photos" else _decode_video(path, settings, stride)
     except Exception as e:  # pre-flight never raises on a bad file (ruling 11)
@@ -212,12 +210,14 @@ def _check_format(
     return _entry("format", "pass", None if dur is None else round(dur, 2), th, f"the clip opens; {shown} long"), sample
 
 
-def _check_projection(sample: _Sample, th: dict[str, Any]) -> dict:
+def _check_projection(sample: _Sample, th: dict[str, Any], settings: CaptureSettings) -> dict:
     assert sample.size is not None
     w, h = sample.size
     aspect = w / h
     target = float(th["fail_aspect"])
-    if abs(aspect - target) <= float(th["fail_tolerance"]) * target + _FLOAT_EPS:  # inclusive: "within 2 %"
+    if not sample.photos and settings.provenance and settings.projection == "pinhole":
+        return _entry("projection", "pass", round(aspect, 4), th, "Verified flat export and matching SHA-256.")
+    if abs(aspect - target) <= float(th["fail_tolerance"]) * target + _FLOAT_EPS:
         return _entry("projection", "fail", round(aspect, 4), th, "equirectangular 360 footage is not supported")
     return _entry("projection", "pass", round(aspect, 4), th, f"the frames are {w} × {h}, a flat projection")
 
@@ -461,7 +461,7 @@ def _single_checks(
     matcher = _Matcher(_kept_grey(sample, ms))
     soft, soft_runs = _check_soft_run([(source.name, sample)], ms, th["soft_run"])
     checks += [
-        _check_projection(sample, th["projection"]),
+        _check_projection(sample, th["projection"], settings),
         _check_orientation(sample, th["orientation"]),
         _check_frame_count(_kept_count(sample, ms), th["frame_count"]),
         _check_sharpness(_blurred_share(sample, ms), ms, th["sharpness"]),
@@ -501,8 +501,8 @@ def _pool_format(samples: list[_Sample], th: dict[str, Any]) -> dict:
     return _entry("format", "pass", round(total, 2), th, f"every clip opens; {total:.0f} s long in all")
 
 
-def _pool_projection(names: list[str], samples: list[_Sample], th: dict[str, Any]) -> dict:
-    entries = [_check_projection(s, th) for s in samples]
+def _pool_projection(names: list[str], samples: list[_Sample], th: dict[str, Any], settings: CaptureSettings) -> dict:
+    entries = [_check_projection(s, th, settings) for s in samples]
     worst = "fail" if any(e["status"] == "fail" for e in entries) else "pass"
     named = [f"{n}: {e['sentence']}" for n, e in zip(names, entries, strict=True) if e["status"] == worst]
     return _entry("projection", worst, [e["value"] for e in entries], th, "; ".join(named))
@@ -601,7 +601,7 @@ def _multi_checks(
     soft, soft_runs = _check_soft_run(list(zip(names, samples, strict=True)), ms, th["soft_run"])
     checks = [
         _pool_format(samples, th["format"]),
-        _pool_projection(names, samples, th["projection"]),
+        _pool_projection(names, samples, th["projection"], settings),
         _pool_orientation(names, samples, th["orientation"]),
         _check_frame_count(sum(_kept_count(s, ms) for s in samples), th["frame_count"]),
         _check_sharpness(_pooled([_blurred_share(s, ms) for s in samples], samples), ms, th["sharpness"]),
@@ -627,6 +627,58 @@ def _multi_checks(
     return checks, clips, soft_runs
 
 
+def projection_report(source: Path | Sequence[Path], kind: str, settings: CaptureSettings) -> dict[str, Any] | None:
+    """Return early on a non-flat or unresolved video, even with supplied poses or report-only preflight."""
+    if kind != "video":
+        return None
+    t0 = time.perf_counter()
+    th = merge_thresholds(settings.preflight_thresholds)
+    if isinstance(source, (str, os.PathLike)):
+        single, paths = True, [Path(source)]
+    else:
+        single, paths = False, [Path(p) for p in source]
+    checks = CHECKS if single else MULTI_CHECKS
+    for path in paths:
+        try:
+            projection, evidence = inspect_projection(path, settings)
+            if projection == "pinhole":
+                continue
+            if not single:
+                raise CaptureRejected("A spherical projection needs one stitched .mp4 under path or capture.")
+        except CaptureRejected as exc:
+            resolution, status = "unresolved", "fail"
+            name = "format" if isinstance(exc, VideoFormatError) else "projection"
+            reason = f"{path.name} — {exc}"
+        else:
+            resolution, status, name = projection, "warn", "projection"
+            reason = "Confirmed equirectangular projection. Use world2 cut-views. Spherical poses are not available."
+        entries = []
+        for key in checks:
+            if key == name:
+                entries.append(_entry(key, status, resolution, th[key], reason))
+            elif key == "format":
+                entries.append(_entry(key, "pass", None, th[key], "The first frame decodes."))
+            else:
+                entries.append(_entry(key, "not_checked", None, th[key], "Flat preflight does not apply."))
+        report: dict[str, Any] = {
+            "schema": SCHEMA,
+            "source": ", ".join(p.name for p in paths),
+            "kind": kind,
+            "status": status,
+            "projection": resolution,
+            "checks": entries,
+            "soft_runs": [],
+            "not_checked": list(NOT_CHECKED),
+            "seconds": round(time.perf_counter() - t0, 3),
+        }
+        if resolution == "equirectangular":
+            report["export_sha256"] = evidence.export_sha256
+        if not single:
+            report["clips"] = [_clip_entry(p.name, 0, None, settings.min_sharpness, "not_checked") for p in paths]
+        return report
+    return None
+
+
 def run_preflight(source: Path | Sequence[Path], kind: str, settings: CaptureSettings) -> dict[str, Any]:
     """The pre-flight report for a ``video`` file or a ``photos`` folder (schema ``world2.preflight/1``).
 
@@ -636,6 +688,9 @@ def run_preflight(source: Path | Sequence[Path], kind: str, settings: CaptureSet
     """
     t0 = time.perf_counter()
     th = merge_thresholds(settings.preflight_thresholds)
+    early = projection_report(source, kind, settings)
+    if early is not None:
+        return early
     clips: list[dict[str, Any]] | None = None
     if isinstance(source, (str, os.PathLike)):
         path = Path(source)

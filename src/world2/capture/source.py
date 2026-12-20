@@ -62,7 +62,7 @@ def resolve_capture_source(src: dict[str, Any]) -> tuple[Path, Path | None]:
     suffix = sli_sources.resolve(sli_root, str(capture_id)).suffix.lower()
     if suffix != ".mp4":
         raise ValueError(
-            f"capture {capture_id!r} is a {suffix} file; world2 ingests flat .mp4 captures only "
-            "(.insv is raw dual-fisheye 360 footage and needs exporting first)"
+            f"capture {capture_id!r} is a {suffix} file; registered videos must be .mp4 files "
+            "(for raw .insv export a stitched equirectangular .mp4 first)"
         )
     return sli_sources.check(sli_root, str(capture_id), full=True), sli_root

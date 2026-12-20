@@ -1,13 +1,37 @@
 # World2 phone campaign and one-room field test design
 
-- **Status** — Private campaign complete. The candidate fails two binding checks. The archived run stays in place.
-- **Last updated** — 2026-12-15, local date in Ho Chi Minh City. Run timestamps below use UTC.
+- **Status** — The original f1214 comparison failed two binding checks. The r1218 and t1218 comparisons have separate evidence. The archived run stays in place.
+- **Last updated** — 2026-12-19, local date in Ho Chi Minh City. Run timestamps below use UTC.
 - **Related** — [Research question](../07-spatial-intelligence-research.md), [reconstruction review](../06-reconstruction-review.md), [PRD §8](../05-prd.md#8-definition-of-done), [gates](../../configs/gates.yaml), [ADR-043, 048, 050 and 051](../../memory/DECISIONS.md).
 
 World2 should turn images of one place into a persistent scene that can be viewed, edited, simulated
 and used to predict what a robot can do. A useful test of that promise is whether moving an object
 changes the answer to “Can this body get through?” A plausible rendering, a connected path, a successful
 simulated drive and a measured passage in the room are four separate results.
+
+**Guided planner on 18 December.** The [paired test and t1218 rerun](../results/living_room.t1218.md)
+reached 20/20 on the original r1218 episodes and again on a fresh map.
+[Check the routes](#check-route-guidance) before comparing results. Keep
+the fresh C3 B comparison under `out/s4-turn-20261218`, with separate
+evidence and no PLY attestation. All older reports stay in place. The new
+PLY review and the shared silhouette review remain pending.
+
+**Follow-up on 18 December.** The [full T4 rerun](../results/living_room.r1218.md)
+completed 20/20 drives and reached 17 goals on C3 B (0.005, ADR-054 D2).
+The [floor check](../results/living_room.floor.md) provides the two original
+18/20 draws. Their replay now yields 20/20 distinct pairs on both grids.
+The r1218 PLY review remains pending.
+
+The [component comparison](../results/living_room.localization.md) replayed the
+three missed goals and checked real-photo localization on private T4. Both
+logged limits passed on the original 40 and the remaining 31 views. Follow
+the [reproduction steps](#diagnose-navigation-and-check-real-photos) below
+to check these results separately from the full run.
+
+**Follow-up on 17 December.** The [restart and box checks](../results/living_room.repair.md)
+cleared the two limits in separate workspaces through proxy. The new T4 reconstruction had
+zero PSNR gap and a fitted and exported median IoU of 0.53420. It has its own PLY, object IDs
+and navigation grid. This closed campaign retains every original result and receipt.
 
 **Decision on 15 December.** Keep C3 B for the simulated comparison. The planner reached **14 of
 20 goals**, all on floor the standard cut excludes. The isolated workload produced 64,000 frames in
@@ -21,12 +45,224 @@ are still needed to decide which predictions hold in the room. The owner confirm
 separate survey yet. The first room remains simulation-only. For future field work, use the
 [separate object 20 sheet](#which-edit-can-be-identified-in-the-room) first.
 
+### Check the goal panel on a new proxy
+
+The original campaign below used 50 attempts per request. The living room now
+enables `jepa_plan_eval.fill_missing_goals` (ADR-058). Set `PROXY` to the completed
+proxy directory containing the manifest, scene program and aligned splat.
+
+```bash
+uv run python -m experiments.goal_sampling --proxy "$PROXY" --default-cut --out out/goal-audit.json
+```
+
+Use `--legacy` to reproduce the [original floor audit](../results/living_room.floor.md).
+For each cut, `pairs.feasible` counts all eligible ordered pairs. The probabilities,
+`requests` and `draws` describe the original draw. In the scene-enabled run,
+`goal_sampling` records the initial skips, repeated pairs and filled slots, indexed
+from zero. The audit checks each retained pair and yaw, the new paths and the number
+of distinct pairs. The 0.1 control can have free cells yet no reachable pair 1–3 m
+apart. Keep it separate from C3 B (0.005, ADR-054 D2).
+
+Once the four drives for each request are available, use the exact proxy and
+planning metrics together. For r1218, run from the repository root.
+
+```bash
+R=out/s4-full-20261218
+uv run python -m experiments.goal_sampling \
+  --proxy "$R/remote/build/artifacts/proxy/living_room" --default-cut \
+  --plan-metrics "$R/remote/learn/artifacts/jepa_plan_eval/living_room/metrics.json" \
+  --out "$R/panel-recheck.json"
+```
+
+This checks the proxy hashes in `replay_inputs`, the sampling record, every
+count and each goal index, `start_full`, `goal_full` and `yaw0_full` against the
+draw. The scene's `verified_drives` must show 20 for each of the four arms.
+The 0.1 control stays separate. The output omits coordinates and drive scores.
+Distinct ordered pairs can share a destination. Require 20 completed drives
+to judge the headline (ADR-043). Score all completed drives, including those
+on added floor and those from the filled slots.
+
+### Check route guidance
+
+The living room enables `jepa_plan_eval.route_guidance` (ADR-060). To isolate
+its effect, use the r1218 checkpoint, predictor, proxy and original episodes.
+The private comparison job checks the digests and original episode inputs
+before changing this one setting. For a fresh campaign, use that campaign's
+own proxy, checkpoint and seeded panel. Its goal numbers have local meaning.
+
+Run from the repository root after downloading the verified private outputs.
+The first command checks the paired trial against a new unguided control
+using the same predictor mode. Omit `--control` to compare the guided
+result with the archived run. The second command checks all four arms
+on the fresh reconstruction.
+
+```bash
+R=out/s4-full-20261218
+T=out/s4-turn-20261218
+uv run python -m experiments.route_guidance \
+  --run "$R/remote/learn/artifacts/jepa_plan_eval/living_room" \
+  --proxy "$R/remote/build/artifacts/proxy/living_room" \
+  --trial "$T/jobs/matched/output/guide.json" \
+  --control "$T/jobs/baseline/output/control.json" --out "$T/matched-recheck.json"
+uv run python -m experiments.route_guidance \
+  --run "$T/remote/learn/artifacts/jepa_plan_eval/living_room" \
+  --proxy "$T/remote/build/artifacts/proxy/living_room" --out "$T/route-recheck.json"
+```
+
+The check verifies proxy hashes, draw, drive timing and recorded outcomes.
+It replays the commands at frame rate and checks each one against the guide.
+An interrupted track cannot be certified this way. Inspect its blocked frames
+and keep its outcome in the total. Count decisions from the action trace.
+The loop can record one extra terminal check without issuing a command.
+
+Compare `reached` with `direct_reached`, the result of always selecting the
+direct turn or advance. This control uses command history. The
+separate `astar_reached` count uses the executed baseline with true pose
+feedback. `non_reference` counts winning first commands that differed from
+the direct option. The saved trace contains only winners, so replay can
+check the bounds on `decisions_with_choices` but cannot reconstruct all the
+other candidates the model saw. When no step was blocked, closed-loop
+blocked-head AUROC is undefined. Verify its null and listed path in the
+report separately from held-out AUROC.
+
+For a finish close to the strict radius, retain the full-precision distance
+and count every frame in each command. For a separate arithmetic check on
+an unblocked drive, initialize from the recorded start and yaw, then use
+70 decimal digits and an unwrapped heading. Repeat each normalized command
+`(v, w)` twice. Each frame advances by `v × (4/5) / 12` metres at the
+midpoint heading and rotates by `w × (9/5) / 12` radians. Compare the minimum
+distance over the frames with the saved value. A separate segment check
+intersects each pair of consecutive positions with the closed squares of
+the occupied grid, including corners. Check the executor grid first.
+Report contact with the additional 10 cm scoring band separately. Neither
+check adds commands to the recorded outcome.
+
+### Check predictor mode on a repeat
+
+Keep two questions separate. Replaying a saved command sequence checks
+the executor and the reported result. Running the network again tests
+whether it selects that sequence. Record the predictor hash, mode on
+entry to planning, attention implementation, first blocked-motion
+probability and first command. Compare the complete actions for each
+goal before attributing a change to the route guide.
+
+For a repeat of t1218, mount the same private build, naming and learning
+outputs. Keep the checkpoint, model cache, scene settings and seeded
+episodes fixed. Use an empty output workspace. Run `jepa_plan_eval`,
+`reloc_real` and `eval` in that order. Verify the four inferences start
+in evaluation mode (ADR-062). The report must reference the repeated
+planning and photo results and the original six upstream stages. Check
+the separate output against the same proxy with the second command above,
+substituting `$T/jobs/fixed/output` for `$T/remote/learn`. Use a separate
+evidence map for the three changed sources. No PLY attestation carries over.
+
+### Diagnose navigation and check real photos
+
+Run these checks on the r1218 outputs. The first command reads the original
+planning run with its own coverage, timing, proxy and full-precision starts.
+It verifies all four arms and compares the saved A* drive with two isolated
+changes. One doubles the frame budget. The other turns in place until the
+heading error falls to 15° and retains the original budget. These tests
+leave the planner scores unchanged.
+
+```bash
+R=out/s4-full-20261218
+L=out/reloc-20261218
+uv run python -m experiments.goal_diagnosis \
+  --run "$R/remote/learn/artifacts/jepa_plan_eval/living_room" \
+  --proxy "$R/remote/build/artifacts/proxy/living_room" --out "$L/navigation.json"
+```
+
+To check both T4 navigation trials, pull the two private job outputs to
+the paths below. The jobs used the original encoder, predictor, action
+budget and all six routes disconnected by the extra clearance. Each job
+ran its own control. The clearance trial removed only the extra 10 cm.
+The waypoint trial kept that margin and called `nearer_visible` from
+[`goal_diagnosis.py`](../../experiments/goal_diagnosis.py) for intermediate
+targets. Both jobs left the original execution grid in place.
+
+```bash
+uv run python -m experiments.goal_diagnosis \
+  --run "$R/remote/learn/artifacts/jepa_plan_eval/living_room" \
+  --proxy "$R/remote/build/artifacts/proxy/living_room" \
+  --clearance "$L/jobs/routes/output/routes.json" \
+  --visibility "$L/jobs/visible/output/visible.json" --out "$L/trials.json"
+```
+
+The verifier checks the selected routes, starts, headings and retraced
+motion. In each trial, `matching_actions` counts the initial actions
+identical to the archived run for the control or to the fresh control for
+the changed arm. `first_change` counts actions before the first replacement
+waypoint. If actions diverged earlier, report that difference.
+
+For the original r1218 depth comparison, use the ADR-059 version 1 snapshot.
+For a private T4 rerun, mount the **same** prepared capture, recon and
+aligned proxy for both stages. Check the source and input hashes first.
+Use two empty workspaces. The second command excludes the same 40 indices
+used in the first. Preserve both records and their checkpoints separately.
+Run these commands inside the prepared private workspace.
+
+```bash
+python -m world2.kaggle.stage --stage reloc_real --scene living_room \
+  --workspace /kaggle/working/paired -o renderer=gsplat
+python -m world2.kaggle.stage --stage reloc_real --scene living_room \
+  --workspace /kaggle/working/heldout -o renderer=gsplat -o exclude_evenly_spaced=40
+```
+
+Keep the stage records private. After pulling the verified JSON files, run
+the comparison locally. The first 40 cameras and images must match the
+original fingerprints exactly. The other 31 views must exhaust the remaining
+validation indices. The script verifies the starts for each arm and rejects
+repeated image content, partial results and inconsistent records.
+
+```bash
+P="$L/jobs/photos/output"
+RR=artifacts/reloc_real/living_room/real-reloc.json
+uv run python -m experiments.reloc_comparison \
+  --grid "$R/remote/learn/$RR" --paired "$P/paired/$RR" \
+  --heldout "$P/heldout/$RR" --out "$L/comparison.json"
+```
+
+Judge the 31 views separately with the two logged S4 localization gates.
+For each panel, point `sources.real_reloc` at that panel alone in a separate
+evidence map. Use `world2 acceptance --no-docs` with a separate output
+directory and verify the result with `--verify`. Preserve the campaign
+evidence map and PLY review status.
+
+### Check the photo retries
+
+For t1218 use the full run's depth version 1 result as the paired baseline.
+Run the same two localization commands above with version 2 on that
+reconstruction in new workspaces. The second panel comprises 29 views.
+Check the downloaded records from the repository root.
+
+```bash
+T=out/s4-turn-20261218
+RR=artifacts/reloc_real/living_room/real-reloc.json
+P="$T/jobs/confirm/output"
+uv run python -m experiments.reloc_comparison \
+  --depth-v1 "$T/remote/learn/$RR" --paired "$P/paired/$RR" \
+  --heldout "$P/heldout/$RR" --out "$T/retry-comparison.json"
+```
+
+The verifier requires identical fingerprints and seeded offsets on the
+paired views. It checks that only the retry settings changed, verifies
+the disjoint panel and counts gains and losses separately. To check
+r1218, use `out/reloc-20261218/jobs/photos/output/paired` as the baseline
+root and `$T/jobs/previous/output` for the two new panels. That split
+has 40 and 31 views. Do not pool the two reconstructions or substitute
+these results for the full run in its evidence map.
+
 ## 1. What changed in the audit
+
+The benchmark reports now use a clean commit with matching local and CI checks.
+See [benchmark verification](../results/README.md). Keep the historical scores below
+tied to their original evidence. No phone run or PLY review was repeated here.
 
 | Item | Evidence | Decision |
 |---|---|---|
 | Three recon v1 PLY files | Codex opened each in local SuperSplat 3.10.2. The editor displayed 600,000 Gaussians in room, 800,000 in garden and 600,000 in living_room. | The World2 owner approved those exact files. The [attestations](../../configs/attestations.yaml) bind the operator, owner and file hashes. The new phone file stays pending at the owner's request. |
-| M3 silhouettes | [Direct SimRoom comparison](../results/simroom.silhouette.json) of saved labels and a proxy ID pass. | Binding, pending owner review. No numerical cutoff or exception was added. |
+| M3 silhouettes | [19 December direct comparison](../results/simroom.silhouette-surfaces.json) of saved labels and a proxy ID pass. | Binding, pending owner review. No numerical cutoff or exception was added. |
 | S5-A10 | [Headed Google Chrome 158](../results/viewer.md), M1 Pro MacBookPro18,3, local 600k room bundle, 1280 × 720, 10 s. | The Q8 reference achieved 59.88 fps median, 29.94 fps at the first percentile, 2.852 s to first frame and 47,085,019 bytes. The three S5-A10 targets are met. Overall S5 sign-off is separate. |
 | M5.lpips | [Room refiner record](../results/mipnerf360_room.json) and [source map](../../configs/evidence/mipnerf360_room.yaml). | Labelled `rollout`. LPIPS stayed 0.3644 versus 0.7918 for the proxy. The checkpoint was partial at step 2,781. |
 
@@ -43,7 +279,7 @@ each visible object's ID mask with `seg.npz`. Exclude robot and background as ta
 nonempty union, even when one mask is empty. The earlier 20-view analytic comparison (median IoU 0.934,
 worst 0.485) and the depth exception cannot settle this question.
 
-Four CPU SimRoom rollouts gave 64 frames at 64 × 48 and 223 object-frame unions. Median IoU was 0.671,
+The original four CPU SimRoom rollouts gave 64 frames at 64 × 48 and 223 unions. Median IoU was 0.671,
 pooled IoU 0.766, minimum 0. There were 13 missing masks, one extra mask and four exact matches.
 Among 105 unions of at least 200 pixels, minimum IoU was still 0.072. The largest frame mean absolute
 difference from the saved proxy video was 0.0121 on a 0–1 scale. These are CPU test-scene results.
@@ -51,8 +287,8 @@ The [replay controls](../results/simroom.silhouette-controls.json) reproduced ev
 64 frames. Separate CPU end-to-end runs with Python 3.11.14 and 3.13.7 reproduced all 223 object-frame
 counts exactly. When both passes used the same boxes, all 222 nonempty masks matched. Drawing the original
 splats and boxes at 256 × 192 on the same poses and 0.20 m sampling gave median IoU 0.650, pooled
-0.761, 13 misses and one extra. The gap persists at the usual image size. Check ownership and box
-extents at the occluded edges of the chair and cabinet first. Changing `seg.npz` to use boxes would
+0.761, 13 misses and one extra. The gap persisted at the usual image size, motivating the
+[box and ownership repair](#simroom-surface-fit-and-ownership). Changing `seg.npz` to use boxes would
 make the comparison circular and would change the meaning of the saved labels.
 
 ![Four SimRoom examples comparing the saved and proxy masks](../results/simroom.silhouette.svg)
@@ -80,21 +316,63 @@ pixels, switching object ID counts as two errors. The fixed-box control reduced 
 Restoring all labels reduced them by 19.4%. The effects overlap. Matching known labels can move
 newly assigned points with the bin. The two remaining misses in the combined control are both the bin.
 
-**First follow-up.** Fit the fixed objects across more camera directions and measure the exported
-boxes. Inspect the cabinet and desk, then test whether points near structural surfaces have sufficient
-multi-view evidence for assignment to objects. Keep a held-out view set and track incorrect assignments
-to the floor. The controls use privileged labels and geometry. Only the first row is the direct
-comparison for the current owner review.
+The table above explains the 14 December failure. The substitutions use privileged labels and
+geometry. Use the first row to reproduce the old comparison.
+
+### SimRoom surface fit and ownership
+
+On 19 December, the [new direct check](../results/simroom.silhouette-surfaces.json) counted
+209 nonempty unions and no misses or extras. Review the [three direct examples](../results/simroom.direct.svg)
+at the saved poses. For a spatial check, take the symmetric difference separately for each
+object. At each differing pixel check whether the other mask includes the same ID in one of the
+four neighbouring cells that share an edge. Stay inside the image. Count a change from one
+furniture ID to another twice across masks and once across image locations. The [comparison](../results/simroom.md) also
+holds the original poses fixed, measures the desk and cabinet separately and checks 24 new
+views. The 64 original poses still show one extra corner pixel. The direct check remains
+pending owner review under ADR-051. The PLY is a separate pending review.
+
+Use two fresh output directories. The `controls` command creates its own output directory.
+The full CPU command also runs the edit. Check the saved segmentation against independently
+projected proxy IDs before running any diagnostic substitutions.
 
 ```sh
-uv run world2 e2e-cpu --out out/verify-sim
-uv run python -m world2.eval.silhouette_alignment --artifacts out/verify-sim/artifacts \
-  --out out/verify-sim/silhouette.json
-uv run python experiments/simroom_controls.py --artifacts out/verify-sim/artifacts \
-  --review out/verify-sim/silhouette.json --out out/verify-sim/controls
-uv run python experiments/simroom_ownership.py --artifacts out/verify-sim/artifacts \
-  --review out/verify-sim/silhouette.json --out out/verify-sim/ownership.json
+old=out/sim-original
+new=out/sim-surfaces
+uv run world2 e2e-cpu --out "$new"
+uv run world2 acceptance --scene simroom --evidence-map configs/evidence/simroom.e2e.yaml \
+  --evidence-root "$new" --out "$new/acceptance" --no-docs
+uv run python -m world2.eval.silhouette_alignment --artifacts "$new/artifacts" --out "$new/review.json"
+uv run python -m experiments.simroom_controls --artifacts "$new/artifacts" \
+  --review "$new/review.json" --out "$new/controls"
+
+uv run world2 e2e-cpu --out "$old" --stop-after recon
+uv run world2 stage proxy -s simroom -w "$old" -o fit_surface_boxes=false
+uv run world2 stage rollouts -s simroom -w "$old"
+uv run python -m world2.eval.silhouette_alignment --artifacts "$old/artifacts" --out "$old/review.json"
+uv run python -m experiments.simroom_ownership --artifacts "$old/artifacts" \
+  --review "$old/review.json" --out "$old/ownership.json"
+uv run python -m experiments.simroom_surfaces --before "$old" --after "$new" \
+  --out "$new/comparison.json" --samples "$new/examples.npz"
+uv run python -m experiments.simroom_diagnosis --before "$old" --after "$new" \
+  --out "$new/diagnosis.json"
 ```
+
+The old ownership control requires an unassigned architecture band. Run it only on the
+old profile. The paired script verifies both direct reviews, replays every saved segmentation,
+checks stable IDs and requires all non-label tensors to match. It reads the synthetic
+reference only for scoring. For each object in the figure, `examples.npz` contains the original
+saved mask, original proxy mask, fitted proxy mask and replay with corrected ownership, in
+that order. Each row in the figure uses the frame with the largest original error.
+
+The [capture and corner diagnosis](../results/simroom.diagnosis.md) requires the original
+capture, reconstruction and proxy artifacts in those workspaces. It checks the 74 scored
+projections and replays 120 CPU updates with temporary checkpoints. Its precision and
+background controls use the original 64 poses. Keep this output separate from the direct review.
+
+Compare the original run records and scene-program hash with the archive. Tensor archive
+filenames can change the hash of a rewritten `.pt`. Owner review always refers to the actual
+direct file and its hash. The versioned [new controls](../results/simroom.surfaces-controls.json)
+and [paired results](../results/simroom.surfaces-comparison.json) are supporting measurements.
 
 ## 2. How to read completion
 
@@ -664,9 +942,11 @@ The last column includes accepted exceptions. S4 and S5 do not contribute to the
 | Substitute candidate, distinct applications | 49 | 2 | 6 | 2 | 51/59 (86.4%) |
 | Candidate living room alone | 18 | 1 | 3 | 2 | 19/24 (79.2%) |
 
-The phone gains planning, step recovery and throughput. Garden still lacks its own restart and
-throughput evidence, so only planning clears a new ID across scenes. Mask agreement drops below
-the cut. The new PLY needs a separate attestation. Restart quality moves from pending to fail.
+The phone gains planning, step recovery and throughput. Garden lacked its own restart and
+throughput evidence at the time of this comparison, so only planning cleared a new ID across scenes.
+The [19 December Garden checks](../results/mipnerf360_garden.verification.md) are separate.
+On this phone candidate, mask agreement drops below the cut. The new PLY needs a separate
+attestation. Restart quality moves from pending to fail.
 The candidate passes 19/27 IDs (70.4%) without counting exceptions. The phone's only exception
 is the shared SimRoom depth measurement under ADR-024.
 

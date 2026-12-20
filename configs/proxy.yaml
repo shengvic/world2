@@ -10,8 +10,10 @@ refine: true
 refine_iters: 40
 refine_max_views: 16     # largest masks per object seen by the refiner objective
 refine_max_fev: 400      # Powell function evaluations per object
+mask_guided_support: false  # bounded fit including elevated bottoms, recheck support moves against all member masks
 n_render_views: 4
 align: auto              # auto | none | floor
+verify_floor_candidate: false  # check a suspect Gaussian plane against sparse tracks before setting scale
 metric_scale: camera_height   # none | camera_height: COLMAP frames are not metric; hand-held cameras sit ≈ camera_height_m above the floor
 camera_height_m: 1.5
 default_room_height: 2.6      # when no ceiling plane is visible

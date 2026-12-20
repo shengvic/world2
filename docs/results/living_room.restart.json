@@ -1,0 +1,553 @@
+{
+  "capture_archive_sha256": "950e798fa1a6ff0f4077fa115fdc64a249af187dc4506c4b0b144741969853e3",
+  "component_gate_checks": {
+    "M1.ply_opens": {
+      "status": "pending",
+      "threshold": true,
+      "value": null
+    },
+    "M1.psnr": {
+      "status": "pass",
+      "threshold": 24.0,
+      "value": 27.052669048309326
+    },
+    "M1.resume_psnr": {
+      "status": "pass",
+      "threshold": 0.1,
+      "value": 0.0
+    },
+    "M1.resume_steps": {
+      "status": "pass",
+      "threshold": true,
+      "value": true
+    },
+    "M1.ssim": {
+      "status": "pass",
+      "threshold": 0.8,
+      "value": 0.9270105138421059
+    },
+    "M2.mask_iou": {
+      "status": "pass",
+      "threshold": 0.5,
+      "value": 0.5341977448847883
+    },
+    "M2.mjcf_settles": {
+      "status": "pass",
+      "threshold": true,
+      "value": true
+    },
+    "M2.settle_displacement": {
+      "status": "pass",
+      "threshold": 0.05,
+      "value": 1.331269781149085e-05
+    }
+  },
+  "copies": {
+    "resume-a": "0432726d2141c86600213791518f44bb4ee9ecf01b2c0ed01e62257ac9a5fd64",
+    "resume-b": "0432726d2141c86600213791518f44bb4ee9ecf01b2c0ed01e62257ac9a5fd64"
+  },
+  "date": "2026-12-17",
+  "diagnostic_only": true,
+  "evaluation": {
+    "all_five_per_view_results_equal": true,
+    "per_view_in_order": [
+      {
+        "psnr": 27.336013793945312,
+        "ssim": 0.9363047480583191
+      },
+      {
+        "psnr": 27.81661033630371,
+        "ssim": 0.9336684942245483
+      },
+      {
+        "psnr": 27.51253890991211,
+        "ssim": 0.9287058711051941
+      },
+      {
+        "psnr": 26.48869514465332,
+        "ssim": 0.9186492562294006
+      },
+      {
+        "psnr": 26.179521560668945,
+        "ssim": 0.9233027696609497
+      },
+      {
+        "psnr": 26.71951675415039,
+        "ssim": 0.9363732933998108
+      },
+      {
+        "psnr": 27.333467483520508,
+        "ssim": 0.9281666874885559
+      },
+      {
+        "psnr": 27.034988403320312,
+        "ssim": 0.9109129905700684
+      }
+    ]
+  },
+  "f1214": {
+    "comparison_sha256": "1cabbafbb58a5627b76f6c0feb8cbaf091f0fac1d825647181c5f7fdea6905d4",
+    "first_logged_restart_difference_step": 2200,
+    "paired_psnr_differences_db": {
+      "full_vs_resume-a": 0.2018876075744629,
+      "full_vs_resume-b": 0.1319103240966797,
+      "resume-a_vs_resume-b": 0.3337979316711426
+    },
+    "resume": {
+      "full_psnr": 27.03292965888977,
+      "full_steps": 7000,
+      "interrupted_step": 2000,
+      "noop_psnr": 26.76008701324463,
+      "noop_steps": 7000,
+      "psnr_delta_db": 0.2728426456451416,
+      "resumed_psnr": 26.76008701324463,
+      "resumed_steps": 7000
+    },
+    "shared_prefix_sha256_verified": "d30f750ec81ae19c8bde2c82d29a13be1b1e10143a049eed3608fad6f531e9c3"
+  },
+  "final_checkpoint": {
+    "checkpoint_matches_exported_parameters": true,
+    "cuda_rng_states": 2,
+    "n_gaussians": 600000,
+    "optimizer_states_finite": [
+      "means",
+      "opacities",
+      "quats",
+      "scales",
+      "sh0",
+      "shN"
+    ],
+    "ordered_gradients": true,
+    "ply_round_trip_matches_pt": true,
+    "scheduler_step": 7000,
+    "step": 7000
+  },
+  "jobs": {
+    "fixed": {
+      "devices": [
+        "Tesla T4",
+        "Tesla T4"
+      ],
+      "gsplat": "1.5.3",
+      "kernel": "world2-restart-fixed-1217",
+      "outputs_checked": 4,
+      "overlay_sha256": {
+        "configs/scene/living_room.yaml": "29903d305fac7759a85c12f08516a7f2567fec2c21f00f507db4650edc8e2a60",
+        "experiments/restart_trace.py": "f5f740b53a75c35bd4acd33abc414960e9114885d2a89e3286b81af2d8beae02",
+        "src/world2/recon/ordered.py": "c824cc218a83bf690f5d04f4795ae0ddb94295b18631e7a9fa618764586c1cb2",
+        "src/world2/recon/train.py": "1b34e1081f4df8bac8255180e9dbc0cfbdad114a0c407121e58de882a79ee9e2",
+        "tests/gpu/test_ordered.py": "867f51e5e23449b51da0cdba4caba0fc11986e4bdbe1faba732b574bc85c3ae6"
+      },
+      "probe_pairs": {
+        "continuous/restart-a": {
+          "first_different_loss_step": 2102,
+          "first_different_operation": null
+        },
+        "continuous/restart-b": {
+          "first_different_loss_step": 2002,
+          "first_different_operation": "multinomial"
+        },
+        "restart-a/restart-b": {
+          "first_different_loss_step": 2002,
+          "first_different_operation": "multinomial"
+        }
+      },
+      "probe_prefix_sha256": "f775bd078e6dd1556a4287c4e7bfe1336a2f41109757a09cbce1373aeb9164d7",
+      "receipt_sha256": "e2e085cb0e3a468deac5cce6ff63e936cd986d4b7da8cf2b7eca29e14aae8beb",
+      "seconds": 262.7476632595062,
+      "status": "complete",
+      "submitted_script_sha256": "6a7965bc63f575c1cfb8ec9252676b7a18f174fd14f68e24d08dcf9088837b3a",
+      "torch": "2.11.0+cu130",
+      "trace_sha256": "51dfe6d8dfc598a033d34ded1d40599952ab5d470d3c3b44c68e791c40d386de",
+      "version": 1
+    },
+    "layers": {
+      "devices": [
+        "Tesla T4",
+        "Tesla T4"
+      ],
+      "first_different_gradient_sha256": {
+        "continuous": "ff3d663b5792f498865701ed9f1eb8e4e7c7c8c537e33334560650840f167f7f",
+        "restart-a": "167520e1c324a47f6051667d9d6549928d90899d2c84ef198d1a4a71c968e03a",
+        "restart-b": "363f5afe8bb466faf84601e6826073a078acce82e8d165bdc3999b2a98712392"
+      },
+      "gsplat": "1.5.3",
+      "kernel": "world2-restart-layers-1217",
+      "matching_operations_at_2001": [
+        "image",
+        "params/camera",
+        "rng",
+        "projected/active",
+        "tiles",
+        "rasterize_to_pixels_3dgs_fwd",
+        "ssim/conv_x",
+        "ssim/conv_y",
+        "ssim/conv_xx",
+        "ssim/conv_yy",
+        "ssim/conv_xy",
+        "loss",
+        "ssim/conv_xy/backward_in"
+      ],
+      "max_different_indices_with_restored_rng": 2,
+      "outputs_checked": 4,
+      "overlay_sha256": {
+        "experiments/restart_trace.py": "5440170a529a99b7400ac58c4291f04371481add25a9feb1e92dc6cee9ed6cf3"
+      },
+      "probe_pairs": {
+        "continuous/restart-a": {
+          "first_different_loss_step": 2002,
+          "first_different_operation": "ssim/conv_xy/backward_out"
+        },
+        "continuous/restart-b": {
+          "first_different_loss_step": 2002,
+          "first_different_operation": "ssim/conv_xy/backward_out"
+        },
+        "restart-a/restart-b": {
+          "first_different_loss_step": 2002,
+          "first_different_operation": "ssim/conv_xy/backward_out"
+        }
+      },
+      "probe_prefix_sha256": "c245e4685dd28eb65619949d344fc020825dd014f29823cc5d860d00185736fe",
+      "receipt_sha256": "cd311fc16325d93d1c357d25b6ab3cb79ad0239ca749a5406466935a5f9b4f92",
+      "same_input_replay_restart_a": {
+        "color": {
+          "different": 63824,
+          "max_abs": 2.0954757928848267e-09,
+          "total": 360312
+        },
+        "conic": {
+          "different": 65547,
+          "max_abs": 3.0517578125e-05,
+          "total": 360312
+        },
+        "cudnn_deterministic_False": {
+          "convolutions": [
+            {
+              "conv": 5,
+              "same_incoming_gradient": true,
+              "same_returned_gradient": false
+            },
+            {
+              "conv": 3,
+              "same_incoming_gradient": true,
+              "same_returned_gradient": false
+            },
+            {
+              "conv": 1,
+              "same_incoming_gradient": true,
+              "same_returned_gradient": true
+            }
+          ],
+          "max_abs": 2.1827872842550278e-10,
+          "rgb_grad_different": 1195395
+        },
+        "cudnn_deterministic_True": {
+          "convolutions": [
+            {
+              "conv": 5,
+              "same_incoming_gradient": true,
+              "same_returned_gradient": true
+            },
+            {
+              "conv": 3,
+              "same_incoming_gradient": true,
+              "same_returned_gradient": true
+            },
+            {
+              "conv": 1,
+              "same_incoming_gradient": true,
+              "same_returned_gradient": true
+            }
+          ],
+          "max_abs": 0.0,
+          "rgb_grad_different": 0
+        },
+        "opacity": {
+          "different": 21608,
+          "max_abs": 4.190951585769653e-09,
+          "total": 120104
+        },
+        "sampling_35": {
+          "different_indices": [
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "draws": 8,
+          "samples": 7450
+        },
+        "sampling_37": {
+          "different_indices": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "draws": 8,
+          "samples": 6005
+        },
+        "xy": {
+          "different": 46118,
+          "max_abs": 2.9103830456733704e-11,
+          "total": 240208
+        }
+      },
+      "seconds": 249.47781562805176,
+      "status": "complete",
+      "submitted_script_sha256": "9566bee56e11cd01575e56d980d7371425637e3b658f21d255209128b94be69c",
+      "torch": "2.11.0+cu130",
+      "trace_sha256": "d21c1e31f718d083e620abacca5e398af1e285de7585948414470ea102068902",
+      "version": 1
+    },
+    "ordered": {
+      "kernel": "world2-restart-ordered-1217",
+      "log_sha256": "127eb3517b4dad31b48423f7965c87469c9db4d95d185971dd2c69557170cebe",
+      "status": "failed at gradient repeatability test for means",
+      "submitted_script_sha256": "11fa6113c2a582a98fae14cf21c0dacf200d0380b6ac44c914bbcbd37d1f8f12",
+      "version": 1
+    },
+    "probe": {
+      "devices": [
+        "Tesla T4",
+        "Tesla T4"
+      ],
+      "gsplat": "1.5.3",
+      "kernel": "world2-restart-probe-1217",
+      "outputs_checked": 4,
+      "overlay_sha256": {
+        "experiments/restart_trace.py": "0c8cb5a0a8d05d3e4901ba12e1c344f9b1430b9396a593def1afea1663e54d5d"
+      },
+      "probe_pairs": {
+        "continuous/restart-a": {
+          "first_different_loss_step": 2004,
+          "first_different_operation": "backward.alpha/last/grad_rgb/grad_alpha"
+        },
+        "continuous/restart-b": {
+          "first_different_loss_step": 2002,
+          "first_different_operation": "backward.alpha/last/grad_rgb/grad_alpha"
+        },
+        "restart-a/restart-b": {
+          "first_different_loss_step": 2002,
+          "first_different_operation": "backward.alpha/last/grad_rgb/grad_alpha"
+        }
+      },
+      "probe_prefix_sha256": "e070fef0313107dc09e3e9e0987c1e582c2d26124b6bba33b71be733a5863ea8",
+      "receipt_sha256": "01892f8b5ce1286902d336e2a081551ca1b91d560ca3e758ff041e9d1cc7d044",
+      "seconds": 240.95905447006226,
+      "status": "complete",
+      "submitted_script_sha256": "f20a06073439493d93f042ea8ac12c239bd8dcb8859677bfd5299843f2d74641",
+      "torch": "2.11.0+cu130",
+      "trace_sha256": "2eda724e0d4e5bd650beb5402505da0681c09e3006849c387a8c3ed2cf3bd4a2",
+      "version": 1
+    },
+    "sample": {
+      "devices": [
+        "Tesla T4",
+        "Tesla T4"
+      ],
+      "gsplat": "1.5.3",
+      "identical_unrounded_losses": 200,
+      "kernel": "world2-restart-sample-1217",
+      "outputs_checked": 24,
+      "overlay_sha256": {
+        "configs/scene/living_room.yaml": "29903d305fac7759a85c12f08516a7f2567fec2c21f00f507db4650edc8e2a60",
+        "experiments/restart_trace.py": "52338c22a1f2c98567c460294362da164e3515e5ba1c6ca764e4aad3e619aa86",
+        "src/world2/recon/ordered.py": "2a8a34cb52bd57cc2ce3d1ff6abe1f1b67b53238da7fcf9fb991029605aae50f",
+        "src/world2/recon/train.py": "79c16c3e845209a99eeff53332a33ad196e4d49adc05c13018a1d76f27fa8d51",
+        "tests/gpu/test_ordered.py": "867f51e5e23449b51da0cdba4caba0fc11986e4bdbe1faba732b574bc85c3ae6"
+      },
+      "parity_max_abs": {
+        "alpha": 0.0,
+        "means": 1.430511474609375e-06,
+        "opacities": 2.980232238769531e-07,
+        "quats": 1.7136335372924805e-07,
+        "rgb": 0.0,
+        "scales": 1.430511474609375e-06,
+        "sh": 5.364418029785156e-07
+      },
+      "probe_pairs": {
+        "continuous/restart-a": {
+          "first_different_loss_step": null,
+          "first_different_operation": null
+        },
+        "continuous/restart-b": {
+          "first_different_loss_step": null,
+          "first_different_operation": null
+        },
+        "restart-a/restart-b": {
+          "first_different_loss_step": null,
+          "first_different_operation": null
+        }
+      },
+      "probe_prefix_sha256": "a298457d0a4513c64d52982e102a1d37ef62d140e3b8f9ef32a05637ae545b3f",
+      "receipt_sha256": "66c0331d09fc09fd43fdfbf60f6abfbc404fd8dcf89db98447f49472ec9804d7",
+      "same_input_pixel_gradient_differences": {
+        "color": 0,
+        "conic": 0,
+        "opacity": 0,
+        "xy": 0
+      },
+      "seconds": 2786.4821643829346,
+      "status": "complete",
+      "submitted_script_sha256": "a293ce1d8ef8952ea59f671b8733ba963942f1da6c9b7dd9c2c64a337557338c",
+      "torch": "2.11.0+cu130",
+      "trace_observations": 28,
+      "trace_sha256": "25d8670aa3b1f43102c43afbb44793c45115555b93136840ce02fb40aff5a4fb",
+      "unpulled": [],
+      "verified_sha256": {
+        "artifacts/recon/living_room/manifest.json": "cef224e18cdf5f6587f4d2f8edd3f378872e91d3a6a16d44835c2f7110107c68",
+        "artifacts/recon/living_room/metrics.json": "5f8ed7804580ce3694a0f77401bf3cfc9108107c9e0adae43b61712b091aecf9",
+        "artifacts/recon/living_room/run/ckpt_latest.pt": "718c9a6786533a394ca1a575363071d42d4ba4a233806d22499bc76a471319a4",
+        "artifacts/recon/living_room/run/state.json": "96809a2e940f4974845fda33589e3feac77e94c848f94aa77c9c9bb21fcf4712",
+        "artifacts/recon/living_room/splats.ply": "a2899461ead7898a79fe0bca5cabc00102d2476bf6c9a99824db175a84105176",
+        "artifacts/recon/living_room/splats.pt": "a662e7b19c256c52f4184bb2a0cdb3f28e65d4b84f08fa4e4010903f677347cc",
+        "resume/full.json": "253b4fd68c135b51680dd6b89597dcf6954645ff34abee4f34d77f410da88052",
+        "resume/full.log": "824f7c87c5bf3858b0b0cd0203961a4e37911f18ffc0147b66d1a12b3320e77b",
+        "resume/kill.log": "dc6320dcebd91943cb452053b90c5090a098de859fe3970c32f76e5c25d16bfe",
+        "resume/noop.json": "9875d3700857f68d32c214c1480343390cf763f713d62fa1b641e95f2699b84f",
+        "resume/noop.log": "77c1933bde5a04f0e5c0502498a8b04f747f105826d0876c82bfdaad22655afa",
+        "resume/resume-a-restore.json": "dbdc184078a46e0fc5689fb5ac56e97ac90fd910f70d3e5126277595d4b8b66b",
+        "resume/resume-a.json": "37f0d3fcc396446ecf9f27b817932aa7d29e2ebe7fa59e38ec5b99049ab2ef30",
+        "resume/resume-a.log": "72d33f8d016cb0e99841ad39a2d5e036e482f5fc5770bd103f434117196d5256",
+        "resume/resume-b-restore.json": "dbdc184078a46e0fc5689fb5ac56e97ac90fd910f70d3e5126277595d4b8b66b",
+        "resume/resume-b.json": "95565c1ddfaa5fcaf600f7be8fe2cf42dfae71153d74a2dc9bd11db28f53fdd4",
+        "resume/resume-b.log": "2847e54b4184c05c2e2cd5f02f8d8fadbb980121832ba274ad13e01225f4af3d",
+        "resume/resume-evidence.json": "631a15325834cb0150d569e04d25be6dd6409398194ac566559ee66c8055176f",
+        "resume/resumed.json": "8d755e215052db26c943782d2000d0978d74c05efc40840d6626c626fc7413da",
+        "resume/resumed.log": "189e657ef820fea1c027385be4ebd8354415acae0c4921fd28ced32de03bc918",
+        "trace/continuous.json": "c35a41145f55f84b4be89c7e48beb2a844a00126aa1d5e15fbafbfb2ab24fd1b",
+        "trace/diagnosis.json": "25d8670aa3b1f43102c43afbb44793c45115555b93136840ce02fb40aff5a4fb",
+        "trace/restart-a.json": "0d3239c7e0cd82c230df857d74f9b4e221be0b28f5f43551d1d63092bcdab7db",
+        "trace/restart-b.json": "e92402924687c66a8d864a098cc171ae3e5b2a09b592b4e762ef8933957074fb"
+      },
+      "version": 1
+    }
+  },
+  "matching_printed_steps_vs_full": {
+    "kill": 20,
+    "noop": 0,
+    "resume-a": 50,
+    "resume-b": 50,
+    "resumed": 50
+  },
+  "paired_psnr_differences_db": {
+    "full_vs_resume-a": 0.0,
+    "full_vs_resume-b": 0.0,
+    "resume-a_vs_resume-b": 0.0
+  },
+  "private_scene": true,
+  "protocol": "ADR-023",
+  "recon_config": {
+    "backend": "auto",
+    "cap_max": 600000,
+    "checkpoint_every": 1000,
+    "downscale": 1.0,
+    "init": "auto",
+    "lpips": false,
+    "max_image_side": 1024,
+    "max_steps": 7000,
+    "max_val_views": 8,
+    "ordered_gradients": true,
+    "scene_meta": {
+      "private": true
+    },
+    "sh_degree": 3
+  },
+  "restore_state_reports": {
+    "resume-a": {
+      "exact": true,
+      "fields": {
+        "config": true,
+        "cuda_rng": true,
+        "optimizers": true,
+        "rng": true,
+        "scheduler": true,
+        "strategy": true,
+        "torch_rng": true,
+        "version": true
+      }
+    },
+    "resume-b": {
+      "exact": true,
+      "fields": {
+        "config": true,
+        "cuda_rng": true,
+        "optimizers": true,
+        "rng": true,
+        "scheduler": true,
+        "strategy": true,
+        "torch_rng": true,
+        "version": true
+      }
+    }
+  },
+  "resume": {
+    "full_psnr": 27.052669048309326,
+    "full_steps": 7000,
+    "interrupted_step": 2000,
+    "noop_psnr": 27.052669048309326,
+    "noop_steps": 7000,
+    "psnr_delta_db": 0.0,
+    "resumed_psnr": 27.052669048309326,
+    "resumed_steps": 7000
+  },
+  "resume_script_sha256": "0480ce99d6683fa14921ff425c417472c9e3fb6d4cb4f10b9d11726d2fb69e02",
+  "run_source": "1f834ebd1d37f63392e15622f5d79a3046b0c1b2+worktree.93f1401b4a3e9fb5+experiment.a293ce1d8ef8952e",
+  "same_eval_cameras_and_configs": true,
+  "same_views_as_f1214": true,
+  "scene": "living_room",
+  "schema": "world2.restart-repair/1",
+  "shared_prefix_sha256_verified": "0432726d2141c86600213791518f44bb4ee9ecf01b2c0ed01e62257ac9a5fd64",
+  "source": "1f834ebd1d37f63392e15622f5d79a3046b0c1b2+worktree.93f1401b4a3e9fb5",
+  "source_archive_sha256": "bcdcf09c905298fad6d008c9201e944fffc20041c860499c5a3f5d555e9dd49e",
+  "steps_all": 7000,
+  "workers": {
+    "full": {
+      "n_gaussians": 600000,
+      "n_views": 8,
+      "psnr": 27.052669048309326,
+      "seconds": 687.7287819385529,
+      "ssim": 0.9270105138421059,
+      "steps": 7000
+    },
+    "noop": {
+      "n_gaussians": 600000,
+      "n_views": 8,
+      "psnr": 27.052669048309326,
+      "seconds": 9.724430084228516,
+      "ssim": 0.9270105138421059,
+      "steps": 7000
+    },
+    "resume-a": {
+      "n_gaussians": 600000,
+      "n_views": 8,
+      "psnr": 27.052669048309326,
+      "seconds": 561.1624064445496,
+      "ssim": 0.9270105138421059,
+      "steps": 7000
+    },
+    "resume-b": {
+      "n_gaussians": 600000,
+      "n_views": 8,
+      "psnr": 27.052669048309326,
+      "seconds": 561.390807390213,
+      "ssim": 0.9270105138421059,
+      "steps": 7000
+    },
+    "resumed": {
+      "n_gaussians": 600000,
+      "n_views": 8,
+      "psnr": 27.052669048309326,
+      "seconds": 560.5152728557587,
+      "ssim": 0.9270105138421059,
+      "steps": 7000
+    }
+  }
+}

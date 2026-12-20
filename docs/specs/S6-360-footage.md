@@ -1,7 +1,7 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
-- **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Unbuilt. Thresholds tagged `[estimate]` await confirmation.
-- **Last updated:** 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
+- **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and deterministic view extraction have synthetic CPU evidence. Full installation remains open. Thresholds tagged `[estimate]` await confirmation.
+- **Last updated:** 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
 ## 1. Intent
@@ -20,13 +20,13 @@ workflow. S4 remains a separate flat control. It can use the same physical place
 
 | Piece | What exists | Gap |
 |---|---|---|
-| Registry | 22 captures: 10 raw `.insv` and 12 `.mp4`; at least one `.mp4` is a 7680 × 3840 equirectangular export (ADR-020) | None of the 360 captures can be used |
-| `.insv` | Refused in `stage_capture`: "needs exporting first" | Stays refused in P0. Direct reading is P1 |
-| Equirectangular `.mp4` | The S4 pre-flight rejects a 2:1 candidate by default | Extension-based decoding without a projection check risks treating it as a flat image |
-| View cutting | — | No step turns a panorama into pinhole views |
+| Registry | 22 captures: 10 raw `.insv` and 12 `.mp4`; at least one `.mp4` is a 7680 × 3840 equirectangular export (ADR-020) | An eligible export and permission for rehearsal remain open |
+| `.insv` | The reader asks for a stitched MP4 | Stays refused in P0. Direct reading is P1 |
+| Equirectangular `.mp4` | All video entry points check projection before flat ingest (ADR-064) | Spherical quality checks and pose solving remain open |
+| View cutting | `world2 cut-views` produces calibrated crops and a verified `world2.views/1` index | No registration or camera poses yet |
 | Poses | `run_colmap(..., single_camera=True, camera_model="SIMPLE_RADIAL")`; intrinsics are estimated | No fixed intrinsics; no grouping of views that share a centre. pycolmap 4.2.1 exposes `Rig`, `RigConfig` and `apply_rig_config` (names seen; behaviour `[verify]`) |
-| Hold-out | Every `val_every`-th image, by image index | Views of one panorama would land on both sides of the split |
-| Masks | — | COLMAP, reconstruction and metrics take no mask. The operator is in every panorama |
+| Hold-out | The view index preserves original source groups | The trainer still splits flat images by index. Spherical training is blocked |
+| Masks | A geometric cone and optional yaw sector produce per-view PNG masks | COLMAP, reconstruction and scoring still need valid-pixel support |
 | Pre-flight, registration gate, scale check | S4 checks flat input and registration. Its scale method is specified. | Add panorama checks and verify scale independently before handoff. |
 
 ## 3. Goals, non-goals, anti-goals
@@ -138,8 +138,8 @@ in every direction, including reflections. Narrow the zone or stop if privacy is
 
 ### 6.1 Scene file
 
-Proposed configuration after implementation. The new keys below do not enable 360° input
-in the current build. Use the measured values for the actual scene.
+The projection, view and mask keys below apply to private extraction. Pose solving and installation settings describe
+future work. Use the measured values for the actual scene.
 
 ```yaml
 # configs/scene/<name>.yaml
@@ -148,7 +148,12 @@ capture:
   source:
     kind: video
     capture: <registered capture ID>     # or  path: data/captures/<file>.mp4
-    projection: auto                     # new: auto | equirectangular | pinhole
+    projection: auto                     # auto | equirectangular | pinhole
+    provenance:                          # private record of the particular export
+      projection: equirectangular
+      note: <documented export settings>
+      original_sha256: <digest of the source recording>
+      export_sha256: <digest of this MP4>
     target_frames: 120                   # sample source panoramas before cutting views
     min_sharpness: 20.0
     matcher: sequential
@@ -183,17 +188,31 @@ the format. Never copy them into evidence. Existing flat scenes retain their cur
 
 ### 6.2 Projection
 
-- Check the container metadata, declared projection and source provenance. A width to height
-  ratio of 2 within 2 % flags a possible panorama. An aspect ratio alone cannot resolve an
-  ambiguous flat export.
-- In `auto`, route a confirmed stitched sphere through S6. A flat clip with no conflicting
-  evidence retains S4 behavior. On ambiguous or conflicting evidence, stop and ask for the
-  correct export or an explicit, supported projection with provenance. Never allow a
-  `pinhole` override to flatten a known sphere, including in a rehearsal.
-- A verified flat 2:1 export needs documented flat provenance and an explicit declaration.
-  A missing key cannot bypass the check. Refuse raw `.insv` with export instructions in P0.
-- Record the decision and inputs, original and export hashes, decoder, sample indices,
-  crop layout, mask and split settings. A changed export invalidates all dependent evidence.
+`world2 capture-check` and the capture stage decide from the decoded dimensions, the
+container tags or spherical side data exposed by FFmpeg, and the private scene record.
+This includes `GSpherical:ProjectionType`. The standalone flat writer also checks
+projection. A width within 2 % of twice the height, including both endpoints, marks a
+candidate. When the decoder rotates by a quarter turn, check both the encoded and
+displayed dimensions. Only a correctly oriented panorama can go to the cutter. The
+rule applies before flat quality thresholds, regardless of report mode or supplied
+poses. After a failed replacement, the failed capture manifest blocks reconstruction
+and reporting in that workspace, even if files from the earlier capture remain.
+
+| Input | Required evidence | Result |
+|---|---|---|
+| Ordinary flat video | No conflicting signal | Existing flat path |
+| 2:1 flat export | Explicit `pinhole` and matching flat provenance | Existing flat path |
+| Stitched 2:1 MP4 | Equirectangular metadata or matching export record, with `auto` or `equirectangular` | S6 only |
+| Ambiguous, unsupported or conflicting | Includes changed export bytes, a forced-flat sphere and raw `.insv` | Stop before writing frames and explain how to export |
+
+A declaration alone cannot establish the projection of a 2:1 file. The export record
+requires a description and two lowercase SHA-256 digests. The reader rehashes the MP4.
+The original digest comes from the operator's record. Checking the original recording
+is a separate provenance step. A replaced export invalidates downstream evidence.
+
+For a confirmed sphere `capture-check` currently returns a warning with the export hash
+and leaves the flat image checks unmeasured. It cannot certify the quality checks in
+§6.7. Capture stops before assigning camera poses or starting reconstruction.
 
 ### 6.3 Cutting views
 
@@ -214,22 +233,73 @@ Points that follow from this:
   area filter when the target size is smaller, so they are not aliased.
 - The default layout is 12 views per panorama: a level ring of 8 and a tilted ring of 4. Views that
   the mask mostly covers are dropped (§6.5). A ring that looks up is optional.
-- Frames are named `p<panorama>_v<view>.jpg`. `views.json` records the rest:
+- Frames are named `p<panorama>_v<view>.jpg`. The view number starts at zero in the first
+  ring and continues through later rings. Each ring begins at zero yaw and turns right.
+  Positive pitch looks up. Rays pass through pixel centres. Longitude wraps across the
+  seam. Vertical coordinates stop at the first and last row centres.
 
-```json
-{
-  "schema": "world2.views/1",
-  "projection": "equirectangular",
-  "source": {"width": 7680, "height": 3840},
-  "layout": {"size": 960, "fov_deg": 90, "rings": [{"pitch_deg": 0, "count": 8}, {"pitch_deg": -45, "count": 4}]},
-  "frames": {
-    "p000120_v00.jpg": {"panorama": "p000120", "view": 0, "yaw_deg": 0, "pitch_deg": 0, "masked_frac": 0.03}
-  },
-  "skipped": {"p000120_v10.jpg": "masked_frac 0.62"}
-}
+**Private extraction.** Configure one stitched MP4 and its export record (§6.1). Metadata
+can identify a sphere for pre-flight. Cutting also needs the original digest and settings.
+Use a single `source.path` or `source.capture`. A clip list, even with one member,
+or an unknown registry entry is a configuration error. The command reads the MP4 on
+this machine and requires a new or empty destination.
+
+```sh
+uv run world2 cut-views --scene synthetic --configs out/private/configs --out out/private/crops
+uv run world2 cut-views --scene synthetic --configs out/private/configs --out out/private/crops --verify
 ```
 
-`cameras.json` keeps its format and stays the only pose file later stages read.
+The example assumes a private `out/private/configs/scene/synthetic.yaml`. The CPU tests
+build their own example without a private recording. Run
+`uv run pytest -s tests/test_s6_projection.py tests/test_s6_views.py` to reproduce them.
+
+The exporter writes `frames/images/*.jpg` at JPEG quality 95, `frames/masks/*.png`
+(255 valid, 0 excluded) and `views.json`. It keeps the images and masks separate.
+A mask is an instruction for downstream software. It **does not redact the image**.
+Keep all three outputs private. The exporter publishes the directory only after it
+accounts for every sampled direction and rechecks the source digest. A completely
+filtered export has an index with no images. The CLI returns 1 for that result, 2 for
+invalid input or failed verification and 0 for a usable export.
+
+| `world2.views/1` field | Meaning |
+|---|---|
+| `schema`, `projection` | `world2.views/1` and `equirectangular` |
+| `source` | Width, height, declared frame count, OpenCV version and backend, original and export SHA-256, export note, target frame count and minimum sharpness |
+| `layout`, `mask`, `intrinsics` | Resolved settings and one shared pinhole calibration with zero distortion |
+| `panoramas` | Sampled order frozen before filtering. Each row holds the original decoder index and `retained`, `blurred` or `masked` |
+| `frames` | Filename → sample label, view number, yaw, pitch, masked fraction and SHA-256 of both JPEG and PNG |
+| `skipped` | Filename → reason and masked fraction, null for a panorama rejected before cutting |
+
+For `n` decoder frames choose `k = min(n, target_frames)`. Freeze the zero-based
+indices `floor(i × n / k)` for `0 ≤ i < k` before any quality decision. For example,
+seven frames with a target of four give `[0, 1, 3, 5]`. This cap applies only to S6.
+
+With 484 frames and a target of 121, the stride is four. The sample
+`p000120` resolves to decoder frame 480. Both `p000120_v00.jpg` and `p000120_v01.jpg`
+use `(export_sha256, 480)` as their parent. Removing earlier directions never renumbers
+the samples. The index can show the intended split. Training still requires §6.6.
+
+`read_views` checks complete and disjoint inventories, layout, identity, image and mask
+bytes, pixel dimensions and mask fractions. Supplying `export` also checks the MP4
+digest. The CLI's `--verify` replays extraction in memory and compares every recorded
+row. Even swapping crops together with their recorded hashes fails. Repeatability is
+measured with the same decoder and encoder build. `cameras.json` remains the only pose
+file. This command writes no poses and cannot start reconstruction.
+
+**Synthetic measurement, 19 December.** All 12 uncompressed 960 × 960 crops of a
+4096 × 2048 SimRoom sphere matched independently cast pinhole rays at **45.12–47.67 dB**
+on Python 3.11 and 3.13. The test includes the seam and floor and scores every pixel
+before masking. The focal lengths and both centre coordinates were 480 px. A separate
+one-frame MP4V and JPEG run on the development Mac measured 36.43–37.22 dB after both
+codecs. All 25 outputs matched byte for byte across two runs. These are synthetic checks.
+The proposed target remains an estimate and the real walk still needs a rehearsal.
+
+**Independent CPU check.** A private Kaggle worker at `03414bbc591b` passed all
+94 tests in the two Sprint 1 modules on Linux (Python 3.13.18, 4 CPUs, no GPU).
+The 12 direct comparisons ranged from 45.12 to 47.67 dB. The worker ran from a
+verified 49-file package of code, configuration and synthetic fixtures. The check
+compared every selected test ID with the passing IDs and verified the output log.
+It used no field footage. It covers extraction only.
 
 ### 6.4 Poses
 
@@ -269,7 +339,10 @@ Either way:
 - **Operator sector.** With the camera held in front, a yaw sector `[centre, width]` is masked. It
   is only valid if the export does not re-orient the panorama from frame to frame. Some
   stabilisation modes do `[verify]`; the guide asks for the mode to be written down.
-- **Skipped views.** A view masked beyond `skip_view_above` is not written.
+- **Skipped views.** Discard a fully masked view or one strictly above `skip_view_above`.
+  Retain a partially masked view at the limit. A pixel is excluded if any sampled ray
+  falls within the geometric exclusion. Apply downstream filtering before using the
+  images in feature, loss or metric computations (§6.6).
 - **Where masks apply.** One mask image per frame, beside the frames. COLMAP extracts no features
   there. The reconstruction loss ignores those pixels: this is new, since the trainer takes no mask
   today. Segmentation ignores them. Image metrics on held-out views are computed on unmasked pixels
@@ -338,7 +411,9 @@ remain proposed. A warning or a rehearsal does not override privacy or geometry 
   0.70 to 0.90 m. It treated the 0.82 m door as blocked even with its exact width.
   The first route appeared at 0.91 m. At 0.95 m, 20 of 40 trials passed. The narrowest
   width that passed all 40 was 1.00 m. These results apply only to this synthetic wall.
-  A planner refusal alone cannot rule out physical passage.
+  The [18,360-case study](../results/door-width.md) also varied inflation and resolution.
+  At 5 cm resolution with the same 5 cm margin, all 40 placements of the 0.82 m door
+  had a route. A planner refusal alone cannot rule out physical passage.
 - Width error matters most near the effective minimum. Check visibility, pose, grid
   alignment and the actual route. Withhold clearance if evidence is missing, error exceeds
   the proposed limit or uncertainty could change the decision. Never certify physical
@@ -419,13 +494,13 @@ Only aggregate, numbers-only findings belong in the repository.
 
 ## 7. Acceptance criteria
 
-- [ ] **S6-A1** CPU fixtures route a confirmed stitched sphere and an ordinary flat clip
+- [x] **S6-A1** CPU fixtures route a confirmed stitched sphere and an ordinary flat clip
   correctly. Refuse conflicting declarations, ambiguous 2:1 input and attempts to force a
   known panorama through the flat path. Require documented provenance for a flat 2:1 export.
   Raw `.insv` returns instructions for exporting a stitched MP4.
-- [ ] **S6-A2** CPU: on a synthetic panorama of SimRoom, every cut view matches the directly
+- [x] **S6-A2** On a synthetic panorama of SimRoom, every cut view matches the directly
   rendered view at ≥ 35 dB PSNR `[estimate]`, and its intrinsics equal the analytic values.
-- [ ] **S6-A3** CPU: `views.json` validates against `world2.views/1`; frame names and contents are
+- [x] **S6-A3** On CPU, `views.json` validates against `world2.views/1`. Frame names and contents are
   the same on two runs.
 - [ ] **S6-A4** CPU: given per-view poses of synthetic panoramas with known noise, the centre
   spread is computed correctly; with the rig constraint the views of a panorama share one centre.

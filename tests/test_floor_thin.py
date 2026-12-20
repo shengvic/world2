@@ -9,9 +9,12 @@ import pytest
 
 from world2 import stages
 from world2.common.budget import TimeBudget
-from world2.common.io import load_json, save_npz
+from world2.common.camera import Camera, save_cameras
+from world2.common.io import load_json, save_npz, write_image
 from world2.common.paths import Workspace
-from world2.proxy.planes import Plane, fit_floor
+from world2.kaggle.artifacts import write_manifest
+from world2.proxy.planes import Plane, fit_floor, floor_fit_diagnostics
+from world2.proxy.segment import ViewMasks, save_masks
 from world2.recon.gaussians import GaussianSet
 
 
@@ -118,6 +121,121 @@ def test_candidate_path_unchanged() -> None:
     assert p4.support_used is False
 
 
+def test_phone_proxy_checks_a_false_floor_before_setting_metric_scale(tmp_path: Path) -> None:
+    """A dense surface 65 cm up passes RANSAC. Only sparse tracks see the real floor."""
+    scene = "living_room"
+    ws = Workspace(tmp_path)
+    cap, rec = (ws.stage_dir(stage, scene) for stage in ("capture", "recon"))
+    cameras = [Camera.look_at(str(i), [x, -1.0, 1.4], [0.0, 0.0, 1.4], 32, 24) for i, x in enumerate([-1, 1])]
+    save_cameras(cap / "cameras.json", cameras)
+    for camera in cameras:
+        write_image(cap / "frames/images" / f"{camera.name}.png", np.zeros((24, 32, 3), np.uint8))
+    save_masks(cap / "masks.npz", [ViewMasks(c.name, np.full((24, 32), -1, np.int16)) for c in cameras])
+    save_npz(cap / "points.npz", xyz=_cloud(2, 800, 400, 0))
+    means = _cloud(1, 0, 1500, 0) + [0.0, 0.0, 0.65]
+    GaussianSet.from_points(means, np.ones_like(means)).save_pt(rec / "splats.pt")
+    for name, folder in (("capture", cap), ("recon", rec)):
+        write_manifest(folder, name, scene, "done", {}, [])
+    cfg = stages.load_stage_config("proxy", scene)
+    cfg.update(renderer="cpu", masks=str(cap / "masks.npz"), n_render_views=0)
+    metrics = stages.run("proxy", scene, cfg, ws, TimeBudget.unlimited())
+    assert metrics["metric_scale"] == pytest.approx(1.0, abs=0.01)
+    diag = load_json(ws.stage_dir("proxy", scene) / "manifest.json")["diagnostics"]["floor_fit"]
+    assert diag["path"] == "thin_floor" and diag["fit_points"] == "sparse_points"
+    assert diag["warnings"] == [] and diag["below_frac"] < 0.01
+    assert diag["candidate_check"]["candidate"]["below_frac"] > 0.3
+    assert diag["candidate_check"]["candidate"]["warnings"] == ["points_below_floor"]
+    assert diag["candidate_check"]["selected"] == "thin_floor"
+    validation = diag["candidate_check"]["validation"]
+    assert validation["n_test"] == 600
+    assert validation["centre_points"] > validation["window_points"] / 2
+
+
+def test_candidate_check_needs_cameras_and_independent_sparse_evidence() -> None:
+    pts, up, cams = _candidate_cloud()
+    reference = fit_floor(pts, up, above=cams)
+    for support in (None, pts[::3], np.zeros((99, 3)), np.full((120, 3), np.nan)):
+        fit = fit_floor(pts, up, above=cams, support=support, verify_candidate=True)
+        _assert_same(fit, reference)
+        assert fit.path == "candidate" and not fit.support_used
+    _assert_same(fit_floor(pts, up, support=pts, verify_candidate=True), fit_floor(pts, up))
+
+
+def test_candidate_check_replaces_a_table_in_a_rotated_capture() -> None:
+    _, sparse, cams, up, shift = _thin_cloud()
+    shelf = (_cloud(5, 0, 1200, 0) + [0, 0, 0.65]) @ _rot_x(25).T + shift
+    supported = np.concatenate([sparse, np.full((3, 3), np.nan)])
+    old = fit_floor(shelf, up, above=cams, support=supported)
+    assert old.path == "candidate" and _camera_height(old, cams) < 0.8
+    p = fit_floor(shelf, up, above=cams, support=supported, verify_candidate=True)
+    assert p.path == "thin_floor" and p.support_used
+    assert _tilt(p, up) < 1.0
+    assert abs(_level_error(p, up, shift)) < 0.03
+    assert 1.30 < _camera_height(p, cams) < 1.50
+    _assert_same(fit_floor(shelf, up, above=cams, support=sparse, verify_candidate=True), p)
+
+
+def test_sparse_search_respects_a_smaller_tilt_limit_before_refinement() -> None:
+    from world2.proxy.planes import fit_thin_floor
+
+    up = np.array([0.0, 0.0, 1.0])
+    cameras = np.array([[-1.0, 0.0, 1.4], [1.0, 0.0, 1.4]])
+    sparse = _cloud(4, 1200, 350, 0) @ _rot_x(4).T
+    p = fit_thin_floor(sparse, up, cameras, max_tilt_deg=2.5)
+    assert _tilt(p, up) <= 2.5
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("same_slab", "same_or_higher_layer"),
+        ("line", "insufficient_plane_support"),
+        ("still_below", "sparse_fit_warning"),
+        ("no_window", "no_sparse_window"),
+        ("close_camera", "insufficient_camera_clearance"),
+        ("uniform_clutter", "no_height_peak"),
+        ("accidental_peak", "unconfirmed_height_peak"),
+        ("narrow_strip", "insufficient_plane_support"),
+    ],
+)
+def test_candidate_check_rejects_unreliable_sparse_floors(case: str, reason: str) -> None:
+    up = np.asarray([0.0, 0.0, 1.0])
+    cams = np.array([[-1.0, 0.0, 1.4], [1.0, 0.0, 1.4]])
+    surface = _cloud(5, 0, 1200, 0)
+    sparse = _cloud(2, 800, 400, 0)
+    surface[:, 2] += 0.12 if case == "same_slab" else 0.65
+    if case == "line":
+        sparse = np.zeros((400, 3))
+        sparse[:, 0] = np.linspace(-2.0, 2.0, len(sparse))
+    elif case == "still_below":
+        sparse = _cloud(2, 800, 400, 300)
+    elif case == "no_window":
+        # One camera is below the thin search's narrow height range but above the candidate.
+        cams[0] = [0, 0, 1.0]
+        sparse = np.zeros((400, 3))
+        sparse[:, 2] = np.linspace(1.2, 1.21, len(sparse))
+        sparse[:60, 2] = 0
+    elif case == "close_camera":
+        cams[:, 0] = [-12.0, 12.0]
+        sparse[:, 2] += 0.1 * sparse[:, 0]  # the tilted floor comes within 20 cm of one camera
+    elif case == "uniform_clutter":
+        sparse = _cloud(7, 10000, 0, 0)  # a lower edge of a volume is not a surface
+    elif case == "accidental_peak":
+        # The best of many windows on this uniform volume passes the in-sample peak test.
+        sparse = _cloud(19, 1200, 0, 0)
+    elif case == "narrow_strip":
+        # A strip with height noise and scattered background points has full matrix rank.
+        sparse[-400:, 1] *= 0.0005
+        sparse[:, :2] = sparse[:, :2] @ np.array([[0.6, -0.8], [0.8, 0.6]])
+    usual = fit_floor(surface, up, above=cams)
+    checked = fit_floor(surface, up, above=cams, support=sparse, verify_candidate=True)
+    _assert_same(checked, usual)
+    d = floor_fit_diagnostics(checked, up, cams, sparse, "sparse_points")
+    assert d["path"] == "candidate" and d["warnings"] == ["points_below_floor"]
+    assert d["candidate_check"]["selected"] == "candidate"
+    assert d["candidate_check"]["reason"] == reason
+
+
 def test_thin_floor_with_sparse_support() -> None:
     means, sparse, cams, z_true, shift = _thin_cloud()
     p = fit_floor(means, z_true, above=cams, support=sparse)
@@ -179,8 +297,6 @@ def test_thin_floor_edge_cases() -> None:
 
 
 def test_floor_fit_diagnostics_keys_and_warnings() -> None:
-    from world2.proxy.planes import floor_fit_diagnostics
-
     means, sparse, cams, z_true, shift = _thin_cloud()
     p = fit_floor(means, z_true, above=cams, support=sparse)
     d = floor_fit_diagnostics(p, z_true, cams, sparse, "sparse_points")

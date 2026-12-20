@@ -15,8 +15,10 @@
 # is the legacy window-split one, and every learned gate reads legacy. Its weights have no blocked head,
 # so M4.blocked_auroc stays pending (no blocked_auroc in either file).
 #
-# No garden run exists for the resume test, its shared-prefix diagnostic or the throughput verification:
-# those sources are not in this map and their gates (M1.resume_*, M3.throughput) stay pending.
+# The private Garden v1 jobs from 2026-12-19 supply the interruption, both ADR-023 restarts
+# and a separate 1,000 × 64 workload. These two JSON files are byte-for-byte kernel outputs.
+# docs/results/mipnerf360_garden.verification.json records the hashes and per-view measurements.
+# Reconstruction quality and the original recon v1 attestation still use their original sources.
 scene: mipnerf360_garden
 kind: real
 stages: [recon, name_objects, proxy, rollouts, jepa_features, jepa_train, jepa_plan_eval, eval]
@@ -60,6 +62,19 @@ sources:
     path: docs/results/mipnerf360_garden.json
     base: repo
     kernel: shengruan/world2-eval-mipnerf360-garden-final
+  # --- Garden T4 verification, g1219 v1 ---
+  recon_resume:
+    path: docs/results/mipnerf360_garden.resume.json
+    base: repo
+    kernel: shengruan/world2-resume-garden-g1219
+  gpu_diagnostic_audit:
+    path: docs/results/mipnerf360_garden.resume.json
+    base: repo
+    kernel: shengruan/world2-resume-garden-g1219
+  throughput_verification:
+    path: docs/results/mipnerf360_garden.throughput.json
+    base: repo
+    kernel: shengruan/world2-throughput-garden-g1219
   # --- the re-localisation run ---
   jepa_plan_eval:
     path: "reliability/results/garden/artifacts/reliability/garden/\

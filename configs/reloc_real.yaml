@@ -8,8 +8,10 @@
 # pending) and ends partial; a re-run resumes from that file only when its key (world2.real-reloc-progress/2) is
 # equal: the same images, cameras, splats.pt, scene_program.json, effective settings and renderer.
 seed: 0                 # start offsets
+search: grid            # sift_depth uses map depth, mutual SIFT matches and RGB verification (ADR-059)
 min_frames: 10          # fewer held-out frames: status too_few_frames, no arm runs, the stage still ends done
 max_frames: 40          # evenly spaced over the held-out frames when there are more
-fine: true              # a second search from the result at 0.1 m / 5° (resolves ≈ 0.033 m / 1.7°)
-gain_offset: false      # fit each observed image to the reference render first (one gain and offset per channel)
+exclude_evenly_spaced: 0  # set to the earlier panel size to check disjoint validation frames
+fine: true              # grid only, second search at 0.1 m / 5° (resolves ≈ 0.033 m / 1.7°)
+gain_offset: false      # grid only, fit each observed image to the reference render first
 renderer: auto          # gsplat on the T4, the CPU stand-in in tests

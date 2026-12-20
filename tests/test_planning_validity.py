@@ -130,6 +130,54 @@ def _assert_not_measurable(out: dict[str, Any]) -> None:
 
 
 @pytest.mark.slow
+def test_route_guidance_preserves_the_panel_baseline_and_infeasible_budget(tiny: dict[str, Any]) -> None:
+    eps = [tiny["eps"][0], None]
+    plain = _plan(tiny, episodes=eps)
+    guided = _plan(tiny, episodes=eps, route_guidance=True)
+    assert guided["n_requested_goals"] == 2 and guided["n_completed_goals"] == 1
+    row = guided["per_goal"][0]
+    assert "route_guidance" not in plain["per_goal"][0]
+    assert row["astar_execution"] == plain["per_goal"][0]["astar_execution"]
+    assert row["route_guidance"]["reference_steps"] > 4
+    assert row["route_guidance"]["decisions"] == len(row["action_trace"]) == 4
+    assert not row["success"] and guided["success_rate"] == 0
+    with pytest.raises(ValueError, match="waypoints"):
+        _plan(tiny, episodes=eps, route_guidance=True, waypoints=False)
+
+
+@pytest.mark.slow
+def test_refused_command_retires_the_nominal_route_without_ending_the_drive(
+    tiny: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from world2.eval import planning_eval
+
+    grid = planning_eval.planning_grid(tiny["room"].program)
+    monkeypatch.setattr(planning_eval, "planning_grid", lambda program, blocked: grid)
+    original = grid.is_free
+    cem = planning_eval.cem_plan
+    constrained = []
+
+    def refuse_once(_xy: Any) -> bool:
+        monkeypatch.setattr(grid, "is_free", original)
+        return False
+
+    def plan(*args: Any, **kwargs: Any) -> Any:
+        constrained.append(kwargs["project_first"] is not None)
+        result = cem(*args, **kwargs)
+        if len(constrained) == 1:
+            # The executor refuses the first frame after a successful planning call.
+            monkeypatch.setattr(grid, "is_free", refuse_once)
+        return result
+
+    monkeypatch.setattr(planning_eval, "cem_plan", plan)
+    out = _plan(tiny, episodes=[tiny["eps"][0]], route_guidance=True)
+    row = out["per_goal"][0]
+    assert out["n_completed_goals"] == 1 and len(row["action_trace"]) == 4
+    assert row["n_blocked_moves"] >= 1
+    assert row["route_guidance"]["retired"] and row["route_guidance"]["decisions"] == 1
+    assert constrained[0] and len(constrained) > 1 and not any(constrained[1:])
+
+
 def test_all_none_episodes_are_not_measurable(tiny: dict[str, Any]) -> None:
     out = _plan(tiny, episodes=[None] * 20)
     _assert_not_measurable(out)
@@ -229,6 +277,80 @@ def _run_plan_eval(
     manifest = read_manifest(out)
     assert manifest is not None
     return json.loads((out / "metrics.json").read_text()), manifest
+
+
+@pytest.mark.slow
+def test_guided_stage_executes_the_cem_winners_in_each_arm(
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from world2.eval import planning_eval
+
+    root = Path(shutil.copytree(upstream, tmp_path / "ws"))
+    overrides = [*PLAN_OVERRIDES, "fill_missing_goals=true", "route_guidance=true"]
+    monkeypatch.setattr(f"{__name__}.PLAN_OVERRIDES", overrides)
+    winners = []
+    cem = planning_eval.cem_plan
+
+    def record(*args: Any, **kwargs: Any) -> Any:
+        assert callable(kwargs["project_first"])
+        result = cem(*args, **kwargs)
+        winners.append(result.actions[0].tolist())
+        return result
+
+    monkeypatch.setattr(planning_eval, "cem_plan", record)
+    variants = {"noreloc": {"reloc_every": 0}, "head": {"yaw_source": "head"}, "gt": {"localization": "gt"}}
+    metrics, manifest = _run_plan_eval(root, monkeypatch, ablations=variants)
+    assert manifest["status"] == "done"
+    assert metrics["planner_settings"] == {
+        "route_guidance": True,
+        "fill_missing_goals": True,
+        "coverage_mask": True,
+        "coverage_min_frac": 0.1,
+    }
+    commands = []
+    for arm in ("planning", "planning_noreloc", "planning_head", "planning_gt"):
+        assert metrics[arm]["n_completed_goals"] == 2
+        for row in metrics[arm]["per_goal"]:
+            assert row["route_guidance"]["decisions"] == len(row["action_trace"]) > 0
+            assert row["n_blocked_moves"] == row["n_backoffs"] == 0
+            commands.extend(row["action_trace"])
+    assert commands == winners
+
+
+@pytest.mark.slow
+def test_stage_draws_one_completed_panel_for_all_arms(
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from world2 import stages
+    from world2.eval import planning_eval
+
+    root = Path(shutil.copytree(upstream, tmp_path / "ws"))
+    monkeypatch.setattr(f"{__name__}.PLAN_OVERRIDES", [*PLAN_OVERRIDES, "fill_missing_goals=true"])
+    # Exhaust both original requests on zero distance. Completion still has to find real
+    # paths on the actual SimRoom grid, and the two controllers have to execute them.
+    monkeypatch.setattr(planning_eval, "random_free_point", lambda grid, rng: grid.cell_to_world(grid.free_cells()[0]))
+    panels = []
+    run = stages.plan_protocol
+
+    def record(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        panels.append(kwargs.get("episodes"))
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(stages, "plan_protocol", record)
+    metrics, manifest = _run_plan_eval(root, monkeypatch, ablations={"gt": {"localization": "gt"}})
+    assert len(panels) == 2 and panels[0] is not None and panels[0] is panels[1]
+    assert manifest["status"] == "done" and metrics["goal_sampling"]["n_sampled"] == 2
+    assert metrics["goal_sampling"]["initial_skips"] == metrics["goal_sampling"]["filled"] == [0, 1]
+    for arm in ("planning", "planning_gt"):
+        assert metrics[arm]["n_requested_goals"] == metrics[arm]["n_completed_goals"] == 2
+        for ep, row in zip(panels[0], metrics[arm]["per_goal"], strict=True):
+            assert (ep.goal, ep.start.tolist(), ep.goal_xy.tolist(), ep.yaw0) == (
+                row["goal"],
+                row["start_full"],
+                row["goal_full"],
+                row["yaw0_full"],
+            )
+        _check_invariants(metrics[arm])
 
 
 @pytest.mark.slow

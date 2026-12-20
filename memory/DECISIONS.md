@@ -3324,3 +3324,484 @@ and no spec.
   requests and the full suite on `main`): not taken. It stays available.
 - **Push with no record:** not taken. The documents would say private while the repository is
   public.
+
+## ADR-056 — Phone repairs and room edit evidence (2026-12-17)
+
+**Status.** Engineering record of the requested work under ADR-054 D4–D6. This records
+the finding required by D6. It conveys no new owner approval, release, threshold, run
+authorization or change to a stored verdict.
+
+**D5, the two phone failures.** The [17 December checks](../docs/results/living_room.repair.md)
+use the f1214 solve. The old chain remains closed. Enable two options for `living_room` only.
+
+- **Restart.** The saved logs first differ at step 2,200. They lack the intermediate
+  checkpoint and gradients. In a private T4 replay with the original code, the first measured
+  difference occurred in the input gradient of the SSIM image-product convolution at step
+  2,001. Its incoming gradient matched. Repeated identical inputs also exposed unordered
+  gsplat pixel and direction gradients and occasional differences in CUDA multinomial draws.
+  Restoring more checkpoint fields alone would leave those differences. With
+  `recon.ordered_gradients`, use deterministic cuDNN, separate contributions before
+  reduction and sample refinement indices from the restored CPU generator. The three
+  shared-prefix gaps and independent interrupted gap were all 0.00000 dB at step 7,000,
+  within 0.10 dB. The original maximum was 0.33380 dB. The extra tile storage and training
+  time are costs. Repeatability was measured on this T4 stack only.
+- **Boxes.** The f1214 fitted median was 0.49436 before support moved five boxes and
+  dropped the exported median to 0.47215. Preserving the old fit alone misses 0.50.
+  With `proxy.mask_guided_support`, use bounded fitting with a variable bottom for elevated
+  boxes and check support proposals against the member masks before applying them. Resolve
+  equal-sized lift groups by ascending root ID. The fitted and exported medians both reached
+  0.55904 on the same 79 objects and 0.53420 on the 84 objects from the new reconstruction.
+  With no support check, the latter export ended above the rest speed limit. Checking
+  proposals can fix a formerly movable box in place. Object IDs stay local to a reconstruction.
+  Recheck downstream geometry, naming, motion and planning. C3 B remains an exception.
+- **Scope and reversal.** Disable both options in a separate workspace for the old methods.
+  A mode change needs a fresh reconstruction. The stable lift order applies to all scenes.
+  Reproduce historical runs with their original sources. The new PLY has no attestation.
+  Evidence through proxy cannot close S4 or replace either earlier phone report.
+
+**D6, dated finding and remaining risk, 17 December 2026.** The FR-E3 exception in
+ADR-054 D6 takes effect for the original `mipnerf360_room` demo `-s3demo-v2` only
+(move 26 and remove 18). [The T4 replay](../docs/results/mipnerf360_room.edit-comparison.md#worst-view-fr-e3)
+matched all 24 views. **View 8 fails at 37.81034 dB against 40 dB** `[estimate]`.
+Views 0 and 2 also miss. Foreground proxy 10 covers all 446 projected pixels of 26
+in view 8. The rendered edited proxy mask is empty before and after, although the
+real splat of 26 is visible. Moving 26 alone reproduces the loss. Removing 18 alone
+scores 71.34 dB with the same exclusions.
+
+No inexpensive correction survived the controls. Clamping RGB did nothing.
+Refitting all 67 boxes improved mask agreement but left view 8 at 37.81042 dB and
+reduced the minimum to 33.88563 dB. Excluding a view, enlarging the scored exclusion
+to follow the splat, or leaving assigned Gaussians behind would change the experiment
+or the edit contract. Retain the demo, the failed logged gate and the 40 dB target.
+The remaining risk is visible tearing, misplaced appearance and residual geometry
+when ownership and occlusion disagree. The residue ratio is 0.894. Future edits need
+their own checks. Better foreground geometry and separation remain open.
+
+**D4, paired A* report.** The [CPU door study](../docs/results/door-width.md) came first.
+For an 82 cm opening the production 10 cm grid admitted 0 of 40 placements. At 5 cm
+with the same margin it admitted 40 of 40. Keep the planner unchanged. A refusal does
+not establish physical impassability. The [paired report](../docs/results/mipnerf360_room.edit-comparison.md)
+uses the same 20 frozen requests on both settled layouts. The robot reached 15 then
+16 goals. Two initial plans changed, none were refused and only request 6 changed
+reach status. Removing object 18 alone reproduced all after-drive records. FR-E8 has
+no new gate or minimum. The frozen-predictor comparison remains separate (FR-E6).
+
+## ADR-057 — Check the living-room floor before metric scaling (2026-12-18)
+
+**Status.** Engineering change for the owner's floor repair. The gate definitions,
+the planning draw and the opt-in scope of ADR-054 D2 stay fixed. The owner left the
+r1217 PLY review pending.
+
+**Evidence.** In [r1217](../docs/results/living_room.r1217.md) one RANSAC candidate
+cleared the Gaussian support threshold. It left 22.17% of sparse points below the
+floor and placed 67 of 88 preliminary boxes outside the room. The old code emitted
+a warning and used the plane anyway. The [paired replay](../docs/results/living_room.floor.md)
+compares the same reconstruction, cameras and masks. The corrected estimate puts
+0.89% of tracks below the floor. Five held-out folds gave 0.86% in aggregate.
+
+**Decision.** Enable `proxy.verify_floor_candidate` for `living_room` only. A
+`points_below_floor` warning on usable sparse tracks triggers a comparison before
+alignment. Require the sparse fit to clear the warning, retain camera clearance and
+identify a separate lower surface. Check the width of the central tracks in both
+in-plane directions. Confirm the height peak on tracks held out of a second fit.
+The [peak criterion](../docs/01-architecture.md#63-proxy) is a heuristic for rejecting
+diffuse clutter. Preserve both diagnostics and the decision, including rejected
+alternatives. Retain the existing fallback when no candidate qualifies. To roll back,
+remove the scene flag and rebuild from recon.
+
+**Consequences.** The camera-height prior still sets scale. The corrected proxy
+changes the coordinate frame, room, boxes, IDs and planning grid. Regenerate downstream
+evidence for that proxy before crediting it. The private CPU worker measured median
+IoU 0.55996 at fit and export and 13/82 CLIP labels. Duplicate crops limit the meaning
+of that count. The [sampling audit](../experiments/goal_sampling.py) explains both
+18/20 draws under C3 B (0.005). The two original sparse skips used 93 of 100 attempts
+on pairs over 3 m apart. No seed, attempt budget, distance or completion criterion
+changed. ADR-043 still requires 20 completed drives.
+
+## ADR-058 — Complete the living-room goal draw before planning (2026-12-18)
+
+**Scope.** The owner requested 20 sampled goals and a new full S4 run. This
+engineering change applies to `living_room` only. The previous campaigns and
+the [floor comparison](../docs/results/living_room.floor.md) retain their original draws.
+
+**Evidence.** The two corrected r1217 grids have 170,628 and 166,864 eligible
+ordered pairs with C3 B (0.005, ADR-054 D2). Both seed-0 draws filled 18/20
+slots. The 50-attempt limit can exhaust a request even with abundant eligible
+pairs. Changing the seed or the floor cut would make the comparison less useful.
+
+**Decision.** Enable `jepa_plan_eval.fill_missing_goals` on the living room.
+Run the whole original draw first. Keep the first occurrence of each ordered
+pair at its original index with its heading, yaw and path. Fill skips and
+later duplicates in index order, uniformly without replacement from remaining
+eligible ordered pairs. Continue the seeded generator. Select pairs before
+drawing the new yaw offsets. Check A* paths on the same inflated grid.
+The headline and all ablations receive one shared panel before any drive.
+No controller, learned score, A* drive outcome or coverage strength beyond
+the configured cut influences selection.
+
+**Consequences.** Distinct pairs can share endpoints. The new draw differs
+from sampling with replacement when a pair repeats. A shortage leaves real
+skips. The 1–3 m inclusive band, seed 0, ±0.8 rad yaw, 0.5 m success radius,
+20 completed episodes and 50% success threshold remain in force (ADR-043).
+The 0.1 coverage control still has zero qualifying pairs on both corrected
+grids. The frozen S2 evaluation, fixed pairs and rollout sampling retain their
+protocols. Remove the scene flag to restore the old draw. The owner left
+review of the new PLY pending.
+
+**Verification, 2026-12-18.** Both corrected r1217 seed-0 draws now supply
+20 distinct pairs. [The fresh T4 run](../docs/results/living_room.r1218.md)
+had 20 pairs in its original draw and reached 17 of them. Across 100 seeds
+on each of the three grids, comparison with the archived sampler found
+5,751 unchanged episodes and 249 filled slots. Each grid gave 100 complete
+sets. The 0.1 cut still admitted no pair. The optional offline check matches
+the saved proxy hashes, counts and full-precision route inputs to the draw.
+No score enters the sampling decision.
+
+## ADR-059 — Depth-assisted planar localization for real photos (2026-12-18)
+
+**Request.** Diagnose the three r1218 navigation misses, fix real-photo
+localization and keep the new PLY review pending. The scope is one component
+on the same private capture. Preserve the full campaign and its score.
+
+**Evidence.** The paired T4 trace reproduced all 40 rendered grid outcomes.
+The first 0.30 m and 15° pass increased position error for 31 starts. For
+12 the remaining grid could no longer reach the 0.10 m tolerance. By the
+third pass that count reached 31. The old search could trade translation
+against yaw to reduce pixel error even on its own renders.
+
+**Decision.** Enable `reloc_real.search: sift_depth` on `living_room` only.
+Use the rendered controls to choose the method as proposed in ADR-047 C2.
+Keep the owner's ADR-048 C2 B rule. The real median is judged against
+0.10 m only if the rendered control meets that limit. Yaw remains a
+separate logged 5° test. A correct start should stay within both bounds.
+The real-photo stage and navigation continue to have separate searches.
+
+Use mutual SIFT matches and map depth to fit a bounded planar correction.
+Verify each proposal against the observation by rendering it. Keep the last
+verified pose if support runs out. Count every start, including abstentions.
+The solver never receives the scoring pose, start offset or reference colour
+fit. Include the method version and parameters in the record and resume key.
+Removing the scene override restores the grid.
+
+**Evaluation plan fixed before photo results.** Use the r1218 source plus
+the six files identified by `reloc.48030318fbd77777`. Compare against the
+same 40 views with the same start offsets. For the separate judgment exclude
+those 40 indices from the 71 reconstruction validation views. Use the remaining
+31, seed 0, the same offset distribution, all three arms and fresh workspaces.
+Keep the two panels separate. They cover one place and use COLMAP poses as
+references. Neither measures absolute localization in a surveyed room.
+
+**Navigation scope.** Check the original four arms by replaying their
+recorded actions. Additional steering and clearance trials are diagnostic.
+Keep the sampled pairs, planner, occupancy grid, prior reports, thresholds
+and attestations unchanged. The PLY and shared silhouette reviews remain open.
+
+**Verification, 2026-12-18.** The frozen solver passed 160 rendered trials
+on the original 40 cameras. The [private T4 measurement](../docs/results/living_room.localization.md)
+then gave median position and yaw errors of 1.64 mm and 0.017° on those
+40 photos and 1.50 mm and 0.010° on the remaining 31. Every photo and
+both controls met both limits. Separate evidence maps passed the logged
+checks and verified against their sources. The arithmetic uses local
+agreement with COLMAP. The six-file solver snapshot, all seven jobs and
+their 15 verified outputs are recorded in the [numeric comparison](../docs/results/living_room.localization.json).
+The original planner and true-pose control both reached 17/20. Turning
+before moving reached 20/20 in an isolated A* trial. Removing the extra
+planner clearance recovered goal 18 but raised blocked moves from 29 to
+83 across the six affected routes. Neither intervention changed production.
+
+**Additional checks, 2026-12-18.** A second paired navigation job kept the
+clearance and shortened only obstructed intermediate targets. Its six control
+drives agreed with the earlier control in every recorded field except time.
+Blocked moves fell from 29 to one. The same three misses remained. Keep the
+margin and the existing navigation score. A separate private CPU job
+reproduced all 71 T4 photo and camera hashes. Together these checks bring
+the record to eight T4 jobs, one CPU job and 17 verified outputs.
+
+## ADR-060 — Constrain the first CEM action at room bends (2026-12-18)
+
+**Request.** Reach 20/20 with the planner, run full S4 on Kaggle T4 and
+keep the new PLY review pending. Leave the original records in place.
+
+**Evidence.** On r1218, goals 3, 4 and 18 failed even with the true pose.
+Removing the planner's extra clearance increased blocked moves. Shortening
+obstructed intermediate targets cut blocks but left all three misses.
+The [steering control](../docs/results/living_room.localization.md)
+showed that each bend could be driven within 80 frames if the robot first
+turned far enough. The controller could reverse repeatedly while trying to
+follow a target beyond the bend.
+
+**Decision.** Enable `jepa_plan_eval.route_guidance` for `living_room` only.
+Use the known start, heading, map and issued commands to constrain the first
+action of each CEM sample before prediction and scoring. The guide checks
+clearance throughout a segment against the existing inflated drive grid.
+Keep each intermediate frame in that corridor and reserve time for turns and
+straight legs to a point inside the goal radius. Prefer the path on the
+extra-margin grid. Check snapped endpoints and try clear shortcuts on the
+drive grid if that path is unsafe or too long. If the forward route exceeds
+the budget, allow reverse travel along it only when that fits. Keep every
+episode, including over-budget routes. A refusal retires the nominal track
+and leaves the existing recovery logic in control.
+
+The command track assumes the differential drive executes its commands. It
+receives no simulator position updates. The model still ranks the resulting
+sequences using the latent, pose, heading, collision, blocked and action
+costs. Execute its winning first command unchanged. The scoring estimate
+still uses the pose head, commanded yaw and rendered corrections every five
+decisions for the headline. The three ablations change only their existing
+settings. All four share the same route constraint. Removing the scene key
+restores unguided CEM. The separately executed A* baseline stays unchanged.
+
+**Evaluation.** Compare the fixed r1218 checkpoint and all 20 original
+pairs first. Separately run the chain on a fresh reconstruction at seed 0
+with ADR-058 sampling, ADR-059 real-photo localization and C3 B. Keep the
+original 0.50 m radius, 40 decisions of two frames each at 12 Hz, 0.10 m
+extra margin for scoring, coverage mask, and binding and logged checks.
+Replay the commands independently and count actual choices. Run the direct
+turn-and-advance command alone as a geometric control. A result shared by
+that control demonstrates route feasibility. It cannot establish a gain
+from learning alone or certify physical clearance.
+
+**Paired check.** The private T4 comparison on r1218 improved 17/20 to
+20/20. Goals 3, 4 and 18 reached 0.3977, 0.4054 and 0.4610 m. No success
+regressed. A* still reached 17/20. Independent replay recovered all 490
+guided commands, with 448 decisions offering alternatives and 382 choices
+different from the direct command. There were no blocked frames. Choosing
+the direct command on every step also reached 20/20 in 346 decisions.
+The route constraint suffices on this panel. The model chose more steps.
+This is a result for the hybrid planner. The original closed-loop
+measurements and new results remain separately attributable.
+
+**Numerical follow-up.** On t1218 seed 22, goal 13, a submicrometre
+residual grew across consecutive short, straight legs. One of ten synthetic
+rankings spent a full decision correcting it and missed. Centre the final
+short advance by steering through twice the bearing error when the lateral
+error is already within tolerance and the turn fits. Midpoint integration
+then points the average displacement at the waypoint. This uses the same
+command and time limits. A synthetic regression reproduced the extra turn
+at one, two and three frames per decision.
+
+For seeds 0–29 the correction brought the t1218 kinematic stress result
+from 5,999 to 6,000 successes in 6,000 drives. On r1218 the count stayed
+at 5,922. Eight of 600 routes had estimated continuations longer than the
+budget. Keep those cases in the totals. These tests used direct, speed,
+steering and random rankings without the predictor. The correction came
+after the full run started. Preserve its source digest and check the
+changed guide separately against the same checkpoint and commands.
+
+**Full comparison.** The [t1218 run](../docs/results/living_room.t1218.md)
+registered 551/610 frames. All four variants reached 20/20 on the same
+draw with zero blocked frames. C3 B provided 18.36 m². The default cut
+allowed no pair. Direct kinematic commands reached 20/20 in 382 decisions
+against 491 for the headline. Goal 15 ended at 0.49999999965033604 m with
+17 decisions left. Use the measured strict result, disclose its sensitivity
+and count no extra commands. The full run has 21 binding passes, no failures,
+two pending reviews and the existing SimRoom depth exception. The new PLY
+stays pending. Keep all earlier evidence intact.
+
+**Checks after submission.** The short-leg correction never triggered on
+the 100 saved drives. Both Python versions reproduced them. A separate
+T4 job compared the frozen and corrected projectors on all 196,608 first
+commands of a fresh 20-goal evaluation. None differed. All 20 drives
+succeeded again, though the predictor selected different sequences on
+16. ADR-062 records the mode difference uncovered by that comparison.
+
+## ADR-061 — Compare ambiguous first depth fits with nearby views (2026-12-18)
+
+**Evidence.** On t1218 the ADR-059 solver passed the photo medians but
+missed one real photo and a different rendered control at the per-view
+limits. A T4 diagnostic reproduced both. On photo 42 only 7/25 matches
+agreed with a move to an axis bound. It improved the RGB score but
+increased the position error from 19.23 cm to 52.42 cm. On rendered
+view 35, 421/458 agreed on a correction that barely translated the
+camera. Position error stayed at 10.15 cm.
+
+**Decision.** In depth search version 2 retain the four axial probes
+for a failed first fit with some matches. Also try them for a verified
+improvement with remaining image error when fewer than half the matches
+agree or translation is under 10% of the search half-width or reaches
+that half-width. Keep the best verified fit, including the original,
+by RGB error. Preserve the offset distribution, minimum six inliers,
+search bounds, score, pose isolation and logged thresholds. Include
+version and settings in the resume key. Navigation keeps its own search.
+
+**Verification.** The [private T4 checks](../docs/results/living_room.t1218.md#real-photos)
+recovered both cases. Treat the paired 40 views as development data.
+On the other 29 t1218 views 27 met both limits, with 1.38 mm and 0.0109°
+medians. One view supplied zero matches. The other had at most five
+inliers with all retries. Both kept the starting pose and count as misses.
+The two controls passed all 29. On r1218 the same version kept all 40
+paired and all 31 remaining views inside both limits. The maps use the
+same capture. Keep t1218's original report on version 1 separate.
+
+## ADR-062 — Preserve predictor mode through validation (2026-12-18)
+
+**Problem.** A T4 repeat with the same checkpoint, map, headings and
+planner settings reached all 20 goals but took 512 commands. The full run
+took 491. Its first blocked-motion probability differed on every route
+even though all 20 initial commands were the same. The first call to
+`horizon_curve` entered with an evaluation model and returned a training
+model. The pose and blocked-head checks used the same unconditional reset.
+The predictor had zero dropout. Training mode selected unfused attention.
+
+**Isolation.** With identical input projections the first transformer layer
+differed by up to 0.000942. On all 20 starts, training mode reproduced the
+full stage's first probabilities and evaluation mode reproduced the direct
+checkpoint repeat. Disabling optimized attention in evaluation mode matched
+training mode on all 27 paired comparisons. On goal 0 the best six-command
+plan changed on decision three. The executed command changed on decision
+four. The exact candidate comparison and repeated neural inference answer
+different questions.
+
+**Decision.** Restore the incoming training flag in a `finally` block
+around each metric calculation. Use the loaded model in evaluation mode
+for planning. Keep the original unguided stage's unfused attention for
+the critic and planner only. Restore the prior PyTorch setting even on
+failure. An initial fix without that compatibility change moved the S2
+wrong-action critic energy by 0.000000060. Preserving just the critic
+still shifted mean drift by 0.000000008. Both original numeric regression
+tests passed when both calls used the historic calculation. No reference,
+tolerance or gate changed. The training checkpoint is saved before these
+curves run.
+
+**Control on the original routes.** Use a new unguided run for the paired
+comparison. The control and the guided trial both loaded the same r1218
+checkpoint directly into evaluation mode. All 20 routes, headings, budgets,
+CEM settings and executed A* results matched. Only guidance differed.
+The new control reached 17/20 with 362 commands and 30 blocked frames,
+again missing 3, 4 and 18. It took different actions from the archived
+stage on 17 routes. Both Python versions independently replayed the
+control and the guided result. The archived results remain unchanged.
+
+**Verification, 2026-12-19 local time.** A private T4 job repeated
+`jepa_plan_eval`, `reloc_real` and `eval` with the t1218 upstream stages
+and the corrected code. All four planning variants entered and left in
+evaluation mode. Each reached 20/20 with zero blocked frames. All 512
+headline commands and the prediction traces matched the independent
+evaluation-mode run. Excluding timings, all 20 episode records agreed.
+The repeat used 2,053 commands across 80 drives. Six finishes were within
+a micrometre of the threshold. High-precision integration of the logged
+commands confirmed all 80 successes, including goal 2 after 39 commands.
+A fresh photo cache reproduced all 120 version 2 rows. Independent
+acceptance retained 21 passes, no failures, both pending reviews and the
+depth exception. The PLY review remains pending. Preserve the original
+full run separately from this repeat. The latter reuses reconstruction
+and training. The subsequent unguided S2 compatibility change leaves the
+verified guided branch unchanged.
+
+## ADR-063 — Fit SimRoom box surfaces before assigning Gaussians (2026-12-19)
+
+**Scope.** This is an implementation decision for the synthetic scene. ADR-051 still
+requires an owner decision on the exact direct review. The PLY review stays pending.
+
+**Problem.** At 20 cm spacing, the coarse masks include the edges of broad splats.
+Optimising the projected outline expanded the cabinet and the desk lift included
+chair samples. Removing structural points before lifting also dropped furniture
+samples along floor and wall planes. Changing ownership alone left 10 missing masks
+on the original 64 poses.
+
+**Decision.** Enable `proxy.fit_surface_boxes` only for SimRoom. The sampler puts local
++Z along the outward surface normal. Recover each supported floor-standing box from
+a connected top, side normals and opposing planes. Require support on all six faces,
+observations in several views and a majority of the group's seeds. Resolve competing
+groups by support and retry residual groups once. Merge a second group only when
+every seed lies on that fit and its cameras are disjoint. Preserve surviving IDs.
+Leave incomplete fits to the bounded geometric refiner. Real reconstructions lack
+the signed normal convention.
+
+Reassign samples using signed plane distance and both tangential limits, retaining
+ownership of fallback objects. This distinguishes a box bottom from the floor at
+the same height. The fit uses neither reference dimensions nor reference labels.
+Only the ownership tensor changes in the reconstructed Gaussians. Where opposite
+face counts corroborate a grid boundary, avoid a spurious extra sample row from
+small plane errors. Size a newly added synthetic primitive's footprint by its own
+grid pitch in both renders.
+
+Cache SimRoom rollouts against program, tensor contents including IDs, metadata and
+configuration. Carry the identity through features and prediction checkpoints.
+Archive incompatible local outputs under the workspace cache. A changed proxy can
+otherwise leave an apparently complete rollout from older geometry or ownership.
+
+**Evidence.** The [comparison](../docs/results/simroom.md) separates the new direct
+run from replays with the original poses and from additional cameras. On the original
+poses the two corrections together cut mask errors from 18,176 to 692. The projected
+hull metric on the coarse capture masks fell from 0.781 to 0.683. Keep reporting both
+measures. The original acceptance record remains available. No threshold changed.
+
+### Diagnostic follow-up, 2026-12-19
+
+The [paired diagnosis](../docs/results/simroom.diagnosis.md) supports retaining
+both measurements under ADR-063. The exact reference boxes score 0.68306
+against the capture masks. Of 4,500 lost overlaps, 4,494 pixel-centre rays
+miss the physical object. Rendering the fitted boxes with the capture sampler
+gives 0.99771. On the original poses the single extra appearance first occurs
+at the scale update in CPU training step 112. The control renders and training
+variants are diagnostic only. Keep the direct review, scoring rules and
+pending owner decisions unchanged.
+
+## Garden evidence under ADR-023 and ADR-051 — 2026-12-19
+
+The [Garden verification](../docs/results/mipnerf360_garden.verification.md) uses the
+scene's normal reconstruction settings and the original capture v1. The independent
+gap was 0.05946 dB. The largest of the three shared-checkpoint gaps was 0.03992 dB.
+Both meet the 0.10 dB limit, so the register records a direct pass. The limit compares
+eight-view means. Individual views varied by up to 0.30342 dB.
+
+Use the separate 1,000 × 64 job on Garden proxy v2 for throughput only. Its 1.40491
+GPU-hours include both T4s through export inspection. The historical proxy predates
+ADR-050. Keep its original learning data separate. The new measurements leave
+thresholds, the original recon v1 approval and all pending reviews unchanged.
+
+## ADR-064 — Resolve video projection before flat ingest (2026-12-19)
+
+S4 quality checks can run in report mode or be skipped with supplied poses. Neither
+case supplies evidence that a file is flat. Under [S6 §6.2](../docs/specs/S6-360-footage.md#62-projection)
+every video entry point now checks projection first. OpenCV provides the decoded
+dimensions. FFmpeg provides container tags and spherical side data. A 2:1 aspect
+within 2 % is only a candidate. The projection declaration cannot override conflicting
+signals. A 2:1 flat input needs both an explicit pinhole declaration and documented
+provenance matching the bytes. Raw dual-fisheye video needs a stitched export.
+
+A confirmed sphere may be identified before spherical pose solving exists.
+`capture-check` warns and the capture stage stops. Neither route certifies spherical
+quality. The old S4 path for ordinary videos still supports report mode. A registered
+clip that cannot be decoded keeps a failed zero-frame record, including with supplied
+poses. The stage now raises a rejection in that case. Existing flat camera, mask and
+scene-program contracts and all acceptance thresholds are unchanged.
+
+### Implementation note, 2026-12-19 — SimRoom recovery evidence under ADR-063
+
+The full SimRoom map now reads M2 recovery from the checked-in surface comparison,
+which binds the exported program to the direct review by its SHA-256. The proxy stage
+and the CPU acceptance calculation both call `match_objects`. Recomputing the scores
+from each pair of programs gave the same eight matches. Keep the archived 7/8
+measurement, the independent 52-camera pose control, the dense depth exception and
+the original gate register unchanged. Recovery does not decide ADR-051.
+
+## ADR-065 — Preserve source identity in private panorama exports (2026-12-19)
+
+Use a separate `world2 cut-views` command until pose solving and the training split support
+shared camera centres. Preserve the existing stage and the pose contract. The private
+`world2.views/1` sidecar carries the source record, settings, sample order, calibrated
+directions, file digests and every reason for filtering. A sample number addresses the
+ordered source table. Only the export digest plus original decoder index identifies a
+parent across crops. Keep a deleted or blurred sample in the table.
+
+The original source digest comes from the operator's record. Check the stitched export
+locally and replay its crops in memory on verification. A changed decoder, substituted
+frame, shifted sampling order or missing mask requires a new export. Treat geometric
+masks as validity data. The original pixels remain private. These choices implement S6
+§§6.1–6.3 and leave all release thresholds, real-data permissions and owner reviews intact.
+
+### Implementation notes for ADR-064 and ADR-065 (2026-12-19)
+
+- Apply the 2:1 candidate check on both sides of automatic quarter-turn rotation and
+  treat FFmpeg's `GSpherical:ProjectionType` as projection evidence. A local failed
+  capture takes precedence over earlier files and mounted copies. Leave those files
+  available for diagnosis.
+- For S6, take the first index in each of `min(n, target_frames)` equal intervals,
+  rounded down, before filtering. Reusing S4's fixed stride selected seven parents
+  for a target of four. This changes the S6 index on nondivisible clips. Recut any
+  such synthetic exports. Keep the S4 sampling protocol unchanged.
+- For ADR-054 D2 and ADR-060 through ADR-062, use the evaluated planning configuration
+  to disclose route guidance, goal replacement, coverage and the living-room exception.
+  Preserve archived metrics and stop on conflicting protocol records.

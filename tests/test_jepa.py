@@ -1,8 +1,10 @@
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 import torch
+from torch.utils.data import DataLoader
 
 from world2.common.io import save_npz
 from world2.jepa.critic import auroc, corrupt_latents, energy
@@ -69,6 +71,37 @@ def test_tiny_encoder_shapes_and_determinism() -> None:
 def test_block_causal_mask() -> None:
     m = block_causal_mask(3, 2)
     assert m.shape == (6, 6) and not m[0, 1] and m[0, 2] and not m[5, 0]
+
+
+@pytest.mark.parametrize("curve", ["horizon_curve", "pose_curve", "blocked_curve"])
+@pytest.mark.parametrize("training", [False, True])
+def test_heldout_curve_keeps_inference_and_training_modes(tmp_path: Path, curve: str, training: bool) -> None:
+    from world2.jepa import train
+
+    _fake_latents(tmp_path, n_clips=1, t=6, n=4, blocked=True)
+    data = LatentWindowDataset(tmp_path, context=2, horizon=2)
+    model = ActionConditionedPredictor(
+        PredictorConfig(latent_dim=8, n_tokens=4, d_model=16, n_layers=1, blocked_head=True, dropout=0.25)
+    ).train(training)
+    modes = []
+    model.in_proj.register_forward_pre_hook(lambda layer, _: modes.append(layer.training))
+    getattr(train, curve)(model, DataLoader(data, batch_size=4), 2, 2, "cpu")
+    assert modes and not any(modes)
+    assert all(part.training is training for part in model.modules())
+
+
+def test_interrupted_validation_restores_training_mode() -> None:
+    from world2.jepa.train import horizon_curve
+
+    model = ActionConditionedPredictor(PredictorConfig()).train()
+
+    def fail(_: Any) -> None:
+        assert not model.training
+        raise RuntimeError("interrupted validation")
+
+    with pytest.raises(RuntimeError, match="interrupted validation"):
+        horizon_curve(model, DataLoader([0], collate_fn=fail), 2, 2, "cpu")
+    assert model.training
 
 
 @pytest.mark.slow

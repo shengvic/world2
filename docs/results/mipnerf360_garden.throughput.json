@@ -1,0 +1,91 @@
+{
+  "allocated_gpu_hours": 1.4049127949608697,
+  "begin": 1797674274.9302766,
+  "bootstrap_seconds": 61.28917121887207,
+  "completed_rollouts": 1000,
+  "finished": 1797676742.4841363,
+  "gate_ok": true,
+  "gpu_name": "Tesla T4",
+  "index_sha256": "b5abcbd3d0eaf49b205e96a66e146053034e4241f51994a2e955a88ee71507f7",
+  "inspected": "all depth and segmentation arrays, RGB and proxy video container metadata",
+  "manifest_sha256": "7645d41c9e6f36ef471cb9bfa0620a1b38b0f141059f5befbd94677fe7634022",
+  "metrics_sha256": "03edc20c762dcc516dcefcbc1beae7aaaf59069ddc1c7213597406df436a1baa",
+  "n_gpus": 2,
+  "prior_rollout_inputs": false,
+  "proxy_sha256": "76e943adc4d010d6e9c01959b40431a8a9ad514c5b2f42226ade251a75bb2be6",
+  "rendered": 1797676687.027602,
+  "rendered_frames": 64000,
+  "requested_frames_each": 64,
+  "requested_rollouts": 1000,
+  "scene": "mipnerf360_garden",
+  "session_gate_ok": true,
+  "session_seconds": 2528.8430309295654,
+  "source": "da9bd4454a2f7ea9d7aaf5b78dfe9bba7d286274+worktree.d7b5650eb616db31",
+  "stage_metrics": {
+    "actions": {
+      "blocked_frac": 0.11725,
+      "full_speed_frac": 0.278484375,
+      "mean_abs_omega": 0.282986830987239,
+      "mean_speed": 0.5190265363317449,
+      "n_blocked_rollouts": 421,
+      "n_blocked_steps": 7504,
+      "n_frames": 64000,
+      "n_rollouts": 1000,
+      "policies": {
+        "astar": 419,
+        "press": 428,
+        "walk": 153
+      },
+      "reverse_frac": 0.014015625,
+      "speed_bins": [
+        -1.0,
+        -0.5,
+        -0.05,
+        0.05,
+        0.2,
+        0.5,
+        0.8,
+        0.95,
+        1.0
+      ],
+      "speed_hist": [
+        0.0,
+        0.014,
+        0.2974,
+        0.0,
+        0.138,
+        0.1884,
+        0.0837,
+        0.2785
+      ],
+      "stopped_frac": 0.01309375,
+      "turning_frac": 0.389484375
+    },
+    "complete": true,
+    "n_gpus": 2,
+    "n_rollouts": 1000,
+    "requested": 1000,
+    "seconds": 2412.0955588817596,
+    "shard_exit_codes": [
+      0,
+      0
+    ],
+    "sim_sanity": {
+      "deterministic": true,
+      "max_penetration": 1.3312699553819085e-05,
+      "max_speed": 7.758263741531689e-11,
+      "moved": {
+        "26": 1.3312721536280631e-05,
+        "27": 1.3312697804735473e-05,
+        "30": 1.331269784010178e-05,
+        "34": 1.3312698014689117e-05,
+        "37": 1.6539609646512582e-06
+      },
+      "n_dynamic": 5,
+      "ok": true
+    }
+  },
+  "started": 1797674213.6411054,
+  "timing_convention": "T4 session wall time including bootstrap, simulation, rendering and export",
+  "workload_seconds": 2467.5538597106934
+}

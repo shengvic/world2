@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 
 from world2.proxy.lift import LiftedGroup
@@ -12,6 +14,7 @@ from world2.recon.gaussians import GaussianSet
 
 # Above this many point pairs within the radius the pair list is not built (grid cells instead, bounded memory).
 MAIN_CLUSTER_MAX_PAIRS = 5_000_000
+SUPPORT_TOL = 0.15
 
 
 def _main_cluster_bounded(pts: np.ndarray, radius: float) -> np.ndarray:
@@ -230,9 +233,10 @@ def settle_mobility(
     objects: list[SceneObject],
     floor_z: float = 0.0,
     *,
-    support_tol: float = 0.15,
+    support_tol: float = SUPPORT_TOL,
     overlap_depth: float = 0.03,
     min_dynamic_thickness: float = 0.1,
+    accept_support: Callable[[SceneObject, SceneObject], bool] | None = None,
 ) -> tuple[list[SceneObject], dict[str, int]]:
     """Make the program simulate quietly: an object rests on the floor, rests on another object (its
     bottom is snapped to that top) or is fixed in place (``static``: shelves, wall-mounted and
@@ -240,7 +244,9 @@ def settle_mobility(
     ``overlap_depth`` on every axis is fixed too instead of being shot out by the solver, and so is
     a slab thinner than ``min_dynamic_thickness`` (cables, papers, rug edges: SAM 2 fragments that
     topple). The overlap rule holds whatever the two sizes and whether the neighbour is fixed or
-    dynamic: of two dynamic boxes that overlap deeper than ``overlap_depth`` on every axis, both are fixed."""
+    dynamic: of two dynamic boxes that overlap deeper than ``overlap_depth`` on every axis, both are fixed.
+    A rejected support leaves the fitted pose intact and follows the unsupported-object rule.
+    Decide before updating the boxes used by later support and overlap checks."""
     boxes = {o.id: _aabb(o) for o in objects}
     counts = {"on_floor": 0, "supported": 0, "fixed_unsupported": 0, "fixed_overlap": 0, "fixed_thin": 0}
     objects = [
@@ -254,7 +260,6 @@ def settle_mobility(
     )
     out: list[SceneObject] = []
     by_volume = sorted(objects, key=lambda o: -float(np.prod(o.bbox_size())))
-    fixed: set[int] = set()
     for o in by_volume:
         lo, hi = boxes[o.id]
         bottom = float(lo[2])
@@ -280,11 +285,14 @@ def settle_mobility(
                         "pose": o.pose.model_copy(update={"pos": [o.pose.pos[0], o.pose.pos[1], o.pose.pos[2] + dz]})
                     }
                 )
-                boxes[o.id] = (lo + np.array([0, 0, dz]), hi + np.array([0, 0, dz]))
-                counts["supported"] += 1
-            elif o.mobility == "dynamic":
+                if accept_support is None or accept_support(o, new):
+                    boxes[o.id] = (lo + np.array([0, 0, dz]), hi + np.array([0, 0, dz]))
+                    counts["supported"] += 1
+                else:
+                    new = o
+                    support = None
+            if support is None and o.mobility == "dynamic":
                 new = o.model_copy(update={"mobility": "static"})
-                fixed.add(o.id)
                 counts["fixed_unsupported"] += 1
         out.append(new)
     # a dynamic box deep in any other box is fixed, whatever the sizes or the other's mobility (tested before this

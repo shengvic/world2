@@ -52,6 +52,9 @@ def find_input(
         m = d / "manifest.json"
         if m.exists():
             status = load_json(m).get("status", "")
+            if require_done and stage == "capture" and root == ws.artifacts and status != "done":
+                # A local replacement is authoritative, even when an older completed capture is mounted.
+                return None
             candidates.append((0 if status == "done" else 1, d))
     if not candidates:
         return None

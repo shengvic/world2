@@ -1,0 +1,28 @@
+{
+  "controls": {
+    "move": {
+      "after_program_sha": "25b8722e3598872d6d605594c2f5b6ade4288f6141764002242af5195b64fbb7",
+      "all_after_records_equal_to": "before",
+      "changed_ids": [],
+      "edit": "move_only",
+      "edit_sha": "69cc0364f657d9f6a53b9d966629ec782ec2c663c061c25922af02f96e36e45d",
+      "occupancy_sha256": "a091860848a3477c023d35d696f0037317695fc062826b8483321f90f4fb27c4",
+      "reached": 15
+    },
+    "remove": {
+      "after_program_sha": "fb954406470988dc94e75bd1ce5a4f15cb29797175889c6d983d052e34be5c77",
+      "all_after_records_equal_to": "after",
+      "changed_ids": [
+        "0",
+        "6"
+      ],
+      "edit": "remove_only",
+      "edit_sha": "5b42fd9ad35d4b7a7a6139a19da38dd3abfb342dfd435187b6eb9064e5fcda9b",
+      "occupancy_sha256": "1e58fded5e912414f987d7d656700c0deecaaa11047b529bfed5e88df270942d",
+      "reached": 16
+    }
+  },
+  "program_sha": "16d3e45fafde87d2e72e66bded4ac99923b51a4d5d8df78fd8eab18a9fce7abc",
+  "requests_sha": "d26eb0e3bf67187db7bd1b59ea5606c30b67e9fff7d1add61da7d05810cd452f",
+  "schema": "world2.edit-controls/1"
+}

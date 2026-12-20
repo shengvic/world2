@@ -82,8 +82,14 @@ def box_to_gaussians(
     spacing: float = 0.1,
     object_id: int = -1,
     opacity: float = 0.95,
+    *,
+    use_cell_pitch: bool = False,
 ) -> GaussianSet:
     pts, nrm = box_surface_samples(np.asarray(size), spacing)
+    if use_cell_pitch:
+        # Keep all sample centres. Match the footprint to the coarsest
+        # actual cell pitch when a small box rounds up to whole cells.
+        spacing = float(np.max(np.asarray(size) / np.ceil(np.asarray(size) / spacing)))
     R = quat_to_rotmat(np.asarray(quat))
     pts_w = pts @ R.T + np.asarray(pos)
     nrm_w = nrm @ R.T
@@ -169,6 +175,7 @@ def program_to_gaussians(
                     )
                 )
             )
+    cell_pitch_ids = set(program.meta.get("cell_pitch_ids", []))
     for obj in program.objects:
         size = np.asarray(obj.shape.size if obj.shape.type == "box" else obj.bbox_size())
         parts.append(
@@ -180,6 +187,7 @@ def program_to_gaussians(
                     colour_for(obj.cls, obj.color, obj.id),
                     spacing,
                     obj.id,
+                    use_cell_pitch=obj.id in cell_pitch_ids,
                 )
             )
         )

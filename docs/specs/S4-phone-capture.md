@@ -1,7 +1,7 @@
 # S4 — Flat phone capture control (roadmap step 4)
 
 - **Status:** proposed 2026-11-13 (ADR-021); v1.0 engineering control under ADR-052. The 360° installation is S6. Cross-site scale and the second place remain in v1.1 with S6b. Capture source, privacy and compute were decided by the owner on 2026-11-14 (ADR-025). On 2026-11-16 the owner took on the recording and moved the paid GPU out of the development plan (ADR-027, ADR-028). Built and reviewed 2026-12-04 on the branch `s4/phone-capture`; on `main` since PR #5 (`91d6b75`, merged by the owner on 2026-12-10, which accepts no spec); not accepted, and every S4 gate stays logged: the owner's fourth recording (two landscape clips, 2026-12-03) ran capture to eval as `living_room`, and its acceptance report reads `fail` (16 pass, 1 fail, 6 pending, 1 exception, 9 not in scope). The binding `M4.planning` reads 0.0 from zero episodes (the evaluation skipped 20 of 20 requested goals; no episode ran), and the logged `S4.real_reloc_position` fails at 0.2242 m, with the rendered control missing it too (§7). ADR-039 was split on 2026-12-07: ADR-041 (accepted) records the S4 thresholds as measured and accepts neither S4 nor a threshold, ADR-044 (it supersedes ADR-042 of the same day) holds the contract changes, and the owner accepted its B1 to B4 on 2026-12-09 (ADR-045: the capture and report rulings, the GPU accounting definition, the thin-floor path with its stop, the overlap rule for every scene), while its part C (the four measured thresholds, the form of `S4.real_reloc_position`, drivable floor, a displacement criterion for `M2.mjcf_settles`) was written up as ADR-047 (proposed 2026-12-11) and ruled by the owner on 2026-12-11 (ADR-048, accepted: C1a to C1d A, C2 B, C3 E, C4 B; every S4 gate stays logged); since ADR-045 `S4.gpu_hours` is judged only on a complete sum (§6.5); ADR-043 (accepted) makes a zero-episode `M4.planning` `pending` (not measurable) for reports made from then on, and the stored report keeps its `fail`. Acceptance of S4 is the owner's. Thresholds tagged `[estimate]` await the owner
-- **Last updated:** 2026-12-16 (role of the flat control and shared scale method), 2026-12-11 (S4-A8: the logged gate `M2.settle_displacement` on the largest settle displacement, ADR-048 C4 B; §6.5 and §6.7: `S4.real_reloc_position` is judged only when its rendered control meets the limit, ADR-048 C2 B; §6.5 and S4-A10: `S4.gpu_hours` is pending when the report's declared chain differs from the evidence map's, ADR-046 built by ADR-048; Status: the owner's rulings on ADR-044 part C, ADR-048; before them, ADR-047 wrote part C up for the owner's ruling); 2026-12-10 (Status: on `main` via PR #5); 2026-12-09 (Status: ADR-044 B1 to B4 accepted by ADR-045, part C open; §6.5 and S4-A10: `S4.gpu_hours` is judged only on a complete sum); 2026-12-07 (Status; §6.7: the resume key bound to its inputs; §7: S4-A8, A9, A12; §9: the rows ADR-043 closes; ADR-039 split into ADR-041, accepted record, and ADR-042, proposed; ADR-042 superseded by ADR-044, proposed); 2026-12-05 (§9: the promotion's exclusions and refusals as the fix wave left them; one row for each item the fix wave left for later, with its trigger); 2026-12-04 (Status; §7: each criterion's state; §6.7 and §10: the `[verify]` marks this run settled); 2026-12-02 (§6.4: the mapper runs with the stop at 20 shared frames lifted and at most 6 models); 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
+- **Last updated:** 2026-12-18 (floor, naming, sampling, localization, r1218 and t1218), 2026-12-17 (phone repairs and full run r1217), 2026-12-16 (role of the flat control and shared scale method), 2026-12-11 (S4-A8: the logged gate `M2.settle_displacement` on the largest settle displacement, ADR-048 C4 B; §6.5 and §6.7: `S4.real_reloc_position` is judged only when its rendered control meets the limit, ADR-048 C2 B; §6.5 and S4-A10: `S4.gpu_hours` is pending when the report's declared chain differs from the evidence map's, ADR-046 built by ADR-048; Status: the owner's rulings on ADR-044 part C, ADR-048; before them, ADR-047 wrote part C up for the owner's ruling); 2026-12-10 (Status: on `main` via PR #5); 2026-12-09 (Status: ADR-044 B1 to B4 accepted by ADR-045, part C open; §6.5 and S4-A10: `S4.gpu_hours` is judged only on a complete sum); 2026-12-07 (Status; §6.7: the resume key bound to its inputs; §7: S4-A8, A9, A12; §9: the rows ADR-043 closes; ADR-039 split into ADR-041, accepted record, and ADR-042, proposed; ADR-042 superseded by ADR-044, proposed); 2026-12-05 (§9: the promotion's exclusions and refusals as the fix wave left them; one row for each item the fix wave left for later, with its trigger); 2026-12-04 (Status; §7: each criterion's state; §6.7 and §10: the `[verify]` marks this run settled); 2026-12-02 (§6.4: the mapper runs with the stop at 20 shared frames lifted and at most 6 models); 2026-12-01 (§6.2: the Orientation check warns on a portrait clip; §9: the bare-wall risk row names it); 2026-11-27 (§6.3 step 5: the lens step refuses a fit with unequal focal lengths, `focal_aspect`; §9: its risk row)
 - **Related:** `docs/05-prd.md` (FR-A1, FR-F1 … FR-F5, NFR-1, NFR-4, NFR-10), `docs/01-architecture.md` (capture), `docs/runbooks/kaggle-run.md`, `memory/DECISIONS.md` (ADR-020, ADR-025, ADR-027, ADR-028), `docs/specs/S1-audited-baseline.md` (acceptance report), [S6](S6-360-footage.md) (360° installation, v1.0), [S6b](S6b-phone-at-scale.md) (phone expansion, v1.1), `src/world2/stages.py`, `src/world2/capture/`, `src/world2/eval/relocalize.py`
 
 ## 1. Intent
@@ -25,6 +25,50 @@ registered 552/610 and reached 14/20 goals on C3 B. Restart quality and proxy ma
 missed their limits. Neither run closes S4. The original results and criterion states in §7
 remain tied to their own inputs.
 
+The [17 December checks](../results/living_room.repair.md) reused the second solve and masks.
+The repaired T4 restart gaps were zero. The median fitted and exported IoUs were both 0.55904
+on the f1214 splat and both 0.53420 on the rebuilt splat. These tests ended at proxy.
+A new PLY requires a matching review. Any full run must keep its own downstream evidence.
+
+The [full r1217 run](../results/living_room.r1217.md) used both fixes and a fresh solve
+(549/610). All restart gaps were zero. Both median IoUs were 0.49959545 and naming
+returned 0/19. The floor fit raised a warning. C3 B (`coverage_min_frac = 0.005`,
+ADR-054 D2) gave 20/20 on one connected region. The separate sparse-floor replay
+stopped at goal sampling. S4 remains open and the r1217 PLY review is pending.
+
+The [18 December floor check](../results/living_room.floor.md) reused the r1217 capture,
+reconstruction and masks. The corrected Kaggle CPU proxy scored 0.55996 at fit and
+export. CLIP named 13 of 82 boxes. The sampler filled 18/20 requests on both corrected
+proxies. That replay ended before driving. Keep the r1217 results and its pending PLY review separate.
+
+**Goal sampling (ADR-058).** The living room enables `jepa_plan_eval.fill_missing_goals`.
+Preserve the seed-0 panel's distinct start–goal pairs and initial headings. Fill skipped
+requests and repeats from unused eligible pairs before any drive. Keep the same C3 B cut
+for rollouts and planning (0.005, ADR-054 D2). Run the headline and all ablations on the
+same [verified panel](../runbooks/living-room-verification.md#check-the-goal-panel-on-a-new-proxy).
+If the grid has fewer than 20 valid ordered pairs, report the shortage. ADR-043 still
+requires 20 completed goals and at least ten successes to pass.
+
+The [full r1218 run](../results/living_room.r1218.md) registered 565/610 frames.
+Both corrected r1217 draws now supply 20 distinct pairs. On the fresh proxy the
+initial seed-0 draw already filled 20. All four arms completed 20 drives. The headline
+reached 17. Restart gaps were zero, both IoUs were 0.57560 and CLIP named 14/80.
+The rendered control missed 0.10 m, leaving real-photo position pending under ADR-048.
+The new PLY review stays pending and S4 remains open.
+
+The [subsequent component check](../results/living_room.localization.md) used
+the same map and new depth-assisted search for real photos (ADR-059). Position
+and yaw passed separately on the paired 40 views and the remaining 31.
+Replaying navigation with simulator poses still missed goals 3, 4 and 18.
+
+The [t1218 comparison](../results/living_room.t1218.md) tested the same
+r1218 predictor and routes with route guidance. It recovered all three
+goals and kept the other 17 successes. On a fresh T4 run all four arms
+reached 20/20 with zero blocked frames under C3 B. The new PLY and
+shared silhouette reviews remain pending. A separate repeat with the
+predictor in evaluation mode and depth version 2 again reached 20/20 in
+all four arms. The full run and the repeat have distinct measurements.
+
 **Starting point before S4 implementation, November 2026**
 
 | Piece | What exists | Gap |
@@ -34,7 +78,7 @@ remain tied to their own inputs.
 | Lens | COLMAP fits `SIMPLE_RADIAL`; `read_pycolmap_reconstruction` keeps focal length and centre and **drops the distortion term**; nothing undistorts the frames | a wide lens is treated as a pinhole. Verified in `capture/sparse_model.py` and `capture/colmap.py` |
 | Registration check | stage records `n_frames` and `registered`; the run counts as `ok` when `registered > 0` | no threshold, no diagnosis |
 | Capture registry | captures resolved by ID from the shared drive, hashed before ingest, ingest recorded (ADR-020) | `scan` reads four fixed Insta360 folders and only `.mp4` and `.insv`; a capture named by ID must be an `.mp4`. A phone clip is not picked up (checked in `capture/sli_sources.py` and `stages.py`, 2026-11-16). Until that is built, a phone clip is named by `path` (§5) |
-| Registered captures | 22 files, all Insta360: 10 raw `.insv` (refused), 12 `.mp4` | at least one `.mp4` is 7680 × 3840 equirectangular (unsupported until S6); the flat 3840 × 2176 clips are wide-angle. No ordinary phone clip exists. Decided (ADR-025): a fresh phone clip is the source; a registered flat clip is the second option |
+| Registered captures | 22 files, all Insta360: 10 raw `.insv` (refused), 12 `.mp4` | at least one `.mp4` is 7680 × 3840 equirectangular (S6 only); the flat 3840 × 2176 clips are wide-angle. No ordinary phone clip exists. Decided (ADR-025): a fresh phone clip is the source; a registered flat clip is the second option |
 | Scale | `proxy.metric_scale: camera_height` assumes the camera sits 1.5 m above the floor | assumption never checked against a tape measure |
 | Re-localisation | `relocalize` pulls a planar pose (x, y, yaw) toward the best photometric match; used on rendered frames only | never run against a real photo |
 
@@ -259,15 +303,15 @@ uv run world2 capture-check --scene <name> [--out out/preflight]
   per check, the value, the threshold and one plain sentence; `soft_runs` lists every soft stretch
   over the warn level (clip, start, end and length in seconds).
 - Exit code 0 for pass or warn, 1 for fail, 2 for a configuration or source error.
-- The capture stage runs the same checks first when COLMAP fits the poses (kind `video` or
-  `photos` with `pose_source: colmap`); a run with supplied poses never reaches COLMAP and records
-  pre-flight as not checked. With `preflight: enforce` it stops on a fail,
-  before COLMAP. With `report` it records the result and continues.
+- The [S6 projection check](S6-360-footage.md#62-projection) runs on every video before
+  any flat resize, even with supplied poses or `preflight: report`. With a verified flat
+  input, supplied poses skip quality checks. Otherwise `enforce` stops on a failed check
+  before COLMAP and `report` records the quality failure and proceeds.
 
 | Check | Measure | Warn | Fail `[estimate]` |
 |---|---|---|---|
 | Format | opens; duration, frame rate, size | under 60 s | does not open; `.insv` |
-| Projection | width ÷ height | — | 2:1 within 2 %: "equirectangular 360 footage is not supported" |
+| Projection | dimensions, tags, declaration and export record | confirmed sphere needs S6 | unresolved or conflicting evidence, including undocumented 2:1 video within 2 % |
 | Orientation | frame width and height as decoded (after the phone's rotation) | taller than wide (portrait): a portrait frame sees less to each side | no fail level |
 | Frame count | frames kept after sampling and the blur filter | under 150 | under 80 |
 | Sharpness | share of sampled frames below `min_sharpness` | over 20 % | over 40 % |
@@ -299,10 +343,9 @@ as follows, with the thresholds of the table:
   one clip, and does not appear for `path` or `capture`.
 
 The Orientation check is not run on a photo folder, which may mix orientations; the report marks
-it not checked. The projection row describes the current S4 flat check. The proposed v1.0
-dispatcher in S6 §§6.2 and 6.7 resolves 2:1 candidates before flat ingest. A confirmed
-sphere takes the 360° path. An ambiguous file must be resolved before it can enter either
-path. The existing S4 rejection remains the regression test for flat-only handling.
+it not checked. The video decision is independent of the flat quality thresholds.
+An ambiguous 2:1 video stops with export instructions. A documented 2:1 flat export
+also requires `source.projection: pinhole`. S4 never processes a known sphere.
 
 - Thresholds live in `configs/capture.yaml` under `preflight_thresholds:` (`preflight:` holds the
   mode); a scene file may override them key by key.
@@ -369,8 +412,39 @@ frame names. The `dataset` kind runs no lens step. Steps, limits and fields as b
 
 ### 6.5 The run
 
-- Stages as for room: capture → recon → proxy → name_objects → rollouts → jepa_features →
-  jepa_train → jepa_plan_eval → eval. No refiner.
+- `living_room` enables `recon.ordered_gradients`, `proxy.verify_floor_candidate` and `proxy.mask_guided_support`
+  ([architecture §§6.2–6.3](../01-architecture.md#63-proxy)). A change of reconstruction mode
+  requires a fresh checkpoint. Record both fitted and exported scores. The gate uses the fit.
+  Recheck mobility and navigation on the resulting boxes. C3 B remains an opt-in exception.
+- Before scale, compare a RANSAC plane that leaves too many sparse tracks below it with a
+  lower, independently supported plane (ADR-057). Preserve the comparison in
+  `diagnostics.floor_fit.candidate_check`. A changed alignment requires new proxy and downstream
+  evidence. Check naming on those IDs. Use the [sampling audit](../../experiments/goal_sampling.py)
+  to distinguish exhausted requests from failed drives. The planner still needs 20 completed
+  goals for `M4.planning` under ADR-043 and ADR-054 D2.
+- With `jepa_plan_eval.fill_missing_goals` enabled, compare the recorded `goal_sampling`
+  and the full-precision endpoints and initial headings in every arm against the
+  [replayed panel](../runbooks/living-room-verification.md#check-the-goal-panel-on-a-new-proxy).
+  Keep the sampled count separate from completed drives and goals reached.
+- With `jepa_plan_eval.route_guidance` enabled (ADR-060), all arms constrain CEM's first
+  command using the map, known start, issued commands and remaining drive budget.
+  The model chooses among feasible commands. Record how often it has a choice and
+  how often the winner differs from the direct command. Keep the executed A* result
+  separate. [Replay the controls](../runbooks/living-room-verification.md#check-route-guidance)
+  to distinguish geometric feasibility from any measured benefit of learned ranking.
+- Record the planning overrides in `jepa_plan_eval` metrics under `planner_settings`.
+  The generated report names route guidance, goal replacement and the coverage setting.
+  Name C3 B (ADR-054 D2) only for `living_room` with the coverage mask enabled at 0.005.
+  Recover missing settings from the evaluated run's manifest. A conflict between the
+  metrics and that manifest stops the report. Current scene YAML cannot establish the
+  protocol of an earlier run.
+- For a paired test, keep the predictor in the same mode on both sides (ADR-062).
+  The held-out metrics must restore its incoming mode. Compare the model's actual
+  choices separately from the physical replay of recorded commands. Report the
+  first disagreement if the two runs differ.
+- The S4 chain includes capture, recon, proxy, name_objects, rollouts, jepa_features,
+  jepa_train, jepa_plan_eval, reloc_real and eval. The separate throughput workload
+  stays outside the chain. No refiner runs.
 - Judged by `uv run world2 acceptance --scene <name>` (S1): every gate with scope `scene` applies.
   Gates that need ground truth stay with SimRoom.
 - New entries in the gate register for this step, `binding: false` until an ADR confirms them:
@@ -446,9 +520,27 @@ find where it was taken?
 - **Reference.** Each frame's COLMAP pose in the world frame. It is a reference, not ground truth.
 - **Start.** The reference pose, pushed in the plane by a seeded random offset of 0.10–0.25 m and
   5–12°. Height, pitch and roll stay as in the reference.
-- **Search.** The existing `relocalize(observed, est, render, cfg)`, unchanged. A small wrapper,
-  `eval/relocalize_real.py`, supplies a `render` that puts the planar pose back under the frame's
-  own height, tilt and intrinsics.
+- **Search.** The original grid remains the default for other scenes. On `living_room`,
+  `reloc_real.search: sift_depth` (ADR-059) matches the observation against a render at
+  the starting camera. It uses mutual SIFT matches, rendered depth and a robust fit of
+  x, y and yaw. At least six matches must reproject within five pixels. Each accepted
+  update must improve the mean absolute RGB error on a fresh render by more than
+  0.1%. All fits stay within ±0.30 m per axis and ±15° of the initial estimate.
+  If no proposal passes, score the start. Keep `gain_offset` off. Navigation uses
+  its own search.
+- **Retry rule (ADR-061).** Given at least one match, a failed first fit can use
+  four map views 15 cm from the start along the two axes. Version 2 also checks
+  an improving first fit with nonzero error if fewer than half the matches agree,
+  or if its planar shift is under 3 cm or at least 30 cm. The original fit competes
+  with all four alternatives on the same RGB error. Include the version and
+  settings in the resume key.
+- **Separate validation.** Freeze the solver before running the remaining validation
+  views with `exclude_evenly_spaced=40`. Keep the two panels and all three arms
+  separate. Count every row, including rejected corrections. The original solver
+  used rendered trials on r1218, leaving 31 of its 71 validation views for a
+  separate check. The retry change used failures on the 40-view t1218 panel.
+  Evaluate it on the other 29 t1218 views and retain those measurements as taken.
+  The two runs share source footage.
 - **Error.** Planar distance and yaw difference between the result and the reference; median and
   worst over frames. Target: median ≤ 10 cm and ≤ 5° `[estimate]`.
 - **Controls, reported beside the result.**
@@ -458,11 +550,12 @@ find where it was taken?
      Built: after the default search (±0.3 m and ±15°, then its refine pass, which resolves 0.1 m
      and 5°), a second `relocalize` call starts from its result with `xy_m` 0.1 and `yaw_deg` 5.0,
      which resolves about 0.033 m and 1.7° (`fine: true`, the default of `configs/reloc_real.yaml`).
-     Every arm runs both passes; `config.reloc` and `config.reloc_fine` record them. On the CPU
+     For the grid every arm runs both passes and records them in `config.reloc` and `config.reloc_fine`. On the CPU
      stand-in (three SimRoom views, 64 × 48) this control reads a median of 0.015 m and 0.47°,
      worst 0.077 m and 0.75°.
-  2. No offset at the start: the result must stay within one grid step of the reference.
-- **Known weakness.** The score compares pixels. A real photo and a render differ in exposure and
+     With depth localization every arm uses the same `config.sift_depth` settings.
+  2. From a correct start the result must stay within 0.10 m and 5° of the reference.
+- **Original grid finding.** The score compares pixels. A real photo and a render differ in exposure and
   white balance; a per-frame gain and offset fit may be needed. If it is added, it is
   added for both the real frames and the control. Settled on `living_room` (2026-12-04): the fit is
   built (`gain_offset`, off by default) and was not run. The rendered control, which has no exposure
@@ -476,7 +569,7 @@ find where it was taken?
   The three arms (`real`, `control_rendered`, `control_no_offset`) each give median and worst
   position and yaw; the top-level medians are the `real` arm's. Fewer held-out frames than
   `min_frames` (10) give `status: too_few_frames`, no arm and null medians; the stage still ends
-  `done`. The gain and offset fit is off (`gain_offset: false`); when on, it applies to every arm.
+  `done`. Only the grid supports the optional colour fit. When enabled it applies to all arms.
 - The position gate reads the control (ADR-048, 2026-12-11, the owner's ruling C2 B). The rendered
   control is the method's own limit, so a real median is read as a measurement of the capture only
   when the control meets the limit: `S4.real_reloc_position` names
@@ -605,6 +698,10 @@ The checks below describe the original S4 trial. S4-A1 exercises the flat pre-fl
       and 3.299° median; the logged position gate fails, rotation passes. The rendered control reads
       0.2316 m and 3.246° (it misses the position limit too); the no-offset control stays at the
       reference (median 0 m). Recorded as a finding (ADR-041).
+      In the [r1218 follow-up](../results/living_room.localization.md) both logged checks
+      passed on private T4. The new solver measured 1.64 mm and 0.017° on the original
+      40 views, then 1.50 mm and 0.010° on the other 31. Both controls stayed within
+      10 cm and 5° on every view. The full-run reports retain their original readings.
 - [ ] **S4-A10** Summed GPU-hours ≤ 6 `[estimate]`, from manifests.
       State: 2.254 GPU-hours (`report.json` `gpu_hours.total`), under 6. The two failed proxy sessions
       (0.2872 h together) are stated beside it, not inside it (`docs/03` §4.8). The sum is complete
@@ -708,5 +805,5 @@ limited by ADR-025. Further field work is subject to the [current verification p
 - The undistortion call (pycolmap's own, or OpenCV with the fitted terms). Built: the maps come from
   `pycolmap.Camera` with the fitted model, and `cv2.remap` samples the frames (`capture/lens.py`).
 - The feature matcher used by the overlap and parallax checks.
-- Whether the gain and offset fit is needed, and the finer search pass.
+- How well depth localization transfers to a second place. The original colour fit stays off.
 - The exact wording of each pre-flight sentence.

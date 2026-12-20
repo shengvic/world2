@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
@@ -33,7 +34,7 @@ if TYPE_CHECKING:
     from world2.jepa.planner import CemConfig
     from world2.jepa.predictor import ActionConditionedPredictor
     from world2.proxy.program import SceneProgram
-    from world2.render.backend import SplatRenderer
+    from world2.render.backend import RenderOutput, SplatRenderer
     from world2.render.compositor import SceneAssets
     from world2.sim.occupancy import OccupancyGrid
 
@@ -57,7 +58,8 @@ class StageContext:
         self.diagnostics: dict[str, Any] = {}
 
     def input(self, stage: str, required: bool = True) -> Path | None:
-        d = find_input(stage, self.scene, self.ws)
+        # A rejected capture can still contain an earlier run's frames and cameras.
+        d = find_input(stage, self.scene, self.ws, require_done=stage == "capture")
         if d is None and required:
             raise FileNotFoundError(f"stage {self.stage} needs artifacts of {stage}/{self.scene}; run that stage first")
         if d is not None:
@@ -147,14 +149,14 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
         # A registered capture id resolves on the shared data root and is hashed before any frame is written.
         sources, sli_root = resolve_capture_sources(src)
         multi = src.get("paths") is not None
-        # Frames of an earlier run would be taken for this run's (S4 §6.3): the originals an undistorted run kept,
-        # and ingested frames this run does not overwrite (a shorter re-run). Nothing in either is resume state.
-        shutil.rmtree(frames / "distorted", ignore_errors=True)
-        shutil.rmtree(frames / "images", ignore_errors=True)
         if multi:
             check_clip_sizes(sources)  # one shared camera needs one frame size (S4 §6.1)
         preflight_source: Path | list[Path] = sources if multi else sources[0]
         preflight_status = _capture_preflight(ctx, settings, kind, preflight_source, pose_source, sli_root, capture_id)
+        # Frames of an earlier run would be taken for this run's (S4 §6.3): the originals an undistorted run kept,
+        # and ingested frames this run does not overwrite (a shorter re-run). Nothing in either is resume state.
+        shutil.rmtree(frames / "distorted", ignore_errors=True)
+        shutil.rmtree(frames / "images", ignore_errors=True)
         if multi:
             meta = ingest_clips(
                 sources,
@@ -162,6 +164,7 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
                 max_side=settings.max_side,
                 target_frames=settings.target_frames,
                 min_sharpness=settings.min_sharpness,
+                settings=settings,
             )
         else:
             meta = ingest(
@@ -170,6 +173,7 @@ def stage_capture(ctx: StageContext) -> dict[str, Any]:
                 max_side=settings.max_side,
                 target_frames=settings.target_frames,
                 min_sharpness=settings.min_sharpness,
+                settings=settings,
             )
     elif kind == "dataset":
         meta = ingest(src["images"], frames, max_side=settings.max_side)
@@ -265,24 +269,28 @@ def _capture_preflight(
 ) -> str:
     """Pre-flight inside the stage (S4 §6.2), before ingest and COLMAP; returns the status for the metrics.
 
-    It runs only when COLMAP fits the poses (plan ruling 4): supplied poses never reach COLMAP, so the run
+    Projection is always resolved. Other checks run only when COLMAP fits the poses, so a supplied pose run
     records pre-flight as not checked. Under ``enforce`` a fail writes the failed registry record (when a
     capture id was used) and stops the stage; under ``report`` the stage carries on. A list (a ``paths``
     source) gets the multi-clip report.
     """
-    from world2.capture.preflight import failed_checks, run_preflight, write_preflight
+    from world2.capture.preflight import failed_checks, projection_report, run_preflight, write_preflight
 
     if pose_source in ("cameras_json", "colmap_dir"):
-        reason = f"poses supplied by pose_source: {pose_source}; pre-flight runs only before COLMAP"
-        ctx.diagnostics["preflight"] = {"status": "not_checked", "reason": reason}
-        (ctx.out / "preflight.json").unlink(missing_ok=True)  # a report from an earlier run would mislead
-        return "not_checked"
-    report = run_preflight(source_path, kind, settings)
+        report = projection_report(source_path, kind, settings)
+        if report is None:
+            reason = f"poses supplied by pose_source: {pose_source}; pre-flight runs only before COLMAP"
+            ctx.diagnostics["preflight"] = {"status": "not_checked", "reason": reason}
+            (ctx.out / "preflight.json").unlink(missing_ok=True)
+            return "not_checked"
+    else:
+        report = run_preflight(source_path, kind, settings)
     write_preflight(report, ctx.out / "preflight.json")
     ctx.diagnostics["preflight"] = report
     failed = failed_checks(report)
     log.info("capture %s: pre-flight %s%s", ctx.scene, report["status"], f" ({', '.join(failed)})" if failed else "")
-    if report["status"] == "fail" and settings.preflight == "enforce":
+    blocked = report.get("projection") in ("equirectangular", "unresolved")
+    if blocked or (report["status"] == "fail" and settings.preflight == "enforce"):
         params = {
             "scene": ctx.scene,
             "max_side": settings.max_side,
@@ -293,6 +301,10 @@ def _capture_preflight(
             "preflight_failed": failed,
         }
         sentences = "; ".join(f"{c['name']}: {c['sentence']}" for c in report["checks"] if c["status"] == "fail")
+        if blocked:
+            params["n_frames"] = 0
+            issue = next(c for c in report["checks"] if c["status"] in ("fail", "warn"))
+            _reject_capture(ctx, sli_root, capture_id, params, issue["sentence"])
         _reject_capture(
             ctx,
             sli_root,
@@ -553,7 +565,7 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         yaw_matrix,
     )
     from world2.proxy.program import RobotSpec, SceneProgram
-    from world2.proxy.refine import GeometricRefiner, proxy_mask_agreement
+    from world2.proxy.refine import GeometricRefiner, proxy_mask_agreement, settle_with_masks
     from world2.proxy.segment import Sam2Segmenter, SyntheticSegmenter, load_masks, save_masks
     from world2.recon.gaussians import GaussianSet
     from world2.render.backend import seg_from_channels
@@ -609,7 +621,22 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         # the thin-floor path is fitted on the capture's sparse points when it has them: floaters of the splat
         # sit below the floor (a RANSAC candidate does not use them)
         support = load_floor_support(cap)
-        plane = fit_floor(means, up_hint, above=cam_pos, support=support)
+        plane = fit_floor(
+            means,
+            up_hint,
+            above=cam_pos,
+            support=support,
+            verify_candidate=bool(ctx.cfg.get("verify_floor_candidate", False)),
+        )
+        if plane.candidate_check is not None:
+            check = plane.candidate_check
+            log.info(
+                "proxy: floor candidate below fraction %.6f, sparse alternative %s, selected %s (%s)",
+                check["candidate"]["below_frac"],
+                (check["alternative"] or {}).get("below_frac"),
+                check["selected"],
+                check["reason"],
+            )
         check_name = "gaussians" if support is None else "sparse_points"
         floor_fit = floor_fit_diagnostics(plane, up_hint, cam_pos, means if support is None else support, check_name)
         ctx.diagnostics["floor_fit"] = floor_fit
@@ -791,7 +818,43 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     t_phase = time.time()
     agreement_before = proxy_mask_agreement(program, views, cams_w, membership)
     reports: list[Any] = []
+    mask_guided_support = bool(ctx.cfg.get("mask_guided_support", False))
+    surface_metrics: dict[str, Any] | None = None
     if ctx.cfg.get("refine", True):
+        refine_membership = membership
+        if ctx.cfg.get("fit_surface_boxes", False):
+            from world2.proxy.surfaces import fit_surface_boxes, surface_fragments, surface_ownership
+
+            if not isinstance(segmenter, SyntheticSegmenter) or gs_w.meta.get("mode") != "object":
+                raise ValueError("fit_surface_boxes requires the synthetic sampler's outward-oriented splats")
+            fits = fit_surface_boxes(gs_w, objects, remap, membership, spacing)
+            fragments = surface_fragments(remap, fits, membership)
+            if fragments:
+                # Retain the surviving IDs, including those after the absorbed fragment.
+                for fragment, owner in fragments.items():
+                    membership[owner].extend(membership.pop(fragment))
+                    remap[remap == fragment] = owner
+                objects = [o for o in objects if o.id not in fragments]
+                agreement_before = proxy_mask_agreement(program.copy_with(objects=objects), views, cams_w, membership)
+            program = program.copy_with(objects=[fits[o.id].obj if o.id in fits else o for o in objects])
+            # Only new primitives in this synthetic profile use their actual cell pitch.
+            program.meta["cell_pitch_ids"] = []
+            # Retain the full membership for measurement. The projected hull follows wide
+            # splat fringes, so only optimise it on objects lacking a complete surface fit.
+            refine_membership = {oid: views_ for oid, views_ in membership.items() if oid not in fits}
+            owned = surface_ownership(remap, fits)
+            surface_metrics = {
+                "fitted_ids": sorted(fits),
+                "merged_fragments": fragments,
+                "fallback_ids": sorted(o.id for o in objects if o.id not in fits),
+                "assigned_before": int((remap >= 0).sum()),
+                "assigned_after": int((owned >= 0).sum()),
+                "restored_from_architecture": int((excl & (owned >= 0)).sum()),
+                "changed_owner": int(((remap >= 0) & (owned >= 0) & (owned != remap)).sum()),
+                "released": int(((remap >= 0) & (owned < 0)).sum()),
+            }
+            remap = owned
+            log.info("proxy: surface boxes %s", surface_metrics)
         refiner = GeometricRefiner(
             max_iter=int(ctx.cfg.get("refine_iters", 40)),
             max_shift=float(ctx.cfg.get("refine_max_shift", 0.5)),
@@ -799,11 +862,17 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
             max_yaw=float(ctx.cfg.get("refine_max_yaw", np.pi / 4)),
             max_views=ctx.cfg.get("refine_max_views", 16),
             max_fev=ctx.cfg.get("refine_max_fev", 400),
+            fit_bottom=mask_guided_support,
         )
-        program, reports = refiner.refine(program, views, cams_w, membership)
+        program, reports = refiner.refine(program, views, cams_w, refine_membership)
     agreement = proxy_mask_agreement(program, views, cams_w, membership)
-    settled_objects, mobility_counts = settle_mobility(program.objects)
+    support_checks: list[dict[str, float | bool]] = []
+    if mask_guided_support:
+        settled_objects, mobility_counts, support_checks = settle_with_masks(program, views, cams_w, membership)
+    else:
+        settled_objects, mobility_counts = settle_mobility(program.objects)
     program = program.copy_with(objects=settled_objects)
+    exported = proxy_mask_agreement(program, views, cams_w, membership)
     log.info("proxy: mobility %s", mobility_counts)
     timings["refine_s"] = round(time.time() - t_phase, 1)
     naming_summary: dict[str, Any] | None = None
@@ -818,7 +887,7 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         timings["naming_s"] = round(time.time() - t_phase, 1)
     for o in program.objects:
         log.info(
-            "proxy: object %d %s size %s pos %s views %d iou %.2f → %.2f",
+            "proxy: object %d %s size %s pos %s views %d iou (initial, fitted, exported) %.2f → %.2f → %.2f",
             o.id,
             o.cls,
             [round(float(v), 2) for v in o.bbox_size()],
@@ -826,6 +895,7 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
             len({v for v, _ in membership.get(o.id, [])}),
             agreement_before.get(o.id, float("nan")),
             agreement.get(o.id, float("nan")),
+            exported.get(o.id, float("nan")),
         )
     # place the robot on free floor if its configured pose collides
     grid = occupancy_from_program(program, 0.1, inflate=robot.radius + 0.05)
@@ -864,9 +934,17 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         "n_views_total": n_views_total,
         "classes": [o.cls for o in program.objects],
         "mask_agreement_before": float(np.mean(list(agreement_before.values()))) if agreement_before else None,
+        "mask_agreement_median_before": float(np.median(list(agreement_before.values()))) if agreement_before else None,
+        "per_object_iou_before": {int(k): round(float(v), 3) for k, v in agreement_before.items()},
+        # Preserve the registered M2 score and show the actual exported geometry beside it.
+        "mask_agreement_geometry": "fitted",
         "mask_agreement": float(np.mean(list(agreement.values()))) if agreement else None,
         "mask_agreement_median": float(np.median(list(agreement.values()))) if agreement else None,
         "per_object_iou": {int(k): round(float(v), 3) for k, v in agreement.items()},
+        "mask_agreement_exported": float(np.mean(list(exported.values()))) if exported else None,
+        "mask_agreement_median_exported": float(np.median(list(exported.values()))) if exported else None,
+        "per_object_iou_exported": {int(k): round(float(v), 3) for k, v in exported.items()},
+        "support_checks": support_checks,
         "refined": len(reports),
         "aligned": not np.allclose(T, np.eye(4)),
         "n_boxes_raw": n_raw,
@@ -881,6 +959,9 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
         "metric_scale": float(abs(np.linalg.det(T[:3, :3])) ** (1.0 / 3.0)),
         "timings": timings,
     }
+    if surface_metrics is not None:
+        metrics["surface_boxes"] = surface_metrics
+        metrics["refined"] += len(surface_metrics["fitted_ids"])
     if naming_summary is not None:
         metrics["naming"] = naming_summary
         metrics["n_named"] = naming_summary.get("n_named", 0)
@@ -905,6 +986,23 @@ def _polygon_area(poly: list[list[float]]) -> float:
     return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2)
 
 
+def _bind_render_cache(ctx: StageContext, inputs: dict[str, str], *entries: str) -> None:
+    """Keep incompatible generated data under cache/ when the SimRoom inputs change."""
+    import tempfile
+
+    stamp = ctx.out / "render_inputs.json"
+    if stamp.is_file() and load_json(stamp) == inputs:
+        return
+    stale = [ctx.out / name for name in entries if (ctx.out / name).exists()]
+    if stale:
+        archive = Path(tempfile.mkdtemp(prefix=f"{ctx.stage}-", dir=ctx.ws.cache_dir()))
+        for path in [*stale, stamp]:
+            if path.exists():
+                path.rename(archive / path.name)
+        log.info("%s: saved previous render cache in %s", ctx.stage, archive)
+    save_json(stamp, inputs)
+
+
 def _rollout_finished(rdir: Path) -> bool:
     return (rdir / "rgb.mp4").exists() or (rdir / "rgb").exists()
 
@@ -922,6 +1020,10 @@ def _seed_rollouts(ctx: StageContext, done_dir: Path) -> int:
         prev = root / ctx.stage / ctx.scene / "rollouts"
         if not prev.is_dir() or prev.resolve() == done_dir.resolve():
             continue
+        if ctx.cfg.get("cache_by_proxy", False):
+            stamp = prev.parent / "render_inputs.json"
+            if not stamp.is_file() or load_json(stamp) != load_json(ctx.out / "render_inputs.json"):
+                continue
         for src in sorted(prev.iterdir()):
             dst = done_dir / src.name
             if src.is_dir() and _rollout_finished(src) and not _rollout_finished(dst):
@@ -997,6 +1099,20 @@ def _rollouts_sharded(ctx: StageContext, n_gpus: int) -> dict[str, Any]:
 
 @stage("rollouts")
 def stage_rollouts(ctx: StageContext) -> dict[str, Any]:
+    if ctx.cfg.get("cache_by_proxy", False) and int(ctx.cfg.get("n_shards", 1)) == 1:
+        from world2.common.io import sha256_bytes, sha256_file, sha256_json
+        from world2.recon.gaussians import GaussianSet
+
+        prox = find_input("proxy", ctx.scene, ctx.ws)
+        if prox is None:
+            raise FileNotFoundError(f"missing proxy/{ctx.scene}")
+        gs = GaussianSet.load_pt(prox / "splats.pt")
+        # Torch archive names may change on every write. Hash the actual rows, including ownership.
+        inputs = {name: sha256_bytes(tensor.numpy().tobytes()) for name, tensor in gs.tensors().items()}
+        inputs.update(
+            program=sha256_file(prox / "scene_program.json"), meta=sha256_json(gs.meta), config=sha256_json(ctx.cfg)
+        )
+        _bind_render_cache(ctx, inputs, "rollouts")
     n_gpus = _n_gpus(ctx.cfg)
     if n_gpus > 1 and int(ctx.cfg.get("n_shards", 1)) == 1:
         return _rollouts_sharded(ctx, n_gpus)
@@ -1162,6 +1278,11 @@ def stage_jepa_features(ctx: StageContext) -> dict[str, Any]:
 
     ro = ctx.input("rollouts")
     assert ro is not None
+    stamp = ro / "render_inputs.json"
+    if stamp.is_file() and int(ctx.cfg.get("n_shards", 1)) == 1:
+        from world2.common.io import sha256_file, sha256_json
+
+        _bind_render_cache(ctx, {"renders": sha256_file(stamp), "config": sha256_json(ctx.cfg)}, "latents")
     dirs = _rollout_dirs(ro)
     out = ctx.out / "latents"
     clip_len = int(ctx.cfg.get("clip_len", 16))
@@ -1216,6 +1337,11 @@ def stage_jepa_train(ctx: StageContext) -> dict[str, Any]:
 
     feats = ctx.input("jepa_features")
     assert feats is not None
+    stamp = feats / "render_inputs.json"
+    if stamp.is_file():
+        from world2.common.io import sha256_file
+
+        _bind_render_cache(ctx, {"features": sha256_file(stamp)}, "predictor.pt", "state.json")
     # pose-head labels: the latents' `pose` arrays, or the rollouts' rollout.npz when the features
     # artifact predates them (features v5 on mipnerf360_room is reused that way)
     ro = ctx.input("rollouts", required=False)
@@ -1352,6 +1478,7 @@ def plan_protocol(
         goal_clip=bool(cfg.get("goal_clip", True)),
         clip_len=int(cfg.get("clip_len", 16)),
         waypoints=bool(cfg.get("waypoints", True)),
+        route_guidance=bool(cfg.get("route_guidance", False)),
         lookahead_m=float(cfg.get("lookahead_m", 0.9)),
         localization=str(protocol["localization"]),
         collision_margin_m=float(cfg.get("collision_margin_m", 0.1)),
@@ -1368,6 +1495,25 @@ def plan_protocol(
     )
 
 
+@contextmanager
+def _planning_attention(guided: bool) -> Iterator[None]:
+    """Keep the original unguided protocol's unfused attention without switching on training or dropout."""
+    if guided:
+        yield
+        return
+
+    from torch.backends import mha
+
+    # The old validation code left the predictor in training mode for the critic and CEM.
+    # Only these calls used the unfused implementation. Leave the held-out curves alone.
+    previous = mha.get_fastpath_enabled()
+    try:
+        mha.set_fastpath_enabled(False)
+        yield
+    finally:
+        mha.set_fastpath_enabled(previous)
+
+
 @stage("jepa_plan_eval")
 def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     from world2.eval.jepa_metrics import (
@@ -1377,6 +1523,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         pose_metrics,
         predictor_metrics,
     )
+    from world2.eval.report import planner_settings
     from world2.jepa.planner import CemConfig
     from world2.jepa.train import load_predictor
     from world2.proxy.program import SceneProgram
@@ -1396,15 +1543,21 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     out: dict[str, Any] = {
         "predictor": predictor_metrics(model, feats / "latents", context, horizon, ctx.device(), norm=ck.get("norm"))
     }
-    out["critic"] = critic_metrics(
-        model,
-        feats / "latents",
-        context=max(1, context // 2),
-        window=(context + horizon) if ctx.cfg.get("critic_window", "train") == "train" else None,
-        norm=ck.get("norm"),
-        provenance=ck.get("split_provenance") if trained_split == "rollout" else None,
-        rollout_dir=(ro / "rollouts") if ro else None,
-    )
+
+    settings = planner_settings(ctx.scene, ctx.cfg)
+    if settings is not None:
+        out["planner_settings"] = settings
+    guided = bool(ctx.cfg.get("route_guidance", False))
+    with _planning_attention(guided):
+        out["critic"] = critic_metrics(
+            model,
+            feats / "latents",
+            context=max(1, context // 2),
+            window=(context + horizon) if ctx.cfg.get("critic_window", "train") == "train" else None,
+            norm=ck.get("norm"),
+            provenance=ck.get("split_provenance") if trained_split == "rollout" else None,
+            rollout_dir=(ro / "rollouts") if ro else None,
+        )
     # held-out metrics under both split protocols (ADR-014): by window (v1–v8, neighbours of the
     # held-out windows were trained on) and by rollout (whole trajectories held out)
     out["held_out"] = {
@@ -1544,8 +1697,16 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         correction=stage_policy(ctx.cfg)["blocked_correction"],
         posterior_margin=stage_policy(ctx.cfg)["posterior_margin"],
     )
+    if ctx.cfg.get("fill_missing_goals", False):
+        from world2.eval.planning_eval import planning_grid, sample_goal_panel
+
+        # Draw once before any outcome is known. The headline and every ablation drive the same panel.
+        plan_kw["episodes"], out["goal_sampling"] = sample_goal_panel(
+            planning_grid(program, blocked), plan_kw["n_goals"], plan_kw["seed"], stage_policy(ctx.cfg)["yaw_noise"]
+        )
     norm = ck.get("norm")
-    out["planning"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, protocol, cem, **plan_kw)
+    with _planning_attention(guided):
+        out["planning"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, protocol, cem, **plan_kw)
     # null when no episode completed (never 0.0): the gate M4.planning reads it with planning.n_goals as its count
     out["success_rate"] = out["planning"]["success_rate"]
     out["planning_status"] = out["planning"]["evaluation_status"]
@@ -1572,7 +1733,10 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             continue
         log.info("planning ablation %s: %s", name, over)
         p = {**protocol, **over}
-        out[f"planning_{name}"] = plan_protocol(ctx, program, assets, renderer, encoder, model, norm, p, cem, **plan_kw)
+        with _planning_attention(guided):
+            out[f"planning_{name}"] = plan_protocol(
+                ctx, program, assets, renderer, encoder, model, norm, p, cem, **plan_kw
+            )
         out[f"success_rate_{name}"] = out[f"planning_{name}"]["success_rate"]
         budget_cut = budget_cut or out[f"planning_{name}"]["n_budget_unexecuted_goals"] > 0
     out["auroc_mean"] = out["critic"]["auroc_mean"]
@@ -2117,16 +2281,15 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     )
     n_held_out = len(ds_val)
     max_frames = int(ctx.cfg.get("max_frames", 40))
-    idx = list(range(n_held_out))
-    if n_held_out > max_frames > 0:
-        idx = sorted({int(i) for i in np.linspace(0, n_held_out - 1, max_frames).round()})
+    excluded = ctx.cfg.get("exclude_evenly_spaced", 0)
+    idx = rr.validation_indices(n_held_out, max_frames, exclude_evenly_spaced=excluded)
     program = SceneProgram.load(prox / "scene_program.json")
     T = np.asarray(program.world_T_recon, dtype=np.float64)
     gs = GaussianSet.load_pt(prox / "splats.pt")  # the whole splat in the world frame, with object ids
     renderer = ctx.renderer()
 
-    def render(cam: Any) -> np.ndarray:
-        return np.clip(np.asarray(renderer.render(gs, cam).rgb), 0.0, 1.0)
+    def render(cam: Any) -> RenderOutput:
+        return renderer.render(gs, cam)
 
     frames: list[tuple[str, np.ndarray, Any]] = []
     for i in idx:
@@ -2186,6 +2349,7 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
         "renderer": ec.renderer_kind(renderer),
         "n_held_out": n_held_out,
         "max_frames": max_frames,
+        "exclude_evenly_spaced": excluded,
         # provenance (additive): what the record was made on; hashes and settings, no path and no pixel
         "frame_indices": idx,
         "renderer_settings": rr.renderer_settings(renderer),

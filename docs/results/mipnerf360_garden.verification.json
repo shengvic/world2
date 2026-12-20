@@ -1,0 +1,416 @@
+{
+  "capture_sha256": {
+    "cameras.json": "fc53948b6e2d57b491f3ee5c0318e4ee4209481d6c07457608fea8317b28b541",
+    "points.npz": "e8f57336883e6b05614112813fbcfca4488861213fc0d769cecf6da05097f3b3"
+  },
+  "first_distinct_rounded_log_step": {
+    "full_vs_resume-a": 2300,
+    "full_vs_resume-b": 2200,
+    "resume-a_vs_resume-b": 2200
+  },
+  "jobs": {
+    "resume": {
+      "cuda": "13.0",
+      "devices": [
+        "Tesla T4",
+        "Tesla T4"
+      ],
+      "gsplat": "1.5.3",
+      "kernel": "shengruan/world2-resume-garden-g1219",
+      "kernel_sha256": "49776177ed3d71ba9d5bacf045584b46c60c463b1d282a54a741fe4b8c7b69db",
+      "last_log_seconds": 2750.688945674,
+      "log_sha256": "f1cfdd4d58294ac838d5afbfe25dc0e8d66981eaa3b478ac997d94919ec344ff",
+      "output_hashes": {
+        "resume/full.json": "86b4ac8281d03ac5e60145500baa719f2ffb439b273873a5490467b6947d90ee",
+        "resume/full.log": "46b1561f42671183636cfc32989281f29233c8e477253dc5642f295a4b5858d2",
+        "resume/kill.log": "7d64ea5648c7a4ff2fc3ddeaf8bee74a10bf5ca8938b189e5f2487069fec9dbc",
+        "resume/noop.json": "6b41ae15d794bea78c8a931273daba6c32faad7ce615c515bdcb1620af3a1cab",
+        "resume/noop.log": "19a30ca8631db08b37d9950c1504e4aff1d2a8548e7cf28916c95c082e509653",
+        "resume/resume-a-restore.json": "dbdc184078a46e0fc5689fb5ac56e97ac90fd910f70d3e5126277595d4b8b66b",
+        "resume/resume-a.json": "23a57ab031edb39084ada1b2f0a6c8eb63ad131f70280ce524018541507b59cf",
+        "resume/resume-a.log": "f715849a69fcd2df088b3e1017bf0ec7b8ea62eed0d8dae715f05edba9ec03b5",
+        "resume/resume-b-restore.json": "dbdc184078a46e0fc5689fb5ac56e97ac90fd910f70d3e5126277595d4b8b66b",
+        "resume/resume-b.json": "ed17865db4b9fed161d5584f0be8b370e099cad03e8e88029be7abf6f809f75e",
+        "resume/resume-b.log": "f15ed147e410e58c70b32d5fb911c8ffc07dd32e42d8d30aa299ed5b9e8088ea",
+        "resume/resume-evidence.json": "a6edcb2f7da77d5df513f1122d9c93b4fd9f2c2ddd33b4700bc02b42c8226176",
+        "resume/resumed.json": "1d4992c4a3a24df83b1130ee7b1b6d5a6b20ecc7ead45812f79dbd37e6b022a5",
+        "resume/resumed.log": "701dde36b55d167fd5f105ed81e26e15e73495bc227d320fef3b3d568881909c"
+      },
+      "parent": "shengruan/world2-capture-mipnerf360-garden/1",
+      "parent_commit": "f3ff2781192ff74e816a024ddf3df37c1d2f33cc",
+      "parent_sha256": {
+        "manifest.json": "dd285e514f5e12b8788eb0309cd083885a39a58e238a4973bbf10e3addc10cab",
+        "metrics.json": "49b31997a6498de2216225a63451c95b52fe9e596c956b6fc926fa8ee2b669e5"
+      },
+      "receipt_seconds": 2744.2598221302032,
+      "receipt_sha256": "cfa121b3891ef48a54b530ffbd5cd782290516325101fc2afce8dda3f6616f50",
+      "timestamp": "2026-12-19T09:58:26.709226+00:00",
+      "torch": "2.11.0+cu130",
+      "version": 1
+    },
+    "throughput": {
+      "cuda": "13.0",
+      "devices": [
+        "Tesla T4",
+        "Tesla T4"
+      ],
+      "gsplat": "1.5.3",
+      "kernel": "shengruan/world2-throughput-garden-g1219",
+      "kernel_sha256": "9a17a825b7da6a1b57c42e710be2633c1b9d0c4c674c9efc6ca7df01d841faca",
+      "last_log_seconds": 2537.093865901,
+      "log_sha256": "156db947375ed2e66a73c299498305b0bfd8c246e093fe2ad6fd78e4b8da8cf4",
+      "output_hashes": {
+        "throughput/manifest.json": "7645d41c9e6f36ef471cb9bfa0620a1b38b0f141059f5befbd94677fe7634022",
+        "throughput/metrics.json": "03edc20c762dcc516dcefcbc1beae7aaaf59069ddc1c7213597406df436a1baa",
+        "throughput/rollout-index.json": "b5abcbd3d0eaf49b205e96a66e146053034e4241f51994a2e955a88ee71507f7",
+        "throughput/shard0_config.json": "27f3be563ce0df1cfa43bc1efd209ec18ad7d3c892331964d4452a5010e63b78",
+        "throughput/shard1_config.json": "cb98e9bff0c716b4c210253987113ecc0e67f265e161209e53ed7d155db45e35",
+        "throughput/throughput-audit.json": "415492b5648ee2ef457487279f93d26f38679c4b5ad6b8ec2812647bbc922b06"
+      },
+      "parent": "shengruan/world2-proxy-mipnerf360-garden/2",
+      "parent_commit": "2eaad49497ad541301106b600a70f9735d74be27",
+      "parent_sha256": {
+        "manifest.json": "5e6614b64e6e6a41c6a8829e3b7cf6a48c02bbc2ced024265b74b58c9c639d77",
+        "metrics.json": "0441eafba9a9143b87129d53e3f3c220b3497bee5efc68119a70d94d77996c6b",
+        "scene_program.json": "71bfd8f58a8c40051b9374687128f60c34f9edb430a78dea95425c46c5a217af"
+      },
+      "receipt_seconds": 2528.8450961112976,
+      "receipt_sha256": "eef1b293fd54bd5cb2d09ba913f9d89d3631ba285f76422c6ccacc7e0e34598e",
+      "timestamp": "2026-12-19T09:56:53.641105+00:00",
+      "torch": "2.11.0+cu130",
+      "version": 1
+    }
+  },
+  "original_eval_sha256": "57b11bad709f9c1bef233c99173a1f8fa79fc9cb11d0dee7392ceb3819ec2a31",
+  "recon_config": {
+    "backend": "auto",
+    "cap_max": 800000,
+    "checkpoint_every": 1000,
+    "downscale": 1.0,
+    "init": "auto",
+    "lpips": false,
+    "max_image_side": 1024,
+    "max_steps": 7000,
+    "max_val_views": 8,
+    "scene_meta": {},
+    "sh_degree": 3
+  },
+  "rollout_config": {
+    "arc_frac": 0.2,
+    "astar_frac": 0.4,
+    "blocked_frac": 0.45,
+    "cameras": [
+      "follow",
+      "first",
+      "orbit"
+    ],
+    "coverage_mask": true,
+    "coverage_min_frac": 0.1,
+    "duration_s": 5.333333333333333,
+    "fov_x_deg": 70.0,
+    "fps": 12,
+    "image_h": 192,
+    "image_w": 256,
+    "modes": [
+      "rgb",
+      "depth",
+      "proxy",
+      "seg"
+    ],
+    "n_gpus": "auto",
+    "n_rollouts": 1000,
+    "n_shards": 1,
+    "press_frames": [
+      8,
+      20
+    ],
+    "press_prob": 0.6,
+    "random_heading": true,
+    "renderer": "auto",
+    "reverse_prob": 0.1,
+    "scene_meta": {},
+    "seed": 0,
+    "settle_s": 1.0,
+    "shard": 0,
+    "stop_frac": 0.1,
+    "turn_frac": 0.15
+  },
+  "rollout_export_bytes": {
+    "cameras.json": 35960009,
+    "depth.npz": 4334735654,
+    "meta.json": 824448,
+    "proxy.mp4": 93489122,
+    "render_meta.json": 122000,
+    "rgb.mp4": 821685490,
+    "rollout.npz": 6062003,
+    "seg.npz": 144059158
+  },
+  "rollout_inspection_seconds": 55.45653438568115,
+  "scene": "mipnerf360_garden",
+  "source": "da9bd4454a2f7ea9d7aaf5b78dfe9bba7d286274+worktree.d7b5650eb616db31",
+  "source_archive_sha256": "fc3f2bea744ffe782c8e717a7cab93b69c045b3472f58696b1868946e0f07aef",
+  "source_dataset": "shengruan/world2-garden-g1219/1",
+  "wheel_dataset": "shengruan/world2-wheels/8",
+  "workers": {
+    "full": {
+      "backend": "gsplat",
+      "complete": true,
+      "n_gaussians": 800000,
+      "n_views": 8,
+      "per_view": [
+        {
+          "psnr": 24.507448196411133,
+          "ssim": 0.7983760833740234,
+          "view": "DSC07956"
+        },
+        {
+          "psnr": 22.981487274169922,
+          "ssim": 0.7364239692687988,
+          "view": "DSC07964"
+        },
+        {
+          "psnr": 27.343759536743164,
+          "ssim": 0.8246123194694519,
+          "view": "DSC07972"
+        },
+        {
+          "psnr": 23.874481201171875,
+          "ssim": 0.7586157321929932,
+          "view": "DSC07980"
+        },
+        {
+          "psnr": 21.380901336669922,
+          "ssim": 0.7405758500099182,
+          "view": "DSC07988"
+        },
+        {
+          "psnr": 25.832489013671875,
+          "ssim": 0.8139241933822632,
+          "view": "DSC07996"
+        },
+        {
+          "psnr": 27.667329788208008,
+          "ssim": 0.8787999153137207,
+          "view": "DSC08004"
+        },
+        {
+          "psnr": 27.55263328552246,
+          "ssim": 0.8663979768753052,
+          "view": "DSC08012"
+        }
+      ],
+      "psnr": 25.142566204071045,
+      "seconds": 768.5638797283173,
+      "ssim": 0.8022157549858093,
+      "steps": 7000
+    },
+    "noop": {
+      "backend": "gsplat",
+      "complete": true,
+      "n_gaussians": 800000,
+      "n_views": 8,
+      "per_view": [
+        {
+          "psnr": 24.377586364746094,
+          "ssim": 0.7970954775810242,
+          "view": "DSC07956"
+        },
+        {
+          "psnr": 22.94076156616211,
+          "ssim": 0.7344205379486084,
+          "view": "DSC07964"
+        },
+        {
+          "psnr": 27.26065444946289,
+          "ssim": 0.8250910043716431,
+          "view": "DSC07972"
+        },
+        {
+          "psnr": 23.998929977416992,
+          "ssim": 0.7608396410942078,
+          "view": "DSC07980"
+        },
+        {
+          "psnr": 21.19493865966797,
+          "ssim": 0.7393897771835327,
+          "view": "DSC07988"
+        },
+        {
+          "psnr": 25.642425537109375,
+          "ssim": 0.8137392997741699,
+          "view": "DSC07996"
+        },
+        {
+          "psnr": 27.80883026123047,
+          "ssim": 0.8796358704566956,
+          "view": "DSC08004"
+        },
+        {
+          "psnr": 27.440750122070312,
+          "ssim": 0.8666224479675293,
+          "view": "DSC08012"
+        }
+      ],
+      "psnr": 25.083109617233276,
+      "seconds": 15.015275001525879,
+      "ssim": 0.8021042570471764,
+      "steps": 7000
+    },
+    "resume-a": {
+      "backend": "gsplat",
+      "complete": true,
+      "n_gaussians": 800000,
+      "n_views": 8,
+      "per_view": [
+        {
+          "psnr": 24.42338752746582,
+          "ssim": 0.7975835204124451,
+          "view": "DSC07956"
+        },
+        {
+          "psnr": 23.072265625,
+          "ssim": 0.7363153696060181,
+          "view": "DSC07964"
+        },
+        {
+          "psnr": 27.34954833984375,
+          "ssim": 0.8264226317405701,
+          "view": "DSC07972"
+        },
+        {
+          "psnr": 23.747051239013672,
+          "ssim": 0.756208598613739,
+          "view": "DSC07980"
+        },
+        {
+          "psnr": 21.077484130859375,
+          "ssim": 0.7389881610870361,
+          "view": "DSC07988"
+        },
+        {
+          "psnr": 25.903167724609375,
+          "ssim": 0.8137204051017761,
+          "view": "DSC07996"
+        },
+        {
+          "psnr": 27.731300354003906,
+          "ssim": 0.8783315420150757,
+          "view": "DSC08004"
+        },
+        {
+          "psnr": 27.527000427246094,
+          "ssim": 0.8665971159934998,
+          "view": "DSC08012"
+        }
+      ],
+      "psnr": 25.10390067100525,
+      "seconds": 580.0852432250977,
+      "ssim": 0.80177091807127,
+      "steps": 7000
+    },
+    "resume-b": {
+      "backend": "gsplat",
+      "complete": true,
+      "n_gaussians": 800000,
+      "n_views": 8,
+      "per_view": [
+        {
+          "psnr": 24.396875381469727,
+          "ssim": 0.7979078888893127,
+          "view": "DSC07956"
+        },
+        {
+          "psnr": 23.078384399414062,
+          "ssim": 0.7364381551742554,
+          "view": "DSC07964"
+        },
+        {
+          "psnr": 27.3033504486084,
+          "ssim": 0.8267398476600647,
+          "view": "DSC07972"
+        },
+        {
+          "psnr": 23.859254837036133,
+          "ssim": 0.7582070231437683,
+          "view": "DSC07980"
+        },
+        {
+          "psnr": 21.345853805541992,
+          "ssim": 0.7399794459342957,
+          "view": "DSC07988"
+        },
+        {
+          "psnr": 25.73533058166504,
+          "ssim": 0.8134787678718567,
+          "view": "DSC07996"
+        },
+        {
+          "psnr": 27.746152877807617,
+          "ssim": 0.8789804577827454,
+          "view": "DSC08004"
+        },
+        {
+          "psnr": 27.355960845947266,
+          "ssim": 0.8658881187438965,
+          "view": "DSC08012"
+        }
+      ],
+      "psnr": 25.10264539718628,
+      "seconds": 577.8672142028809,
+      "ssim": 0.8022024631500244,
+      "steps": 7000
+    },
+    "resumed": {
+      "backend": "gsplat",
+      "complete": true,
+      "n_gaussians": 800000,
+      "n_views": 8,
+      "per_view": [
+        {
+          "psnr": 24.377586364746094,
+          "ssim": 0.7970954775810242,
+          "view": "DSC07956"
+        },
+        {
+          "psnr": 22.94076156616211,
+          "ssim": 0.7344205379486084,
+          "view": "DSC07964"
+        },
+        {
+          "psnr": 27.26065444946289,
+          "ssim": 0.8250910043716431,
+          "view": "DSC07972"
+        },
+        {
+          "psnr": 23.998929977416992,
+          "ssim": 0.7608396410942078,
+          "view": "DSC07980"
+        },
+        {
+          "psnr": 21.19493865966797,
+          "ssim": 0.7393897771835327,
+          "view": "DSC07988"
+        },
+        {
+          "psnr": 25.642425537109375,
+          "ssim": 0.8137392997741699,
+          "view": "DSC07996"
+        },
+        {
+          "psnr": 27.80883026123047,
+          "ssim": 0.8796358704566956,
+          "view": "DSC08004"
+        },
+        {
+          "psnr": 27.440750122070312,
+          "ssim": 0.8666224479675293,
+          "view": "DSC08012"
+        }
+      ],
+      "psnr": 25.083109617233276,
+      "seconds": 578.3770077228546,
+      "ssim": 0.8021042570471764,
+      "steps": 7000
+    }
+  }
+}

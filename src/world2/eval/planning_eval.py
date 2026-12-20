@@ -19,6 +19,7 @@ from world2.jepa.encoder import VideoEncoder
 from world2.jepa.features import frames_to_tensor
 from world2.jepa.planner import CemConfig, cem_plan, evaluate_sequence, posterior_check, probe_first_step
 from world2.jepa.predictor import ActionConditionedPredictor
+from world2.jepa.route import make_guide
 from world2.jepa.train import binary_scores
 from world2.proxy.program import SceneProgram
 from world2.render.backend import SplatRenderer
@@ -246,6 +247,14 @@ def episode_keys(episodes: Iterable[Episode | None]) -> frozenset[tuple[float, .
     return frozenset(episode_key(e.start, e.goal_xy) for e in episodes if e is not None)
 
 
+def _episode(
+    index: int, start: np.ndarray, goal: np.ndarray, path: list[np.ndarray], rng: np.random.Generator, yaw_noise: float
+) -> Episode:
+    heading = float(np.arctan2(goal[1] - start[1], goal[0] - start[0]))
+    yaw0 = heading + float(rng.uniform(-yaw_noise, yaw_noise))
+    return Episode(index, start, goal, list(path), heading, yaw0)
+
+
 def sample_episodes(
     grid: OccupancyGrid,
     n_goals: int,
@@ -272,7 +281,23 @@ def sample_episodes(
     ``exclude`` together with ``goals`` raises ``ValueError`` (fixed pairs are not drawn)."""
     if exclude is not None and goals is not None:
         raise ValueError("exclude and goals together: fixed pairs are not drawn, so there is nothing to reject")
-    rng = np.random.default_rng(seed)
+    episodes = _draw_episodes(grid, n_goals, np.random.default_rng(seed), yaw_noise, min_dist, max_dist, goals, exclude)
+    _warn_skips(episodes)
+    return episodes
+
+
+def _draw_episodes(
+    grid: OccupancyGrid,
+    n_goals: int,
+    rng: np.random.Generator,
+    yaw_noise: float,
+    min_dist: float,
+    max_dist: float,
+    goals: Sequence[tuple[np.ndarray, np.ndarray]] | None,
+    exclude: Collection[tuple[float, ...]] | None,
+) -> list[Episode | None]:
+    if goals is None and grid.occupied.all():
+        return [None] * n_goals
     out: list[Episode | None] = []
     for g in range(len(goals) if goals is not None else n_goals):
         path = None
@@ -298,15 +323,16 @@ def sample_episodes(
                 out.append(None)
                 continue
         assert path is not None
-        heading = float(np.arctan2(goal[1] - start[1], goal[0] - start[0]))
-        yaw0 = heading + float(rng.uniform(-yaw_noise, yaw_noise))
-        out.append(Episode(g, start, goal, list(path), heading, yaw0))
+        out.append(_episode(g, start, goal, path, rng, yaw_noise))
+    return out
+
+
+def _warn_skips(out: Sequence[Episode | None]) -> None:
     n_skipped = sum(e is None for e in out)
     if n_skipped:  # log only: the draw, the records and the gates are unchanged
         log.warning("%d goals requested, %d skipped (no start and goal with an A* path)", len(out), n_skipped)
         if n_skipped == len(out):
             log.warning("zero episodes remain: every success rate of this evaluation is a reading from zero episodes")
-    return out
 
 
 @dataclass(frozen=True)
@@ -388,6 +414,103 @@ def _encode_context(
 
 MIN_DIST, MAX_DIST = 1.0, 3.0  # the start-goal distance band of every planning episode (m); one source
 
+
+def _remaining_pairs(
+    grid: OccupancyGrid, rng: np.random.Generator, count: int, taken: set[tuple[float, ...]]
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Draw uniformly without replacement over admissible ordered pairs using linear storage.
+
+    A* forbids cutting corners, so its reachable components are exactly the 4-connected ones.
+    Count eligible destinations per start, sample ranks in their concatenation and regenerate
+    only the selected rows. Choosing components or starts uniformly would bias the pair draw.
+    """
+    from scipy.ndimage import label
+
+    cells = grid.free_cells()
+    if not len(cells):
+        return []
+    components, _ = label(~grid.occupied)
+    parts = components[tuple(cells.T)]
+    xy = np.array([grid.cell_to_world((int(r), int(c))) for r, c in cells])
+    indices = {tuple(point): i for i, point in enumerate(xy)}
+    excluded: dict[int, list[int]] = {}
+    for key in taken:
+        if key[:2] in indices and key[2:] in indices:
+            excluded.setdefault(indices[key[:2]], []).append(indices[key[2:]])
+
+    def destinations(i: int) -> np.ndarray:
+        allowed = parts == parts[i]
+        if i in excluded:
+            allowed[excluded[i]] = False
+        js = np.flatnonzero(allowed)
+        delta = xy[js] - xy[i]
+        distances = np.linalg.norm(delta, axis=1)
+        # Match the scalar norm used by the original draw at both inclusive boundaries.
+        for bound in (MIN_DIST, MAX_DIST):
+            for k in np.flatnonzero(np.abs(distances - bound) < 1e-12):
+                distances[k] = np.linalg.norm(delta[k])
+        return js[(distances >= MIN_DIST) & (distances <= MAX_DIST)]
+
+    ends = np.cumsum([len(destinations(i)) for i in range(len(cells))])
+    total = int(ends[-1])
+    pairs = []
+    for rank in rng.choice(total, size=min(count, total), replace=False):
+        i = int(np.searchsorted(ends, rank, side="right"))
+        j = destinations(i)[rank - (ends[i - 1] if i else 0)]
+        pairs.append((xy[i], xy[j]))
+    return pairs
+
+
+def sample_goal_panel(
+    grid: OccupancyGrid,
+    n_goals: int,
+    seed: int,
+    yaw_noise: float,
+    *,
+    exclude: Collection[tuple[float, ...]] | None = None,
+) -> tuple[list[Episode | None], dict[str, Any]]:
+    """Keep the first occurrence of each seeded pair, then fill skips and repeats before any drive.
+
+    Finish the ordinary draw first so later starts, goals and yaws stay identical. Continue its
+    RNG for the unused pairs and new yaws. A shortage remains explicit in the episode list.
+    Fixed pairs and the frozen S2 protocol continue to use sample_episodes.
+    """
+    rng = np.random.default_rng(seed)
+    panel = _draw_episodes(grid, n_goals, rng, yaw_noise, MIN_DIST, MAX_DIST, None, exclude)
+    taken = set(exclude or ())
+    skips = [i for i, ep in enumerate(panel) if ep is None]
+    duplicates = []
+    for i, ep in enumerate(panel):
+        if ep is None:
+            continue
+        key = episode_key(ep.start, ep.goal_xy)
+        if key in taken:
+            duplicates.append(i)
+            panel[i] = None
+        taken.add(key)
+    missing = sorted(skips + duplicates)
+    filled = []
+    if missing:
+        pairs = _remaining_pairs(grid, rng, len(missing), taken)
+        for i, (start, goal) in zip(missing, pairs, strict=False):
+            path = plan_path(grid, start, goal)
+            if path is None:
+                raise RuntimeError("4-connected goal pair failed the planning grid's A* check")
+            panel[i] = _episode(i, start, goal, path, rng, yaw_noise)
+            filled.append(i)
+    summary = {
+        "method": "distinct_ordered_pairs_v1",
+        "seed": seed,
+        "initial_skips": skips,
+        "duplicates": duplicates,
+        "filled": filled,
+        "n_sampled": sum(ep is not None for ep in panel),
+    }
+    log.info("goal sampling: %s", summary)
+    _warn_skips(panel)
+    return panel, summary
+
+
 EVALUATION_STATUSES = ("not_measurable", "incomplete", "complete")
 
 
@@ -458,6 +581,7 @@ def planning_success(
     probe: dict[str, Any] | None = None,
     blocked_correction: str | None = None,
     *,
+    route_guidance: bool = False,
     posterior_margin: float | None = None,
     should_stop: Callable[[], bool] | None = None,
     episodes: Sequence[Episode | None] | None = None,
@@ -492,6 +616,11 @@ def planning_success(
     of the executed steps — the planner never reads the simulator's pose during the episode; the
     eval still scores success on the true pose and reports the drift) or ``"gt"`` (the ablation:
     the simulator's pose, so the effect of localisation error is a separate column).
+
+    **Route guidance (ADR-060).** Optionally constrain each CEM sample's first command to
+    leave a clear continuation around bends. The guide integrates commands from the known
+    start separately from the score's pose estimate. A refused move invalidates this nominal
+    track and leaves the existing replanning and back-off policy in charge.
 
     **Blocked-step head (ADR-013).** With a blocked head the dead-reckoning step applies no
     translation (rotation only) when the head's probability that the executed action is blocked
@@ -571,6 +700,10 @@ def planning_success(
     if blocked_correction is None:
         blocked_correction = str(STAGE_POLICY_DEFAULTS["blocked_correction"])
     cem = cem or CemConfig(horizon=4, n_samples=32, n_elite=6, n_iter=3)
+    if route_guidance and (
+        not waypoints or not np.all(np.asarray(cem.action_low) == -1) or not np.all(np.asarray(cem.action_high) == 1)
+    ):
+        raise ValueError("route guidance needs waypoints and normalised [-1, 1] action bounds")
     if localization not in LOCALIZATIONS:
         raise ValueError(f"localization must be one of {LOCALIZATIONS}, got {localization!r}")
     if yaw_source not in ("head", "command"):
@@ -654,9 +787,23 @@ def planning_success(
         n_backoffs = 0
         force_replan = False
         wp_path: list[np.ndarray] | None = None
+        guide = None
         if waypoints:  # the carrot path keeps the safety margin when the margin grid still connects them
             margin_path = plan_path(coll_grid, start, goal) if coll_grid is not grid else None
             wp_path = [np.asarray(q, dtype=np.float64) for q in margin_path] if margin_path is not None else pts
+            if route_guidance:
+                guide = make_guide(
+                    grid,
+                    start,
+                    goal,
+                    wp_path,
+                    yaw0,
+                    ctrl,
+                    fps=fps,
+                    tubelet=tb,
+                    budget=max_steps,
+                    goal_radius=goal_radius,
+                )
         trace: list[float] = []  # latent distance of the current observation to the goal per step
         plan_trace: list[float] = []  # planner's predicted distance to the goal pose at its horizon per step
         pose_err: list[float] = []  # pose head: predicted vs executed relative pose after one step
@@ -730,7 +877,17 @@ def planning_success(
                 if backoff_left == 0:
                     force_replan = True
             else:
-                plan = cem_plan(model, z_ctx, z_goal, cem, prev, past, goal_pose=goal_pose, collision=collision)
+                plan = cem_plan(
+                    model,
+                    z_ctx,
+                    z_goal,
+                    cem,
+                    prev,
+                    past,
+                    goal_pose=goal_pose,
+                    collision=collision,
+                    project_first=guide.project if guide is not None and not guide.retired else None,
+                )
             if panel is not None:  # after the plan, before the executor; reads truth, writes the trace only
                 probe_p, _z1 = probe_first_step(model, z_ctx, panel, past)
                 probe_trace.append(
@@ -753,6 +910,8 @@ def planning_success(
             if p_blk is not None:
                 blk_pred_trace.append(p_blk)
             a = seq[0]
+            if guide is not None and not guide.retired:
+                guide.advance(a)
             action_trace.append([float(x) for x in a])
             if backoff_left == 0 and not force_replan:
                 prev = torch.cat([seq[1:], seq[-1:]], 0)
@@ -789,6 +948,8 @@ def planning_success(
                 posterior_trace.append({"posterior_stayed": stayed, "d_cmd": d_cmd, "d_rot": d_rot})
             elif not success and step + 1 < max_steps:  # the next iteration's context, encoded once and reused there
                 _encode_context(encoder, frames, acts, context, tb, clip_len, _norm, cache=ctx_cache)
+            if guide is not None and last_step_blocked > 0:
+                guide.retired = True
             consec_blocked = consec_blocked + 1 if last_step_blocked > 0 else 0
             if p_blk is not None:
                 blk_true_trace.append(last_step_blocked / tb)
@@ -865,6 +1026,8 @@ def planning_success(
         )
         if use_posterior:
             probe_rows["posterior_trace"] = posterior_trace
+        if guide is not None:
+            probe_rows["route_guidance"] = guide.record()
         results.append(
             {
                 **probe_rows,

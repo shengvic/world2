@@ -1,12 +1,12 @@
 # Results
 
-- **Status:** living (images and commentary per round, oldest first within a scene). Acceptance is the generated gate
-  block at the top of `simroom.md`, `mipnerf360_room.md` and `mipnerf360_garden.md` and the README scoreboard, all
+- **Status:** living (images and commentary per round, oldest first within a scene). The generated acceptance
+  blocks in `simroom.md`, `mipnerf360_room.md` and `mipnerf360_garden.md` and the README scoreboard are all
   written by `world2 docs-sync` from `<scene>.acceptance.json` (`make docs-check` fails when one is stale); the rest of
   room page comes from the clean eval kernel `shengruan/world2-eval-mipnerf360-room-clean` v3 (run 2026-11-17 local
   time, 2026-11-16 UTC) plus the `edit` stage added from `shengruan/world2-edit-mipnerf360-room-s3demo-v2` v1, the
   rest of the garden page from the eval `-final` kernel of 2026-11-09 (window split, history)
-- **Last updated:** 2026-11-17
+- **Last updated:** 2026-12-19
 - **Related:** `docs/03-eval-plan.md` (gates and tables), `docs/runbooks/kaggle-run.md`, `memory/SESSION_LOG.md`
 
 Filled from pulled Kaggle outputs (`out/kaggle/`, not in git). The per-scene pages are regenerated from the `eval`
@@ -15,6 +15,66 @@ marked gate block; this page keeps the images and the reading of each round. A p
 comes from the `edit` stage, which the eval kernel does not mount: `world2 report --json … --add-artifacts <root>`
 adds it (`docs/01-architecture.md` §6.6). An added stage is marked in the JSON (`sources.<stage>.added_by`) and on
 the page (named as added in the status line and in Sources).
+
+## Benchmark verification on 2026-12-19
+
+The [Room](mipnerf360_room.md), [Garden](mipnerf360_garden.md) and [SimRoom](simroom.md)
+reports use the same clean commit `03414bbc591b`. Local checks and [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556)
+passed. The three reports have zero binding failures and share one pending decision on
+the 64 SimRoom frames. The first phone report and subsequent runs retain their recorded
+evidence. The new PLY remains pending.
+
+## Garden on 19 December 2026
+
+The [restart and throughput checks](mipnerf360_garden.verification.md) passed on private
+Kaggle T4 workers. All five runs finished at step 7,000. The largest difference between
+eight-view mean scores from the same checkpoint was 0.03992 dB. The largest individual
+view difference was 0.30342 dB. Each GPU rendered 500 of the 1,000 new rollouts for
+1.40491 GPU-hours in total. The [Garden report](mipnerf360_garden.md) awaits the
+shared SimRoom silhouette decision.
+
+## SimRoom on 19 December 2026
+
+The [cabinet and desk comparison](simroom.md) shows how fitting physical faces and restoring
+ownership changed the masks. The [new direct check](simroom.silhouette-surfaces.json) found
+median IoU 0.992 over 209 unions in 64 frames with zero misses or extras. The shared owner
+review and the new phone PLY review remain pending.
+
+## Phone results on 18 December 2026
+
+The [planner fix and full T4 rerun](living_room.t1218.md) reached **20/20**
+on both the original r1218 routes and a new reconstruction using C3 B
+(0.005, ADR-054 D2). No guided drive had a blocked frame. The
+[measurements](living_room.t1218.json) separate the paired comparison, fresh
+run, replay controls and later T4 checks. The new PLY and the shared
+silhouette review remain pending.
+
+The [navigation diagnosis and real-photo check](living_room.localization.md)
+replayed all 80 archived drives. With map depth, all 40 original photos and
+all 31 other validation views met the position and yaw limits separately.
+The [numeric comparison](living_room.localization.json) records both controls
+and the private T4 checks. That study left the planner and the PLY review unchanged.
+
+The [full T4 rerun](living_room.r1218.md) sampled and completed **20/20** drives.
+The headline planner reached **17/20** under C3 B (0.005, ADR-054 D2).
+The [measurements](living_room.r1218.json) include both earlier 18/20 cases replayed
+with the new sampler. No binding gate failed. The new PLY and shared silhouette
+reviews stay pending.
+
+The [floor and naming replay](living_room.floor.md) passed both proxy thresholds on
+Kaggle CPU. The [sampling audit](living_room.floor.json) explains the two exhausted
+requests in each corrected proxy. That component check stopped before driving.
+
+## Checks on 17 December 2026
+
+- [Full phone run with both fixes](living_room.r1217.md) covers all ten S4 stages and the
+  [measured gates](living_room.r1217.json). Restarts matched. Fitted and exported IoU were
+  both 0.49959545, and no object met the naming rules. The new PLY review is pending.
+- [Phone restart and box repairs](living_room.repair.md) include the first divergent operation,
+  T4 restarts and both fitted and exported box scores. The checks end at proxy.
+- [Door-width study](door-width.md) compares nine grid and margin settings over 18,360 cases.
+- [Room before and after the edit](mipnerf360_room.edit-comparison.md) gives the 20 paired A*
+  drives (FR-E8) and the worst-view replay (FR-E3). The logged 37.81 dB failure stands.
 
 ## mipnerf360_room (Mip-NeRF 360 `room`, 311 images at `images_4`)
 

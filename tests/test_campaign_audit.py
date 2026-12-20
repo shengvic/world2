@@ -86,6 +86,67 @@ def test_separate_map_never_reuses_superseded_phone_sources(tmp_path: Path, monk
     assert load_json(tmp_path / "jobs-test/inventory.json")["metadata"] == jobs
 
 
+def test_report_checks_undefined_scores_against_their_exact_null_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    from experiments.phone_audit import JOB_STAGES, validate_report
+    from experiments.phone_campaign import metadata
+    from world2.eval.report import collect_capture, collect_real_reloc
+
+    root = tmp_path / "run"
+    jobs = metadata("user", "test", "private")
+    save_json(root / "jobs-test/inventory.json", {"metadata": jobs})
+    scene = "living_room"
+    capture = root / "phone/artifacts"
+    learn = root / "remote/learn/artifacts"
+    save_json(capture / "capture" / scene / "manifest.json", {"metrics": {"registered_frac": 0.93}})
+    save_json(learn / "reloc_real" / scene / "real-reloc.json", {"status": "done", "n_frames": 40})
+    stages, sources = {}, {}
+    for role in ("build", "names", "learn"):
+        for stage in JOB_STAGES[role]:
+            directory = root / f"remote/{role}/artifacts" / stage / scene
+            manifest = {"commit": "frozen", "status": "done", "finished": "today"}
+            save_json(directory / "manifest.json", manifest)
+            save_json(directory / "metrics.json", {"seconds": 1.0})
+            sources[stage] = {**manifest, "version": 1, "kernel": jobs[role]["id"]}
+            stages[stage] = {"seconds": 1.0}
+    report = {
+        "scene": scene,
+        "private": True,
+        "gpu_hours": {"missing": [], "chain": ["capture", *stages, "eval"]},
+        "sources": sources,
+        "stages": stages,
+        "capture": collect_capture(capture, scene),
+        "real_reloc": collect_real_reloc(learn, scene),
+    }
+    path = root / "remote/report/artifacts/eval" / scene / "report.json"
+    monkeypatch.setattr("experiments.phone_audit.comparison_map", lambda *_: {"stages": report["gpu_hours"]["chain"]})
+    save_json(path, report)
+    validate_report(root, "test")
+    for key in ("capture", "real_reloc"):
+        save_json(path, {**report, key: {}})
+        with pytest.raises(ValueError, match=key):
+            validate_report(root, "test")
+
+    # A true-pose drive with no blocked steps has no positive class for AUROC.
+    metrics = learn / "jepa_plan_eval" / scene / "metrics.json"
+    save_json(metrics, {"planning_gt": {"blocked_head": {"auroc": float("nan"), "n": 370}}})
+    stages["jepa_plan_eval"] = {"planning_gt": {"blocked_head": {"auroc": None, "n": 370}}}
+    field = "stages.jepa_plan_eval.planning_gt.blocked_head.auroc"
+    save_json(path, {**report, "nonfinite_nulls": [field]})
+    validate_report(root, "test")
+    for invalid in ({}, {"nonfinite_nulls": [field + ".other"]}, {"nonfinite_nulls": [field, field]}):
+        save_json(path, {**report, **invalid})
+        with pytest.raises(ValueError, match="nonfinite_nulls"):
+            validate_report(root, "test")
+    for changed in ({"auroc": 0.0, "n": 370}, {"auroc": None, "n": 369}, {"n": 370}):
+        stages["jepa_plan_eval"] = {"planning_gt": {"blocked_head": changed}}
+        save_json(path, {**report, "nonfinite_nulls": [field]})
+        with pytest.raises(ValueError, match="metrics differ for jepa_plan_eval"):
+            validate_report(root, "test")
+
+
 def test_comparison_is_a_complete_set_of_maps_for_the_acceptance_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

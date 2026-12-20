@@ -367,6 +367,14 @@ def apply_edits(program: SceneProgram, edits: EditFile) -> SceneProgram:
             )
             order.append(nid)
     out.objects = [objects[k] for k in order]
+    if "cell_pitch_ids" in out.meta:
+        # A synthetic addition has its own sampling grid. Duplicating a
+        # reconstructed object instead preserves the source splat footprint.
+        sampled = set(out.meta["cell_pitch_ids"])
+        for key, origin in plan.created.items():
+            if origin["root"] is None or origin["root"] in sampled:
+                sampled.add(int(key))
+        out.meta["cell_pitch_ids"] = sorted(sampled.intersection(objects))
     out.meta["edit"] = {
         "name": edits.name,
         "edits_sha": edits.sha(),

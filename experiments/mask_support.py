@@ -7,6 +7,8 @@ check the original scores and replay the support pass before attributing any cha
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -173,7 +175,9 @@ def observations(
     transform = np.asarray(program.world_T_recon)
     selected = np.unique(np.linspace(0, len(cameras) - 1, cfg["max_views"]).round().astype(int))
     cams = [cameras[i] for i in selected]
-    cams = [c.resized(min(1.0, cfg["max_image_side"] / max(c.w, c.h))).transformed(transform) for c in cams]
+    if cfg.get("max_image_side"):
+        cams = [c.resized(min(1.0, cfg["max_image_side"] / max(c.w, c.h))) for c in cams]
+    cams = [c.transformed(transform) for c in cams]
     views = load_masks(proxy / "masks.npz")
     if [v.name for v in views] != [c.name for c in cams]:
         raise ValueError("wrong mask cameras")
@@ -189,10 +193,28 @@ def observations(
     return cams, views, result
 
 
-def analyse(root: Path, *, sampling: bool = False) -> dict[str, Any]:
-    capture = root / "phone/artifacts/capture/living_room"
-    proxy = root / "remote/build/artifacts/proxy/living_room"
+@dataclass
+class MaskReplay:
+    initial: SceneProgram
+    fitted: SceneProgram
+    exported: SceneProgram
+    views: list[ViewMasks]
+    cams: list[Camera]
+    membership: dict[int, list[tuple[str, int]]]
+    config: dict[str, Any]
+    n_gaussians: int
+
+
+def recover(
+    capture: Path,
+    proxy: Path,
+    *,
+    export_rule: Callable[[list[SceneObject]], tuple[list[SceneObject], dict[str, int]]] = settle_mobility,
+) -> MaskReplay:
+    """Recover a bottom-preserving fit. Validate with the overlap rule from the original exporter."""
     cfg = load_json(proxy / "manifest.json")["config"]
+    if cfg.get("mask_guided_support"):
+        raise ValueError("the bottom of a vertically refined box cannot be reconstructed from the initial lift")
     metrics = load_json(proxy / "metrics.json")
     program = SceneProgram.load(proxy / "scene_program.json")
     room = program.room
@@ -215,7 +237,7 @@ def analyse(root: Path, *, sampling: bool = False) -> dict[str, Any]:
     perm = match_ids(remap, saved, len(objects))
     lifted = {int(perm[o.id]): o for o in objects}
     before = program.copy_with(objects=[undo_support(o, lifted[o.id]) for o in program.objects])
-    check, counts = settle_mobility(before.objects)
+    check, counts = export_rule(before.objects)
     if counts != metrics["mobility"]:
         raise ValueError("different mobility")
     for obj in check:
@@ -238,8 +260,23 @@ def analyse(root: Path, *, sampling: bool = False) -> dict[str, Any]:
         raise ValueError("cannot reproduce recorded object scores at published precision")
     if not np.isclose(np.median(list(pre.values())), metrics["mask_agreement_median"], atol=1e-6, rtol=0):
         raise ValueError("recorded median differs")
+    initial = program.copy_with(
+        objects=[lifted[o.id].model_copy(update={"id": o.id, "name": o.name}) for o in program.objects]
+    )
+    return MaskReplay(initial, before, program, views, cams, membership, cfg, len(gs))
+
+
+def analyse(root: Path, *, sampling: bool = False) -> dict[str, Any]:
+    capture = root / "phone/artifacts/capture/living_room"
+    proxy = root / "remote/build/artifacts/proxy/living_room"
+    replay = recover(capture, proxy)
+    before, program = replay.fitted, replay.exported
+    cams, views, membership, cfg = replay.cams, replay.views, replay.membership, replay.config
     if sampling:
+        lifted = {obj.id: obj for obj in replay.initial.objects}
         return compare_sampling(before, lifted, views, cams, membership, cfg)
+    pre = proxy_mask_agreement(before, views, cams, membership)
+    post = proxy_mask_agreement(program, views, cams, membership)
     cam_map, view_map = {c.name: c for c in cams}, {v.name: v for v in views}
     scorer = GeometricRefiner()
     changed, fitted, remaining = [], [], []
@@ -268,7 +305,7 @@ def analyse(root: Path, *, sampling: bool = False) -> dict[str, Any]:
                 proxy / "metrics.json",
             )
         },
-        "matched_gaussians": len(gs),
+        "matched_gaussians": replay.n_gaussians,
         "objects": len(pre),
         "before_median": float(np.median(list(pre.values()))),
         "exported_median": float(np.median(list(post.values()))),

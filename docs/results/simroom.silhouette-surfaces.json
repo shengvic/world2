@@ -1,0 +1,1854 @@
+{
+  "exact": 45,
+  "excluded_ids": [
+    -1,
+    -2
+  ],
+  "frames": 64,
+  "max_proxy_mae": 0.010735445655882359,
+  "median_iou": 0.9923444976076555,
+  "missed": 0,
+  "object_frames": 209,
+  "pooled_iou": 0.9903906825113051,
+  "reference": "one-hot ID render of proxy geometry at saved poses, checked against proxy.mp4",
+  "renderer": "CpuSplatRenderer",
+  "runs": [
+    {
+      "counts": [
+        {
+          "frame": 0,
+          "id": 0,
+          "intersection": 320,
+          "proxy": 321,
+          "saved": 320,
+          "union": 321
+        },
+        {
+          "frame": 0,
+          "id": 1,
+          "intersection": 475,
+          "proxy": 480,
+          "saved": 475,
+          "union": 480
+        },
+        {
+          "frame": 0,
+          "id": 4,
+          "intersection": 751,
+          "proxy": 752,
+          "saved": 751,
+          "union": 752
+        },
+        {
+          "frame": 0,
+          "id": 6,
+          "intersection": 45,
+          "proxy": 45,
+          "saved": 45,
+          "union": 45
+        },
+        {
+          "frame": 1,
+          "id": 0,
+          "intersection": 376,
+          "proxy": 376,
+          "saved": 378,
+          "union": 378
+        },
+        {
+          "frame": 1,
+          "id": 1,
+          "intersection": 299,
+          "proxy": 303,
+          "saved": 300,
+          "union": 304
+        },
+        {
+          "frame": 1,
+          "id": 3,
+          "intersection": 85,
+          "proxy": 85,
+          "saved": 86,
+          "union": 86
+        },
+        {
+          "frame": 1,
+          "id": 4,
+          "intersection": 826,
+          "proxy": 828,
+          "saved": 826,
+          "union": 828
+        },
+        {
+          "frame": 1,
+          "id": 6,
+          "intersection": 45,
+          "proxy": 45,
+          "saved": 45,
+          "union": 45
+        },
+        {
+          "frame": 2,
+          "id": 0,
+          "intersection": 326,
+          "proxy": 326,
+          "saved": 333,
+          "union": 333
+        },
+        {
+          "frame": 2,
+          "id": 1,
+          "intersection": 152,
+          "proxy": 155,
+          "saved": 153,
+          "union": 156
+        },
+        {
+          "frame": 2,
+          "id": 3,
+          "intersection": 83,
+          "proxy": 83,
+          "saved": 83,
+          "union": 83
+        },
+        {
+          "frame": 2,
+          "id": 4,
+          "intersection": 773,
+          "proxy": 775,
+          "saved": 775,
+          "union": 777
+        },
+        {
+          "frame": 2,
+          "id": 5,
+          "intersection": 120,
+          "proxy": 120,
+          "saved": 120,
+          "union": 120
+        },
+        {
+          "frame": 2,
+          "id": 6,
+          "intersection": 42,
+          "proxy": 42,
+          "saved": 43,
+          "union": 43
+        },
+        {
+          "frame": 3,
+          "id": 0,
+          "intersection": 217,
+          "proxy": 218,
+          "saved": 217,
+          "union": 218
+        },
+        {
+          "frame": 3,
+          "id": 1,
+          "intersection": 49,
+          "proxy": 51,
+          "saved": 50,
+          "union": 52
+        },
+        {
+          "frame": 3,
+          "id": 3,
+          "intersection": 65,
+          "proxy": 65,
+          "saved": 65,
+          "union": 65
+        },
+        {
+          "frame": 3,
+          "id": 4,
+          "intersection": 746,
+          "proxy": 748,
+          "saved": 749,
+          "union": 751
+        },
+        {
+          "frame": 3,
+          "id": 5,
+          "intersection": 142,
+          "proxy": 144,
+          "saved": 142,
+          "union": 144
+        },
+        {
+          "frame": 3,
+          "id": 6,
+          "intersection": 47,
+          "proxy": 47,
+          "saved": 51,
+          "union": 51
+        },
+        {
+          "frame": 4,
+          "id": 0,
+          "intersection": 87,
+          "proxy": 88,
+          "saved": 87,
+          "union": 88
+        },
+        {
+          "frame": 4,
+          "id": 1,
+          "intersection": 18,
+          "proxy": 19,
+          "saved": 18,
+          "union": 19
+        },
+        {
+          "frame": 4,
+          "id": 3,
+          "intersection": 76,
+          "proxy": 77,
+          "saved": 76,
+          "union": 77
+        },
+        {
+          "frame": 4,
+          "id": 4,
+          "intersection": 702,
+          "proxy": 703,
+          "saved": 704,
+          "union": 705
+        },
+        {
+          "frame": 4,
+          "id": 5,
+          "intersection": 131,
+          "proxy": 132,
+          "saved": 131,
+          "union": 132
+        },
+        {
+          "frame": 4,
+          "id": 6,
+          "intersection": 54,
+          "proxy": 55,
+          "saved": 56,
+          "union": 57
+        },
+        {
+          "frame": 4,
+          "id": 7,
+          "intersection": 36,
+          "proxy": 37,
+          "saved": 36,
+          "union": 37
+        },
+        {
+          "frame": 5,
+          "id": 3,
+          "intersection": 67,
+          "proxy": 69,
+          "saved": 67,
+          "union": 69
+        },
+        {
+          "frame": 5,
+          "id": 4,
+          "intersection": 849,
+          "proxy": 852,
+          "saved": 851,
+          "union": 854
+        },
+        {
+          "frame": 5,
+          "id": 5,
+          "intersection": 107,
+          "proxy": 109,
+          "saved": 108,
+          "union": 110
+        },
+        {
+          "frame": 5,
+          "id": 6,
+          "intersection": 12,
+          "proxy": 12,
+          "saved": 13,
+          "union": 13
+        },
+        {
+          "frame": 5,
+          "id": 7,
+          "intersection": 108,
+          "proxy": 111,
+          "saved": 108,
+          "union": 111
+        },
+        {
+          "frame": 6,
+          "id": 2,
+          "intersection": 69,
+          "proxy": 69,
+          "saved": 72,
+          "union": 72
+        },
+        {
+          "frame": 6,
+          "id": 3,
+          "intersection": 72,
+          "proxy": 72,
+          "saved": 72,
+          "union": 72
+        },
+        {
+          "frame": 6,
+          "id": 4,
+          "intersection": 919,
+          "proxy": 920,
+          "saved": 921,
+          "union": 922
+        },
+        {
+          "frame": 6,
+          "id": 5,
+          "intersection": 92,
+          "proxy": 92,
+          "saved": 92,
+          "union": 92
+        },
+        {
+          "frame": 6,
+          "id": 7,
+          "intersection": 194,
+          "proxy": 199,
+          "saved": 194,
+          "union": 199
+        },
+        {
+          "frame": 7,
+          "id": 2,
+          "intersection": 152,
+          "proxy": 152,
+          "saved": 153,
+          "union": 153
+        },
+        {
+          "frame": 7,
+          "id": 3,
+          "intersection": 19,
+          "proxy": 19,
+          "saved": 19,
+          "union": 19
+        },
+        {
+          "frame": 7,
+          "id": 4,
+          "intersection": 908,
+          "proxy": 911,
+          "saved": 912,
+          "union": 915
+        },
+        {
+          "frame": 7,
+          "id": 5,
+          "intersection": 96,
+          "proxy": 96,
+          "saved": 96,
+          "union": 96
+        },
+        {
+          "frame": 7,
+          "id": 7,
+          "intersection": 279,
+          "proxy": 284,
+          "saved": 279,
+          "union": 284
+        },
+        {
+          "frame": 8,
+          "id": 2,
+          "intersection": 118,
+          "proxy": 118,
+          "saved": 119,
+          "union": 119
+        },
+        {
+          "frame": 8,
+          "id": 4,
+          "intersection": 717,
+          "proxy": 720,
+          "saved": 717,
+          "union": 720
+        },
+        {
+          "frame": 8,
+          "id": 5,
+          "intersection": 58,
+          "proxy": 58,
+          "saved": 58,
+          "union": 58
+        },
+        {
+          "frame": 8,
+          "id": 7,
+          "intersection": 266,
+          "proxy": 274,
+          "saved": 266,
+          "union": 274
+        },
+        {
+          "frame": 9,
+          "id": 2,
+          "intersection": 103,
+          "proxy": 103,
+          "saved": 103,
+          "union": 103
+        },
+        {
+          "frame": 9,
+          "id": 4,
+          "intersection": 545,
+          "proxy": 550,
+          "saved": 545,
+          "union": 550
+        },
+        {
+          "frame": 9,
+          "id": 7,
+          "intersection": 241,
+          "proxy": 245,
+          "saved": 241,
+          "union": 245
+        },
+        {
+          "frame": 10,
+          "id": 2,
+          "intersection": 107,
+          "proxy": 108,
+          "saved": 107,
+          "union": 108
+        },
+        {
+          "frame": 10,
+          "id": 4,
+          "intersection": 543,
+          "proxy": 548,
+          "saved": 543,
+          "union": 548
+        },
+        {
+          "frame": 10,
+          "id": 7,
+          "intersection": 246,
+          "proxy": 251,
+          "saved": 247,
+          "union": 252
+        },
+        {
+          "frame": 11,
+          "id": 2,
+          "intersection": 130,
+          "proxy": 131,
+          "saved": 130,
+          "union": 131
+        },
+        {
+          "frame": 11,
+          "id": 4,
+          "intersection": 550,
+          "proxy": 556,
+          "saved": 550,
+          "union": 556
+        },
+        {
+          "frame": 11,
+          "id": 7,
+          "intersection": 224,
+          "proxy": 225,
+          "saved": 224,
+          "union": 225
+        },
+        {
+          "frame": 12,
+          "id": 2,
+          "intersection": 164,
+          "proxy": 166,
+          "saved": 164,
+          "union": 166
+        },
+        {
+          "frame": 12,
+          "id": 4,
+          "intersection": 550,
+          "proxy": 557,
+          "saved": 550,
+          "union": 557
+        },
+        {
+          "frame": 12,
+          "id": 5,
+          "intersection": 5,
+          "proxy": 5,
+          "saved": 5,
+          "union": 5
+        },
+        {
+          "frame": 12,
+          "id": 7,
+          "intersection": 224,
+          "proxy": 227,
+          "saved": 225,
+          "union": 228
+        },
+        {
+          "frame": 13,
+          "id": 2,
+          "intersection": 193,
+          "proxy": 195,
+          "saved": 193,
+          "union": 195
+        },
+        {
+          "frame": 13,
+          "id": 4,
+          "intersection": 548,
+          "proxy": 552,
+          "saved": 548,
+          "union": 552
+        },
+        {
+          "frame": 13,
+          "id": 5,
+          "intersection": 38,
+          "proxy": 38,
+          "saved": 38,
+          "union": 38
+        },
+        {
+          "frame": 13,
+          "id": 7,
+          "intersection": 224,
+          "proxy": 226,
+          "saved": 224,
+          "union": 226
+        },
+        {
+          "frame": 14,
+          "id": 2,
+          "intersection": 216,
+          "proxy": 219,
+          "saved": 216,
+          "union": 219
+        },
+        {
+          "frame": 14,
+          "id": 4,
+          "intersection": 538,
+          "proxy": 543,
+          "saved": 538,
+          "union": 543
+        },
+        {
+          "frame": 14,
+          "id": 5,
+          "intersection": 61,
+          "proxy": 62,
+          "saved": 61,
+          "union": 62
+        },
+        {
+          "frame": 14,
+          "id": 7,
+          "intersection": 243,
+          "proxy": 243,
+          "saved": 243,
+          "union": 243
+        },
+        {
+          "frame": 15,
+          "id": 2,
+          "intersection": 235,
+          "proxy": 237,
+          "saved": 236,
+          "union": 238
+        },
+        {
+          "frame": 15,
+          "id": 4,
+          "intersection": 547,
+          "proxy": 547,
+          "saved": 547,
+          "union": 547
+        },
+        {
+          "frame": 15,
+          "id": 5,
+          "intersection": 99,
+          "proxy": 99,
+          "saved": 99,
+          "union": 99
+        },
+        {
+          "frame": 15,
+          "id": 7,
+          "intersection": 238,
+          "proxy": 240,
+          "saved": 238,
+          "union": 240
+        }
+      ],
+      "exact": 16,
+      "frames": 16,
+      "max_proxy_mae": 0.010573908686637878,
+      "median_iou": 0.9910297666934835,
+      "missed": 0,
+      "object_frames": 72,
+      "pooled_iou": 0.9909778357235984,
+      "proxy_mae": [
+        0.010364300571382046,
+        0.010240104980766773,
+        0.010415368713438511,
+        0.010562416166067123,
+        0.010573908686637878,
+        0.009865830652415752,
+        0.009866557084023952,
+        0.009416833519935608,
+        0.009666170924901962,
+        0.009505907073616982,
+        0.009323719888925552,
+        0.009299147874116898,
+        0.009400525130331516,
+        0.009722639806568623,
+        0.00976406130939722,
+        0.010139471851289272
+      ],
+      "rollout": "r00000",
+      "sha256": {
+        "cameras.json": "89f30f8c577f2845daf3850cfddf158763605c328c428a8db844fc5cee000306",
+        "proxy.mp4": "44893085202c871f6bf9c8a172a1543825286e40640d6148b061593f6cd2a493",
+        "render_meta.json": "0ed31687fa00088d4ae5a7f21020805c356547c36d0e0fbf7673220ce0a0afbc",
+        "rollout.npz": "7c70f3fb4772c263189edc0480d43cffd95d2f1e0e9271f6247c5bddffb8eb40",
+        "seg.npz": "1a9949f1ea36e5b50a30765a346ffb396b10ff4b63986fe5e133c2d7fc792c37"
+      },
+      "spurious": 0,
+      "worst_iou": 0.9215686274509803
+    },
+    {
+      "counts": [
+        {
+          "frame": 0,
+          "id": 0,
+          "intersection": 86,
+          "proxy": 89,
+          "saved": 86,
+          "union": 89
+        },
+        {
+          "frame": 0,
+          "id": 6,
+          "intersection": 559,
+          "proxy": 559,
+          "saved": 565,
+          "union": 565
+        },
+        {
+          "frame": 1,
+          "id": 0,
+          "intersection": 10,
+          "proxy": 11,
+          "saved": 10,
+          "union": 11
+        },
+        {
+          "frame": 1,
+          "id": 3,
+          "intersection": 208,
+          "proxy": 210,
+          "saved": 208,
+          "union": 210
+        },
+        {
+          "frame": 1,
+          "id": 6,
+          "intersection": 372,
+          "proxy": 372,
+          "saved": 375,
+          "union": 375
+        },
+        {
+          "frame": 2,
+          "id": 3,
+          "intersection": 513,
+          "proxy": 518,
+          "saved": 514,
+          "union": 519
+        },
+        {
+          "frame": 3,
+          "id": 3,
+          "intersection": 732,
+          "proxy": 746,
+          "saved": 733,
+          "union": 747
+        },
+        {
+          "frame": 4,
+          "id": 3,
+          "intersection": 669,
+          "proxy": 680,
+          "saved": 669,
+          "union": 680
+        },
+        {
+          "frame": 4,
+          "id": 5,
+          "intersection": 312,
+          "proxy": 314,
+          "saved": 313,
+          "union": 315
+        },
+        {
+          "frame": 5,
+          "id": 3,
+          "intersection": 659,
+          "proxy": 674,
+          "saved": 659,
+          "union": 674
+        },
+        {
+          "frame": 5,
+          "id": 5,
+          "intersection": 598,
+          "proxy": 599,
+          "saved": 601,
+          "union": 602
+        },
+        {
+          "frame": 6,
+          "id": 3,
+          "intersection": 746,
+          "proxy": 756,
+          "saved": 746,
+          "union": 756
+        },
+        {
+          "frame": 6,
+          "id": 5,
+          "intersection": 849,
+          "proxy": 854,
+          "saved": 849,
+          "union": 854
+        },
+        {
+          "frame": 7,
+          "id": 3,
+          "intersection": 660,
+          "proxy": 682,
+          "saved": 660,
+          "union": 682
+        },
+        {
+          "frame": 7,
+          "id": 5,
+          "intersection": 705,
+          "proxy": 706,
+          "saved": 714,
+          "union": 715
+        },
+        {
+          "frame": 8,
+          "id": 3,
+          "intersection": 403,
+          "proxy": 409,
+          "saved": 404,
+          "union": 410
+        },
+        {
+          "frame": 8,
+          "id": 5,
+          "intersection": 690,
+          "proxy": 691,
+          "saved": 693,
+          "union": 694
+        },
+        {
+          "frame": 9,
+          "id": 3,
+          "intersection": 398,
+          "proxy": 402,
+          "saved": 401,
+          "union": 405
+        },
+        {
+          "frame": 9,
+          "id": 5,
+          "intersection": 735,
+          "proxy": 736,
+          "saved": 738,
+          "union": 739
+        },
+        {
+          "frame": 10,
+          "id": 3,
+          "intersection": 395,
+          "proxy": 404,
+          "saved": 398,
+          "union": 407
+        },
+        {
+          "frame": 10,
+          "id": 5,
+          "intersection": 765,
+          "proxy": 774,
+          "saved": 777,
+          "union": 786
+        },
+        {
+          "frame": 11,
+          "id": 3,
+          "intersection": 381,
+          "proxy": 389,
+          "saved": 385,
+          "union": 393
+        },
+        {
+          "frame": 11,
+          "id": 5,
+          "intersection": 815,
+          "proxy": 818,
+          "saved": 825,
+          "union": 828
+        },
+        {
+          "frame": 12,
+          "id": 3,
+          "intersection": 369,
+          "proxy": 378,
+          "saved": 375,
+          "union": 384
+        },
+        {
+          "frame": 12,
+          "id": 5,
+          "intersection": 852,
+          "proxy": 854,
+          "saved": 860,
+          "union": 862
+        },
+        {
+          "frame": 13,
+          "id": 3,
+          "intersection": 211,
+          "proxy": 230,
+          "saved": 211,
+          "union": 230
+        },
+        {
+          "frame": 13,
+          "id": 5,
+          "intersection": 1022,
+          "proxy": 1023,
+          "saved": 1039,
+          "union": 1040
+        },
+        {
+          "frame": 14,
+          "id": 2,
+          "intersection": 36,
+          "proxy": 38,
+          "saved": 36,
+          "union": 38
+        },
+        {
+          "frame": 14,
+          "id": 3,
+          "intersection": 59,
+          "proxy": 63,
+          "saved": 60,
+          "union": 64
+        },
+        {
+          "frame": 14,
+          "id": 5,
+          "intersection": 1203,
+          "proxy": 1213,
+          "saved": 1209,
+          "union": 1219
+        },
+        {
+          "frame": 15,
+          "id": 2,
+          "intersection": 106,
+          "proxy": 107,
+          "saved": 108,
+          "union": 109
+        },
+        {
+          "frame": 15,
+          "id": 5,
+          "intersection": 1251,
+          "proxy": 1262,
+          "saved": 1254,
+          "union": 1265
+        }
+      ],
+      "exact": 0,
+      "frames": 16,
+      "max_proxy_mae": 0.008730524219572544,
+      "median_iou": 0.9833751793400287,
+      "missed": 0,
+      "object_frames": 32,
+      "pooled_iou": 0.9831323937284202,
+      "proxy_mae": [
+        0.006866700015962124,
+        0.00740787060931325,
+        0.00740670645609498,
+        0.007767520844936371,
+        0.00827101431787014,
+        0.008428252302110195,
+        0.008730524219572544,
+        0.008243143558502197,
+        0.00788298062980175,
+        0.0074835726991295815,
+        0.007772696670144796,
+        0.007426578085869551,
+        0.007754005491733551,
+        0.0075057861395180225,
+        0.007688807789236307,
+        0.007600205484777689
+      ],
+      "rollout": "r00001",
+      "sha256": {
+        "cameras.json": "a58776c2e81e22564443ac1e042b22d322493c06c37d532239409a5d520bc59f",
+        "proxy.mp4": "13cdfc63aa7ea06c5fc73ce8752f500b62c5ea6557a3dcc1279d1c23905e7461",
+        "render_meta.json": "0ed31687fa00088d4ae5a7f21020805c356547c36d0e0fbf7673220ce0a0afbc",
+        "rollout.npz": "e233c174efdcfe042528361232e246b41330313d71b42ce35a8cbb13c080a774",
+        "seg.npz": "68c5ca1b44b5906919ed48d53f84708c36bf9da2b1c1736de2f5a4386fd2c403"
+      },
+      "spurious": 0,
+      "worst_iou": 0.9090909090909091
+    },
+    {
+      "counts": [
+        {
+          "frame": 0,
+          "id": 3,
+          "intersection": 14,
+          "proxy": 14,
+          "saved": 14,
+          "union": 14
+        },
+        {
+          "frame": 0,
+          "id": 4,
+          "intersection": 412,
+          "proxy": 414,
+          "saved": 412,
+          "union": 414
+        },
+        {
+          "frame": 0,
+          "id": 5,
+          "intersection": 200,
+          "proxy": 200,
+          "saved": 202,
+          "union": 202
+        },
+        {
+          "frame": 0,
+          "id": 6,
+          "intersection": 1,
+          "proxy": 1,
+          "saved": 1,
+          "union": 1
+        },
+        {
+          "frame": 0,
+          "id": 7,
+          "intersection": 5,
+          "proxy": 6,
+          "saved": 5,
+          "union": 6
+        },
+        {
+          "frame": 1,
+          "id": 3,
+          "intersection": 4,
+          "proxy": 4,
+          "saved": 5,
+          "union": 5
+        },
+        {
+          "frame": 1,
+          "id": 4,
+          "intersection": 430,
+          "proxy": 431,
+          "saved": 431,
+          "union": 432
+        },
+        {
+          "frame": 1,
+          "id": 5,
+          "intersection": 126,
+          "proxy": 126,
+          "saved": 128,
+          "union": 128
+        },
+        {
+          "frame": 1,
+          "id": 7,
+          "intersection": 30,
+          "proxy": 33,
+          "saved": 30,
+          "union": 33
+        },
+        {
+          "frame": 2,
+          "id": 3,
+          "intersection": 13,
+          "proxy": 13,
+          "saved": 13,
+          "union": 13
+        },
+        {
+          "frame": 2,
+          "id": 4,
+          "intersection": 457,
+          "proxy": 457,
+          "saved": 457,
+          "union": 457
+        },
+        {
+          "frame": 2,
+          "id": 5,
+          "intersection": 45,
+          "proxy": 45,
+          "saved": 50,
+          "union": 50
+        },
+        {
+          "frame": 2,
+          "id": 7,
+          "intersection": 89,
+          "proxy": 91,
+          "saved": 91,
+          "union": 93
+        },
+        {
+          "frame": 3,
+          "id": 1,
+          "intersection": 2,
+          "proxy": 2,
+          "saved": 2,
+          "union": 2
+        },
+        {
+          "frame": 3,
+          "id": 4,
+          "intersection": 343,
+          "proxy": 344,
+          "saved": 343,
+          "union": 344
+        },
+        {
+          "frame": 3,
+          "id": 7,
+          "intersection": 150,
+          "proxy": 151,
+          "saved": 152,
+          "union": 153
+        },
+        {
+          "frame": 4,
+          "id": 1,
+          "intersection": 10,
+          "proxy": 10,
+          "saved": 10,
+          "union": 10
+        },
+        {
+          "frame": 4,
+          "id": 4,
+          "intersection": 327,
+          "proxy": 328,
+          "saved": 327,
+          "union": 328
+        },
+        {
+          "frame": 4,
+          "id": 7,
+          "intersection": 236,
+          "proxy": 238,
+          "saved": 240,
+          "union": 242
+        },
+        {
+          "frame": 5,
+          "id": 1,
+          "intersection": 3,
+          "proxy": 3,
+          "saved": 3,
+          "union": 3
+        },
+        {
+          "frame": 5,
+          "id": 4,
+          "intersection": 356,
+          "proxy": 357,
+          "saved": 356,
+          "union": 357
+        },
+        {
+          "frame": 5,
+          "id": 7,
+          "intersection": 337,
+          "proxy": 339,
+          "saved": 343,
+          "union": 345
+        },
+        {
+          "frame": 6,
+          "id": 1,
+          "intersection": 82,
+          "proxy": 83,
+          "saved": 85,
+          "union": 86
+        },
+        {
+          "frame": 6,
+          "id": 4,
+          "intersection": 507,
+          "proxy": 509,
+          "saved": 507,
+          "union": 509
+        },
+        {
+          "frame": 6,
+          "id": 7,
+          "intersection": 376,
+          "proxy": 378,
+          "saved": 377,
+          "union": 379
+        },
+        {
+          "frame": 7,
+          "id": 1,
+          "intersection": 65,
+          "proxy": 67,
+          "saved": 65,
+          "union": 67
+        },
+        {
+          "frame": 7,
+          "id": 4,
+          "intersection": 460,
+          "proxy": 463,
+          "saved": 460,
+          "union": 463
+        },
+        {
+          "frame": 7,
+          "id": 7,
+          "intersection": 354,
+          "proxy": 355,
+          "saved": 354,
+          "union": 355
+        },
+        {
+          "frame": 8,
+          "id": 0,
+          "intersection": 30,
+          "proxy": 31,
+          "saved": 30,
+          "union": 31
+        },
+        {
+          "frame": 8,
+          "id": 1,
+          "intersection": 195,
+          "proxy": 195,
+          "saved": 196,
+          "union": 196
+        },
+        {
+          "frame": 8,
+          "id": 2,
+          "intersection": 1123,
+          "proxy": 1128,
+          "saved": 1123,
+          "union": 1128
+        },
+        {
+          "frame": 8,
+          "id": 4,
+          "intersection": 335,
+          "proxy": 335,
+          "saved": 335,
+          "union": 335
+        },
+        {
+          "frame": 8,
+          "id": 7,
+          "intersection": 78,
+          "proxy": 79,
+          "saved": 80,
+          "union": 81
+        },
+        {
+          "frame": 9,
+          "id": 1,
+          "intersection": 192,
+          "proxy": 192,
+          "saved": 193,
+          "union": 193
+        },
+        {
+          "frame": 9,
+          "id": 2,
+          "intersection": 1019,
+          "proxy": 1023,
+          "saved": 1019,
+          "union": 1023
+        },
+        {
+          "frame": 9,
+          "id": 4,
+          "intersection": 267,
+          "proxy": 267,
+          "saved": 267,
+          "union": 267
+        },
+        {
+          "frame": 9,
+          "id": 7,
+          "intersection": 133,
+          "proxy": 133,
+          "saved": 135,
+          "union": 135
+        },
+        {
+          "frame": 10,
+          "id": 1,
+          "intersection": 199,
+          "proxy": 200,
+          "saved": 199,
+          "union": 200
+        },
+        {
+          "frame": 10,
+          "id": 2,
+          "intersection": 961,
+          "proxy": 967,
+          "saved": 964,
+          "union": 970
+        },
+        {
+          "frame": 10,
+          "id": 4,
+          "intersection": 200,
+          "proxy": 201,
+          "saved": 200,
+          "union": 201
+        },
+        {
+          "frame": 10,
+          "id": 7,
+          "intersection": 129,
+          "proxy": 129,
+          "saved": 129,
+          "union": 129
+        },
+        {
+          "frame": 11,
+          "id": 1,
+          "intersection": 217,
+          "proxy": 217,
+          "saved": 221,
+          "union": 221
+        },
+        {
+          "frame": 11,
+          "id": 2,
+          "intersection": 936,
+          "proxy": 938,
+          "saved": 937,
+          "union": 939
+        },
+        {
+          "frame": 11,
+          "id": 4,
+          "intersection": 135,
+          "proxy": 136,
+          "saved": 135,
+          "union": 136
+        },
+        {
+          "frame": 11,
+          "id": 7,
+          "intersection": 117,
+          "proxy": 119,
+          "saved": 117,
+          "union": 119
+        },
+        {
+          "frame": 12,
+          "id": 1,
+          "intersection": 179,
+          "proxy": 179,
+          "saved": 180,
+          "union": 180
+        },
+        {
+          "frame": 12,
+          "id": 2,
+          "intersection": 898,
+          "proxy": 900,
+          "saved": 899,
+          "union": 901
+        },
+        {
+          "frame": 12,
+          "id": 4,
+          "intersection": 88,
+          "proxy": 90,
+          "saved": 88,
+          "union": 90
+        },
+        {
+          "frame": 12,
+          "id": 7,
+          "intersection": 104,
+          "proxy": 105,
+          "saved": 105,
+          "union": 106
+        },
+        {
+          "frame": 13,
+          "id": 1,
+          "intersection": 124,
+          "proxy": 124,
+          "saved": 124,
+          "union": 124
+        },
+        {
+          "frame": 13,
+          "id": 2,
+          "intersection": 858,
+          "proxy": 862,
+          "saved": 860,
+          "union": 864
+        },
+        {
+          "frame": 13,
+          "id": 4,
+          "intersection": 93,
+          "proxy": 93,
+          "saved": 93,
+          "union": 93
+        },
+        {
+          "frame": 13,
+          "id": 7,
+          "intersection": 84,
+          "proxy": 84,
+          "saved": 84,
+          "union": 84
+        },
+        {
+          "frame": 14,
+          "id": 1,
+          "intersection": 64,
+          "proxy": 64,
+          "saved": 64,
+          "union": 64
+        },
+        {
+          "frame": 14,
+          "id": 2,
+          "intersection": 807,
+          "proxy": 807,
+          "saved": 809,
+          "union": 809
+        },
+        {
+          "frame": 14,
+          "id": 4,
+          "intersection": 60,
+          "proxy": 60,
+          "saved": 60,
+          "union": 60
+        },
+        {
+          "frame": 14,
+          "id": 7,
+          "intersection": 97,
+          "proxy": 97,
+          "saved": 97,
+          "union": 97
+        },
+        {
+          "frame": 15,
+          "id": 2,
+          "intersection": 715,
+          "proxy": 717,
+          "saved": 717,
+          "union": 719
+        },
+        {
+          "frame": 15,
+          "id": 4,
+          "intersection": 33,
+          "proxy": 33,
+          "saved": 33,
+          "union": 33
+        },
+        {
+          "frame": 15,
+          "id": 7,
+          "intersection": 101,
+          "proxy": 101,
+          "saved": 101,
+          "union": 101
+        }
+      ],
+      "exact": 18,
+      "frames": 16,
+      "max_proxy_mae": 0.010735445655882359,
+      "median_iou": 0.9950969788737472,
+      "missed": 0,
+      "object_frames": 60,
+      "pooled_iou": 0.9928660049627791,
+      "proxy_mae": [
+        0.0089771943166852,
+        0.009409989230334759,
+        0.009755443781614304,
+        0.009597895666956902,
+        0.009550848975777626,
+        0.009502765722572803,
+        0.00934379082173109,
+        0.009353897534310818,
+        0.010435936972498894,
+        0.010681958869099617,
+        0.010524507611989975,
+        0.010664825327694416,
+        0.010467403568327427,
+        0.010735445655882359,
+        0.010554801672697067,
+        0.010615106672048569
+      ],
+      "rollout": "r00002",
+      "sha256": {
+        "cameras.json": "61bd9c910b51f67822e1fe63eafed75f1b7d56a0af816f4b6a24312a42e4c261",
+        "proxy.mp4": "7dc7514112842f4be92f8ccf8fae0b690d979d3a0a2c544349bac2e34347bcaa",
+        "render_meta.json": "0ed31687fa00088d4ae5a7f21020805c356547c36d0e0fbf7673220ce0a0afbc",
+        "rollout.npz": "0c9ba445fd311aea7e8d42321b9c55ddd5e7c59e567f24301d4274b6ed840d56",
+        "seg.npz": "b52b4d2918c131e37b912034a191276293d087fc20728e648ef420f33d00b6a7"
+      },
+      "spurious": 0,
+      "worst_iou": 0.8
+    },
+    {
+      "counts": [
+        {
+          "frame": 0,
+          "id": 0,
+          "intersection": 2,
+          "proxy": 2,
+          "saved": 2,
+          "union": 2
+        },
+        {
+          "frame": 0,
+          "id": 3,
+          "intersection": 118,
+          "proxy": 121,
+          "saved": 118,
+          "union": 121
+        },
+        {
+          "frame": 0,
+          "id": 4,
+          "intersection": 633,
+          "proxy": 635,
+          "saved": 638,
+          "union": 640
+        },
+        {
+          "frame": 0,
+          "id": 5,
+          "intersection": 345,
+          "proxy": 345,
+          "saved": 346,
+          "union": 346
+        },
+        {
+          "frame": 0,
+          "id": 6,
+          "intersection": 17,
+          "proxy": 18,
+          "saved": 17,
+          "union": 18
+        },
+        {
+          "frame": 1,
+          "id": 0,
+          "intersection": 2,
+          "proxy": 2,
+          "saved": 2,
+          "union": 2
+        },
+        {
+          "frame": 1,
+          "id": 3,
+          "intersection": 156,
+          "proxy": 158,
+          "saved": 156,
+          "union": 158
+        },
+        {
+          "frame": 1,
+          "id": 4,
+          "intersection": 872,
+          "proxy": 873,
+          "saved": 873,
+          "union": 874
+        },
+        {
+          "frame": 1,
+          "id": 5,
+          "intersection": 64,
+          "proxy": 64,
+          "saved": 65,
+          "union": 65
+        },
+        {
+          "frame": 1,
+          "id": 6,
+          "intersection": 15,
+          "proxy": 15,
+          "saved": 15,
+          "union": 15
+        },
+        {
+          "frame": 2,
+          "id": 0,
+          "intersection": 2,
+          "proxy": 2,
+          "saved": 2,
+          "union": 2
+        },
+        {
+          "frame": 2,
+          "id": 3,
+          "intersection": 38,
+          "proxy": 39,
+          "saved": 38,
+          "union": 39
+        },
+        {
+          "frame": 2,
+          "id": 4,
+          "intersection": 1034,
+          "proxy": 1039,
+          "saved": 1036,
+          "union": 1041
+        },
+        {
+          "frame": 2,
+          "id": 6,
+          "intersection": 18,
+          "proxy": 18,
+          "saved": 18,
+          "union": 18
+        },
+        {
+          "frame": 3,
+          "id": 0,
+          "intersection": 1,
+          "proxy": 1,
+          "saved": 1,
+          "union": 1
+        },
+        {
+          "frame": 3,
+          "id": 4,
+          "intersection": 1235,
+          "proxy": 1238,
+          "saved": 1237,
+          "union": 1240
+        },
+        {
+          "frame": 3,
+          "id": 6,
+          "intersection": 17,
+          "proxy": 17,
+          "saved": 18,
+          "union": 18
+        },
+        {
+          "frame": 4,
+          "id": 1,
+          "intersection": 79,
+          "proxy": 79,
+          "saved": 80,
+          "union": 80
+        },
+        {
+          "frame": 4,
+          "id": 4,
+          "intersection": 1290,
+          "proxy": 1295,
+          "saved": 1294,
+          "union": 1299
+        },
+        {
+          "frame": 4,
+          "id": 6,
+          "intersection": 18,
+          "proxy": 18,
+          "saved": 19,
+          "union": 19
+        },
+        {
+          "frame": 5,
+          "id": 1,
+          "intersection": 50,
+          "proxy": 50,
+          "saved": 51,
+          "union": 51
+        },
+        {
+          "frame": 5,
+          "id": 4,
+          "intersection": 1498,
+          "proxy": 1500,
+          "saved": 1506,
+          "union": 1508
+        },
+        {
+          "frame": 5,
+          "id": 6,
+          "intersection": 14,
+          "proxy": 15,
+          "saved": 14,
+          "union": 15
+        },
+        {
+          "frame": 6,
+          "id": 1,
+          "intersection": 29,
+          "proxy": 29,
+          "saved": 29,
+          "union": 29
+        },
+        {
+          "frame": 6,
+          "id": 4,
+          "intersection": 1668,
+          "proxy": 1674,
+          "saved": 1672,
+          "union": 1678
+        },
+        {
+          "frame": 6,
+          "id": 6,
+          "intersection": 8,
+          "proxy": 8,
+          "saved": 8,
+          "union": 8
+        },
+        {
+          "frame": 7,
+          "id": 1,
+          "intersection": 29,
+          "proxy": 29,
+          "saved": 29,
+          "union": 29
+        },
+        {
+          "frame": 7,
+          "id": 4,
+          "intersection": 1668,
+          "proxy": 1674,
+          "saved": 1672,
+          "union": 1678
+        },
+        {
+          "frame": 7,
+          "id": 6,
+          "intersection": 8,
+          "proxy": 8,
+          "saved": 8,
+          "union": 8
+        },
+        {
+          "frame": 8,
+          "id": 1,
+          "intersection": 147,
+          "proxy": 147,
+          "saved": 147,
+          "union": 147
+        },
+        {
+          "frame": 8,
+          "id": 4,
+          "intersection": 1645,
+          "proxy": 1656,
+          "saved": 1647,
+          "union": 1658
+        },
+        {
+          "frame": 9,
+          "id": 1,
+          "intersection": 255,
+          "proxy": 256,
+          "saved": 256,
+          "union": 257
+        },
+        {
+          "frame": 9,
+          "id": 4,
+          "intersection": 1521,
+          "proxy": 1526,
+          "saved": 1524,
+          "union": 1529
+        },
+        {
+          "frame": 10,
+          "id": 1,
+          "intersection": 343,
+          "proxy": 344,
+          "saved": 343,
+          "union": 344
+        },
+        {
+          "frame": 10,
+          "id": 4,
+          "intersection": 1363,
+          "proxy": 1365,
+          "saved": 1363,
+          "union": 1365
+        },
+        {
+          "frame": 11,
+          "id": 1,
+          "intersection": 382,
+          "proxy": 382,
+          "saved": 383,
+          "union": 383
+        },
+        {
+          "frame": 11,
+          "id": 4,
+          "intersection": 1205,
+          "proxy": 1208,
+          "saved": 1205,
+          "union": 1208
+        },
+        {
+          "frame": 12,
+          "id": 1,
+          "intersection": 336,
+          "proxy": 338,
+          "saved": 339,
+          "union": 341
+        },
+        {
+          "frame": 12,
+          "id": 4,
+          "intersection": 1064,
+          "proxy": 1068,
+          "saved": 1064,
+          "union": 1068
+        },
+        {
+          "frame": 13,
+          "id": 1,
+          "intersection": 298,
+          "proxy": 303,
+          "saved": 300,
+          "union": 305
+        },
+        {
+          "frame": 13,
+          "id": 4,
+          "intersection": 934,
+          "proxy": 942,
+          "saved": 934,
+          "union": 942
+        },
+        {
+          "frame": 14,
+          "id": 1,
+          "intersection": 304,
+          "proxy": 305,
+          "saved": 305,
+          "union": 306
+        },
+        {
+          "frame": 14,
+          "id": 4,
+          "intersection": 864,
+          "proxy": 868,
+          "saved": 865,
+          "union": 869
+        },
+        {
+          "frame": 15,
+          "id": 1,
+          "intersection": 339,
+          "proxy": 339,
+          "saved": 341,
+          "union": 341
+        },
+        {
+          "frame": 15,
+          "id": 4,
+          "intersection": 1037,
+          "proxy": 1045,
+          "saved": 1037,
+          "union": 1045
+        }
+      ],
+      "exact": 11,
+      "frames": 16,
+      "max_proxy_mae": 0.008324895985424519,
+      "median_iou": 0.9940405244338498,
+      "missed": 0,
+      "object_frames": 45,
+      "pooled_iou": 0.9937256598874946,
+      "proxy_mae": [
+        0.008288820274174213,
+        0.008324895985424519,
+        0.007800704799592495,
+        0.007611080072820187,
+        0.008165763691067696,
+        0.007901770062744617,
+        0.007648623548448086,
+        0.007647612132132053,
+        0.007403997238725424,
+        0.007439484354108572,
+        0.007477260194718838,
+        0.00806447397917509,
+        0.007836533710360527,
+        0.007692317012697458,
+        0.0075068227015435696,
+        0.007763187866657972
+      ],
+      "rollout": "r00003",
+      "sha256": {
+        "cameras.json": "19eedd84fdbcb28c3da55baca21bc8dba428cdc27860ab19ac227da43718affd",
+        "proxy.mp4": "78161edfc8cd8d324cdcf7f3a30f8decde20052f1fe20f67e04725a840995847",
+        "render_meta.json": "0ed31687fa00088d4ae5a7f21020805c356547c36d0e0fbf7673220ce0a0afbc",
+        "rollout.npz": "117e93e61c8b2968529f6fd813de0838d9ebce174972986fc7cd0f2ccbfc19ad",
+        "seg.npz": "f92af6d07f30db5a205db657ce134f399cb931c1216be2f687db01daccef1464"
+      },
+      "spurious": 0,
+      "worst_iou": 0.9333333333333333
+    }
+  ],
+  "scene": "simroom",
+  "schema": "world2.silhouette-review/1",
+  "sha256": {
+    "scene_program.json": "d24d5e70e9db3f4fabc8b8470fe09a8f7f53490a4e13a024781f4775784f329e",
+    "splats.pt": "329b904888541b560a373992217ffe3c01ac5c40e9d6298778188a0bcab90dfe"
+  },
+  "spacing": 0.2,
+  "spurious": 0,
+  "worst_iou": 0.8
+}

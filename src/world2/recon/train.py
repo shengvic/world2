@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Mapping
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,7 @@ class ReconConfig(BaseModel):
     downscale: float = 1.0
     max_image_side: int = 1024
     backend: str = "auto"  # auto | gsplat | cpu
+    ordered_gradients: bool = False
     seed: int = 0
     background: list[float] = [0.0, 0.0, 0.0]
 
@@ -185,7 +187,8 @@ def _restore_gsplat_training(
 ) -> dict[str, Any]:
     if not training or training.get("version") != 1:
         raise ValueError("GPU checkpoint lacks resumable training state; use a fresh output directory")
-    if training["config"] != cfg.model_dump(exclude={"checkpoint_every", "log_every"}):
+    # Checkpoints predating ordered reductions always used the standard rasterizer.
+    if {"ordered_gradients": False, **training["config"]} != cfg.model_dump(exclude={"checkpoint_every", "log_every"}):
         raise ValueError("GPU checkpoint config changed; use a fresh output directory")
     for name, opt in optimizers.items():
         opt.load_state_dict(training["optimizers"][name])
@@ -202,8 +205,23 @@ def train_gsplat(
 ) -> GaussianSet:
     """gsplat training with the MCMC strategy (CUDA). Checkpoints every ``checkpoint_every`` steps
     and on budget exhaustion; restores optimizer, schedule, strategy and RNG state."""
+    # SSIM uses depthwise convolutions. Their input gradients must also be reproducible.
+    flags = (
+        torch.backends.cudnn.flags(enabled=True, benchmark=False, deterministic=True)
+        if cfg.ordered_gradients
+        else nullcontext()
+    )
+    with flags:
+        return _train_gsplat(cfg, ds, init, run_dir, budget)
+
+
+def _train_gsplat(
+    cfg: ReconConfig, ds: ColmapDataset, init: GaussianSet, run_dir: Path, budget: TimeBudget | None
+) -> GaussianSet:
     from gsplat import rasterization  # type: ignore[import-not-found]
     from gsplat.strategy import MCMCStrategy  # type: ignore[import-not-found]
+
+    from world2.recon.ordered import OrderedSampling, ordered_rasterization
 
     budget = budget or TimeBudget.unlimited()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -283,7 +301,7 @@ def train_gsplat(
         colors = torch.cat([params["sh0"], params["shN"]], 1)
         viewmat = torch.as_tensor(cam.viewmat, dtype=torch.float32, device=dev)[None]
         K = torch.as_tensor(cam.K, dtype=torch.float32, device=dev)[None]
-        renders, alphas, info = rasterization(
+        raster_args = (
             params["means"],
             params["quats"],
             torch.exp(params["scales"]),
@@ -293,10 +311,11 @@ def train_gsplat(
             K,
             cam.w,
             cam.h,
-            sh_degree=sh_deg,
-            packed=False,
-            render_mode="RGB",
         )
+        if cfg.ordered_gradients:
+            renders, alphas, info = ordered_rasterization(*raster_args, sh_degree=sh_deg)
+        else:
+            renders, alphas, info = rasterization(*raster_args, sh_degree=sh_deg, packed=False, render_mode="RGB")
         # background composited here, not through gsplat's ``backgrounds=`` (see render.backend)
         render = renders[0] + (1.0 - alphas[0]) * bg[0]
         loss = photometric_loss(render, target, cfg.ssim_weight)
@@ -311,7 +330,9 @@ def train_gsplat(
         for o in optimizers.values():
             o.step()
             o.zero_grad(set_to_none=True)
-        strategy.step_post_backward(params, optimizers, state, step, info, lr=means_sched.get_last_lr()[0])
+        sampling = OrderedSampling() if cfg.ordered_gradients and step % cfg.refine_every == 0 else nullcontext()
+        with sampling:
+            strategy.step_post_backward(params, optimizers, state, step, info, lr=means_sched.get_last_lr()[0])
         means_sched.step()
         completed = step + 1
         if (step + 1) % cfg.log_every == 0:

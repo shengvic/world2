@@ -4,6 +4,8 @@ blocked head's AUROC / precision / recall on held-out windows."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -116,22 +118,32 @@ def losses(
     }
 
 
+@contextmanager
+def _evaluating(model: ActionConditionedPredictor) -> Iterator[None]:
+    """Validation runs during training and before planning. Return the predictor in its caller's mode."""
+    training = model.training
+    model.eval()
+    try:
+        yield
+    finally:
+        model.train(training)
+
+
 @torch.no_grad()
 def horizon_curve(
     model: ActionConditionedPredictor, loader: DataLoader[Any], context: int, horizon: int, device: str
 ) -> dict[str, Any]:
-    model.eval()
     err = torch.zeros(horizon)
     base = torch.zeros(horizon)
     n = 0
-    for z, a, _p, _b in loader:
-        z, a = z.to(device), a.to(device)
-        pred = model.rollout(z[:, :context], a[:, : context + horizon - 1])
-        target = z[:, context : context + horizon]
-        err += (pred - target).abs().mean(dim=(0, 2, 3)).cpu()
-        base += (copy_last_baseline(z[:, :context], horizon) - target).abs().mean(dim=(0, 2, 3)).cpu()
-        n += 1
-    model.train()
+    with _evaluating(model):
+        for z, a, _p, _b in loader:
+            z, a = z.to(device), a.to(device)
+            pred = model.rollout(z[:, :context], a[:, : context + horizon - 1])
+            target = z[:, context : context + horizon]
+            err += (pred - target).abs().mean(dim=(0, 2, 3)).cpu()
+            base += (copy_last_baseline(z[:, :context], horizon) - target).abs().mean(dim=(0, 2, 3)).cpu()
+            n += 1
     err /= max(n, 1)
     base /= max(n, 1)
     return {
@@ -151,22 +163,21 @@ def pose_curve(
     (the error of predicting no motion), the trivial baseline."""
     if model.pose_head is None:
         return {"available": False}
-    model.eval()
     pos = torch.zeros(horizon)
     yaw = torch.zeros(horizon)
     moved = torch.zeros(horizon)
     n = 0
-    for z, a, p, _b in loader:
-        z, a, p = z.to(device), a.to(device), p.to(device)
-        _pred, pose = model.rollout_with_pose(z[:, :context], a[:, : context + horizon - 1])
-        assert pose is not None
-        target = p[:, context : context + horizon]
-        e_pos, e_yaw = pose_errors(pose, target)
-        pos += e_pos.mean(0).cpu()
-        yaw += e_yaw.mean(0).cpu()
-        moved += target[..., :2].norm(dim=-1).mean(0).cpu()
-        n += 1
-    model.train()
+    with _evaluating(model):
+        for z, a, p, _b in loader:
+            z, a, p = z.to(device), a.to(device), p.to(device)
+            _pred, pose = model.rollout_with_pose(z[:, :context], a[:, : context + horizon - 1])
+            assert pose is not None
+            target = p[:, context : context + horizon]
+            e_pos, e_yaw = pose_errors(pose, target)
+            pos += e_pos.mean(0).cpu()
+            yaw += e_yaw.mean(0).cpu()
+            moved += target[..., :2].norm(dim=-1).mean(0).cpu()
+            n += 1
     k = max(n, 1)
     return {
         "available": True,
@@ -210,22 +221,21 @@ def blocked_curve(
     per horizon step. Labels are binarised at 0.5 (a step is blocked when most of its frames were)."""
     if model.blocked_head is None:
         return {"available": False}
-    model.eval()
     probs: list[np.ndarray] = []
     labels: list[np.ndarray] = []
     tf_probs: list[np.ndarray] = []
     tf_labels: list[np.ndarray] = []
-    for z, a, _p, b in loader:
-        z, a, b = z.to(device), a.to(device), b.to(device)
-        _pred, _pose, logit = model.rollout_heads(z[:, :context], a[:, : context + horizon - 1])
-        assert logit is not None
-        probs.append(torch.sigmoid(logit).cpu().numpy())
-        labels.append(b[:, context - 1 : context - 1 + horizon].cpu().numpy())
-        _pred, _pose, tf_logit = model.forward_heads(z[:, :-1], a[:, :-1])
-        assert tf_logit is not None
-        tf_probs.append(torch.sigmoid(tf_logit).cpu().numpy())
-        tf_labels.append(b[:, :-1].cpu().numpy())
-    model.train()
+    with _evaluating(model):
+        for z, a, _p, b in loader:
+            z, a, b = z.to(device), a.to(device), b.to(device)
+            _pred, _pose, logit = model.rollout_heads(z[:, :context], a[:, : context + horizon - 1])
+            assert logit is not None
+            probs.append(torch.sigmoid(logit).cpu().numpy())
+            labels.append(b[:, context - 1 : context - 1 + horizon].cpu().numpy())
+            _pred, _pose, tf_logit = model.forward_heads(z[:, :-1], a[:, :-1])
+            assert tf_logit is not None
+            tf_probs.append(torch.sigmoid(tf_logit).cpu().numpy())
+            tf_labels.append(b[:, :-1].cpu().numpy())
     if not probs:
         return {"available": False}
     pr, lb = np.concatenate(probs, 0), np.concatenate(labels, 0)

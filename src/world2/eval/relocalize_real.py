@@ -1,5 +1,5 @@
-"""Re-localisation on real photos (S4 §6.7): the planar search of ``relocalize`` (ADR-014), run from a start
-moved off a held-out frame's COLMAP pose, against that frame's real image, with the splat as the map.
+"""Re-localisation on real photos (S4 §6.7). Search a planar start against a held-out image
+with a splat map, using depth matches (ADR-059) or the original photometric grid (ADR-014).
 
 Three arms run on the same frames and the same start offsets:
 
@@ -23,13 +23,17 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from world2.common.camera import Camera
+from world2.eval.depth_matches import DepthSearch, features, propose
 from world2.eval.gates import sha256_file
-from world2.eval.relocalize import RelocConfig, relocalize
+from world2.eval.relocalize import RelocConfig, photometric_score, relocalize
+
+if TYPE_CHECKING:
+    from world2.render.backend import RenderOutput
 
 SCHEMA = "world2.real-reloc/1"
 PROGRESS_SCHEMA = "world2.real-reloc-progress/2"
@@ -43,6 +47,7 @@ ARMS = ("real", "control_rendered", "control_no_offset")
 ONE_STEP_M, ONE_STEP_DEG = 0.1, 5.0  # the resolution of the default search (a third of 0.3 m / 15°)
 
 Frame = tuple[str, np.ndarray, Camera]
+DEPTH_SEARCH = DepthSearch()
 
 
 @dataclass(frozen=True)
@@ -55,6 +60,28 @@ class RealRelocConfig:
     fine_xy_m: float = 0.1
     fine_yaw_deg: float = 5.0
     gain_offset: bool = False  # fit every observed image to the reference render (gain and offset per channel)
+    search: str = "grid"
+
+
+def validation_indices(n: int, max_frames: int, *, exclude_evenly_spaced: int = 0) -> list[int]:
+    """Apply the original evenly spaced draw to the remaining validation frames.
+
+    Excluding the size of a previous draw reserves a disjoint check on the same split.
+    Indices in both records refer to the original split.
+    """
+    if type(exclude_evenly_spaced) is not int or exclude_evenly_spaced < 0:
+        raise ValueError("exclude_evenly_spaced must be a non-negative frame count")
+
+    def draw(pool: list[int], count: int) -> list[int]:
+        if 0 < count < len(pool):
+            return [pool[int(i)] for i in np.linspace(0, len(pool) - 1, count).round()]
+        return pool
+
+    pool = list(range(n))
+    if exclude_evenly_spaced:
+        excluded = set(draw(pool, exclude_evenly_spaced))
+        pool = [i for i in pool if i not in excluded]
+    return draw(pool, max_frames)
 
 
 def planar_pose(cam: Camera) -> np.ndarray:
@@ -124,10 +151,105 @@ def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def record_config(cfg: RealRelocConfig) -> dict[str, Any]:
-    """The ``config`` of the record: ``cfg`` with the coarse and (if on) the fine search settings."""
+    """Record only active settings. Keep the original grid checkpoint key compatible."""
+    settings = asdict(cfg)
+    if cfg.search == "sift_depth":
+        if cfg.gain_offset:
+            raise ValueError("sift_depth cannot use gain_offset fitted to the reference render")
+        for k in ("fine", "fine_xy_m", "fine_yaw_deg"):
+            del settings[k]
+        return {**settings, "sift_depth": asdict(DEPTH_SEARCH)}
+    if cfg.search != "grid":
+        raise ValueError(f"unknown real-photo search {cfg.search!r}")
+    del settings["search"]
     coarse = RelocConfig()
     fine = RelocConfig(xy_m=cfg.fine_xy_m, yaw_deg=cfg.fine_yaw_deg) if cfg.fine else None
-    return {**asdict(cfg), "reloc": asdict(coarse), "reloc_fine": asdict(fine) if fine else None}
+    return {**settings, "reloc": asdict(coarse), "reloc_fine": asdict(fine) if fine else None}
+
+
+def _rgb(view: np.ndarray | RenderOutput) -> np.ndarray:
+    return view if isinstance(view, np.ndarray) else np.clip(view.rgb, 0.0, 1.0)
+
+
+def localize_depth(
+    observed: np.ndarray, start: Camera, render: Callable[[Camera], np.ndarray | RenderOutput]
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Refit correspondences after each accepted move. Score a fresh render against the observation.
+
+    Only the starting camera is supplied, even when the observation itself is a rendered control.
+    The start remains a valid answer if matches run out or an update fails verification.
+    """
+    cfg = DEPTH_SEARCH
+    origin = planar_pose(start)
+    shift = np.zeros(3)
+    renders, accepted, retries = 0, 0, 0
+    trace: list[dict[str, int]] = []
+
+    def draw(cam: Camera) -> RenderOutput:
+        nonlocal renders
+        view = render(cam)
+        if isinstance(view, np.ndarray):
+            raise ValueError("sift_depth requires a map render with RGB, depth and alpha")
+        renders += 1
+        return view
+
+    current = draw(start)
+    initial = score = photometric_score(observed, _rgb(current))
+    target = features(observed, cfg)
+
+    def fit(at: np.ndarray, view: RenderOutput) -> tuple[float, np.ndarray, RenderOutput] | None:
+        assert target is not None
+        proposal, pairs, inliers = propose(pose_from_planar(origin + at, start), view, target, at, cfg)
+        trace.append({"matches": pairs, "inliers": inliers})
+        if proposal is None:
+            return None
+        proposed_view = draw(pose_from_planar(origin + proposal, start))
+        new_score = photometric_score(observed, _rgb(proposed_view))
+        return new_score, proposal, proposed_view
+
+    def needs_retry(first: tuple[float, np.ndarray, RenderOutput] | None) -> bool:
+        if first is None:
+            return True
+        cost, proposal, _ = first
+        if cost == 0.0 or cost >= initial * (1 - cfg.min_gain):
+            return False
+        # A good yaw correction can hide almost no translation. A large translation
+        # can also fit the wrong surface when only a few matches agree. For either
+        # ambiguity, let the original solution compete with independent map views.
+        travel = float(np.linalg.norm(proposal[:2]))
+        return (
+            2 * trace[0]["inliers"] < trace[0]["matches"]
+            or travel < cfg.retry_near_fraction * cfg.xy_m
+            or travel >= cfg.xy_m
+            or math.isclose(travel, cfg.xy_m)
+        )
+
+    for step in range(cfg.iterations):
+        if target is None or score == 0.0:
+            break
+        best = fit(shift, current)
+        if step == 0 and trace[0]["matches"] and needs_retry(best):
+            # A nearby map view can reveal additional matches. Only a verified fit can move
+            # the camera. Every fit uses the same bounds relative to the original start.
+            d = cfg.retry_xy_m
+            for dx, dy in ((d, 0.0), (-d, 0.0), (0.0, d), (0.0, -d)):
+                retries += 1
+                probe = np.array([dx, dy, 0.0])
+                trial = fit(probe, draw(pose_from_planar(origin + probe, start)))
+                if trial is not None and (best is None or trial[0] < best[0]):
+                    best = trial
+        if best is None or not best[0] < score * (1 - cfg.min_gain):
+            break
+        score, shift, current = best
+        accepted += 1
+    return origin + shift, {
+        "n_renders": renders,
+        "accepted": accepted,
+        "retries": retries,
+        "initial_score": initial,
+        "final_score": score,
+        "trace": trace,
+    }
 
 
 def _arm_summaries(rows: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
@@ -140,14 +262,14 @@ def _arm_summaries(rows: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
 
 def run_real_reloc(
     frames: list[Frame],
-    render: Callable[[Camera], np.ndarray],
+    render: Callable[[Camera], np.ndarray | RenderOutput],
     cfg: RealRelocConfig | None = None,
     should_stop: Callable[[], bool] | None = None,
     done: Mapping[str, Mapping[str, Any]] | None = None,
     on_frame: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """The three arms on ``frames`` (name, image, reference camera); ``render(camera)`` is the splat's RGB at a
-    camera, the same size as the images. Returns the ``world2.real-reloc/1`` record.
+    """The three arms on ``frames`` (name, image, reference camera). The render is the same size as the
+    image. The grid also accepts RGB alone. Returns the ``world2.real-reloc/1`` record.
 
     The frames run one after another. ``should_stop()`` (the stage's time budget) is asked before each frame that
     still has to run; once it answers yes no further frame starts. ``done`` is a checkpoint of an earlier run on
@@ -163,8 +285,8 @@ def run_real_reloc(
     cfg = cfg or RealRelocConfig()
     started = time.perf_counter()
     config = record_config(cfg)
-    coarse = RelocConfig(**config["reloc"])
-    fine = RelocConfig(**config["reloc_fine"]) if config["reloc_fine"] else None
+    coarse = RelocConfig(**config["reloc"]) if config.get("reloc") else None
+    fine = RelocConfig(**config["reloc_fine"]) if config.get("reloc_fine") else None
     out: dict[str, Any] = {
         "schema": SCHEMA,
         "status": "ok",
@@ -190,10 +312,10 @@ def run_real_reloc(
             stopped = True
             continue
         ref_p = planar_pose(ref)
-        rendered_ref = np.asarray(render(ref))
+        rendered_ref = _rgb(render(ref))
 
         def render_planar(p: np.ndarray, ref: Camera = ref) -> np.ndarray:
-            return render(pose_from_planar(p, ref))
+            return _rgb(render(pose_from_planar(p, ref)))
 
         frame_rows: dict[str, dict[str, Any]] = {}
         for arm in ARMS:
@@ -201,17 +323,23 @@ def run_real_reloc(
             if cfg.gain_offset:
                 observed = fit_gain_offset(observed, rendered_ref)
             start = ref_p if arm == "control_no_offset" else ref_p + off
-            pose, rec = relocalize(observed, start, render_planar, coarse)
-            n_renders = int(rec["n_renders"])
-            if fine is not None:
-                pose, rec = relocalize(observed, pose, render_planar, fine)
-                n_renders += int(rec["n_renders"])
+            if cfg.search == "sift_depth":
+                pose, rec = localize_depth(observed, pose_from_planar(start, ref), render)
+                n_renders = int(rec["n_renders"])
+            else:
+                pose, rec = relocalize(observed, start, render_planar, coarse)
+                n_renders = int(rec["n_renders"])
+                if fine is not None:
+                    pose, rec = relocalize(observed, pose, render_planar, fine)
+                    n_renders += int(rec["n_renders"])
             m, deg = planar_error(pose, ref_p)
             start_m, start_deg = planar_error(start, ref_p)
             frame_rows[arm] = {
                 "name": name, "position_m": m, "rotation_deg": deg,
                 "start_position_m": start_m, "start_rotation_deg": start_deg, "n_renders": n_renders,
             }  # fmt: skip
+            if cfg.search == "sift_depth":
+                frame_rows[arm]["alignment"] = {k: v for k, v in rec.items() if k != "n_renders"}
         checkpoint[str(i)] = {"name": name, "rows": frame_rows}
         if on_frame is not None:
             on_frame(checkpoint)

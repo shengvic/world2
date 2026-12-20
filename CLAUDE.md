@@ -10,17 +10,89 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 
 ## Current phase
 
-**Last updated** — 2026-12-17 (ADR-055: the repository may be public; no release is)
+**Last updated** — 2026-12-19 (clean benchmark reports and ADR-065)
+
+- **Integration.** Local `make check-record` (1821 passed, 3 deselected) and [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556)
+  cover `03414bbc591b`, including Python 3.11, 3.13 and the viewer. Room has 24 binding
+  passes, Garden 22 and SimRoom three. All three await the shared owner silhouette decision.
+  The later report commit records the tested revision. Always refresh M0 for a new HEAD.
+- **S6 Sprint 1.** [Synthetic extraction](docs/specs/S6-360-footage.md#63-cutting-views)
+  passed. `world2 cut-views` writes private crops, masks and source identities. `--verify`
+  replays them. Keep spherical training blocked until source-level splits, downstream masks
+  and shared poses are ready. No real walk was rehearsed.
+
+- **Garden.** The [private T4 checks](docs/results/mipnerf360_garden.verification.md) passed
+  on the normal Garden settings. The independent interruption gap was 0.05946 dB and
+  the largest ADR-023 gap was 0.03992 dB. The 1,000 × 64 workload on the original proxy v2
+  used 1.40491 GPU-hours. The updated Garden report has 22 binding passes, zero failures,
+  one pending shared silhouette review and one depth exception. Keep the GPU job source
+  snapshot separate from the commit of the acceptance report. The original
+  recon v1 approval stands. Keep the new PLY review pending.
+
+- **SimRoom.** The [new direct evidence](docs/results/simroom.md) has median IoU 0.992 on
+  64 saved frames, zero missing or extra masks, 8/8 objects recovered and all 1,000 object
+  samples correctly assigned. The [diagnostics](docs/results/simroom.surfaces-comparison.json)
+  also retain one extra pixel on the original poses. Only SimRoom uses signed face normals.
+  Cached rollouts and downstream features track the actual input tensors. Preserve the prior
+  acceptance archive. ADR-051 requires owner review of the new direct file. The new PLY
+  review also stays pending.
 
 - **Capture priority (ADR-052).** Start with managed 360°, then guided phone capture.
   The owner accepted ADR-053 on 2026-12-16 ([ADR-054](memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)).
   Keep the second room and viewer variants on hold pending an independent comparison
   of original v3 object 20 (date: owner to set) and an owner decision. Preserve the closed
-  campaign. No new recording, transfer, GPU run or spending is authorized.
+  campaign. The owner separately requested r1217, r1218 and t1218 on the same clips.
 - **Compute preference (owner, 2026-12-15).** Use private Kaggle jobs for heavy work, with
   free T4 for GPU stages and CPU workers for large CPU runs. Keep the M1 Pro for orchestration,
   focused checks and [lightweight review](docs/runbooks/kaggle-run.md#review-a-completed-run-on-a-busy-mac).
   S5-A10 still measures regular Chrome on this Mac. The completed campaign stays closed.
+- **2026-12-18 guided planning (ADR-060 to ADR-062).** The [paired test and full t1218 run](docs/results/living_room.t1218.md)
+  reached 20/20 on the original r1218 panel and on the fresh T4 reconstruction.
+  Only `living_room` enables `jepa_plan_eval.route_guidance`. It uses the known start
+  and issued commands to constrain the first action before CEM scoring. Direct steering
+  also reached 20/20 in fewer commands. Keep C3 B (0.005, ADR-054 D2) explicit.
+  COLMAP registered 551/610 frames. Median IoU was 0.58958 at fit and export.
+  CLIP named 9/72 objects. All 33 outputs verified. Binding counts were 21 passes, no
+  failures, two pending reviews and one exception. Keep the new PLY review pending.
+  The shared silhouette review stays open. Preserve the archived reports. The separate
+  photo retry check reached both limits on 40/40 paired and 27/29 remaining t1218 views.
+  Metric functions restore predictor mode on exit. Verify both sides of a paired
+  comparison use the same mode and attention settings. The standard unguided stage
+  preserves S2's unfused attention for its critic and planning calls. The separate
+  [three-stage repeat](docs/results/living_room.t1218.md#repeating-the-corrected-stages)
+  matched all 512 evaluation-mode commands. All four variants again reached 20/20.
+- **2026-12-18 real photos (ADR-059).** The [r1218 replay](docs/results/living_room.localization.md)
+  found repeated direction changes on goals 3, 4 and 18, even with true poses.
+  That planner reached 17/20. Turning first reached 20/20 in the A* diagnostic.
+  Only `living_room` selects `reloc_real.search: sift_depth`. The private T4 check
+  passed both logged limits on the same 40 photos and on the other 31 separately.
+  These are local corrections relative to COLMAP in one capture. Keep PLY review pending.
+- **2026-12-18 full S4 run (ADR-058).** The [r1218 comparison](docs/results/living_room.r1218.md)
+  uses one panel for all four planner variants. Enabling `jepa_plan_eval.fill_missing_goals`
+  on `living_room` brought both corrected r1217 draws from 18/20 to 20/20. The fresh T4
+  proxy had 20 distinct starts and destinations on the first draw. The planner completed
+  all 20 and reached 17 with C3 B (0.005, ADR-054 D2). The default cut admitted no pair.
+  Restart gaps were zero, both IoUs were 0.57560 and CLIP named 14/80. All 33 outputs
+  verified. The comparison has 21 binding passes, zero failures, two pending reviews
+  and one exception. Keep the r1218 PLY review pending. The shared silhouette review
+  stays open. Preserve all previous reports, evidence maps and attestations.
+- **2026-12-18 floor check (ADR-057).** The [r1217 component replay](docs/results/living_room.floor.md)
+  enabled `proxy.verify_floor_candidate` for `living_room` only. The private Kaggle CPU proxy
+  scored 0.55996 at fit and export. CLIP named 13/82. Two IDs shared all crops. Both corrected
+  proxies sampled 18/20 under C3 B (0.005, ADR-054 D2). The 50-attempt cap exhausted two
+  requests. Those measurements keep the original sampler. No learning or
+  driving results transfer to the corrected geometry.
+- **2026-12-17 full S4 run.** The owner requested [r1217](docs/results/living_room.r1217.md)
+  on private Kaggle T4 with both phone fixes. All ten stages and the isolated workload
+  finished. Five receipts and 33 declared outputs verified. The new solve registered
+  549/610. Restart gaps were zero. Both median IoUs were 0.49959545 and 0/19 objects
+  were named. Both gates failed. C3 B (0.005, ADR-054 D2) reached 20/20 in a single
+  0.88 m² region. That result belongs to the original high floor.
+  Keep the new PLY review pending and all earlier evidence separate.
+- **2026-12-17 checks (ADR-056).** The [phone repairs](docs/results/living_room.repair.md)
+  cleared restart quality and mask IoU on the second capture solve through proxy. T4 gaps were
+  zero. Median fit and export were both 0.53420 on the new reconstruction. Keep the new PLY
+  pending and both prior reports intact. The private diagnostic runs are complete.
 - **2026-12-15 update.** [Current verification record](docs/runbooks/living-room-verification.md).
   The single private campaign `f1214` finished. All five receipts and 33 declared outputs verified.
   The frozen phone chain reached 14/20 goals on C3 B. Throughput passed at 1.623 allocated GPU-hours.
@@ -33,8 +105,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   The room split for `M5.lpips` is `rollout`. The earlier session summaries below describe their own runs.
 - **Audited baseline (S1 built, 2026-11-16; not accepted):** the gate register `configs/gates.yaml` and
   `world2 acceptance` give one report per scene, `docs/results/<scene>.acceptance.json`; the README scoreboard and the
-  results-page gate blocks are generated from them (`make docs-check`). The three S1 reports were
-  re-scored on 2026-12-14 at `1f834eb` with working-tree changes. All three scenes read
+  results-page gate blocks are generated from them (`make docs-check`). A previous review
+  on 2026-12-14 at `1f834eb` included working-tree changes. Those archived results read
   `pending`: room 23 pass · 0 fail · 2 pending · 2 exception · 5 not in scope (the S4 gates; its page is built from
   the clean eval kernel `shengruan/world2-eval-mipnerf360-room-clean` v3, which mounts `refiner_probe`;
   `M6.report_regenerated` passes; 7 logged gates: `M4.blocked_auroc` passes, `M4.blocked_motion` is pending,
@@ -42,15 +114,15 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   pending · 1 exception · 13 not in scope (no refiner, no edit stage, no blocked-motion evaluation, no S4 gate; the
   logged `M2.settle_displacement` passes); simroom 3 pass · 1 pending · 1 exception · 34 not in scope. Exceptions:
   `M1.resume_psnr` (ADR-023, shared-prefix, 0.0746 dB vs default 0.1535 dB) and `M3.depth_alignment` (ADR-024,
-  dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). The PLY checks closed on 2026-12-14.
-  The direct SimRoom check and garden `M1.resume_*` and `M3.throughput` are still open.
-  `M0.check_green` passed on room and garden at the earlier commit only. `make check-record` wrote the record for `f977b87` from CI run
+  dense-profile run v1, 20/20 views, 1.745 cm vs default 2.362 cm). The original PLY checks closed on 2026-12-14.
+  The direct SimRoom review remains open. The clean reports above supersede
+  all three earlier counts. The earlier review used the `make check-record` result for `f977b87` from CI run
   48950746406 (the push to `main`; the records for `9ca062d`, `9b66c11`, `91d6b75` and `8f177d4` are kept as
   `out/validation/check-record.<commit>.json`); it counts only while that commit is HEAD at report time, so a later
   commit needs a new record, and the commit that carries these reports is already later. Room blocked motion fails
   closed-loop (AUROC 0.237, recall 0/5; outside the register; logged, not binding, ADR-013; measured again by S2,
   below), while the register's logged gate `M4.blocked_auroc` reads offline 0.9614 pass; garden M4 gates are split
-  `legacy`. Latest checks on `f977b87` (2026-12-12): `make check-record` passes 1539 CPU tests (1 deselected; 511.17 s
+  `legacy`. Earlier checks on `f977b87` (2026-12-12): `make check-record` passes 1539 CPU tests (1 deselected; 511.17 s
   of pytest); CI run 48950746406 on `main` is green (`viewer`, `check (3.11)` and `check (3.13)` succeed, 1533 passed,
   6 skipped, 1 deselected and CPU e2e green on each Python). INT-1 measured `make check` at a median 745 s wall; its
   pytest time (median 425 s, 376 s at best) is 3 to 4 times the 2-minute limit of NFR-2. `make check-fast` is the
@@ -162,9 +234,10 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   for the project owner. The [living-room installation](docs/specs/S6-360-footage.md#69-rehearsal)
   needs permission, camera height and an independent length. The flat control stays
   separate. C3 B is an accepted third exception for v1.0 living-room results. Name it in each
-  report. S4 stays in v1.0: diagnose both f1214 misses before requesting a run. FR-E3 needs a
-  worst-view inspection first. FR-C5 has a documented exception.
-  Require the paired A* edit report (FR-E8), without a new gate. S6’s ≤ 6 GPU-hours
+  report. S4 stays in v1.0. A complete new flat chain still needs authorization. FR-C5 has
+  a documented exception. The [door-width study](docs/results/door-width.md) preceded the
+  [paired A* report](docs/results/mipnerf360_room.edit-comparison.md) (FR-E8, no new gate).
+  View 8 still fails at 37.81 dB. ADR-054 D6 covers only this demo. S6’s ≤ 6 GPU-hours
   `[estimate]` is provisional until rehearsal. Raising it requires an ADR.
   v1.1 adds [S6b](docs/specs/S6b-phone-at-scale.md), a different phone-only site,
   cross-site scale and latent comparison after edits (FR-E6). A complete, safe pilot
@@ -200,7 +273,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   2026-12-11, accepted by ADR-048: check the report's `gpu_hours.chain` against the evidence map), ADR-047 (proposed
   2026-12-11: ADR-044 part C written up for the owner's ruling), ADR-048 (accepted 2026-12-11: the owner's rulings
   on ADR-046 and ADR-047) and ADR-049 (accepted 2026-12-12: the owner accepts ADR-033), ADR-050, ADR-051, ADR-052, ADR-053, ADR-054 (accepted 2026-12-16: the owner's rulings on ADR-053) and ADR-055 (accepted 2026-12-17:
-  the repository may be public on GitHub, which is not a release). ADR-034 is unused.
+  the repository may be public on GitHub, which is not a release). ADR-056 records the repairs and the demo-specific D6 finding. ADR-034 is unused.
 
 ## Doc map
 | Doc | What it decides |

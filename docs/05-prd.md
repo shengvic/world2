@@ -1,7 +1,7 @@
 # 05 — Product requirements (PRD)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release plan proposed 2026-11-14 (ADR-022). The owner set the 360°-first priority on 2026-12-16. [ADR-052](../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16) revises the release allocation. [ADR-053](../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16) adds the exit rules. The owner accepted both on 2026-12-16 ([ADR-054](../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16), Q10). Gates quoted from `docs/03-eval-plan.md` are accepted and unchanged. Every number tagged `[estimate]` is a first proposal the owner has not confirmed (§11). The owner's answers of 2026-11-14 to §11 Q3, Q4, Q5 and Q9 are accepted decisions (ADR-023 … ADR-026), and so are the answers of 2026-11-16 on the paid GPU and on who records the step-4 clip (ADR-027, ADR-028; Q16 and the rest of Q4). Q8 was answered on 2026-12-14 (ADR-051)
-- **Last updated:** 2026-12-17 (Q9: repository visibility, ADR-055), 2026-12-16 (installation, pilot and the ADR-054 rulings, §§1–11), 2026-12-15 (private phone comparison in §8), 2026-12-14 (Q8, FR-G4 and evidence), 2026-12-12 (the viewer rows of §5 and §6: the owner accepted ADR-033, ADR-049, so S5-A12 reads met; after review: FR-A2's state names the pending `M1.ply_opens`, the §8 annotation says item 3 is not shown for room's `M5.lpips`, and §6's first sentence says milestone runs; after the merges of PR #13 to #17: the §5 heading, the acceptance-reports, own-capture and Repository rows, §6 steps 1 and 5, FR-D4 and the §8 annotation: `M0.check_green` recorded at `f977b87`, and the room and garden reports carry the logged `M2.settle_displacement`; §10: ADR-048 C3 option B built, not run; §10: the CPU check for ADR-048 C3 E sampled 2 of 20 goals, so option B is next; state brought up to the reports and the build: §5 heading and rows for edit, own capture, viewer and the repository, §6 step 5, the §7 State columns, the §8 annotation); 2026-12-11 (§6 step 4 and §10: ADR-044 part C ruled by the owner, ADR-048, accepted; after PR #9: §6 step 1, the acceptance-reports and Repository rows and the CPU-checks row of §9: `M0.check_green` recorded at `9ca062d`; §6 step 4 and §10: ADR-044 part C written up as ADR-047, proposed); 2026-12-10 (after PR #7: §6 step 1, the acceptance-reports and Repository rows and the CPU-checks row of §9: `M0.check_green` recorded at `9b66c11`; after PR #5: §6 steps 1, 3, 4 and 5, the acceptance-reports and Repository rows, the CPU-checks row of §9 and the owner dependencies: PR #5 merged, `M0.check_green` recorded at `91d6b75`, S5-A11 met); 2026-12-09 (§6 step 4: ADR-044 B1 to B4 accepted by ADR-045, part C open); 2026-12-07 (§6 step 4, FR-F3 and the re-localisation row of §9: ADR-041 in place of ADR-039; NFR-2 and the CPU-checks row: ADR-040; §6 step 4: ADR-044 in place of ADR-042); 2026-12-04 (S4 state: §6 step 4, FR-F1 to FR-F3, the re-localisation row of §9)
+- **Last updated:** 2026-12-19 (clean reports in §5 and S6 extraction in §7), 2026-12-18 (S4 comparison in §8), 2026-12-17 (Q9, ADR-055, phone repairs and paired edit report), 2026-12-16 (installation, pilot and the ADR-054 rulings, §§1–11), 2026-12-15 (private phone comparison in §8), 2026-12-14 (Q8, FR-G4 and evidence), 2026-12-12 (the viewer rows of §5 and §6: the owner accepted ADR-033, ADR-049, so S5-A12 reads met; after review: FR-A2's state names the pending `M1.ply_opens`, the §8 annotation says item 3 is not shown for room's `M5.lpips`, and §6's first sentence says milestone runs; after the merges of PR #13 to #17: the §5 heading, the acceptance-reports, own-capture and Repository rows, §6 steps 1 and 5, FR-D4 and the §8 annotation: `M0.check_green` recorded at `f977b87`, and the room and garden reports carry the logged `M2.settle_displacement`; §10: ADR-048 C3 option B built, not run; §10: the CPU check for ADR-048 C3 E sampled 2 of 20 goals, so option B is next; state brought up to the reports and the build: §5 heading and rows for edit, own capture, viewer and the repository, §6 step 5, the §7 State columns, the §8 annotation); 2026-12-11 (§6 step 4 and §10: ADR-044 part C ruled by the owner, ADR-048, accepted; after PR #9: §6 step 1, the acceptance-reports and Repository rows and the CPU-checks row of §9: `M0.check_green` recorded at `9ca062d`; §6 step 4 and §10: ADR-044 part C written up as ADR-047, proposed); 2026-12-10 (after PR #7: §6 step 1, the acceptance-reports and Repository rows and the CPU-checks row of §9: `M0.check_green` recorded at `9b66c11`; after PR #5: §6 steps 1, 3, 4 and 5, the acceptance-reports and Repository rows, the CPU-checks row of §9 and the owner dependencies: PR #5 merged, `M0.check_green` recorded at `91d6b75`, S5-A11 met); 2026-12-09 (§6 step 4: ADR-044 B1 to B4 accepted by ADR-045, part C open); 2026-12-07 (§6 step 4, FR-F3 and the re-localisation row of §9: ADR-041 in place of ADR-039; NFR-2 and the CPU-checks row: ADR-040; §6 step 4: ADR-044 in place of ADR-042); 2026-12-04 (S4 state: §6 step 4, FR-F1 to FR-F3, the re-localisation row of §9)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/01-architecture.md`, `docs/03-eval-plan.md` (gates, audited numbers), `docs/04-roadmap-and-risks.md` (milestones, risks), [S1–S8](specs/) including [S6](specs/S6-360-footage.md) and [S6b](specs/S6b-phone-at-scale.md), `memory/DECISIONS.md` (ADR-016, ADR-021, ADR-022, ADR-023 … ADR-028)
 
 ## How to read this
@@ -29,8 +29,8 @@ the site owner. The second-room hold leaves the existing living room as the cand
 After rehearsal, a new 360° walk still needs permission, measured camera height and an
 independent taped length. The owner receives a private replay and a map of gaps.
 
-To compare layouts, v1.0 would report which goals simulated A* reaches before and after
-an edit, how routes change and which requests it refuses. The current edit demo misses
+The [room comparison](results/mipnerf360_room.edit-comparison.md) reports 15/20 goals reached
+before the edit and 16/20 after, two changed plans and no refusals. The current edit demo misses
 locality (37.81 dB against 40 dB `[estimate]`). The critic also gave a negative result on
 impossible edits (AUROC 0.573). Neither establishes that a physical route is clear.
 
@@ -191,21 +191,21 @@ Out of every release: the second non-goals table in §2; real-robot execution (p
 granted (ADR-025). No release is a public release, and no licence is chosen, until an ADR changes
 that (ADR-026). Re-training the predictor after an edit is not scheduled.
 
-## 5. Where the product stands (2026-12-16)
+## 5. Where the product stands (2026-12-19)
 
-Counts below use the [stored reports](results/) for room, garden and SimRoom on 2026-12-14
-at `1f834eb` with local changes. The `living_room` entry preserves the 2026-12-04 first run
-at `3f2153a`. The later private comparison is separate (§8). This plan changes no result.
+The [stored reports](results/) for Room, Garden and SimRoom use clean commit
+`03414bbc591b`. The `living_room` entry preserves the 4 December first run at
+`3f2153a`. The later private comparison is separate (§8).
 
 | Capability | Audited evidence | State |
 |---|---|---|
-| Acceptance reports (2026-12-14, worktree at `1f834eb`) | Room 23 pass, 2 pending, 2 exception. Garden 18 pass, 5 pending, 1 exception. SimRoom 3 pass, 1 pending, 1 exception. The original PLY files are attested. | All three pending. The CI record covers `f977b87` and the direct silhouette check found disagreements. Garden still needs resume and throughput. See [the evidence review](runbooks/living-room-verification.md) for the phone re-score and the retained first run. |
+| Acceptance reports | Room 24 pass, 1 pending, 2 exceptions. Garden 22 pass, 1 pending, 1 exception. SimRoom 3 pass, 1 pending, 1 exception. The three original PLYs are attested. | All three await the [same silhouette decision](results/simroom.md#direct-silhouette-review). |
 | Reconstruction quality | room 31.87 dB / 0.937, garden 25.08 dB / 0.802 (gate 24 / 0.80) | met |
 | Camera poses from COLMAP | 52/52 views, 0.98 mm / 0.017° median on the textured reference | met |
-| Reconstruction resume | 0.1535 dB on independent prefixes (gate 0.1); 0.0108 / 0.0746 dB on a shared prefix | room `exception` (ADR-023, shared-prefix: 0.0746 dB; default 0.1535 dB fails as written, reported beside it); garden `pending` (no garden run) |
-| Scene program | SimRoom recovery 7/8 = 87.5 % (gate 80 %); mask IoU 0.53 room, 0.58 garden (gate 0.5) | met |
+| Reconstruction resume | Room 0.1535 dB independent and 0.0746 dB shared. Garden 0.05946 dB independent and 0.03992 dB shared. Limit 0.10 dB. | Room uses the ADR-023 exception. Garden passes directly. |
+| Scene program | SimRoom recovered 8/8 objects with the correct classes (gate 80%). Mask IoU 0.53 Room, 0.58 Garden (gate 0.5). | met |
 | Object names | room 23 names (name_objects v7, step-2 run, size prior on); the spot check ≈ 21 right was made on the 24 names of v3; garden 28 names, ≈ 15 right | gate (≥ 6 names) met; precision uneven |
-| Rollouts | byte-identical per seed; 1,000 × 64 frames in 1.587 GPU-h (gate 4) | met |
+| Rollouts | 1,000 × 64 frames in 1.587 GPU-hours on room and 1.40491 on Garden. Limit 4 GPU-hours per scene. | met |
 | Depth alignment | default smoothing: 8/20 views pass at 0.03 m spacing, worst 2.36 cm; committed dense profile (`eps2d=0.05`): 20/20, worst 1.745 cm, run v1 of `world2-synthetic-dense-alignment-simroom` at 70f0b10 with no override | `exception` (ADR-024, dense-profile) on the reference scene simroom; the default result fails and stays beside it |
 | Latent predictor | 35.01 % better than copy-last at h=4 (gate 30 %); pose 6.52 cm (gate 30 cm) | met (room, rollout split) |
 | Planning | room 20/20 vs executed A* 16/20; garden 20/20 vs 19/20 without re-localisation | met; garden M4 gates read split `legacy` in its report |
@@ -216,10 +216,10 @@ at `3f2153a`. The later private comparison is separate (§8). This plan changes 
 | Object edit (S3) | room demo `-s3demo-v2` (move 26, remove 18), four logged gates: `S3.source_unchanged`, `S3.settle_penetration` (0.000106 m) and `S3.determinism` pass, `S3.locality_psnr` fails (37.81 dB against 40 dB `[estimate]`); critic on impossible edits AUROC 0.573 (interval 0.454–0.684, 23 valid pairs; `docs/03` §4.7) | built, on `main` since PR #3 (2026-11-23), not accepted; the locality gate fails and the critic result is negative |
 | Own-place capture (S4) | `living_room` (the owner's clip of 2026-12-03): 16 pass · 1 fail · 6 pending · 1 exception · 9 not in scope; the binding `M4.planning` reads 0.0 from zero episodes (20 of 20 requested goals skipped); logged: `S4.registered_frac` 0.926 pass, `S4.real_reloc_position` 0.2242 m fail, `S4.gpu_hours` 2.254 of 6 pass | built, on `main` since PR #5 (2026-12-10), not accepted; report **`fail`**. ADR-048 (accepted 2026-12-11) rules ADR-044 part C; its build is on `main` since PR #13 and #16 (2026-12-12). The stored `living_room` report is unchanged and has no `M2.settle_displacement` row; ADR-048 accepts neither S4 nor a threshold |
 | Browser viewer (S5) | All twelve criteria have evidence. The [S5-A10 run](results/viewer.md) on the owner’s M1 Pro Mac and Chrome 158 met the targets on 2026-12-14. | built, formal acceptance open |
-| 360 footage input | Raw `.insv` is refused. The S4 pre-flight rejects a suspected 2:1 panorama. Flat decoding alone supplies no spherical geometry. | S6 installation unbuilt (v1.0) |
+| 360 footage input | The [synthetic CPU checks](specs/S6-360-footage.md#63-cutting-views) cover projection, calibrated views and repeatable source groups. Ambiguous clips and raw `.insv` stop before writing frames. | S6 extraction built, installation open (v1.0) |
 | Guided phone setup and updates | A flat capture guide and CPU pre-flight exist. No approved revisions, cross-device checks or measured contributor pilot exist. | S6b unbuilt (v1.1) |
 | Few-view and single-image input | `capture/vggt.py` is a stub that raises `NotImplementedError` (ADR-006); no completion step, no provenance field | not built (v2.0) |
-| Repository | On `main` at `f977b87` (the merge of PR #17): `make check-record` green locally (Ruff, mypy, 1539 CPU tests passed, 1 deselected, `docs-check`); CI run 48950746406 green (`check (3.11)` and `check (3.13)` 1533 passed, 6 skipped, 1 deselected and `make e2e-cpu` green on each; `viewer` green) | met at `f977b87` (S1-A10); the record counts only while its commit is HEAD. CI has no `docs-check` step of its own, though `make test`, which CI runs, covers the same check through `tests/test_docs_sync.py` |
+| Repository | Local `make check-record` on `03414bbc591b` (1821 passed, 3 deselected), `make e2e-cpu` and [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556) for Python 3.11, Python 3.13 and the viewer. | passed on the reported revision |
 
 ## 6. Roadmap
 
@@ -231,12 +231,12 @@ Commercial installs require the [contract and licence checks](#which-capture-doe
 
 | Step | Release | Outcome | Spec | State | Exit (short form; the spec is binding) | Needs | GPU-h `[estimate]` |
 |---|---|---|---|---|---|---|---|
-| 1 | v1.0 | Audited baseline | `docs/specs/S1-audited-baseline.md` | built 2026-11-16, not accepted (S1-A11 pending gates open; S1-A10 met at `f977b87`); exceptions decided 2026-11-14 | acceptance report generated; the two failing gates shown as exceptions under ADR-023 and ADR-024, the second after one passing run from the committed dense profile; README and results pages regenerated; work committed, CI green | maintainer and owner review the [closure plan](04-roadmap-and-risks.md#what-happens-next) | 0–0.5 |
+| 1 | v1.0 | Audited baseline | `docs/specs/S1-audited-baseline.md` | Built 2026-11-16. S1-A10 verified at `03414bbc591b`. S1-A11 awaits the shared silhouette decision. | acceptance report generated; the two failing gates shown as exceptions under ADR-023 and ADR-024, the second after one passing run from the committed dense profile; README and results pages regenerated; work committed, CI green | maintainer and owner review the [closure plan](04-roadmap-and-risks.md#what-happens-next) | 0–0.5 |
 | 2 | v1.0 | Scene reliability | `docs/specs/S2-blocked-motion.md` | naming and re-localisation audited; blocked motion open | detection meets its thresholds on untouched episodes, **or** the head is retired by ADR after a bounded attempt | step 1 | ≤ 4 |
-| 3 | v1.0 | Object-edit demo | `docs/specs/S3-object-edit.md` | built 2026-11-18, on `main` since PR #3 (2026-11-23), not accepted (the four S3 gates are logged; room demo `-s3demo-v2`: `S3.locality_psnr` fails at 37.81 dB, the critic on impossible edits is negative at AUROC 0.573 over 23 valid pairs); ADR-029 … ADR-031 proposed, amendments (m)–(p) await the owner | edit a copy, measure locality, physics and critic, report paired A* outcomes (FR-E8, unbuilt) | step 1 | ≤ 2 |
+| 3 | v1.0 | Object-edit demo | `docs/specs/S3-object-edit.md` | built 2026-11-18, on `main` since PR #3 (2026-11-23), not accepted (the four S3 gates are logged; room demo `-s3demo-v2`: `S3.locality_psnr` fails at 37.81 dB, the critic on impossible edits is negative at AUROC 0.573 over 23 valid pairs); ADR-029 … ADR-031 proposed, amendments (m)–(p) await the owner | edit a copy, measure locality, physics and critic, [paired A* outcomes](results/mipnerf360_room.edit-comparison.md) reported (FR-E8) | step 1 | ≤ 2 |
 | 4 | v1.0 | Flat phone control | `docs/specs/S4-phone-capture.md` | built and reviewed 2026-12-04, on `main` since PR #5 (`91d6b75`, merged by the owner 2026-12-10), not accepted: the owner's clip (two landscape clips, recorded 2026-12-03) ran capture to eval as `living_room`; acceptance `fail` (16 pass, 1 fail, 6 pending, 1 exception, 9 not in scope): the binding `M4.planning` reads 0.0 from zero episodes (20 of 20 requested goals skipped), and the logged `S4.real_reloc_position` fails at 0.2242 m. ADR-041 (accepted 2026-12-07) is the measurement record and accepts neither S4 nor a threshold; ADR-044 (in place of ADR-042) holds the contract changes: the owner accepted its B1 to B4 on 2026-12-09 (ADR-045), which accepts neither S4 nor a threshold, and its part C was ruled by the owner on 2026-12-11 (ADR-048, accepted, on ADR-047's write-up), which also accepts neither S4 nor a threshold and keeps every S4 gate logged; since ADR-045 the logged `S4.gpu_hours` is judged only on a complete sum. Since ADR-043 (2026-12-07) a zero-episode evaluation is not a measurement: a report made again from this evidence would read `M4.planning` `pending`; the stored report is kept | one team capture passes M1–M4 with only a new scene YAML; real-photo re-localisation measured | the owner's clip, recorded to the guide (S4 §5) | ≤ 6 |
 | 5 | v1.0 | Browser viewer | `docs/specs/S5-browser-viewer.md` | built 2026-11-17, on `main` since PR #3 (2026-11-23), not accepted (S5-A1 … A9 met, A12 met since 2026-12-12, A10 met on 2026-12-14, A11 met on `main` at `91d6b75`, 2026-12-10); ADR-032 proposed, ADR-033 accepted by the owner on 2026-12-12 (ADR-049); the CI viewer job is on `main` and green (run 48950746406), and no owner review of it is recorded | bundle export; view, replay, move-edit export; frame-rate target met | step 3 (edit file format) | 0 |
-| 6 | v1.0 | One measured zone | [S6](specs/S6-360-footage.md) | proposed, unbuilt | registered 360° walk passes M1–M4 with panorama splits, operator masking, independent scale and private site handoff | S4 capture checks, S5 replay, authorized export, camera height and independent length (§11 Q11) | ≤ 6 `[estimate]` provisional until rehearsal |
+| 6 | v1.0 | One measured zone | [S6](specs/S6-360-footage.md) | synthetic extraction tested, installation open | registered 360° walk passes M1–M4 with panorama splits, operator masking, independent scale and private site handoff | S4 capture checks, S5 replay, authorized export, camera height and independent length (§11 Q11) | ≤ 6 `[estimate]` provisional until rehearsal |
 | 6b | v1.1 | Guided phone pilot | [S6b](specs/S6b-phone-at-scale.md) | proposed, unbuilt | staff create a second site and resolve checks against both baseline types with review, fallback, rollback and a recorded pilot decision | S4 checks, S6 revision record, approved pilot (§11 Q17) | ≤ 6 per dense build, track all attempts |
 | 7 | v2.0 | Few-view worlds | `docs/specs/S7-few-view-worlds.md` | pose stub only (`capture/vggt.py`) | a world from ≤ 8 photos `[estimate]` withheld from each benchmark scene; coverage map; unknown floor blocked; quality reported against the dense reference; backend chosen by a T4 probe | steps 1 and 4; owner: §11 Q12, Q14 | ≤ 8 |
 | 8 | v2.0 | Single-image worlds and completion | `docs/specs/S8-single-image-worlds.md` | not started | a world from one photo runs end to end on a T4; provenance on every Gaussian and object; structural gates pass; generated fraction reported; probe go/no-go by ADR | step 7; step 3 (hole measurement); owner: §11 Q13, Q14 | ≤ 12 |
@@ -316,9 +316,9 @@ A measured criterion alone cannot establish release acceptance.
 | ID | Requirement | Rel | Pri | Acceptance criterion | State |
 |---|---|---|---|---|---|
 | FR-A1 | For flat input, accept a folder of photos or one ordinary `.mp4` (by path or by registry capture ID) and produce frames and `cameras.json` without benchmark poses. | v1.0 | P0 | Given a capture that follows the guide, when `capture` runs with only a new scene YAML, then ≥ 90 % `[estimate]` of the ingested frames are registered in one model and the manifest records the capture ID, hash and registered fraction. Below the threshold the stage fails and says why. | run on `living_room` (S4, 2026-12-04) with a new scene YAML only: `S4.registered_frac` 0.926 passes (logged); the capture stage measures lens distortion and undistorts the frames (S4 §6.3) |
-| FR-A2 | Reconstruct a Gaussian splat of the place. | v1.0 | P0 | PSNR ≥ 24 dB and SSIM ≥ 0.80 on held-out views; `splats.ply` opens in SuperSplat. | PSNR and SSIM met on room and garden, and on `living_room` (27.63 dB / 0.930); the owner approved the three original PLY files on 2026-12-14 (ADR-051). The f1214 PLY remains pending |
-| FR-A3 | A killed reconstruction resumes to the same result. | v1.0 | P0 | Same final step count, PSNR within 0.1 dB. | Room `exception` under ADR-023 (0.0746 dB shared prefix, 0.1535 dB default). Garden and stored `living_room` pending. The separate f1214 run matched steps but missed at 0.33380 dB. |
-| FR-A4 | Produce `scene_program.json` v1 (objects, planes, names) and MJCF that loads and settles. | v1.0 | P0 | SimRoom: ≥ 80 % of objects at 3D IoU ≥ 0.5 with the right class. Real scene: ≥ 6 named objects and median proxy-vs-mask IoU ≥ 0.5. | met on original reports. Separate f1214 median 0.49436 misses |
+| FR-A2 | Reconstruct a Gaussian splat of the place. | v1.0 | P0 | PSNR ≥ 24 dB and SSIM ≥ 0.80 on held-out views; `splats.ply` opens in SuperSplat. | PSNR and SSIM met on room and garden, and on `living_room` (27.63 dB / 0.930); the owner approved the three original PLY files on 2026-12-14 (ADR-051). The f1214 and 17 December PLY files remain pending. |
+| FR-A3 | A killed reconstruction resumes to the same result. | v1.0 | P0 | Same final step count, PSNR within 0.1 dB. | Room `exception` under ADR-023 (0.0746 dB shared prefix, 0.1535 dB default). [Garden passed](results/mipnerf360_garden.verification.md#restart) at step 7,000 with gaps of 0.03992 and 0.05946 dB respectively. Stored `living_room` pending. The separate f1214 run matched steps but missed at 0.33380 dB. [T4 repair](results/living_room.repair.md#full-t4-verification) matched steps and had zero gap. |
+| FR-A4 | Produce `scene_program.json` v1 (objects, planes, names) and MJCF that loads and settles. | v1.0 | P0 | SimRoom: ≥ 80 % of objects at 3D IoU ≥ 0.5 with the right class. Real scene: ≥ 6 named objects and median proxy-vs-mask IoU ≥ 0.5. | Met on original reports. The f1214 median missed at 0.49436. The [repaired proxy](results/living_room.repair.md) reached 0.53420. Naming was outside this check. |
 | FR-A5 | Object names are mostly right. | v1.1 | P1 | ≥ 70 % `[estimate]` correct on a fixed-ID spot check of at least 20 named objects per scene. | room ≈ 21/24; garden ≈ 15/28 |
 | FR-A6 | Superseded. Group H covers 360° installation, K covers guided phone capture and I covers sparse input. | — | — | — | — |
 
@@ -328,7 +328,7 @@ A measured criterion alone cannot establish release acceptance.
 |---|---|---|---|---|---|
 | FR-B1 | Rollouts are deterministic and physically sane. | v1.0 | P0 | Same seed and program hash → byte-identical `rollout.npz`; penetration ≤ 2 cm after a 2 s settle. | met |
 | FR-B2 | One call renders aligned rgb, depth, proxy and segmentation. | v1.0 | P0 | Depth median absolute difference < 2 cm against the simulator on SimRoom. | `exception` (ADR-024, dense profile: 1.745 cm, 20/20 views); the default 2.362 cm fails as written and is shown beside it |
-| FR-B3 | Rollout generation is fast enough to train on. | v1.0 | P0 | 1,000 rollouts × 64 frames within 4 GPU-hours. | met (1.587) |
+| FR-B3 | Rollout generation is fast enough to train on. | v1.0 | P0 | 1,000 rollouts × 64 frames within 4 GPU-hours. | Room passed in 1.587 GPU-hours and [Garden](results/mipnerf360_garden.verification.md#throughput) in 1.40491. |
 | FR-B4 | Optional refiner for photoreal video. | v1.0 | P1 | Probe < 14 GB and < 8 s/step; LPIPS(refined) < LPIPS(proxy) on held-out clips. | met on room |
 
 ### C. Predict, plan and judge
@@ -349,7 +349,7 @@ A measured criterion alone cannot establish release acceptance.
 | FR-D1 | One acceptance report per scene. | v1.0 | P0 | Each gate has a value, threshold, evidence file and hash, and one of `pass`, `fail`, `pending`, `exception`. Missing evidence is `pending`, never `pass`. Exit code is non-zero unless every applicable binding gate is `pass` or `exception`. | built (S1): one report per scene under `docs/results/` for room, garden, simroom and `living_room` |
 | FR-D2 | Public numbers are generated, not typed. | v1.0 | P0 | The README scoreboard and results pages are produced from the same run as the acceptance report and say the same thing. | built (S1): the README scoreboard and the results-page gate blocks are generated from the reports, and `make docs-check` fails on a stale block |
 | FR-D3 | Learned-model numbers use honest splits. | v1.0 | P0 | Train and evaluation rollouts are disjoint and the split identity is in the manifest. | room done; garden legacy |
-| FR-D4 | The repository is in a checked, committed state. | v1.0 | P0 | `make check` and `make e2e-cpu` green on a committed revision; CI green on Python 3.11 and 3.13. | met at `f977b87` (S1-A10): `make check-record` 1539 passed, `make e2e-cpu` green in CI, CI run 48950746406 green on 3.11 and 3.13 |
+| FR-D4 | The repository is in a checked, committed state. | v1.0 | P0 | `make check` and `make e2e-cpu` green on a committed revision; CI green on Python 3.11 and 3.13. | passed on `03414bbc591b` with [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556) and local checks |
 
 ### E. Edit the world (S3)
 
@@ -357,12 +357,12 @@ A measured criterion alone cannot establish release acceptance.
 |---|---|---|---|---|---|
 | FR-E1 | Move, remove and add objects through an edit file. | v1.0 | P0 | The edit applies to a copy; the source program and splat are byte-identical afterwards; object IDs stay stable. | built (S3); room demo: `S3.source_unchanged` passes (logged) |
 | FR-E2 | One command shows the result. | v1.0 | P0 | Before/after programs, rollouts, renders, a side-by-side video and `metrics.json` from a single reproducible command. | built (`world2 edit`); room demo `-s3demo-v2` ran on a T4 |
-| FR-E3 | Edits are local and honest. | v1.0 | P0 | Pixels outside the object's before and after footprints match the original at ≥ 40 dB PSNR `[estimate]`; never-seen area exposed by the edit is measured and reported. | room demo: 37.81 dB at the worst view, `S3.locality_psnr` fails (logged); hole fraction 0.00012 reported. Inspect the worst view first. Without a cheap fix, a documented exception applies (ADR-054) |
+| FR-E3 | Edits are local and honest. | v1.0 | P0 | Pixels outside the object's before and after footprints match the original at ≥ 40 dB PSNR `[estimate]`; never-seen area exposed by the edit is measured and reported. | room demo: 37.81 dB at the worst view, `S3.locality_psnr` fails (logged); hole fraction 0.00012 reported. [View 8 inspected](results/mipnerf360_room.edit-comparison.md#worst-view-fr-e3). ADR-054 D6 covers this demo only. |
 | FR-E4 | The edited world obeys physics. | v1.0 | P0 | Settles with penetration ≤ 2 cm; the edited rollout is deterministic. | room demo: 0.000106 m, `S3.settle_penetration` and `S3.determinism` pass (logged) |
 | FR-E5 | Measure whether the critic notices an impossible edit. | v1.0 | P0 measure, P1 threshold | Report AUROC for impossible versus possible edits over ≥ 20 pairs. Proposed target ≥ 0.70 `[estimate]`. | Negative result of 0.573 (interval 0.454–0.684) over 23 valid room pairs. See [§10](#10-risks-and-dependencies). |
 | FR-E6 | Measure latent planning after an edit. | v1.1 | P0 | Compare A* with the latent planner on the edited scene using the frozen original predictor. | not built |
 | FR-E7 | Articulated edits (drawers, doors). The fill of never-seen areas this row used to carry is now FR-J2. | — | P2 | — | — |
-| FR-E8 | Compare A* before and after an edit. | v1.0 | P0 report | Run the same start/goal pairs on the original and edited worlds. Report goals reached, path changes and refusals with reasons (S3-R13, S3-A13). No pass threshold or new gate. | accepted for v1.0 (ADR-054), unbuilt. A CPU study of door-width passages comes first |
+| FR-E8 | Compare A* before and after an edit. | v1.0 | P0 report | Run the same start/goal pairs on the original and edited worlds. Report goals reached, path changes and refusals with reasons (S3-R13, S3-A13). No pass threshold or new gate. | [Door-width study](results/door-width.md) followed by the [room report](results/mipnerf360_room.edit-comparison.md), 2026-12-17. 15/20 → 16/20, two plans changed, no refusals. |
 
 ### F. Flat capture control and cross-site checks (S4)
 
@@ -388,13 +388,13 @@ A measured criterion alone cannot establish release acceptance.
 
 | ID | Requirement | Rel | Pri | Acceptance criterion | State |
 |---|---|---|---|---|---|
-| FR-H1 | Accept stitched equirectangular MP4 by path or registry ID. | v1.0 | P0 | Confirm the projection, emit pinhole frames and unchanged `cameras.json` plus panorama groups. Refuse a contradictory projection. | flat input only today |
-| FR-H2 | Cut pinhole views from each panorama with exactly known intrinsics. | v1.0 | P0 | On a synthetic panorama of SimRoom, each cut view matches the directly rendered view at ≥ 35 dB PSNR `[estimate]`. Views carry pinhole intrinsics with zero distortion. | not built |
+| FR-H1 | Accept stitched equirectangular MP4 by path or registry ID. | v1.0 | P0 | Confirm the projection, emit pinhole frames and unchanged `cameras.json` plus panorama groups. Refuse a contradictory projection. | projection and extraction tested, poses open |
+| FR-H2 | Cut pinhole views from each panorama with exactly known intrinsics. | v1.0 | P0 | On a synthetic panorama of SimRoom, each cut view matches the directly rendered view at ≥ 35 dB PSNR `[estimate]`. Views carry pinhole intrinsics with zero distortion. | [12/12 synthetic views at 45.12–47.67 dB](specs/S6-360-footage.md#63-cutting-views) |
 | FR-H3 | Views cut from one panorama are posed together. | v1.0 | P0 | Under the rig constraint the views of a panorama share one centre exactly. Under the fallback the spread of their centres is reported and ≤ 2 cm median `[estimate]`. | not built |
-| FR-H4 | Hold out whole panoramas. | v1.0 | P0 | Split by source frame identity. Any missing group or overlap between training and held-out views fails validation. Record the split in the manifest. | image-index split today |
-| FR-H5 | Keep the operator and stick out of the world. | v1.0 | P0 | Exclude masked pixels from features, training, segmentation and scoring. Report coverage loss and inspect the output. Defer learned masking to v1.1 P1. | no 360° mask path |
+| FR-H4 | Hold out whole panoramas. | v1.0 | P0 | Split by source frame identity. Any missing group or overlap between training and held-out views fails validation. Record the split in the manifest. | source groups recorded, training split still open |
+| FR-H5 | Keep the operator and stick out of the world. | v1.0 | P0 | Exclude masked pixels from features, training, segmentation and scoring. Report coverage loss and inspect the output. Defer learned masking to v1.1 P1. | geometric masks and skip records tested, downstream use open |
 | FR-H6 | Run a registered 360° walk through the full pipeline. | v1.0 | P0 | A new scene YAML suffices. M1–M4 pass on real data, ≥ 90 % `[estimate]` of sampled panoramas register in one model and the chain uses ≤ 6 GPU-hours `[estimate]`, provisional until rehearsal (§9). | not run |
-| FR-H7 | Check the 360° walk before GPU work. | v1.0 | P0 | Name the projection and effective view resolution. Reject inadequate resolution or rotation without translation and explain the retake. | S4 flags 2:1 footage |
+| FR-H7 | Check the 360° walk before GPU work. | v1.0 | P0 | Name the projection and effective view resolution. Reject inadequate resolution or rotation without translation and explain the retake. | projection tested, translation and quality checks open |
 | FR-H8 | Read raw `.insv` directly. | v1.1 | P1 | The two fisheye images become pinhole views without a stitched export `[verify]`. | not built |
 | FR-H9 | Hand over a measured, private installation. | v1.0 | P0 | Check a held-out taped length within 10 % `[estimate]` from distinct translated centres, independent of camera height. For simulated clearance, check each opening against tape and withhold uncertain claims. The proposed absolute width error ≤ 2 cm `[estimate]` has no derivation yet ([S6 §6.8](specs/S6-360-footage.md#68-the-run-and-its-gates)). Trace source, zone, program hash, replay and coverage gaps to one reviewed revision. | proposed, unmeasured |
 
@@ -502,9 +502,10 @@ recording a miss. That does not make an unmet quality target pass.
 
 **Interpretation (accepted, ADR-054).** C3 B is opt-in for §8 even when read from the scene
 file. The owner accepted it as an exception for v1.0 living-room results. Each report that
-relies on it must name it. Every gate keeps its threshold. No qualifying S6 run or FR-E8 report exists. A flat walk or benchmark
-cannot close S6. S3-A10 permits reporting the failed view. FR-E3 still misses its proposed
-P0 target. FR-E5 requires the measurement in v1.0 and leaves the threshold at P1.
+relies on it must name it. Every gate keeps its threshold. The FR-E8 report is complete. No qualifying S6 run
+exists. A flat walk or benchmark cannot close S6. S3-A10 permits reporting the failed view.
+FR-E3 still misses its proposed P0 target. The documented ADR-054 D6 exception covers
+only the original room demo. FR-E5 requires the measurement in v1.0 and leaves the threshold at P1.
 
 *Review of the recorded runs on 2026-12-14. Release sign-off remains open.*
 Item 1 is not met: the report of the team-captured scene `living_room` reads `fail` (`M4.planning` 0.0
@@ -515,15 +516,38 @@ by the thin-floor path, a bounded-memory `main_cluster` and the overlap rule; AD
 `living_room` and `legacy` on garden. The room refiner uses a verified 270/30 rollout split for
 `M5.lpips` ([§4.6](03-eval-plan.md#46-refiner-m5-only-if-the-probe-passes)). For item 4 the edit and export
 commands exist and [the viewer measurement](results/viewer.md) meets FR-G4. Item 5 uses the generated
-scoreboard and the reports it names. The phone column retains the first run. The stored M0 record
-covers `f977b87`. [CI on the base commit](https://github.com/shengvic/world2/actions/runs/48961624774)
-passed on `1f834eb`. The working-tree changes still require their own clean check and CI record.
+scoreboard and the reports it names. The phone column retains the first run. The M0 record then
+covered `f977b87`. [CI on the base commit](https://github.com/shengvic/world2/actions/runs/48961624774)
+passed on `1f834eb`. The changes in that working tree had no matching CI record at the time.
 
 *Private comparison on 2026-12-15.* The [fresh phone chain](runbooks/living-room-verification.md#10-acceptance-and-next-decisions)
 demonstrates unchanged product code from capture to report. Item 1 remains open. The largest restart
 gap was 0.33380 dB against 0.10 dB. Mask IoU was 0.49436 against 0.50. C3 B allowed 20 completed planning
 trials and 14 reached the goal. The comparison leaves the original report and the rule for
 opt-in settings intact.
+
+*Component checks on 2026-12-17.* The [T4 restart and box tests](results/living_room.repair.md)
+passed their original limits on the same capture. Item 1 remains open. The tests ended at proxy
+and the new PLY has no attestation. Neither published status nor the prior comparison changed.
+
+*Full S4 comparison on 2026-12-18.* The [r1218 run](results/living_room.r1218.md)
+completed all 20 drives and reached 17 goals under C3 B (0.005, ADR-054 D2).
+The restart and mask checks passed. The new PLY and the shared SimRoom silhouette
+still await review. Item 1 remains open. No installation credit is claimed.
+
+*Guided planning on 2026-12-18.* The [t1218 comparison](results/living_room.t1218.md)
+recovered all three missed r1218 goals and reached 20/20 on a fresh full
+T4 run under C3 B. No binding gate failed. Item 1 stays open with the
+new PLY and shared silhouette reviews pending and the depth exception in force.
+
+*Garden verification on 2026-12-19.* The [two T4 jobs](results/mipnerf360_garden.verification.md)
+passed FR-A3 and FR-B3. The updated Garden report has one pending binding gate, the
+shared SimRoom silhouette review. Item 2 remains open.
+
+*Benchmark verification on 2026-12-19.* Local checks and [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556)
+passed on `03414bbc591b`. The [refreshed reports](results/README.md) for Room, Garden and
+SimRoom have zero binding failures. Item 2 still needs the shared silhouette decision.
+The original phone report and later phone comparisons remain separate.
 
 ### v1.1 exit · Guided phone capture
 
@@ -603,10 +627,10 @@ Leading metrics move with each run. Lagging metrics show whether the product exi
 | Edit locality (PSNR outside footprint) | 37.81 dB on the room demo | — | ≥ 40 dB `[estimate]` (v1.0) | S3 `metrics.json` |
 | Real-photo re-localisation error | 0.2242 m / 3.299° median on `living_room` (2026-12-04; the rendered control misses the position limit too, ADR-041) | — | ≤ 10 cm / 5° median `[estimate]` (v1.0) | S4 report |
 | Viewer frame rate / first frame | [59.88 fps / 2.852 s](results/viewer.md) | — | ≥ 30 fps / ≤ 10 s `[estimate]` (v1.0) | S5 reference run |
-| CPU checks | At `f977b87`, `make check-record` passed 1539 CPU tests locally. CI 48950746406 passed 1533 on each Python version, both CPU end-to-end runs and viewer (§5). No matching record for the current tree. | green | Clean commit, matching CI and `make check-fast` under 2 minutes (ADR-040) | `make check-record`, `make check-fast` and CI |
+| CPU checks | At `03414bbc591b`, `make check-record` passed 1,821 tests. Both Python jobs and the viewer passed in [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556). The same code ran `make check-fast` in 108.58 s. | green | Clean commit, matching CI and `make check-fast` under 2 minutes (ADR-040) | `make check-record`, `make check-fast` and CI |
 | Scale error, own-place scenes | unmeasured | — | ≤ 10 % `[estimate]` on installed 360° scene (v1.0), then each own-place scene (v1.1) | S4 §6.6 using a held-out length |
 | Opening width for simulated clearance | Field error unmeasured. A* blocked the exact 0.82 m synthetic door in all 40 trials. | — | Proposed absolute error ≤ 2 cm `[estimate]` per opening, pending Q11. Withhold ambiguous clearances. | S6 §6.8, independent width and uncertainty |
-| Planning after an edit | Simulation panels exist. The release comparison is outstanding. | — | v1.0 FR-E8 reports matched A* reach, path changes and refusals. v1.1 FR-E6 compares A* with latent planning using the original predictor. | S3 paired report, both program hashes and fixed start/goal list |
+| Planning after an edit | [Room](results/mipnerf360_room.edit-comparison.md) 15/20 → 16/20, two plans changed, no refusals. | — | v1.0 FR-E8 reports matched A* reach, path changes and refusals. v1.1 FR-E6 compares A* with latent planning using the original predictor. | S3 paired report, both program hashes and fixed start/goal list |
 | Panorama frames registered | unmeasured | — | ≥ 90 % `[estimate]` in one model (v1.0) | S6 capture manifest with original sample count |
 | Panorama view round trip (synthetic) | unmeasured | — | ≥ 35 dB `[estimate]` (v1.0) | S6 CPU test |
 | Phone workload, accuracy and latency | no pilot | — | Report first-pass yield, retakes, reviewer minutes, turnaround, false changes, missed changes, unresolved and unsafe approvals (v1.1). | S6b §6 including non-responses |
@@ -673,7 +697,7 @@ that references to them still resolve; the last column then holds the answer.
 | Q8 | Which device is the viewer's reference device? | answered | **2026-12-14, ADR-051.** The owner’s Apple M1 Pro MacBookPro18,3 with regular Google Chrome. |
 | Q9 | Is v1.0 a public release? If so a licence and a sanitising pass are needed. | — (answered) | **Answered 2026-11-14 (ADR-026).** No. No licence is chosen and the repository stays private. Later releases inherit this until an ADR changes it. **Amended 2026-12-17 ([ADR-055](../memory/DECISIONS.md#adr-055--repository-visibility-is-not-a-release-accepted-2026-12-17)).** The repository may be public on GitHub: the owner switches it for CI minutes. That is not a release. No licence is chosen, and nothing of the owner's place except numbers goes in git |
 | Q10 | Adopt the revised allocation and exit rules? | — (answered) | **Answered 2026-12-16 ([ADR-054](../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)).** D1–D7 accepted as recommended, with C3 B as a third exception. The date of the object 20 survey is still to be set. S1–S6 with FR-E8 internally in v1.0, S6b with FR-F4/F5 and FR-E6 in v1.1, then S7–S8 in v2.0. |
-| Q11 | Which registered export may be rehearsed? Confirm the zone, opening references and tolerances. | S6 real run | The zone is the existing living room, for the project owner (ADR-054). The other items stay open. A second place waits for the object 20 check and release of the hold. A new walk needs authorization, camera height and an independent taped length (10 % `[estimate]`). Review [zone definitions](#proposed-zone-definitions) and the proposed [opening error ≤ 2 cm](specs/S6-360-footage.md#68-the-run-and-its-gates) `[estimate]`. It has no derivation yet. A* blocked the exact 0.82 m synthetic door and first passed all tested alignments at 1.00 m. The limit stays an unproven estimate until rehearsal. Study grid resolution and inflation on CPU before relying on FR-E8. Changing them is a separate code decision. Rehearsal alone cannot close S6. |
+| Q11 | Which registered export may be rehearsed? Confirm the zone, opening references and tolerances. | S6 real run | The zone is the existing living room, for the project owner (ADR-054). The other items stay open. A second place waits for the object 20 check and release of the hold. A new walk needs authorization, camera height and an independent taped length (10 % `[estimate]`). Review [zone definitions](#proposed-zone-definitions) and the proposed [opening error ≤ 2 cm](specs/S6-360-footage.md#68-the-run-and-its-gates) `[estimate]`. It has no derivation yet. A* blocked the exact 0.82 m synthetic door and first passed all tested alignments at 1.00 m. The limit stays an unproven estimate until rehearsal. The [CPU study](results/door-width.md) preceded FR-E8. A 5 cm grid admitted all 40 alignments at the same margin. Changing the planner is a separate decision. Rehearsal alone cannot close S6. |
 | Q12 | Few-view: how few photos must give a usable world, and what counts as usable? | step 7 exit | ≤ 8 photos; thresholds by ADR after the first ladder measurement |
 | Q13 | Single image: must every stage stay on a free T4, or may the one-off generation stage use a larger GPU if nothing passes the probe? (ADR-027 and ADR-028 give the rule under which a paid GPU may be used during development: the specs or performance of the T4 cannot satisfy a GPU need of the product, recorded by ADR with a cost cap. Whether a release may depend on a paid GPU for step 8 is still this question.) | step 8 | T4 only; if nothing passes, re-scope by ADR |
 | Q14 | Are model licences that forbid commercial use acceptable for v2.0? (Linked to Q9, now answered: no release is public, ADR-026. Since 2026-11-16 production means a commercial project that applies the product, ADR-028: a feature built on such a model could not be used in one.) | steps 7, 8 | Research-only licences accepted while the release is not public; recorded per model |

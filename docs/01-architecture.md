@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-12-14 (ADR-050 directional colour and the saved proxy frame), 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-12-19 (projection decisions, SimRoom surface boxes, ownership and render caches), 2026-12-18 (sparse floor check, goal sampling and depth localization), 2026-12-17 (ordered reconstruction, mask-guided fitting and edit comparison), 2026-12-14 (ADR-050 directional colour and the saved proxy frame), 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-027, ADR-028 for the own-place capture and the T4; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -104,6 +104,18 @@ is present only when the stage filled it, so other manifests keep their shape.
   adds `capture_id` / `ingest_id` to the manifest metrics. A record that cannot be written is logged
   and reported as `ingest_error` in the metrics; it does not fail the stage. Directory ingest skips
   `._*` AppleDouble sidecars.
+- **Projection before ingest (ADR-064).** The video reader checks the decoded first frame, the
+  bundled FFmpeg's projection tags and spherical side data, the scene declaration and any
+  hash-bound export record. See [S6 §6.2](specs/S6-360-footage.md#62-projection). Unresolved
+  and spherical inputs return early in `world2.preflight/1` with an additional `projection`
+  value of `unresolved` or `equirectangular`. Only the latter includes `export_sha256`. A
+  confirmed sphere produces a warning until the spherical quality and pose checks exist.
+  A failed decision blocks frame writes, even with supplied poses or report mode.
+- **Panorama extraction (ADR-065).** `world2 cut-views` accepts one confirmed MP4 with a private
+  export record and writes [calibrated crops, masks and a source index](specs/S6-360-footage.md#63-cutting-views).
+  `capture.panorama` maps pinhole rays to a wrapped, vertically bounded panorama. `capture.views`
+  fixes source indices before filtering. It records all directions and checks them against an
+  in-memory replay with `--verify`. The command does not enter the stage graph or write poses.
 - **Capture settings (S4 §6.1).** `world2.capture.settings.capture_settings` reads, once per run,
   `source.{min_sharpness, camera_model, undistort, matcher, target_frames, max_side}` and the top-level
   `min_registered_frac`, `preflight`, `preflight_thresholds`; an unknown value raises `ValueError`
@@ -138,7 +150,7 @@ is present only when the stage filled it, so other manifests keep their shape.
   model may grow through every frame it links to, so mapping time grows with the number of models COLMAP
   starts; that is why the number is bounded. The registration gate above still counts the largest model.
 - **Pre-flight (S4 §6.2).** `world2.capture.preflight.run_preflight(source, kind, settings)` checks a
-  `video` file or `photos` folder on CPU (numpy and cv2; no pycolmap) and never raises on a bad file.
+  `video` file or `photos` folder on CPU (FFmpeg, numpy and cv2) and never raises on a bad file.
   Report `preflight.json`, schema `world2.preflight/1`: `schema`, `source` (file name only), `kind`,
   `status` (`pass | warn | fail`: fail if any check fails, else warn if any warns), `seconds`,
   `checks` (in order format, projection, orientation, frame_count, sharpness, soft_run, exposure, overlap,
@@ -154,7 +166,7 @@ is present only when the stage filled it, so other manifests keep their shape.
   `capture.preflight_thresholds` in `configs/capture.yaml` (the §6.2 table), mirrored by
   `DEFAULT_THRESHOLDS` (a test keeps them equal); a scene's partial mapping is merged over it key by
   key, and an unknown check or key raises `ValueError`. The projection comparison is inclusive
-  (`|w/h − 2| ≤ 0.02 × 2`: 2 × 1.02 fails); every other comparison is strict (exactly 150 kept frames
+  (`|w/h − 2| ≤ 0.02 × 2`: 2 × 1.02 is a candidate); every other comparison is strict (exactly 150 kept frames
   does not warn). `orientation` (thresholds `{}`, warn only, no fail level) reads the size of the first decoded
   full-resolution frame, after cv2's automatic rotation of a phone clip: value `[w, h]`, `warn` when taller
   than wide (portrait), else `pass` (a square frame passes); `not_checked` with value `None` for a photo folder,
@@ -190,8 +202,8 @@ is present only when the stage filled it, so other manifests keep their shape.
   `preflight_status` in the metrics. `capture.preflight: enforce` (default) stops on a fail with
   `CaptureRejected` naming the failed checks, after appending a `failed` registry record when a
   capture ID was used (params `scene`, `max_side`, `target_frames`, `pose_source`, `min_sharpness`,
-  `preflight_status`, `preflight_failed`); `report` records it and continues. Supplied poses
-  (`cameras_json`, `colmap_dir`) run no pre-flight and record `diagnostics.preflight =
+  `preflight_status`, `preflight_failed`). For resolved flat input, `report` continues after
+  a quality failure. Supplied poses (`cameras_json`, `colmap_dir`) skip flat quality checks and record `diagnostics.preflight =
   {status: not_checked, reason}` and `preflight_status: not_checked`; `simroom`, `fetched` and
   `dataset` record nothing. Synthetic test clips (`world2.capture.synthetic_clip`, fixture values):
   SimRoom boxes ray-cast with seeded two-scale value noise (0.05 m and 0.2 m cells), field of view
@@ -307,26 +319,77 @@ is present only when the stage filled it, so other manifests keep their shape.
   −1 = background) and `meta {sh_degree, scene_scale, world_T_colmap}`.
 - `recon/splats.ply` — standard 3DGS PLY (via `gsplat.exporter.export_splats`), opens in SuperSplat.
 - `recon/metrics.json` (`psnr`, `ssim`, `lpips`, `n_gaussians`, `steps`), `recon/val_renders/*.png`.
+- `recon.ordered_gradients` defaults to false. The phone scene enables the single-camera path in
+  `recon/ordered.py` for gsplat 1.5.3. Keep CUDA projection and compositing. Enable deterministic
+  cuDNN convolutions during training, split the three spherical harmonic colour contributions
+  into two calls, and gather one row per Gaussian/tile intersection. Each 8 × 8 tile contributes
+  two warp sums. Group the backward rows stably by Gaussian and reduce them in tile order.
+  Only multinomial draws during MCMC refinement use the checkpointed CPU generator. Noise stays
+  on CUDA. The mode is part of the checkpoint configuration. Older checkpoints imply false.
+  Start a fresh run when changing modes. The extra intersection buffer costs memory proportional
+  to the number of tile hits. The [T4 check](../tests/gpu/test_ordered.py) compares RGB, alpha
+  and gradients against native gsplat at the same tile size.
 
 ### 6.3 proxy
+
+**SimRoom surfaces (ADR-063).** Only the synthetic profile enables `proxy.fit_surface_boxes`.
+Its sampler stores the outward normal on local +Z of each thin Gaussian. The sign of this axis
+is ambiguous in generic reconstructions. Start with pruned lift IDs and groups from at least
+two views. Follow the connected patch of upward-facing samples with the most support. Fold
+side-normal angles modulo 90° and seek opposite planes around the top footprint. Reject a
+combined box if side samples indicate an interior partition. Require agreement on all six faces, the
+floor contact and a majority of the lifted group. Opposite face counts give the number of grid
+cells along each axis, resolving sizes within 5% of one spacing of a grid boundary. An incomplete
+box retains its original lift and bounded Powell fit.
+
+Rank competing fits by the number of seeds on their measured faces. Retry unresolved groups
+once with occupied samples removed from the seed set. Absorb a remaining fragment only when
+all its samples lie on one accepted fit and its cameras are disjoint from that object's cameras.
+Combine the mask membership and keep all surviving IDs.
+
+Use each signed normal and both in-plane bounds to assign samples within a quarter-spacing of
+a supported face. Floor and bottom samples point in opposite directions. An ambiguous claim
+keeps a corroborated original owner or stays unassigned. Keep fallback labels and every
+non-label tensor. Report fits, fallbacks and assignment counts in `metrics.surface_boxes`.
+Keep the full mask membership for the initial, fitted and exported scores. The
+[direct silhouette evidence](results/simroom.md) measures the recorded labels and a proxy
+ID pass separately from these projected-hull scores.
+
 - `proxy/masks.npz` (one `H×W` int16 label map per segmented view, `-1` = none; `masks.json` holds
   scores/names), `proxy/object_ids.npy` (per-Gaussian object id), `proxy/renders/<view>_{photo,proxy}.png`,
   `proxy/metrics.json` (`n_objects`, `classes`, `mask_agreement{,_before,_median}`, `per_object_iou`,
   `n_views_used/total`, `timings`, `sim_sanity`).
 - Scale knobs (real scenes have hundreds of views and ~10⁶ Gaussians): `max_views` segments and lifts an
   evenly spaced subset of the capture (`configs/proxy.yaml`: 120); lifting is sparse-matrix vectorised (segment
-  co-occurrence = `MᵀM`, votes = `M·S`); the refiner sees the `refine_max_views` largest masks per object
+  co-occurrence = `MᵀM`, votes = `M·S`). Lift groups are ordered by decreasing size, then by
+  ascending root ID on ties. The refiner sees the `refine_max_views` largest masks per object
   and at most `refine_max_fev` Powell evaluations. The floor is the lowest RANSAC plane (local-neighbour
   hypotheses, heights along the camera-up hint) with ≥ 25 % of the best plane's inliers and every camera
-  ≥ 0.3 m above it; the best-supported plane within 0.2 m of it wins. When no RANSAC plane holds 5 % of the
-  points (a floor seen thinly, e.g. under furniture, with floaters beneath it), the thin-floor path takes over:
-  over a cone of 15° around the camera-up hint (1° rings, 24 azimuths) it scores each height window of width
-  IQR/8 (IQR of the point heights along the hint) by its points minus every point beneath it, keeps the best
-  window that lies below every camera and refines the plane by at most 4 least-squares rounds inside the
-  window. It is fitted on the capture's sparse points (`points.npz`, at least 100) when the capture has them,
-  because floaters of the splat sit below the floor; without them it runs on the Gaussian means and the stage
-  logs a warning. It assumes the mean camera up is within about 10° of the floor normal. The RANSAC path is
-  unchanged. Room estimation ignores Gaussians more than 0.3 m under the floor. SAM 2 gives no labels, so
+  more than 0.3 capture units above it. The best-supported plane within 0.2 capture units wins.
+  When no RANSAC plane holds 5 % of the sampled points, the thin-floor estimator searches a cone
+  around the camera-up hint (1° rings, 24 azimuths, up to 15° or the caller's smaller tilt limit).
+  Each height window spans one eighth of the
+  interquartile range along the hint. Its score is the number of points inside minus the number
+  beneath it. The best window below every camera supplies the points for up to four least-squares
+  rounds. This path prefers sparse capture points (`points.npz`, at least 100 finite rows) because
+  the splat can have floaters below the floor. Without usable tracks it uses Gaussian means and
+  logs a warning. It assumes mean camera up is within about 10° of the floor normal.
+- **Checking a candidate (ADR-057).** `proxy.verify_floor_candidate` defaults to false and is enabled
+  for `living_room`. Before alignment and scaling, compare the refined RANSAC candidate with the
+  sparse estimator only if the candidate raises `points_below_floor` on at least 100 finite sparse
+  points and camera centres are available. Check both planes on the same tracks. The alternative
+  must clear the warning, keep every camera more than 0.3 capture units above the plane and
+  increase the median paired camera clearance by more than 0.2 capture units.
+  Require at least ten tracks in the central half of the height window. Their interquartile span
+  along both in-plane principal axes must exceed both the window width and the RANSAC tolerance.
+  For a window of N points, the central half must outnumber the two outer quarters combined by
+  more than 3√N `[estimate]`. This is a heuristic for a height peak.
+  Repeat the search on a seeded half of the tracks. The other half must confirm the peak in
+  that fixed window. At every fitted camera, the two planes must agree in clearance to within
+  the larger of half the full window width and the RANSAC tolerance. Use the full sparse fit
+  if all checks pass. Otherwise retain the Gaussian candidate and its warning. When there is no
+  RANSAC candidate, the original fallback still applies.
+- Room estimation ignores Gaussians more than 0.3 m under the floor. SAM 2 gives no labels, so
   real-scene objects are `object_<id>` with size-based priors.
 - **Colour frame (ADR-050).** Re-express directional colour once with the world alignment. For a
   positive similarity with rotation R, a world direction d must give the reconstruction colour at Rᵀd.
@@ -355,7 +418,11 @@ is present only when the stage filled it, so other manifests keep their shape.
   units; null on the RANSAC path), `below_frac` (share of the check points more than 3 % of the median
   camera height under the plane), `camera_height_median` (capture units), `camera_height_spread`
   ((p95 − p5) / median) and `warnings` (`points_below_floor` when `below_frac` exceeds 0.10 `[estimate]`,
-  `cameras_below_floor`, `thin_floor_on_gaussians`).
+  `cameras_below_floor`, `thin_floor_on_gaussians`). For a challenged candidate the optional
+  `candidate_check` holds the original and alternative diagnostics (null alternative if no window),
+  the selected path and the reason. Checks that run add `surface_width`, window and centre counts
+  and a `validation` block with the split seed, held-out counts and maximum clearance difference.
+  The outer fields always describe the plane actually used.
 - Room rectangle (`planes.estimate_room_layout`): the largest connected patch of floor Gaussians
   (a hallway floor beyond a doorway is a separate patch) gives the visible floor; each side is pushed
   outward to the strongest vertical plane within 2.5 m (the wall behind the sofa), else by 0.3 m;
@@ -381,6 +448,18 @@ is present only when the stage filled it, so other manifests keep their shape.
   (`static`), and a dynamic box overlapping a neighbour by > 3 cm on every axis is fixed too,
   whatever the two sizes and whether the neighbour is fixed or dynamic (of two dynamic boxes that
   overlap, both are fixed). Counts land in `metrics.json` (`pruned`, `mobility`).
+- `proxy.mask_guided_support` defaults to false. The phone scene enables explicit Powell bounds
+  and an extra bottom-height variable. Floor contacts stay fixed in z. An elevated bottom can move
+  by at most 15 cm within the shift limit while staying above the floor band. Invalid projections
+  contribute zero to this fit. Before a proposed support can affect another box, compare its
+  projection with all member masks. Require both mean IoU over valid views and total IoU over
+  the fixed target list to be nondecreasing. Rejecting a move keeps the fit and treats the box as
+  unsupported, so a dynamic box becomes static. With no evidence retain the normal support rule.
+- `mask_agreement_median` still scores fitted boxes before supports. `mask_agreement_geometry` names
+  that choice. `mask_agreement_median_before` and `mask_agreement_median_exported` describe the
+  initial and final boxes. `per_object_iou_before`, `per_object_iou` and `per_object_iou_exported`
+  give the mean over views at each step. `support_checks` records the object ID, proposed vertical
+  move, two IoUs and decision for each proposal with evidence.
 - `masks.npz` in the stage directory (or `-o masks=<path>`) is reused instead of running SAM 2 again,
   so everything after segmentation can be re-run offline on a pulled kernel output.
 - **Names (ADR-015, `proxy.naming`).** SAM 2 gives no labels, so boxes leave the lift as `object_<id>`
@@ -426,6 +505,15 @@ is present only when the stage filled it, so other manifests keep their shape.
   `vertices`, `faces`, `color`, `opacity`; floor extruded 0.12 m; Mundo palette) for comparison.
 
 ### 6.4 sim / rollouts
+
+SimRoom enables `rollouts.cache_by_proxy`. Its `render_inputs.json` records hashes of the
+program, individual splat tensors including IDs, metadata and rollout config. Reuse a local
+or mounted rollout cache only on a match. The feature stage binds its latents to this record
+and its own config, then the predictor stage checks the feature record before resuming.
+On a mismatch, including a legacy unstamped cache, the affected stage preserves its generated
+data under the workspace's `cache/` and starts fresh. Existing predictor provenance checks
+still apply. Real scenes keep their existing resume behaviour.
+
 - `sim/scene.xml` — deterministic MJCF compiled from the program (sha recorded in the manifest);
   `sim/occupancy.npz` (`grid` uint8, `origin[2]`, `resolution`, `inflation`).
 - Rollout policy (`sim/rollout.py sample_timeline`, 2026-11-06): with probability `astar_frac`
@@ -480,6 +568,16 @@ is present only when the stage filled it, so other manifests keep their shape.
   what it measured is in `planning_status`, which the results page prints beside the stage's status and the gate
   `M4.planning` reads through its count (`planning.n_goals` ≥ 20, else `pending` with the reason; a value read
   under a gate exception is held to the same count, on the exception's own evidence file).
+  On `living_room`, `jepa_plan_eval.fill_missing_goals` (ADR-058) draws the panel once
+  and passes it to every arm. The top-level `goal_sampling` block records the method,
+  seed, zero-based `initial_skips`, `duplicates`, `filled` indices and `n_sampled`.
+  The original draw gets 50 tries per request. Keep its distinct episodes and draw
+  the remaining pairs without replacement. A* forbids cutting corners, so two free
+  cells share a path exactly when they share a four-connected component. Count
+  eligible destinations per start after the inclusive 1–3 m test and exclusions.
+  Draw uniform ranks in the concatenated rows, then regenerate the selected rows
+  and run A* on those pairs. This uses linear storage and gives every remaining
+  ordered pair equal probability. A shortage leaves empty slots in the shared list.
   The stage's top-level `replay_inputs` (2026-12-12, ADR-048 C3 B; `jepa_plan_eval` only) is what the drive
   breakdown (`world2.eval.drive_breakdown`, `docs/03` §4.8) replays a run with: `{"schema":
   "world2.replay-inputs/1", "fps", "tubelet", "proxy": {"scene_program_sha256", "splats_sha256"}}`. `fps` is
@@ -514,6 +612,22 @@ is present only when the stage filled it, so other manifests keep their shape.
   index without a `demo` edit or a `null` value reads as `pending`, never `pass`.
 
 ### 6.6 edits (S3, ADR-029)
+
+In a surface-fitted SimRoom, the optional `meta.cell_pitch_ids` list tracks newly sampled
+primitives and copies of those primitives across edits. The RGB and proxy samplers use the
+largest actual face-grid cell width for their Gaussian scales. They share the same sample
+centres. Copies of reconstructed objects keep the original scales. Programs without this
+metadata retain their existing sampling convention.
+
+**Paired drives (FR-E8).** `world2 edit-compare --program FILE --edits FILE --requests FILE --out FILE`
+compares a program with the copy produced by `apply_edits`. The `world2.edit-requests/1` input binds
+ordered unique IDs, starts, goals (metres), yaw (radians) and optional opening widths to the base
+program hash. Both layouts settle independently for 2 s. Refresh MuJoCo transforms and rebuild
+each S3 drive grid from the settled poses. Recreate and check that state for each executable
+request. `world2.edit-comparison/1` stores program, request, edit, state and occupancy hashes, the
+shared robot and policy, initial waypoints, distance actually driven, outcomes and refusal reasons.
+A blocked endpoint or disconnected route stays in the denominator. The report is independent of
+the demo's selected drive and the edit-stage manifest. See the [room measurement](results/mipnerf360_room.edit-comparison.md).
 - Edit file `configs/edits/<scene>/<name>.json`, schema `world2.edits/1`:
   `{schema, name, scene, base_program_sha, ops[]}`. `ops` are applied in order: `move` (`to` absolute pose
   or `by` `{dpos, dyaw_deg}`, exactly one), `remove`, `duplicate` (`to` or `by`, optional `name`), `add`
@@ -769,17 +883,29 @@ It reads `capture` and `proxy` through `find_input` and writes no image.
   so a Kaggle run falls back unless recon is mounted (`--upstream proxy,recon`). Each frame's COLMAP camera is moved to the world frame by the proxy program's
   `world_T_recon` (the reference; not ground truth). The map is the proxy's `splats.pt` (the whole splat in the world
   frame) and the stage's renderer (`renderer: auto`).
-- **Search** (`eval.relocalize_real`, which imports only numpy, the stdlib, `Camera` and `eval.relocalize`).
-  `planar_pose(cam)` is `(x, y, yaw)` of the centre and the optical axis; `pose_from_planar(p, ref)` turns `ref`
-  about world z and moves it in the plane, keeping height, pitch, roll and intrinsics. `run_real_reloc(frames,
-  render, cfg)` runs `relocalize` unchanged from a start `start_offsets` draws (seeded; 0.10–0.25 m along a uniform
-  direction, 5–12° with a random sign), then, with `fine: true`, a second `relocalize` from its result at
-  `xy_m` 0.1, `yaw_deg` 5.0. Three arms on the same frames and offsets: `real` (the photo), `control_rendered` (the
-  render at the reference in place of the photo) and `control_no_offset` (the photo, started at the reference).
-  `gain_offset: true` maps every observed image, in every arm, to the reference render by one gain and offset per
-  channel first.
+  For a separate check, `exclude_evenly_spaced=N` removes the original N evenly spaced
+  validation indices before applying the cap. The record keeps the original indices.
+- **Start and controls.** `eval.relocalize_real` draws a seeded displacement of 0.10–0.25 m along a
+  uniform direction and a yaw change of 5–12° with a random sign. `pose_from_planar` turns the camera
+  about world z and preserves height, pitch, roll and intrinsics. Both `real` and `control_rendered`
+  use this start with the photo and the render at the reference respectively. `control_no_offset`
+  uses the photo from a correct start. The evaluator measures planar distance and wrapped yaw error.
+- **Search.** The default `grid` keeps the two calls to `eval.relocalize` when `fine: true`.
+  The optional reference colour fit (`gain_offset`) is confined to that method. The planner
+  retains its own grid and settings.
+  The `living_room` override selects `sift_depth` (ADR-059). The solver receives the observation,
+  starting camera and renderer. `eval.depth_matches` matches SIFT descriptors in both directions,
+  rejects ambiguous neighbours and lifts accepted map pixels using opacity and camera-axis depth.
+  A robust least-squares fit minimizes reprojection error in the observed image. All iterations
+  share the original ±0.30 m per axis and ±15° bounds. When the first matches lack consensus,
+  four nearby map renders can supply correspondences. Version 2 (ADR-061) checks ambiguous
+  improvements too. It compares a fit with minority support or very small or large translation
+  against the same four alternatives. Only a fit that lowers mean absolute RGB error by more
+  than 0.1% can replace the current pose. Without support the solver keeps the start.
+  It has no access to the reference pose or offset and rejects `gain_offset`.
 - **Output** `artifacts/reloc_real/<scene>/real-reloc.json`, schema `world2.real-reloc/1`: `schema`, `status`
-  (`ok` or `too_few_frames`), `n_frames`, `frames`, `config` (the run's settings, `reloc` and `reloc_fine`),
+  (`ok`, `partial` or `too_few_frames`), `n_frames`, `frames`, `config` (the grid's `reloc` and
+  `reloc_fine` or the versioned `sift_depth` settings),
   `seconds`, `arms` (per arm `median_position_m`, `worst_position_m`, `median_rotation_deg`, `worst_rotation_deg`,
   `per_frame` rows; `control_no_offset` adds `within_one_step_share`, the share within 0.1 m and 5°), and the
   `real` arm's `median_position_m` and `median_rotation_deg` at the top; the stage adds `scene`, `renderer`,
@@ -788,7 +914,10 @@ It reads `capture` and `proxy` through `find_input` and writes no image.
   capture's `frames/meta.json` names clips, `clips` (frame → clip name); since 2026-12-07 also `one_step`
   (`position_m`, `rotation_deg`: the step `within_one_step_share` counts within, `ONE_STEP_M` and `ONE_STEP_DEG`)
   and `arm_order` (the arms in the order the code ran them, as the saved record sorts `arms` by name). Neither is
-  part of the resume key.
+  part of the resume key. For depth localization the same 0.1 m and 5° define the no-offset
+  tolerance. Each row adds `alignment` with scores, accepted updates, retries and the match
+  and inlier counts for each fit. The method and its settings enter the resume key. A grid
+  checkpoint cannot supply depth-search rows.
   Fewer frames than `min_frames` (10): no arm runs, `arms` is empty, both medians are `null`, and the stage still
   ends `done`. Manifest metrics: `median_position_m`, `median_rotation_deg`, `n_frames`, `n_done`, `seconds` (the
   medians are left out when `null`); `diagnostics.controls` holds the two control arms without their rows.
@@ -960,6 +1089,29 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   speed (`goal_clip`, default on; a repeated static goal view is the fallback) so it lives where
   training clips do, and reports the pose head's held-out error before planning (gate
   `pose_gate_m`, docs/03).
+  **Predictor mode** (ADR-062). Validation temporarily sets the predictor to evaluation
+  mode and restores the caller's mode on exit. The loaded predictor stays in evaluation
+  mode for the critic and each planning arm. The original unguided stage uses unfused
+  attention for those calls, preserving its historical calculations with dropout disabled.
+  The stage restores the prior PyTorch attention setting even on an exception. Guided
+  runs keep the caller's attention setting. Direct comparisons should load the same
+  checkpoint and use the same inference settings on both sides.
+
+  **Route guidance on the living room** (ADR-060). The scene enables
+  `jepa_plan_eval.route_guidance`. Every CEM iteration constrains the first command of each
+  candidate before predictor rollout. `jepa.route.RouteGuide` integrates the commands from
+  the known start. It tests every frame against a clear corridor along the route and counts
+  the turns and advances needed to finish within the remaining decisions. One proposal
+  turns toward the next bend or advances along the leg. A short final advance can steer
+  slightly to avoid accumulating rounding error across straight waypoints. Other candidates
+  can vary speed and curvature where the route and budget permit. The predictor ranks the
+  resulting sequences. The first command of the winner goes to the executor unchanged.
+
+  The guide assumes a kinematic drive and a static grid. A refused move invalidates its
+  command track for the rest of that drive. The pose estimate used for scoring, replanning
+  and localization remains separate. This constraint applies to every living-room variant.
+  The executed A* baseline and other scenes keep their original controllers.
+
   **Obstacle-aware metric planning** (ADR-010): the metric and heading terms aim at an
   *intermediate goal pose* — the point `lookahead_m` (0.9 m) ahead along the A* path from the
   robot's estimated pose to the goal on the robot's inflated occupancy grid

@@ -63,6 +63,7 @@ def clips(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         "blurred": sc.write_clip(d / "blurred.mp4", blurred, CLIP_FPS),
         "turn": sc.write_clip(d / "turn.mp4", turn, CLIP_FPS),
         "wide": sc.write_clip(d / "wide.mp4", wide, CLIP_FPS),
+        "short": _noise_clip(d / "short.mp4", 12, 192, 160),
         "soft": sc.write_clip(d / "soft.mp4", soft, CLIP_FPS),
         "scattered": sc.write_clip(d / "scattered.mp4", scattered, CLIP_FPS),
     }
@@ -164,7 +165,7 @@ def test_two_to_one_fails_naming_360(runs: dict[str, dict[str, Any]]) -> None:
     report = runs["wide"]["report"]
     proj = _check(report, "projection")
     assert report["status"] == "fail" and proj["status"] == "fail"
-    assert "equirectangular 360 footage is not supported" in proj["sentence"]
+    assert "360° .mp4" in proj["sentence"]
     assert runs["wide"]["path"].exists()
 
 
@@ -278,7 +279,7 @@ def test_orientation_not_checked_for_photos(walk_photos: Path) -> None:
 @pytest.mark.slow
 def test_scene_threshold_override_merges_key_by_key(clips: dict[str, Path]) -> None:
     settings = CaptureSettings(preflight_thresholds={"frame_count": {"fail_below": 5}})
-    report = run_preflight(clips["wide"], "video", settings)
+    report = run_preflight(clips["short"], "video", settings)
     fc = _check(report, "frame_count")
     assert fc["threshold"] == {"warn_below": 150, "fail_below": 5}
     assert fc["status"] == "warn"  # 12 frames: under 150, not under 5
@@ -456,7 +457,7 @@ def test_capture_check_exit_codes(clips: dict[str, Path], tmp_path: Path) -> Non
     assert "overlap" in walk.output and "parallax" in walk.output
     wide = check("wide")
     assert wide.exit_code == 1, wide.output
-    assert "equirectangular 360 footage is not supported" in wide.output
+    assert "360° .mp4" in wide.output
     room = check("room")
     assert room.exit_code == 2, room.output
     assert "video and photo" in room.output and not (out / "room").exists()
@@ -517,7 +518,7 @@ def test_stage_enforce_stops_before_ingest(clips: dict[str, Path], tmp_path: Pat
 @pytest.mark.slow
 def test_stage_report_continues(clips: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_colmap(monkeypatch)
-    cfg = {"source": {"kind": "video", "path": str(clips["wide"]), "min_sharpness": 0.0}, "preflight": "report"}
+    cfg = {"source": {"kind": "video", "path": str(clips["short"]), "min_sharpness": 0.0}, "preflight": "report"}
     metrics = _run_stage(tmp_path, "s", cfg)
     m = _manifest(tmp_path, "s")
     assert m["status"] == "done" and metrics["preflight_status"] == "fail"

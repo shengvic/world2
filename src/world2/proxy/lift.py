@@ -196,7 +196,9 @@ def lift_masks(
                     break
                 assign[cand[hit]] = root
     roots, counts = np.unique(assign[assign >= 0], return_counts=True)
-    order = np.argsort(-counts)
+    # np.unique returns roots in ascending order. Preserve that tie break for
+    # equal-size groups so object IDs do not depend on the platform's sort.
+    order = np.argsort(-counts, kind="stable")
     groups: list[LiftedGroup] = []
     object_ids = np.full(n, -1, dtype=np.int64)
     for j in order:
