@@ -2,7 +2,7 @@
 
 > **For agentic workers** — Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` when implementation is requested. Track each step with its checkbox.
 
-**Status** — Sprints 1–3 verified on synthetic data. Field work remains gated. **Last updated** — 2026-12-20. **Related** — [Roadmap](../../04-roadmap-and-risks.md#what-happens-next) · [ADR-052](../../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16)
+**Status** — S6 has 9/14 checked on synthetic data. Field work remains gated. **Last updated** — 2026-12-20. **Related** — [Roadmap](../../04-roadmap-and-risks.md#what-happens-next) · [ADR-052](../../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16)
 
 **Goal** — Under [ADR-054](../../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16), install one measured zone internally for the project owner. Then test phone-only setup and maintenance at [small sites](../../05-prd.md#proposed-zone-definitions).
 
@@ -20,11 +20,12 @@ Sprint numbers below describe delivery order. S4, S6 and S6b are product spec ID
 |---|---|---|
 | [1 · Ingest a panorama](2026-12-16-s6-installation.md#sprint-1) | Passed on [synthetic inputs](../../specs/S6-360-footage.md#63-cutting-views) | S6-A1–A3. Detect projection, compare each crop with a direct render, reproduce the same frame names and `views.json`. |
 | [2 · Separate training and validation](2026-12-16-s6-installation.md#sprint-2) | Passed on [synthetic inputs with supplied poses](../../results/s6-sprint2.md) on T4. | S6-A5, A6 and the grouping and mask cases of A13. Zero shared panorama IDs. Changing a masked pixel leaves losses and scores unchanged. |
-| [3 · Register and measure](2026-12-16-s6-installation.md#sprint-3) | [Synthetic CPU rehearsal passed](../../results/s6-sprint3.md). Field rehearsal needs Q11. | S6-A4, A7–A9 and CPU parts of A11 and A13. Preserve flat output. Inspect an authorized capture-only rehearsal. Only then consider a separately authorized small comparison before the full S6 run. |
-| [4 · Deliver one measured zone](2026-12-16-s6-installation.md#sprint-4) | Blocked for field execution | S6-A10–A12 and A14. Verify M1–M4, scale, opening claims, compute, coverage gaps, effort, cost, replay and private approval against one revision. Recheck all fourteen criteria. |
+| [3 · Register and measure](2026-12-16-s6-installation.md#sprint-3) | [Synthetic CPU rehearsal passed](../../results/s6-sprint3.md). A4, A7, A8 and A13 checked. A9 open. | Inspect capture alone on a registered export after Q11. Synthetic controls cover part of A11. Review the provisional compute estimate before any full run. |
+| [4 · Deliver one measured zone](2026-12-16-s6-installation.md#sprint-4) | A10–A12 and A14 open. Field execution needs A9 and permission. | S6-A10–A12 and A14. Verify M1–M4, scale, opening claims, compute, coverage gaps, effort, cost, replay and private approval against one revision. Recheck all fourteen criteria. |
 | [5 · Test the phone workflow](2026-12-16-s6b-phone-pilot.md) | Fixture work can start after the site record stabilizes. Field work remains gated. | S6b-A1–A8, FR-F4/F5 and FR-E6. Verify the full paired comparison, a separate phone-only site, reviewed changes and rollback. Complete the matched pilot and record the decision. |
 
-**Current state.** The [Sprint 1 implementation](2026-12-16-s6-installation.md#sprint-1)
+[S6 §7](../../specs/S6-360-footage.md#7-acceptance-criteria) has **9 of 14 checked**
+(A1–A8 and A13). A9–A12 and A14 remain open. The [Sprint 1 implementation](2026-12-16-s6-installation.md#sprint-1)
 routes projection first and records deterministic crops, masks and original source identities.
 [Sprint 2](../../results/s6-sprint2.md) verified panorama hold-out and valid-pixel
 processing through the CUDA trainer, SAM 2 and scoring. Flat scenes retain their
@@ -54,7 +55,7 @@ capture-only rehearsal.
 | Private Kaggle T4 | GPU smoke when dependencies change, gsplat reconstruction, SAM 2 proxy, rendering, V-JEPA features, training, planning and approved GPU comparisons. | Actual accelerator, device count, versions, stage manifests, resumed work, runtime, metrics and memory. |
 | CI | Python 3.11 and 3.13 CPU checks and end-to-end runs, plus viewer checks. | Passing jobs for the exact commit. Keep `make docs-check` explicit. |
 
-**Current capability.** The [uploader](../../../src/world2/kaggle/cli.py) archives `HEAD`. The [kernel template](../../../kaggle/templates/run.py.j2) launches one pipeline stage and does not run arbitrary development tests. The current working tree includes uncommitted changes, including the S6b spec, which a HEAD snapshot would omit. The [proposed validation task](#task-c1--validate-a-candidate-on-a-private-cpu-worker) handles this without changing the production source uploader.
+**Current capability.** The [uploader](../../../src/world2/kaggle/cli.py) archives `HEAD`. The [kernel template](../../../kaggle/templates/run.py.j2) launches one pipeline stage and does not run arbitrary development tests. A HEAD archive omits uncommitted changes. The [Sprint 3 worker](../../results/s6-sprint3.md) used a pinned synthetic package for a fixed suite. The [general worker](#task-c1--validate-a-candidate-on-a-private-cpu-worker) remains proposed.
 
 **Offline check on December 16.** Rendered default and proposed metadata in temporary folders using `render_kernel` with numeric placeholder dataset versions. Parsed all eighteen scripts. The proposed chain requested three CPU stages and six T4 stages. This verifies configuration only. Account quota, worker availability, speed and real-scene quality remain unmeasured.
 
@@ -108,7 +109,14 @@ The first review can start when the routing matrix, the exact `views.json` examp
 
 ## Task C1 — Validate a candidate on a private CPU worker
 
-This is a proposed development aid for Sprint 1. It is independent of capture logic. Synthetic unit test design can proceed while the worker is prepared.
+The fixed synthetic jobs completed two parts of this plan. The proposed general
+interfaces and worker qualification below remain open. C1 is separate from the
+fourteen S6 acceptance criteria.
+
+- [x] Run the [isolated capture suite](../../runbooks/kaggle-run.md#s6-capture-rehearsal) on a private CPU worker with one versioned code input, no scene mount and no GPU.
+- [x] Check the committed package and worker receipt for the [revised synthetic run](../../results/s6-sprint3.md). All 47 files matched, 34 tests passed without skips and 35 altered records were rejected locally.
+
+**Still required for the general worker**
 
 **Files** — Create `experiments/sprint_checks.py`, `experiments/sprint_checks_kernel.py` and `tests/test_sprint_checks.py`. Update `experiments/README.md` and [the runbook](../../runbooks/kaggle-run.md). Reuse the existing [kernel metadata builder](../../../src/world2/kaggle/cli.py) for testing the nine-stage configuration. Keep the completed campaign scripts unchanged.
 
@@ -137,10 +145,10 @@ def test_wrong_job_rejected(job_with, expected, problem):
 
 - [ ] Run `uv run pytest -q tests/test_sprint_checks.py`. Confirm missing interfaces or the intended assertion failure. Avoid any upload while developing the checks.
 - [ ] Build the candidate from a reviewed base plus exact, reviewed additions, replacements and deletions. Include test fixtures and needed docs, exclude unrelated changes, caches, secrets, real captures, weights and Git metadata. Refuse unexpected paths and symlinks. Produce a deterministic inventory of relative names, file modes and SHA-256 values. Label a candidate separately from a committed build.
-- [ ] Prepare a private CPU-only kernel with exactly one approved candidate input, a numeric version and no scene or model mounts. Install CPU and dev dependencies before running the fixed suite. Use `make check-fast`, `make check`, `make e2e-cpu` or the named synthetic tests in these plans. Exclude `make check-record`. Never pass arbitrary shell text from a task sheet.
-- [ ] Write a receipt with source and inventory digests, suite, worker, tool versions, start/end times, exit status, tests collected and outcomes, and sanitized log hashes. For end-to-end verification require the generated SimRoom acceptance result. For tests require positive collection and the expected cases. Keep failed or interrupted runs visible.
+- [ ] Generalize the fixed CPU-only kernel to accept exactly one approved candidate input, a numeric version and no scene or model mounts. Install CPU and dev dependencies before running the fixed suite. Use `make check-fast`, `make check`, `make e2e-cpu` or the named synthetic tests in these plans. Exclude `make check-record`. Never pass arbitrary shell text from a task sheet.
+- [ ] Verify receipts across the supported suites with source and inventory digests, suite, worker, tool versions, start/end times, exit status, tests collected and outcomes, and sanitized log hashes. For end-to-end verification require the generated SimRoom acceptance result. For tests require positive collection and the expected cases. Keep failed or interrupted runs visible.
 - [ ] Test the example stage metadata offline with `render_kernel(..., out_root=temporary_directory)`, dummy numeric pins and a stub that fails on any network call. Assert private status, the table’s exact CPU/T4 allocation and upstream sets, and no refiner. Run `uv run pytest -q tests/test_sprint_checks.py tests/test_stages_and_kaggle.py`. Require all selected tests to pass.
-- [ ] When a private synthetic check is authorized, prove one deliberately failing candidate and one corrected candidate on the worker. Verify both receipts against their exact inputs. Until then, label the worker unproven. A remote run is inconclusive for tests that need an actual Git checkout or the reference Mac.
+- [ ] When a private synthetic check is authorized, prove one deliberately failing candidate and one corrected candidate on the worker. Verify both receipts against their exact inputs. The general worker remains unproven until both runs are verified. A remote run is inconclusive for tests that need an actual Git checkout or the reference Mac.
 - [ ] Apply the change checklist above. After review, the proposed commit is `Checks: verify private CPU test runs against a candidate snapshot`. Keep publication and job submission separate.
 
 ## Replanning triggers

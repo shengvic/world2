@@ -10,10 +10,10 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 
 ## Current phase
 
-**Last updated** — 2026-12-20 (S6 synthetic pose and scale checks, ADR-068 through ADR-070)
+**Last updated** — 2026-12-20 (merged benchmarks and S6 checks through ADR-071)
 
-- **Integration.** Local `make check-record` (1821 passed, 3 deselected) and [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556)
-  cover `03414bbc591b`, including Python 3.11, 3.13 and the viewer. Room has 24 binding
+- **Integration.** Local `make check-record` (1,915 passed, 6 deselected) and [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068)
+  cover `fbfe7aaf4e78`, including Python 3.11, 3.13 and the viewer. Room has 24 binding
   passes, Garden 22 and SimRoom three. All three await the shared owner silhouette decision.
   The later report commit records the tested revision. Always refresh M0 for a new HEAD.
 - **S6 Sprint 1.** [Synthetic extraction](docs/specs/S6-360-footage.md#63-cutting-views)
@@ -27,7 +27,11 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   passed 34 tests and solved 96 synthetic views from eight translated positions.
   Each set of 12 views shared a centre. The withheld metre measured 1.000064 m.
   Two of 28 observation pairs had too little parallax to judge scale (ADR-071).
-  No field clip was submitted. A9 and the real scale test still require Q11.
+  [S6 §7](docs/specs/S6-360-footage.md#7-acceptance-criteria) has **9/14 checked**
+  (A1–A8 and A13). No field clip was submitted. A9 needs a registered export,
+  permission, measured height, a withheld length and opening references with
+  tolerances (Q11). A10–A12 and A14 need the full run, measurements, report
+  and reviewed private handoff.
   The [runbook](docs/runbooks/kaggle-run.md#s6-capture-rehearsal) covers isolation.
 
 - **Garden.** The [private T4 checks](docs/results/mipnerf360_garden.verification.md) passed
@@ -36,7 +40,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   used 1.40491 GPU-hours. The updated Garden report has 22 binding passes, zero failures,
   one pending shared silhouette review and one depth exception. Keep the GPU job source
   snapshot separate from the commit of the acceptance report. The original
-  recon v1 approval stands. Keep the new PLY review pending.
+  recon v1 approval stands. The restart job retained metrics and logs only.
+  The later phone reconstructions still await their own PLY decisions.
 
 - **SimRoom.** The [new direct evidence](docs/results/simroom.md) has median IoU 0.992 on
   64 saved frames, zero missing or extra masks, 8/8 objects recovered and all 1,000 object
