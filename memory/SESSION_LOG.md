@@ -3682,3 +3682,14 @@ and keep the new PLY review pending.
   with supplied poses and three fetched-scene configs retained all 36 frame
   hashes, camera files, metadata and normalized preflight outputs from 31840ad.
   The isolated SimRoom CPU pipeline passed. No field upload or review decision.
+
+## 2026-12-20 — S6 Sprint 3 private capture boundary
+
+- Five failing rehearsal tests exposed the missing verified mount, private CPU
+  metadata and capture-only entry point. The local synthetic worker recovered
+  eight translated source panoramas with no registry, benchmark or other stage.
+  Bad input, decode errors and replacement before decoding have regression tests.
+- ADR-070 records the private manifest and scratch copy. A separate run of
+  `make check` on the preceding geometry tree passed 1,894 tests. Fresh SimRoom
+  CPU artifacts matched the existing 64 frames and all 209 object-frame
+  comparisons. S6-A8 is checked. The PLY and SimRoom reviews remain pending.

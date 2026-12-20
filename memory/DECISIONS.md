@@ -3923,3 +3923,22 @@ support an opening. Report simulation evidence only.
 baselines can leave a good walk unresolved. A 2 cm baseline could itself be
 explained by the proposed fallback spread. The tests cannot settle field accuracy,
 certify physical passage, amend flat gates or replace owner authorization.
+
+
+## ADR-070 — Isolate the S6 capture rehearsal (2026-12-20)
+
+**Context.** The ordinary capture stage accepts local paths or registry IDs,
+records its configuration before execution and can consume an existing dataset.
+The private worker has no shared drive. The owner approved synthetic CPU fixtures.
+
+**Decision.** Verify a dedicated one-file mount against a separate export record
+before decode. Recheck a temporary copy under a neutral filename to protect native
+decoder diagnostics and detect replacement. Save the original and export digests
+and sanitized configuration in the private capture manifest on every stage outcome.
+Use a dedicated CPU script with a single pinned source dataset, generate the fixture
+on the worker and invoke capture alone. Use the same stage and geometry gates as a
+local capture. Publish only aggregate synthetic results.
+
+**Consequences.** The copy costs one export's worth of scratch space and an extra
+digest pass. Synthetic results can verify plumbing and geometry. Q11, an inspected
+registered export for S6-A9 and field measurements still require owner action.

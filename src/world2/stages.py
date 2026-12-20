@@ -27,6 +27,7 @@ from world2.eval.edit_plan import drive_rollout, plan_drive
 from world2.kaggle.artifacts import find_input, read_manifest
 
 if TYPE_CHECKING:
+    from world2.capture.panorama import MaskSettings, ViewLayout
     from world2.capture.settings import CaptureSettings
     from world2.capture.sparse_model import SparseModel
     from world2.eval.planning_eval import Episode
@@ -84,6 +85,55 @@ class StageContext:
         import torch
 
         return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def rehearse_capture(
+    mount: Path,
+    provenance: dict[str, Any],
+    ws: Workspace,
+    *,
+    views: ViewLayout | None = None,
+    mask: MaskSettings | None = None,
+) -> dict[str, Any]:
+    """Run capture alone in a private workspace. The reviewed digests come from outside the mount."""
+    import shutil
+    import tempfile
+
+    from world2.capture.panorama import MaskSettings, ViewLayout
+    from world2.capture.projection import ProjectionProvenance
+    from world2.capture.settings import CaptureRejected
+    from world2.capture.source import resolve_reviewed_export
+
+    try:
+        proof = ProjectionProvenance.model_validate(provenance)
+    except ValueError:
+        raise CaptureRejected("Invalid reviewed export provenance.") from None
+    if proof.projection != "equirectangular":
+        raise CaptureRejected("Rehearsal requires stitched equirectangular provenance.")
+    approved = resolve_reviewed_export(mount, proof.export_sha256)
+    source = {
+        "kind": "video",
+        "projection": proof.projection,
+        "provenance": {**proof.model_dump(), "note": "Reviewed stitched export"},
+        "target_frames": 120,
+        "min_sharpness": 20.0,
+        "camera_model": "PINHOLE",
+        "undistort": False,
+        "rig": "auto",
+        "views": (views or ViewLayout()).model_dump(mode="json"),
+        "mask": (mask or MaskSettings()).model_dump(mode="json"),
+    }
+    cfg = {"source": source, "preflight": "enforce", "min_registered_frac": 0.9}
+    # A verified, neutrally named snapshot keeps the original name out of native decoder errors.
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            shutil.copyfile(approved, Path(tmp) / "export.mp4")
+        except OSError:
+            raise CaptureRejected("Cannot stage the reviewed export in private temporary storage.") from None
+        snapshot = resolve_reviewed_export(Path(tmp), proof.export_sha256)
+        runtime = {**cfg, "source": {**source, "path": str(snapshot)}}
+        ctx = StageContext("capture", "rehearsal", runtime, ws, TimeBudget.unlimited())
+        return _execute_stage(ctx, manifest_config=cfg)
 
 
 def stage(name: str) -> Callable[[StageFn], StageFn]:
@@ -3229,10 +3279,15 @@ def _edit_scan(ctx: StageContext) -> dict[str, Any]:
 
 
 def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget: TimeBudget) -> dict[str, Any]:
+    return _execute_stage(StageContext(stage_name, scene, cfg, ws, budget))
+
+
+def _execute_stage(ctx: StageContext, *, manifest_config: dict[str, Any] | None = None) -> dict[str, Any]:
     from world2.kaggle.artifacts import write_manifest
 
+    stage_name, scene = ctx.stage, ctx.scene
     fn = REGISTRY[stage_name]
-    ctx = StageContext(stage_name, scene, cfg, ws, budget)
+    cfg = ctx.cfg if manifest_config is None else manifest_config
     started = time.time()
     write_manifest(ctx.out, stage_name, scene, "running", cfg, [])
     try:
@@ -3245,7 +3300,7 @@ def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget:
             "failed",
             cfg,
             ctx.inputs,
-            {"error": repr(e)},
+            {"error": repr(e) if manifest_config is None else type(e).__name__},
             extra=ctx.manifest_extra,
             diagnostics=ctx.diagnostics,
         )
@@ -3297,4 +3352,4 @@ def load_stage_config(
     return apply_overrides(cfg, overrides)
 
 
-__all__ = ["REGISTRY", "StageContext", "load_json", "load_stage_config", "run"]
+__all__ = ["REGISTRY", "StageContext", "load_json", "load_stage_config", "rehearse_capture", "run"]
