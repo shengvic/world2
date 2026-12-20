@@ -43,8 +43,15 @@ class ViewSource(_Record):
     @property
     def sampled(self) -> tuple[int, ...]:
         """The first frame in each equal interval. Freeze at most target_frames unique parents."""
-        count = min(self.frame_count, self.target_frames)
-        return tuple(i * self.frame_count // count for i in range(count))
+        return sampled_indices(self.frame_count, self.target_frames)
+
+
+def sampled_indices(frame_count: int, target_frames: int) -> tuple[int, ...]:
+    """Freeze the preflight and extraction schedule before any frame is filtered."""
+    count = min(frame_count, target_frames)
+    if count <= 0:
+        raise CaptureRejected("Need a readable video and a positive target_frames.")
+    return tuple(i * frame_count // count for i in range(count))
 
 
 class Panorama(_Record):
@@ -341,8 +348,7 @@ def _video(cfg: dict[str, Any]) -> Iterator[tuple[Path, cv2.VideoCapture, ViewSo
         raise CaptureRejected("Expected a confirmed equirectangular MP4. Use flat capture for pinhole video.")
     if proof.provenance is None:
         raise CaptureRejected("For an export record, add source.provenance with original and export SHA-256 digests.")
-    layout = ViewLayout.model_validate(src.get("views", {}))
-    mask = MaskSettings.model_validate(src.get("mask", {}))
+    layout, mask = settings.views, settings.mask
     cap = cv2.VideoCapture(str(path))
     try:
         if not cap.isOpened():

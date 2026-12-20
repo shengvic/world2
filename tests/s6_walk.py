@@ -80,5 +80,6 @@ def walk_config(
             "undistort": False,
             "views": {"size": size, "rings": [{"pitch_deg": 0, "count": 6}, {"pitch_deg": -45, "count": 3}]},
         },
-        "capture": {"min_registered_frac": 0.9, "preflight": "enforce"},
+        "min_registered_frac": 0.9,
+        "preflight": "enforce",
     }

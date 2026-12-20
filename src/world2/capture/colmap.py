@@ -68,6 +68,7 @@ def _map_sphere(
     index: ViewIndex,
     mode: str,
     mapper: Any,
+    min_registered_frac: float,
 ) -> tuple[dict[int, Any], int, SparseModel, dict[str, Any]]:
     """Try a single constrained solve. An automatic retry starts from the untouched matched database."""
     import pycolmap
@@ -103,7 +104,7 @@ def _map_sphere(
             sm = read_pycolmap_reconstruction(rec, with_tracks=True)
             if attempt == "rig":
                 verify_rig(index, sm.cameras)
-            reports[k] = summarize_groups(index, sm, None)
+            reports[k] = summarize_groups(index, sm, None, min_registered_frac=min_registered_frac)
             models[k] = sm
         if reports:
             best = best_group_model(reports)
@@ -135,7 +136,8 @@ def run_colmap(
     max_num_models: int = MAPPER_MAX_NUM_MODELS,
     *,
     projection: str = "auto",
-    rig: Literal["auto", "rig", "independent"] = "auto",
+    rig: str = "auto",
+    min_registered_frac: float = 0.9,
 ) -> SparseModel:
     """Runs pycolmap (CPU SIFT) and writes ``sparse/0`` + ``cameras.json`` + ``points.npz`` [verify API on 4.x].
 
@@ -186,7 +188,7 @@ def run_colmap(
         mapper.max_model_overlap = max_model_overlap
         mapper.max_num_models = max_num_models
         if index is not None:
-            maps, best_idx, sm, sphere = _map_sphere(db, prepared, sparse, index, rig, mapper)
+            maps, best_idx, sm, sphere = _map_sphere(db, prepared, sparse, index, rig, mapper, min_registered_frac)
         else:
             if matcher == "sequential":
                 seq = pycolmap.SequentialPairingOptions()

@@ -3884,3 +3884,42 @@ scale and two or more supported multi-view groups. The fallback limit remains
 **Consequences.** Weak tracks can undercount real motion. Restricting pitch and
 yaw pairs saves work but can miss a strong turn. Test the field layout, translation,
 sufficient multi-view coverage and scale under Q11 before making installation claims.
+
+## ADR-069 — Check motion and withhold the taped reference (2026-12-20)
+
+**Context.** On synthetic video every neighbouring pair linked on both a walk and
+a stationary pan. Image displacement alone gives the wrong answer on a turn.
+The S4 proxy also has a 1.5 m default height. That prior cannot count as a measurement
+of a new walk. A deliberately wrong tape value must stay visible as a miss.
+
+**Decision for synthetic verification.** Apply [S6 §6.7](../docs/specs/S6-360-footage.md#67-pre-flight-for-360-footage)
+before mapping. Use the same sample schedule as extraction. Measure resolution from
+the panorama and angular field, masked fraction over every requested cut and image
+quality on supported level pixels. Compare thresholds before rounding. At least 30
+geometrically verified SIFT correspondences from at least two level directions must
+link a pair. Fit a common rotation of their unit bearings. The median angular residual
+must reach 1.5° to count a translated pair. Prefer the same yaw, then adjacent cuts.
+Apply the S4 turn-share limits to pairs without demonstrated translation. Missing
+motion, resolution and mask failures block spherical capture even in report mode.
+Record the actual support after sparse mapping under ADR-068.
+
+Use the S4 floor transform and the ratio of an explicit measured height to median
+recovered height. Bind scale evidence to the capture manifest and produced program.
+In evaluation, read full-resolution pixel marks from registered panorama IDs,
+reject masked marks and triangulate each endpoint independently. Require distinct
+centres over 2 cm apart, rays separated from parallel or antiparallel by at least
+1.5°, positive depths and reprojection within 2 px for every observation. Compare
+the length in world coordinates with the independent tape. Missing height, units,
+positive tape value or valid triangulation leaves the result pending. Retain a
+relative error over 10% as a miss.
+
+For each opening require a passing scale comparison, verified poses, visibility
+of both edges, grid and route evidence, and width error at most 2 cm. The smaller
+of the model and tape widths less uncertainty must strictly exceed the effective
+width required at that grid alignment. An unverified independent fallback cannot
+support an opening. Report simulation evidence only.
+
+**Consequences.** These are engineering estimates. Very slow motion and short
+baselines can leave a good walk unresolved. A 2 cm baseline could itself be
+explained by the proposed fallback spread. The tests cannot settle field accuracy,
+certify physical passage, amend flat gates or replace owner authorization.

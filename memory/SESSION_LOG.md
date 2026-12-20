@@ -3660,3 +3660,25 @@ and keep the new PLY review pending.
   the competing-model case, identity changes, masks, flat capture and torch isolation.
 - Synthetic work only. Field selection and measurements, PLY review and SimRoom
   silhouette approval remain pending.
+
+## 2026-12-20 — S6 Sprint 3 motion and independent scale
+
+- Connected verified spherical sources to preflight and capture (ADR-069).
+  The initial tests reproduced the former projection-only warning for a 639 px
+  view. It now fails with retake instructions. The 640 and 960 px limits produce
+  a warning and a pass respectively. All seven neighbouring pairs linked on both
+  the seeded walk and the turn. After fitting rotation, residuals were 5.62–9.98°
+  on the walk and under 0.06° on the turn. Only the walk passed.
+- A fresh CPU solve on the 3840 × 1920 fixture recovered all 72 poses across eight
+  positions. Sparse floor alignment with 1.4 m camera height gave 1.00759 m for
+  a withheld metre. The same marks missed an intentionally wrong 2 m reference
+  by 49.62%. A separate OpenCV triangulation on the 1280 px fixture recovered
+  1.00746 m. Both inputs were synthetic.
+- Proxy and evaluation fixtures checked missing scale, program changes, masked
+  endpoints, tiny baselines, wrong units, excessive independent spread and
+  unresolved simulated openings. Keep measured height explicit on spherical
+  scenes. ADR-069 sets no public acceptance gate.
+- 181 targeted tests passed. Synthetic inputs exercising two flat video configs
+  with supplied poses and three fetched-scene configs retained all 36 frame
+  hashes, camera files, metadata and normalized preflight outputs from 31840ad.
+  The isolated SimRoom CPU pipeline passed. No field upload or review decision.

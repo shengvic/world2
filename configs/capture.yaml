@@ -9,7 +9,8 @@ source:
   # clip requires explicit pinhole and provenance. Keep actual export records private.
   #   projection: auto
   #   provenance: {projection: equirectangular, note: ..., original_sha256: ..., export_sha256: ...}
-  # Private cut-views only (S6 §6.3). The original and export digests are required.
+  # Spherical capture and cut-views (S6 §§6.3–6.4). The original and export digests are required.
+  #   rig: auto   # fixed PINHOLE, explicit pairs. Use rig to require it or independent for a measured fallback.
   #   views: {size: 960, fov_deg: 90, rings: [{pitch_deg: 0, count: 8}, {pitch_deg: -45, count: 4}]}
   #   mask: {nadir_deg: 35, operator_yaw_deg: null, skip_view_above: 0.5}
   # Lens (S4 §6.3; photos/video with pose_source colmap, or a colmap_dir model with distortion terms):
@@ -34,6 +35,10 @@ preflight: enforce
 preflight_thresholds:
   format: {warn_min_duration_s: 60}
   projection: {fail_aspect: 2.0, fail_tolerance: 0.02}
+  # Spherical only. Effective pixels, masked share over all directions, rotation-compensated motion [estimate].
+  view_resolution: {warn_below: 960, fail_below: 640}
+  masked_fraction: {warn_above: 0.30, fail_above: 0.50}
+  spherical_motion: {min_residual_deg: 1.5, min_matches: 30, warn_unlinked_share_above: 0.10}
   orientation: {}  # warn only: a portrait frame; there is no number to set (plan ruling 41)
   frame_count: {warn_below: 150, fail_below: 80}
   sharpness: {warn_share_above: 0.20, fail_share_above: 0.40}

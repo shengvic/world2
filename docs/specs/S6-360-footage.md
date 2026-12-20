@@ -1,7 +1,7 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
 - **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and extraction have synthetic CPU evidence. [Source-level hold-out and pixel masking](../results/s6-sprint2.md) also passed on T4 with supplied poses. Full installation remains open. Thresholds tagged `[estimate]` await confirmation.
-- **Last updated:** 2026-12-20 (fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
+- **Last updated:** 2026-12-20 (motion checks, independent scale, fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
 ## 1. Intent
@@ -22,12 +22,12 @@ workflow. S4 remains a separate flat control. It can use the same physical place
 |---|---|---|
 | Registry | 22 captures: 10 raw `.insv` and 12 `.mp4`; at least one `.mp4` is a 7680 × 3840 equirectangular export (ADR-020) | An eligible export and permission for rehearsal remain open |
 | `.insv` | The reader asks for a stitched MP4 | Stays refused in P0. Direct reading is P1 |
-| Equirectangular `.mp4` | All video entry points check projection before flat ingest (ADR-064) | Spherical quality checks and stage integration remain open |
+| Equirectangular `.mp4` | All video entry points check projection before flat ingest (ADR-064) | Verify the stitched field export |
 | View cutting | `world2 cut-views` produces calibrated crops and a verified `world2.views/1` index | Exercise the physical export under Q11 |
 | Poses | Fixed PINHOLE rig and independent fallback solved a synthetic walk (ADR-068) | Field comparison and measured fallback spread remain open |
 | Hold-out | Reconstruction and evaluation group registered crops by original source and check their split digest (ADR-066) | Supplied synthetic poses only. The real walk needs shared poses and a verified scale |
 | Masks | COLMAP, reconstruction, object fitting, naming and evaluation use the verified per-view masks (ADR-067) | Confirm the actual export orientation and inspect the handoff for visible people or equipment |
-| Pre-flight, registration gate, scale check | S4 checks flat input and registration. Its scale method is specified. | Add panorama checks and verify scale independently before handoff. |
+| Pre-flight, registration gate, scale check | Synthetic walk and turn tested with held-out lengths and per-opening uncertainty (ADR-069) | Field measurements and private handoff remain open. |
 
 ## 3. Goals, non-goals, anti-goals
 
@@ -138,8 +138,9 @@ in every direction, including reflections. Narrow the zone or stop if privacy is
 
 ### 6.1 Scene file
 
-The projection, view and mask keys below apply to private extraction. Pose solving and installation settings describe
-future work. Use the measured values for the actual scene.
+The capture stage supports one confirmed, documented stitched export. The spherical solver
+uses fixed intrinsics and explicit pairs even when a flat matcher is configured. Use
+the measured height and a separate, independent taped length for the actual scene.
 
 ```yaml
 # configs/scene/<name>.yaml
@@ -170,14 +171,14 @@ capture:
       operator_yaw_deg: null             # or [centre, width] when the camera is held in front
       yaw_stable: null                   # set true only after checking the export, required for a sector
       skip_view_above: 0.5               # drop a view when more than half of it is masked
-    rig: auto                            # new: auto | rig | independent
+    rig: auto                            # auto | rig | independent
   min_registered_frac: 0.9               # counted in panorama frames
   preflight: enforce
 recon: {max_steps: 7000, cap_max: 600000}
 proxy: {segmenter: sam2, align: floor, metric_scale: camera_height, camera_height_m: 1.90}
 rollouts: {n_rollouts: 300}
 eval:
-  scale_check:                           # proposed S4 §6.6 method, P0 for this installation
+  scale_check:                           # S4 §6.6 method, P0 for this installation
     name: door width
     metres: 0.82                         # example only
     a: [{frame: p000012_v00.jpg, xy: [260, 360]}, {frame: p000026_v01.jpg, xy: [330, 360]}]
@@ -211,9 +212,11 @@ requires a description and two lowercase SHA-256 digests. The reader rehashes th
 The original digest comes from the operator's record. Checking the original recording
 is a separate provenance step. A replaced export invalidates downstream evidence.
 
-For a confirmed sphere `capture-check` currently returns a warning with the export hash
-and leaves the flat image checks unmeasured. It cannot certify the quality checks in
-§6.7. Capture stops before assigning camera poses or starting reconstruction.
+For a confirmed sphere `capture-check` runs §6.7 without writing crops. Spherical capture
+requires the corresponding export record. It rejects supplied poses, solves the images
+in a fresh directory and publishes the new set only after checking translated support.
+The capture manifest separates sampled panoramas, retained views and solved cameras.
+It records the chosen rig mode, fallback reason, COLMAP seconds and output digests.
 
 ### 6.3 Cutting views
 
@@ -412,10 +415,19 @@ This extends `world2 capture-check` from S4 §6.2. On equirectangular input:
 | Overlap, parallax, loop | matched fixed features across positions and directions | weak overlap or loop | stationary pan or insufficient translation |
 | Masked fraction | share of pixels masked | over 30 % | over 50 % |
 
-Resolve candidate panoramas before applying the flat profile. Reuse the S4 checks on
-suitable cut views. Return corrective instructions on failure. Keep the mode in `preflight`
-and the limits in `preflight_thresholds` of `configs/capture.yaml`. New spherical checks
-remain proposed. A warning or a rehearsal does not override privacy or geometry checks.
+Use `preflight` and `preflight_thresholds` in `configs/capture.yaml`. The denominator
+for masking includes discarded directions. Sharpness and exposure use valid pixels in
+the level ring. Masked pixels do not contribute features. A failed motion, mask or
+resolution check still blocks capture in report mode.
+
+For each neighbouring pair [fit one rotation](../../src/world2/capture/spherical_motion.py)
+to the calibrated bearings of matched features. Require 30 geometrically verified
+correspondences from at least two directions. A median residual of at least 1.5°
+suggests translation. Count unmatched pairs as lacking motion evidence. Warn when
+more than 10% lack links or more than 50% lack translation. Fail when more than
+80% lack translation or none show it. Warn if the last position cannot see the
+first. These cutoffs are `[estimate]` (ADR-069). The mapper must still verify the
+actual source count from 3D tracks.
 
 ### 6.8 The run and its gates
 
@@ -434,10 +446,21 @@ remain proposed. A warning or a rehearsal does not override privacy or geometry 
   baseline. Use [S4 §6.6](S4-phone-capture.md) to test the held-out length. Missing
   reference, units or valid triangulation leaves the check pending. A valid measurement
   exceeding 10 % error `[estimate]` misses the target. Report the original result.
+- The [private check](../../src/world2/eval/scale_check.py) reads `eval.scale_check`.
+  Supply `metres` and marks on the original cut views. Bind each mark to the original
+  source and mask. Require positive depth, reprojection within 2 px, a baseline over
+  2 cm and rays at least 1.5° from parallel or antiparallel `[estimate]`. Keep marks
+  and groups in the private `scale_check.json`. Reject a different capture or program.
+  A default S4 camera height cannot establish scale for S6.
 - Check the narrowest usable width of each opening used for simulated clearance against
   independent tape. The length test alone allows 0.82 m × 10 % = 8.2 cm on the example door.
   Record absolute width error per opening. The proposed **≤ 2 cm `[estimate]`** limit has
   no derivation yet and stays an estimate until rehearsal (ADR-054, FR-H9, Q11).
+- List each simulated opening separately under `eval.opening_checks`. Supply `name`,
+  `estimated_m`, `taped_m`, `uncertainty_m`, effective `required_m`, `edges_visible`,
+  `pose_verified`, `grid_verified` and `route_found`. These fields record independently
+  checked simulation evidence. The lower bound is `min(estimated_m, taped_m) - uncertainty_m`.
+  Equality with the required width is unresolved. Missing checks stay pending.
 - The [chassis](../../src/world2/proxy/compile_mjcf.py) is 0.40 m wide. The nominal
   [footprint](../../src/world2/proxy/program.py) plus [planner margin](../../src/world2/eval/planning_eval.py)
   spans 2 × (0.30 + 0.05) = 0.70 m. The [grid](../../src/world2/sim/occupancy.py) rounds
@@ -546,7 +569,7 @@ Only aggregate, numbers-only findings belong in the repository.
 - [x] **S6-A6** CPU: masks follow the configured cone and sector; a view masked beyond the limit is
   skipped; garbage written into masked pixels does not change the reconstruction loss or the image
   metrics.
-- [ ] **S6-A7** CPU: `capture-check` on a synthetic panorama video passes and names the projection;
+- [x] **S6-A7** CPU: `capture-check` on a synthetic panorama video passes and names the projection;
   on a low-resolution one it fails naming the view resolution.
 - [ ] **S6-A8** CPU: flat scenes are untouched: SimRoom and the existing scene files produce the
   same capture outputs, and `make check` and `make e2e-cpu` pass.

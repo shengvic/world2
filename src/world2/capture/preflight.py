@@ -4,7 +4,8 @@ It predicts what ``ingest`` will keep (plan ruling 8), then tests format, projec
 count, sharpness, soft stretches, exposure, overlap, parallax and loop closure against the §6.2 table
 (``DEFAULT_THRESHOLDS``, equal to ``configs/capture.yaml`` ``preflight_thresholds``; a scene's partial
 mapping is merged over it key by key). It never raises on a bad file: it reports ``fail`` (ruling 11).
-Video projection is checked with the bundled FFmpeg before flat checks use numpy and cv2.
+Video projection is checked with the bundled FFmpeg before flat checks use numpy and cv2. Spherical
+video uses calibrated, masked views and a rotation-only control instead (S6 §6.7).
 
 Several clips of one place (a ``paths`` source) give one pooled report with an eleventh check, ``join``: the
 clips are sampled with the shared stride of ``ingest_clips``, neighbour pairs never span two clips, and
@@ -47,6 +48,9 @@ MULTI_CHECKS = CHECKS + ("join",)  # several clips of one place (S4 §6.2)
 DEFAULT_THRESHOLDS: dict[str, dict[str, Any]] = {
     "format": {"warn_min_duration_s": 60},
     "projection": {"fail_aspect": 2.0, "fail_tolerance": 0.02},
+    "view_resolution": {"warn_below": 960, "fail_below": 640},
+    "masked_fraction": {"warn_above": 0.30, "fail_above": 0.50},
+    "spherical_motion": {"min_residual_deg": 1.5, "min_matches": 30, "warn_unlinked_share_above": 0.10},
     "orientation": {},  # warn only: a portrait frame; there is no number to set (plan ruling 41)
     "frame_count": {"warn_below": 150, "fail_below": 80},
     "sharpness": {"warn_share_above": 0.20, "fail_share_above": 0.40},
@@ -651,7 +655,7 @@ def projection_report(source: Path | Sequence[Path], kind: str, settings: Captur
             reason = f"{path.name} — {exc}"
         else:
             resolution, status, name = projection, "warn", "projection"
-            reason = "Confirmed equirectangular projection. Use world2 cut-views. Spherical poses are not available."
+            reason = "Confirmed equirectangular projection. Supplied poses cannot establish translated support."
         entries = []
         for key in checks:
             if key == name:
@@ -673,10 +677,79 @@ def projection_report(source: Path | Sequence[Path], kind: str, settings: Captur
         }
         if resolution == "equirectangular":
             report["export_sha256"] = evidence.export_sha256
+            report["width"] = evidence.width
+            report["source"] = "stitched export"
         if not single:
             report["clips"] = [_clip_entry(p.name, 0, None, settings.min_sharpness, "not_checked") for p in paths]
         return report
     return None
+
+
+def spherical_limits(
+    width: int, fov_deg: float, masked_frac: float, th: dict[str, dict[str, Any]]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Compare before rounding, including all directions before dropping masked views."""
+    pixels = width * fov_deg / 360
+    r = th["view_resolution"]
+    status = "fail" if pixels < r["fail_below"] else "warn" if pixels < r["warn_below"] else "pass"
+    msg = f"Effective view resolution is {pixels:g} pixels."
+    if status != "pass":
+        msg += " Use a higher resolution stitched export."
+    resolution = _entry("view_resolution", status, pixels, r, msg)
+    m = th["masked_fraction"]
+    status = "fail" if masked_frac > m["fail_above"] else "warn" if masked_frac > m["warn_above"] else "pass"
+    msg = f"Masks exclude {masked_frac:.1%} of cut pixels."
+    if status != "pass":
+        msg += " Recheck camera orientation and retake with the operator below the camera."
+    return resolution, _entry("masked_fraction", status, masked_frac, m, msg)
+
+
+def _spherical_checks(path: Path, width: int, settings: CaptureSettings, th: dict[str, dict[str, Any]]) -> list[dict]:
+    from world2.capture.spherical_motion import scan_walk
+
+    limits = spherical_limits(width, settings.views.fov_deg, 0, th)
+    if limits[0]["status"] == "fail":
+        return [limits[0]]
+    motion = th["spherical_motion"]
+    try:
+        walk = scan_walk(path, settings, motion["min_matches"])
+    except (cv2.error, ValueError, CaptureRejected, np.linalg.LinAlgError):
+        return [
+            limits[0],
+            _entry("parallax", "fail", None, motion, "Cannot analyse motion. Check the export and walk."),
+        ]
+    checks = list(spherical_limits(width, settings.views.fov_deg, float(np.mean(walk.masked)), th))
+    if walk.sharpness:
+        blurry = float(np.mean(np.asarray(walk.sharpness) < settings.min_sharpness))
+        clipped = float(np.mean(np.asarray(walk.clipped) > th["exposure"]["clipped_pixel_share"]))
+        checks.append(_check_sharpness(blurry, settings.min_sharpness, th["sharpness"]))
+        checks.append(_check_exposure(clipped, th["exposure"]))
+    else:
+        reason = "No usable level views. Include a level ring and review the mask."
+        checks.append(_entry("sharpness", "fail", None, th["sharpness"], reason))
+    matched = [r for r in walk.residuals if r is not None]
+    unlinked = 1 - len(matched) / max(len(walk.residuals), 1)
+    weak = unlinked > motion["warn_unlinked_share_above"]
+    msg = f"{len(matched)} of {len(walk.residuals)} neighbouring positions share features across directions."
+    if weak:
+        msg += " Slow down and include more textured surfaces."
+    checks.append(_entry("overlap", "warn" if weak else "pass", {"unlinked_share": unlinked}, motion, msg))
+    translated = sum(r >= motion["min_residual_deg"] for r in matched)
+    turns = 1 - translated / max(len(walk.residuals), 1)
+    limits_p = th["parallax"]
+    status = "pass"
+    if not translated or turns > limits_p["fail_rotation_share_above"]:
+        status = "fail"
+    elif turns > limits_p["warn_rotation_share_above"]:
+        status = "warn"
+    msg = f"{translated} neighbouring pairs show translation after compensating for rotation."
+    if status != "pass":
+        msg += " Retake the walk with sideways movement across the room. Avoid pivoting in place."
+    value = {"translated_pairs": translated, "matched_pairs": len(matched), "residuals_deg": walk.residuals}
+    checks.append(_entry("parallax", status, value, {**motion, **limits_p}, msg))
+    msg = "The end sees the start." if walk.loop else "Finish the walk near the starting point so the loop closes."
+    checks.append(_entry("loop", "pass" if walk.loop else "warn", walk.loop, th["loop"], msg))
+    return checks
 
 
 def run_preflight(source: Path | Sequence[Path], kind: str, settings: CaptureSettings) -> dict[str, Any]:
@@ -690,6 +763,16 @@ def run_preflight(source: Path | Sequence[Path], kind: str, settings: CaptureSet
     th = merge_thresholds(settings.preflight_thresholds)
     early = projection_report(source, kind, settings)
     if early is not None:
+        if early["projection"] == "equirectangular":
+            assert isinstance(source, (str, os.PathLike))
+            sphere = [
+                _entry("format", "pass", None, {}, "The stitched export decodes."),
+                _entry("projection", "pass", "equirectangular", th["projection"], "Confirmed equirectangular video."),
+            ]
+            sphere.extend(_spherical_checks(Path(source), early["width"], settings, th))
+            early["checks"] = sphere
+            early["status"] = max((c["status"] for c in sphere), key=["pass", "warn", "fail"].index)
+            early["seconds"] = round(time.perf_counter() - t0, 3)
         return early
     clips: list[dict[str, Any]] | None = None
     if isinstance(source, (str, os.PathLike)):

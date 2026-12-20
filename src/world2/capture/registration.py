@@ -106,6 +106,7 @@ class GroupReport:
     per_view: dict[str, dict[str, Any]]
     reprojection_by_yaw: dict[str, dict[str, Any]]
     multi_view_groups: int
+    supported_multi_view_groups: int
     max_spread: float | None
     median_spread: float | None
     median_spread_m: float | None
@@ -177,6 +178,13 @@ def _check_pose(index: ViewIndex, camera: Camera) -> None:
         raise ValueError("Invalid spherical pose or changed calibration")
 
 
+def spread_result(metric: float | None, supported_multi: int) -> str:
+    """Diagnostic for the independent fallback. A single common frame cannot qualify a walk."""
+    if metric is None or supported_multi < 2:
+        return "pending"
+    return "pass" if metric <= 0.02 + 1e-12 else "miss"
+
+
 def summarize_groups(
     index: ViewIndex, model: SparseModel, metres_per_unit: float | None, *, min_registered_frac: float = 0.9
 ) -> GroupReport:
@@ -243,9 +251,6 @@ def summarize_groups(
         )
     median = float(np.median(spreads)) if spreads else None
     metric = median * metres_per_unit if metres_per_unit is not None and median is not None else None
-    spread_status = "pending"
-    if metric is not None and supported_multi >= 2:
-        spread_status = "pass" if metric <= 0.02 else "miss"
     fraction = len(solved_ids) / len(groups)
     return GroupReport(
         export_sha256=index.source.export_sha256,
@@ -262,11 +267,12 @@ def summarize_groups(
             for yaw, errors in by_yaw.items()
         },
         multi_view_groups=len(spreads),
+        supported_multi_view_groups=supported_multi,
         max_spread=max(spreads, default=None),
         median_spread=median,
         median_spread_m=metric,
         metres_per_unit=metres_per_unit,
-        spread_status=spread_status,
+        spread_status=spread_result(metric, supported_multi),
     )
 
 
