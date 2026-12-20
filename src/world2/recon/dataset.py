@@ -6,18 +6,36 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 import torch
 
-from world2.capture.views import ViewSplit, capture_views, split_views
+from world2.capture.views import ViewSplit, capture_views, read_masked_frame, split_views
 from world2.common.camera import Camera, load_cameras
-from world2.common.io import read_image, sha256_json
+from world2.common.io import check_valid_pixels, read_image, sha256_json
+
+MASK_POLICY = "world2.spherical-support/1"
 
 
 @dataclass
 class PosedImage:
     camera: Camera
     image: torch.Tensor  # (H, W, 3) float32 in [0, 1]
+    valid: torch.Tensor | None = None  # (H, W) bool. Only flat images omit this.
+
+
+def resize_masked(image: np.ndarray, valid: np.ndarray, size: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
+    """An output sample is usable iff every contributing source pixel is usable."""
+    check_valid_pixels(valid, image.shape[:2])
+    image = np.where(valid[..., None], image, 0)
+    if size != image.shape[1::-1]:
+        image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+        invalid = cv2.resize((~valid).astype(np.float32), size, interpolation=cv2.INTER_AREA)
+        valid = invalid == 0
+        image[~valid] = 0
+    if not valid.any():
+        raise ValueError("No valid support after resizing a spherical view")
+    return image, valid
 
 
 def side_cap_scale(w: int, h: int, max_side: int | None) -> float:
@@ -35,8 +53,6 @@ def cap_image_to_camera(cam: Camera, image: np.ndarray, max_side: int | None) ->
     if scale >= 1.0:
         return cam, image
     cam2 = cam.resized(scale)
-    import cv2
-
     return cam2, cv2.resize(image, (cam2.w, cam2.h), interpolation=cv2.INTER_AREA)
 
 
@@ -86,16 +102,23 @@ class ColmapDataset:
             used = {"train": groups.train, "val": groups.val, "all": sorted(names)}[split]
             # Bind the complete camera set and resolution, including the held-out poses, to resumes.
             poses = [by_name[n].to_dict() for n in sorted(names)]
-            inputs = sha256_json({"split": groups.digest, "cameras": poses, "scale": downscale})
+            inputs = sha256_json(
+                {"split": groups.digest, "cameras": poses, "scale": downscale, "mask_policy": MASK_POLICY}
+            )
             self.view_split = groups
-            self.split_record = {**groups.record(), "inputs_sha256": inputs}
+            self.split_record = {
+                **groups.record(),
+                "inputs_sha256": inputs,
+                "mask_policy": MASK_POLICY,
+                "downscale": downscale,
+            }
             self.checkpoint_meta = {"split_sha256": groups.digest, "inputs_sha256": inputs}
             cams = [by_name[name] for name in used]
         elif split != "all" and val_every > 0:
             cams = [c for i, c in enumerate(cams) if (i % val_every == 0) == (split == "val")]
         self.cameras = [c.resized(downscale) if downscale != 1.0 else c for c in cams]
         self.downscale = downscale
-        self._cache: dict[int, torch.Tensor] = {}
+        self._cache: dict[int, PosedImage] = {}
 
     def require_reconstruction(self, manifest: dict[str, Any] | None) -> None:
         """Reconstruct the recorded assignment before using a model for another evaluation."""
@@ -111,18 +134,35 @@ class ColmapDataset:
             p = self.images_dir / f"{cam.name}{ext}"
             if p.exists():
                 return p
+        if self.index is None and self.split == "all":
+            # Older flat proxy and naming inputs also accept other image extensions.
+            other = next(self.images_dir.glob(f"{cam.name}.*"), None)
+            if other is not None:
+                return other
         raise FileNotFoundError(f"no image for camera {cam.name} in {self.images_dir}")
+
+    def photo(self, cam: Camera, max_side: int | None = None) -> tuple[Camera, np.ndarray, np.ndarray | None]:
+        """Load a photo for fitting, naming or training at its final resolution."""
+        if self.index is None:
+            image = read_image(self.image_path(cam))
+            if image.shape[:2] != (cam.h, cam.w):
+                image = cv2.resize(image, (cam.w, cam.h), interpolation=cv2.INTER_AREA)
+            capped, image = cap_image_to_camera(cam, image, max_side)
+            return capped, image, None
+        scale = side_cap_scale(cam.w, cam.h, max_side)
+        if scale < 1.0:
+            cam = cam.resized(scale)
+        raw, valid = read_masked_frame(self.images_dir.parent, self.index, cam.name + ".jpg")
+        image, valid = resize_masked(raw.astype(np.float32) / 255.0, valid, (cam.w, cam.h))
+        return cam, image, valid
 
     def __getitem__(self, i: int) -> PosedImage:
         cam = self.cameras[i]
         if i not in self._cache:
-            img = read_image(self.image_path(cam))
-            if img.shape[0] != cam.h or img.shape[1] != cam.w:
-                import cv2
-
-                img = cv2.resize(img, (cam.w, cam.h), interpolation=cv2.INTER_AREA)
-            self._cache[i] = torch.from_numpy(np.ascontiguousarray(img))
-        return PosedImage(cam, self._cache[i])
+            _, img, mask = self.photo(cam)
+            valid = None if mask is None else torch.from_numpy(mask)
+            self._cache[i] = PosedImage(cam, torch.from_numpy(np.ascontiguousarray(img)), valid)
+        return self._cache[i]
 
     def scene_scale(self) -> float:
         pos = np.stack([c.position for c in self.cameras])
@@ -131,6 +171,25 @@ class ColmapDataset:
 
     def centre(self) -> np.ndarray:
         return np.stack([c.position for c in self.cameras]).mean(0)
+
+
+def fitting_photos(
+    capture: Path, manifest: dict[str, Any] | None, model_meta: dict[str, Any], *, projection: str = "auto"
+) -> ColmapDataset:
+    """Rebuild the producer's training split for spherical proxy fitting and naming. Flat scenes keep all views."""
+    split = (manifest or {}).get("view_split") or {}
+    ds = ColmapDataset(
+        capture / "cameras.json",
+        capture / "frames/images",
+        "train" if split else "all",
+        val_every=split.get("val_every", 8),
+        downscale=split.get("downscale", 1.0),
+        projection=projection,
+    )
+    ds.require_reconstruction(manifest)
+    if any(model_meta.get(k) != ds.checkpoint_meta.get(k) for k in ("split_sha256", "inputs_sha256")):
+        raise ValueError("The model and the fitting split or inputs differ")
+    return ds
 
 
 def reconstruction_sets(

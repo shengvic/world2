@@ -232,6 +232,7 @@ def object_crops(
     cam_by_name = {c.name: c for c in cams}
     label_shape = {vm.name: vm.labels.shape for vm in views}
     labels_by_name = {vm.name: vm.labels for vm in views}
+    valid_by_name = {vm.name: vm.valid for vm in views if vm.valid is not None}
     out: dict[int, ObjectCrops] = {}
     for obj in program.objects:
         sel = np.nonzero(object_ids == obj.id)[0]
@@ -254,12 +255,17 @@ def object_crops(
                 side = max(1, int(round(min_side * lw / cam.w)))
             u = np.clip(uv[ok, 0].astype(int), 0, lw - 1)
             v = np.clip(uv[ok, 1].astype(int), 0, lh - 1)
+            if vm.valid is not None:
+                hits = vm.valid[v, u]
+                u, v = u[hits], v[hits]
+                if len(u) < max(8, 0.1 * pts.shape[0]):
+                    continue
             labels = vm.labels[v, u]
             fg = labels[labels >= 0]
             if fg.size:
                 ids, counts = np.unique(fg, return_counts=True)
                 best = int(np.argmax(counts))
-                if counts[best] >= min_hit_frac * ok.sum():
+                if counts[best] >= min_hit_frac * len(u):
                     mask = vm.labels == ids[best]
                     vs, us = np.nonzero(mask)
                     box = _padded_box(
@@ -276,11 +282,17 @@ def object_crops(
                     continue
             # no mask: the projected points' box (ranked below every real mask)
             box = _padded_box(int(u.min()), int(v.min()), int(u.max()) + 1, int(v.max()) + 1, lw, lh, margin, side)
-            candidates.append((-int(ok.sum()), vm.name, box, None))
+            candidates.append((-len(u), vm.name, box, None))
         candidates.sort(key=lambda c: -c[0])
         oc = ObjectCrops(obj.id)
         for area, name, box, segment in candidates[:n_views]:
-            img = _to_u8(images[name])
+            rgb = images[name]
+            if name in valid_by_name:
+                valid = valid_by_name[name]
+                if rgb.shape[:2] != valid.shape:
+                    raise ValueError("Image and spherical naming mask differ in size")
+                rgb = np.where(valid[..., None], rgb, 0)
+            img = _to_u8(rgb)
             lh, lw = label_shape[name]
             ih, iw = img.shape[:2]
             if (iw, ih) != (lw, lh):  # boxes are in label-map pixels; the image may be at another size

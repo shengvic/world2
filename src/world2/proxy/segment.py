@@ -8,7 +8,7 @@ from typing import Protocol
 
 import numpy as np
 
-from world2.common.io import load_json, load_npz, save_json, save_npz
+from world2.common.io import check_valid_pixels, load_json, load_npz, save_json, save_npz
 
 
 @dataclass
@@ -20,13 +20,23 @@ class ViewMasks:
     scores: dict[int, float] = field(default_factory=dict)
     names: dict[int, str] = field(default_factory=dict)  # optional semantic names per segment
 
+    valid: np.ndarray | None = None  # False is unobserved, distinct from a background vote.
+
+    def __post_init__(self) -> None:
+        if self.valid is not None:
+            check_valid_pixels(self.valid, self.labels.shape)
+            self.labels = np.where(self.valid, self.labels, -1)
+            ids = set(self.segment_ids())
+            self.names = {k: v for k, v in self.names.items() if k in ids}
+            self.scores = {k: v for k, v in self.scores.items() if k in ids}
+
     def segment_ids(self) -> list[int]:
         ids = np.unique(self.labels)
         return [int(i) for i in ids if i >= 0]
 
 
 class Segmenter(Protocol):
-    def segment(self, image: np.ndarray, name: str) -> ViewMasks: ...
+    def segment(self, image: np.ndarray, name: str, *, valid: np.ndarray | None = None) -> ViewMasks: ...
 
 
 class SyntheticSegmenter:
@@ -44,8 +54,12 @@ class SyntheticSegmenter:
         self.shuffle = shuffle
         self.rng = np.random.default_rng(seed)
 
-    def segment(self, image: np.ndarray, name: str) -> ViewMasks:
+    def segment(self, image: np.ndarray, name: str, *, valid: np.ndarray | None = None) -> ViewMasks:
         labels = self.label_maps[name].astype(np.int16)
+        if valid is not None:
+            check_valid_pixels(valid, image.shape[:2])
+            check_valid_pixels(valid, labels.shape)
+            labels[~valid] = -1
         names: dict[int, str] = {}
         if self.shuffle:
             ids = [int(i) for i in np.unique(labels) if i >= 0]
@@ -59,7 +73,7 @@ class SyntheticSegmenter:
             labels = out
         else:
             names = {i: self.names[i] for i in np.unique(labels) if i in self.names}
-        return ViewMasks(name, labels, {int(i): 1.0 for i in np.unique(labels) if i >= 0}, names)
+        return ViewMasks(name, labels, {int(i): 1.0 for i in np.unique(labels) if i >= 0}, names, valid)
 
 
 class Sam2Segmenter:
@@ -100,31 +114,51 @@ class Sam2Segmenter:
                 self._gen = SAM2AutomaticMaskGenerator.from_pretrained(self.model_id, device=self.device, **kw)
         return self._gen
 
-    def segment(self, image: np.ndarray, name: str) -> ViewMasks:
+    def segment(self, image: np.ndarray, name: str, *, valid: np.ndarray | None = None) -> ViewMasks:
         import torch
 
+        if valid is not None:
+            check_valid_pixels(valid, image.shape[:2])
+            image = np.where(valid[..., None], image, 0)
         img_u8 = np.clip(image * 255 + 0.5, 0, 255).astype(np.uint8) if image.dtype != np.uint8 else image
         gen = self._generator()
-        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16):
+        with (
+            torch.inference_mode(),
+            torch.autocast("cuda", dtype=torch.float16, enabled=self.device.startswith("cuda")),
+        ):
             anns = gen.generate(img_u8)  # type: ignore[attr-defined]
         h, w = img_u8.shape[:2]
         labels = np.full((h, w), -1, dtype=np.int16)
         scores: dict[int, float] = {}
+        area = h * w
+        if valid is not None:
+            area = int(valid.sum())
+            anns = [
+                {**a, "segmentation": m, "area": int(m.sum())} for a in anns if (m := a["segmentation"] & valid).any()
+            ]
         anns = sorted(anns, key=lambda a: -a["area"])
         k = 0
         for a in anns:
-            if a["area"] < self.min_area_frac * h * w:
+            if a["area"] < self.min_area_frac * area:
                 continue
             labels[a["segmentation"]] = k
             scores[k] = float(a.get("predicted_iou", 1.0))
             k += 1
-        return ViewMasks(name, labels, scores)
+        return ViewMasks(name, labels, scores, valid=valid)
 
 
 def save_masks(path: Path | str, masks: list[ViewMasks]) -> None:
     path = Path(path)
-    save_npz(path, **{m.name: m.labels for m in masks})
-    save_json(path.with_suffix(".json"), {m.name: {"scores": m.scores, "names": m.names} for m in masks})
+    # In the archive -2 denotes an excluded pixel. A count distinguishes an all-valid
+    # spherical mask from a flat one and guards against losing the support metadata.
+    save_npz(path, **{m.name: m.labels if m.valid is None else np.where(m.valid, m.labels, -2) for m in masks})
+    meta = {}
+    for m in masks:
+        row: dict[str, object] = {"scores": m.scores, "names": m.names}
+        if m.valid is not None:
+            row["n_valid_pixels"] = int(m.valid.sum())
+        meta[m.name] = row
+    save_json(path.with_suffix(".json"), meta)
 
 
 def load_masks(path: Path | str) -> list[ViewMasks]:
@@ -134,12 +168,20 @@ def load_masks(path: Path | str) -> list[ViewMasks]:
     out = []
     for name, labels in arrays.items():
         m = meta.get(name, {})
+        valid = None
+        if "n_valid_pixels" in m:
+            valid = labels != -2
+            if int(valid.sum()) != m["n_valid_pixels"]:
+                raise ValueError(f"Changed valid pixel count for {name}")
+        elif (labels == -2).any():
+            raise ValueError(f"Missing validity metadata for {name}")
         out.append(
             ViewMasks(
                 name,
                 labels,
                 {int(k): v for k, v in m.get("scores", {}).items()},
                 {int(k): v for k, v in m.get("names", {}).items()},
+                valid,
             )
         )
     return out

@@ -19,7 +19,7 @@ from world2.capture.panorama import CutView, MaskSettings, ViewLayout, cut_views
 from world2.capture.projection import SHA256, inspect_projection
 from world2.capture.settings import CaptureRejected, capture_settings
 from world2.capture.source import resolve_capture_sources
-from world2.common.io import save_json_strict, sha256_file, sha256_json
+from world2.common.io import save_json_strict, sha256_bytes, sha256_file, sha256_json
 
 Digest = Annotated[str, Field(pattern=SHA256)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
@@ -263,6 +263,10 @@ def capture_views(capture: Path, *, projection: str = "auto") -> ViewIndex | Non
     index = read_views(path)
     if provenance.get("export_sha256", index.source.export_sha256) != index.source.export_sha256:
         raise ValueError("Export identity disagrees with views.json")
+    if "mask" in source and MaskSettings.model_validate(source["mask"]) != index.mask:
+        raise ValueError("Capture mask settings disagree with views.json")
+    if "views" in source and ViewLayout.model_validate(source["views"]) != index.layout:
+        raise ValueError("Capture view layout disagrees with views.json")
     return index
 
 
@@ -294,21 +298,32 @@ def read_views(path: Path, *, export: Path | None = None) -> ViewIndex:
     for folder, expected in ((images, set(index.frames)), (masks, {Path(n).stem + ".png" for n in index.frames})):
         if not folder.is_dir() or folder.is_symlink() or {f.name for f in folder.iterdir()} != expected:
             raise ValueError(f"Missing or unexpected files in {folder.name}")
-    size = index.layout.size
-    for name, row in index.frames.items():
-        image, mask = images / name, masks / (Path(name).stem + ".png")
-        for file, digest in ((image, row.sha256), (mask, row.mask_sha256)):
-            if file.is_symlink() or not file.is_file() or sha256_file(file) != digest:
-                raise ValueError(f"Wrong digest or file type for {file.name}")
-        crop = cv2.imread(str(image), cv2.IMREAD_UNCHANGED)
-        pixels = cv2.imread(str(mask), cv2.IMREAD_UNCHANGED)
-        if crop is None or crop.dtype != np.uint8 or crop.shape != (size, size, 3):
-            raise ValueError(f"Invalid crop for {name}")
-        if pixels is None or pixels.dtype != np.uint8 or pixels.shape != (size, size):
-            raise ValueError(f"Invalid mask for {name}")
-        if not np.all((pixels == 0) | (pixels == 255)) or (pixels == 0).mean() != row.masked_frac:
-            raise ValueError(f"Mask and fraction disagree for {name}")
+    for name in index.frames:
+        read_masked_frame(root, index, name)
     return index
+
+
+def read_masked_frame(frames: Path, index: ViewIndex, name: str) -> tuple[np.ndarray, np.ndarray]:
+    """Decode exactly the checked bytes. Return uint8 RGB and a Boolean footprint, never raw excluded pixels."""
+    row = index.frames[name]
+
+    def decode(path: Path, digest: str) -> np.ndarray | None:
+        if path.is_symlink() or not path.is_file() or sha256_bytes(data := path.read_bytes()) != digest:
+            raise ValueError(f"Wrong digest or file type for {path.name}")
+        return cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_UNCHANGED) if data else None
+
+    size = index.layout.size
+    crop = decode(frames / "images" / name, row.sha256)
+    pixels = decode(frames / "masks" / Path(name).with_suffix(".png"), row.mask_sha256)
+    if crop is None or crop.dtype != np.uint8 or crop.shape != (size, size, 3):
+        raise ValueError(f"Invalid crop for {name}")
+    if pixels is None or pixels.dtype != np.uint8 or pixels.shape != (size, size):
+        raise ValueError(f"Invalid mask for {name}")
+    valid = pixels == 255
+    if not np.all((pixels == 0) | valid) or (~valid).mean() != row.masked_frac:
+        raise ValueError(f"Mask and fraction disagree for {name}")
+    crop[~valid] = 0
+    return cv2.cvtColor(crop, cv2.COLOR_BGR2RGB), valid
 
 
 @contextmanager

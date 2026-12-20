@@ -145,7 +145,7 @@ def train_cpu(
         item = ds[int(rng.integers(len(ds)))]
         gs = GaussianSet.from_params(params, init.object_ids)
         render, _depth, _alpha = renderer.render_torch(gs, item.camera, background=bg)
-        loss = photometric_loss(render, item.image, cfg.ssim_weight)
+        loss = photometric_loss(render, item.image, cfg.ssim_weight, valid=item.valid)
         for o in opts.values():
             o.zero_grad(set_to_none=True)
         loss.backward()
@@ -327,7 +327,8 @@ def _train_gsplat(
             renders, alphas, info = rasterization(*raster_args, sh_degree=sh_deg, packed=False, render_mode="RGB")
         # background composited here, not through gsplat's ``backgrounds=`` (see render.backend)
         render = renders[0] + (1.0 - alphas[0]) * bg[0]
-        loss = photometric_loss(render, target, cfg.ssim_weight)
+        valid = None if item.valid is None else item.valid.to(dev)
+        loss = photometric_loss(render, target, cfg.ssim_weight, valid=valid)
         loss = (
             loss
             + cfg.opacity_reg * torch.sigmoid(params["opacities"]).mean()

@@ -1,7 +1,7 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
-- **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and deterministic view extraction have synthetic CPU evidence. Full installation remains open. Thresholds tagged `[estimate]` await confirmation.
-- **Last updated:** 2026-12-20 (source-level split), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
+- **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing, extraction, source-level hold-out and pixel masking have synthetic CPU evidence. Full installation remains open. Thresholds tagged `[estimate]` await confirmation.
+- **Last updated:** 2026-12-20 (source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
 ## 1. Intent
@@ -25,8 +25,8 @@ workflow. S4 remains a separate flat control. It can use the same physical place
 | Equirectangular `.mp4` | All video entry points check projection before flat ingest (ADR-064) | Spherical quality checks and pose solving remain open |
 | View cutting | `world2 cut-views` produces calibrated crops and a verified `world2.views/1` index | No registration or camera poses yet |
 | Poses | `run_colmap(..., single_camera=True, camera_model="SIMPLE_RADIAL")`; intrinsics are estimated | No fixed intrinsics; no grouping of views that share a centre. pycolmap 4.2.1 exposes `Rig`, `RigConfig` and `apply_rig_config` (names seen; behaviour `[verify]`) |
-| Hold-out | Reconstruction and evaluation group registered crops by original source and check their split digest (ADR-066) | Supplied synthetic poses only. The real walk needs shared poses and mask support |
-| Masks | A geometric cone and optional yaw sector produce per-view PNG masks | COLMAP, reconstruction and scoring still need valid-pixel support |
+| Hold-out | Reconstruction and evaluation group registered crops by original source and check their split digest (ADR-066) | Supplied synthetic poses only. The real walk needs shared poses and a verified scale |
+| Masks | COLMAP, reconstruction, object fitting, naming and evaluation use the verified per-view masks (ADR-067) | Confirm the actual export orientation and inspect the handoff for visible people or equipment |
 | Pre-flight, registration gate, scale check | S4 checks flat input and registration. Its scale method is specified. | Add panorama checks and verify scale independently before handoff. |
 
 ## 3. Goals, non-goals, anti-goals
@@ -168,6 +168,7 @@ capture:
     mask:                                # new: what is kept out
       nadir_deg: 35                      # half-angle of the cone below the camera
       operator_yaw_deg: null             # or [centre, width] when the camera is held in front
+      yaw_stable: null                   # set true only after checking the export, required for a sector
       skip_view_above: 0.5               # drop a view when more than half of it is masked
     rig: auto                            # new: auto | rig | independent
   min_registered_frac: 0.9               # counted in panorama frames
@@ -277,7 +278,7 @@ seven frames with a target of four give `[0, 1, 3, 5]`. This cap applies only to
 With 484 frames and a target of 121, the stride is four. The sample
 `p000120` resolves to decoder frame 480. Both `p000120_v00.jpg` and `p000120_v01.jpg`
 use `(export_sha256, 480)` as their parent. Removing earlier directions never renumbers
-the samples. The index can show the intended split. Training still requires §6.6.
+the samples. Supplied poses can exercise §6.6. The real walk still needs the shared-pose solve.
 
 `read_views` checks complete and disjoint inventories, layout, identity, image and mask
 bytes, pixel dimensions and mask fractions. Supplying `export` also checks the MP4
@@ -336,20 +337,34 @@ Either way:
 
 - **Nadir cone.** Everything within `nadir_deg` of straight down is masked: stick, hand, head and
   shoulders when the stick is held up. This works whenever the export keeps "down" down.
-- **Operator sector.** With the camera held in front, a yaw sector `[centre, width]` is masked. It
-  is only valid if the export does not re-orient the panorama from frame to frame. Some
-  stabilisation modes do `[verify]`; the guide asks for the mode to be written down.
+- **Operator sector.** With the camera held in front, supply a yaw sector `[centre, width]`
+  only after confirming the same orientation throughout the export. Set `yaw_stable: true`
+  to record that observation. A sector without this confirmation is rejected. A stabiliser
+  that changes yaw requires a different export or a retake with the camera overhead.
 - **Skipped views.** Discard a fully masked view or one strictly above `skip_view_above`.
   Retain a partially masked view at the limit. A pixel is excluded if any sampled ray
   falls within the geometric exclusion. Apply downstream filtering before using the
   images in feature, loss or metric computations (§6.6).
-- **Where masks apply.** One mask image per frame, beside the frames. COLMAP extracts no features
-  there. The reconstruction loss ignores those pixels: this is new, since the trainer takes no mask
-  today. Segmentation ignores them. Image metrics on held-out views are computed on unmasked pixels
-  only, and the report says so.
+- **Where masks apply.** COLMAP uses a cleaned copy and a per-image feature mask.
+  Segmentation sees cleaned pixels. Unobserved areas cast no foreground or background
+  votes and contribute no area to box IoU. Object fitting and naming use training views.
+  Every held-out localization arm uses the observation's support.
 - Record the masked fraction, skipped views and affected directions. Missing masks, no
   usable held-out pixels or a visible operator in the handoff block acceptance. Inspect
   outputs and retake when geometric masking fails. A learned mask is optional.
+
+**Scoring protocol (ADR-067).** The protocol begins at the verified decoded crop and
+its PNG mask. Clear exclusions before resizing. Keep a destination pixel only if every
+contributing source pixel is valid. L1, PSNR and localization scores average over valid
+samples. An SSIM centre requires all in-image pixels in its 11 × 11 window to be valid.
+The existing padding stays at the image boundary. Report `n_valid_pixels` and
+`n_ssim_pixels` for each scored view and their totals. Average view scores equally.
+Stop if required support is empty. Masked LPIPS is unavailable.
+
+Run `uv run pytest tests/test_s6_masks.py tests/test_s6_split.py tests/test_s6_views.py`.
+The controls cover a fully discarded panorama, stale or missing masks, changing
+only excluded samples, gradients, feature locations, fitting, naming and localization.
+They do not show whether a real operator fits inside the geometric exclusion.
 
 ### 6.6 Hold-out by panorama
 
@@ -371,7 +386,7 @@ plants a shared source and checks that validation stops.
 
 The private recon manifest stores `view_split` with the stride, ordered registered names,
 sample and drop counts, and a digest covering the complete capture index and both
-assignments. A second digest binds the camera poses and resize scale. Checkpoints and
+assignments. A second digest binds the camera poses, resize scale and mask protocol. Checkpoints and
 evaluation use both digests. Changing the sample set, masks or assignments requires a
 fresh run. A change in JSON row order alone leaves both assignments unchanged.
 
@@ -518,7 +533,7 @@ Only aggregate, numbers-only findings belong in the repository.
   spread is computed correctly; with the rig constraint the views of a panorama share one centre.
 - [x] **S6-A5** CPU: a split built from `views.json` has no panorama on both sides; a planted leak
   fails the test.
-- [ ] **S6-A6** CPU: masks follow the configured cone and sector; a view masked beyond the limit is
+- [x] **S6-A6** CPU: masks follow the configured cone and sector; a view masked beyond the limit is
   skipped; garbage written into masked pixels does not change the reconstruction loss or the image
   metrics.
 - [ ] **S6-A7** CPU: `capture-check` on a synthetic panorama video passes and names the projection;

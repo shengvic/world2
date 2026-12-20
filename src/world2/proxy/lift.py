@@ -64,6 +64,8 @@ def visible_mask(
     depth: np.ndarray | None,
     tol: float,
     spacing: float = 0.1,
+    *,
+    valid: np.ndarray | None = None,
 ) -> np.ndarray:
     """Front-most Gaussians per pixel. With a rendered depth map: ``z <= depth + tol``. Without one:
     a z-buffer of projected centres, min-filtered over the projected splat footprint so sparse
@@ -73,6 +75,8 @@ def visible_mask(
     ok = (z > 0.05) & cam.in_image(uv)
     u = np.clip(uv[:, 0].astype(int), 0, cam.w - 1)
     v = np.clip(uv[:, 1].astype(int), 0, cam.h - 1)
+    if valid is not None:
+        ok &= valid[v, u]
     if depth is not None:
         dz = depth[v, u]
         return ok & (dz > 0) & (z <= dz + tol)
@@ -119,9 +123,9 @@ def lift_masks(
     for vi, vm in enumerate(views):
         cam = cam_by_name[vm.name]
         uv, z = cam.project(means)
-        vis = visible_mask(cam, means, uv, z, None if depths is None else depths.get(vm.name), depth_tol, spacing) & (
-            opac > min_opacity
-        )
+        vis = visible_mask(
+            cam, means, uv, z, None if depths is None else depths.get(vm.name), depth_tol, spacing, valid=vm.valid
+        ) & (opac > min_opacity)
         u = np.clip(uv[:, 0].astype(int), 0, cam.w - 1)
         v = np.clip(uv[:, 1].astype(int), 0, cam.h - 1)
         labels = vm.labels[v, u]

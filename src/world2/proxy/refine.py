@@ -100,6 +100,8 @@ class GeometricRefiner:
             if vm is None:
                 continue
             m = vm.labels == seg_id
+            if vm.valid is not None:
+                m = np.ma.array(m, mask=~vm.valid)
             targets[view_name] = np.logical_or(targets[view_name], m) if view_name in targets else m
         if max_views is not None and len(targets) > max_views:
             keep = sorted(targets, key=lambda k: -int(targets[k].sum()))[:max_views]
@@ -212,7 +214,12 @@ def _view_ious(
     for name, target in targets.items():
         sil = box_silhouette(cams[name], size, pos, yaw)
         if sil is not None:
-            ious.append(mask_iou(sil, target))
+            if np.ma.isMaskedArray(target):
+                # Unobserved area contributes to neither the intersection nor the union.
+                observed = ~np.ma.getmaskarray(target)
+                ious.append(mask_iou(sil[observed], np.asarray(target)[observed]))
+            else:
+                ious.append(mask_iou(sil, target))
     return ious
 
 

@@ -3578,3 +3578,15 @@ and keep the new PLY review pending.
 - The 168 focused CPU cases passed, including an injected overlap, omitted cameras,
   a changed scale and a process interruption. Keep the PLY and SimRoom decisions pending.
   Next, apply pixel validity through each consumer and verify both changes on T4.
+
+## 2026-12-20 — Carry S6 validity through image consumers
+
+- Verified equal CPU training parameters, held-out scores, counts and gradients
+  under changes to excluded pixels. The CPU SIFT database contained no excluded
+  centres after the fix. The mapping input retained the original valid pixels.
+- On the ten-view fixture, proxy fitting previously consumed all ten. It now uses
+  the six training views under stride three. Naming rejects missing support.
+  Both localization searches use the verified footprint. The flat control remains
+  separate. No owner decision was recorded.
+- Prepare a private Kaggle T4 check of both fixes from the committed source.
+  Keep real media out of the job. The shared-pose solve belongs to Sprint 3.

@@ -16,6 +16,8 @@ from typing import Any
 
 import numpy as np
 
+from world2.common.io import check_valid_pixels
+
 
 @dataclass
 class RelocConfig:
@@ -40,8 +42,11 @@ def downsample(frame: np.ndarray, factor: int) -> np.ndarray:
     return f.reshape(h // factor, factor, w // factor, factor, f.shape[2]).mean(axis=(1, 3))
 
 
-def photometric_score(a: np.ndarray, b: np.ndarray) -> float:
+def photometric_score(a: np.ndarray, b: np.ndarray, *, valid: np.ndarray | None = None) -> float:
     """Mean absolute difference of two frames of the same shape (lower = better match)."""
+    if valid is not None:
+        check_valid_pixels(valid, a.shape[:2])
+        a, b = a[valid], b[valid]
     return float(np.abs(np.asarray(a, np.float32) - np.asarray(b, np.float32)).mean())
 
 
@@ -62,12 +67,22 @@ def relocalize(
     est: np.ndarray,
     render: Callable[[np.ndarray], np.ndarray],
     cfg: RelocConfig | None = None,
+    *,
+    valid: np.ndarray | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Pull the pose estimate ``est`` = (x, y, yaw) toward the pose whose render matches
     ``observed`` (H, W, 3 uint8) best. ``render(pose)`` returns the frame the sensor would see from
     ``pose`` (same size as ``observed``). Returns the corrected pose and a record: the score of the
     estimate and of the result, the shift applied (m, deg) and the number of renders."""
     cfg = cfg or RelocConfig()
+    support = None
+    if valid is not None:
+        check_valid_pixels(valid, observed.shape[:2])
+        observed = np.where(valid[..., None], observed, 0)
+        # No partially observed blocks. Match downsample's cropping at the right and bottom.
+        support = downsample(~valid, cfg.downsample) == 0
+        if not support.any():
+            raise ValueError("No valid support after pooling")
     obs = downsample(observed, cfg.downsample)
     est = np.asarray(est, np.float64).copy()
     n_renders = 0
@@ -75,7 +90,10 @@ def relocalize(
     def score(pose: np.ndarray) -> float:
         nonlocal n_renders
         n_renders += 1
-        return photometric_score(obs, downsample(render(pose), cfg.downsample))
+        rendered = render(pose)
+        if valid is not None:
+            rendered = np.where(valid[..., None], rendered, 0)
+        return photometric_score(obs, downsample(rendered, cfg.downsample), valid=support)
 
     s_est = score(est)
     best, s_best = est.copy(), s_est
@@ -95,6 +113,7 @@ def relocalize(
     dyaw = (out[2] - est[2] + np.pi) % (2 * np.pi) - np.pi
     out[2] = (out[2] + np.pi) % (2 * np.pi) - np.pi
     return out, {
+        **({"n_valid_pixels": int(support.sum())} if support is not None else {}),
         "score_est": s_est,
         "score_best": s_best if moved else s_est,
         "shift_m": float(np.linalg.norm(out[:2] - est[:2])),

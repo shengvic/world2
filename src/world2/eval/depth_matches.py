@@ -15,6 +15,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from world2.common.camera import Camera
+from world2.common.io import check_valid_pixels
 
 if TYPE_CHECKING:
     from world2.render.backend import RenderOutput
@@ -45,15 +46,21 @@ class DepthSearch:
 class Features:
     uv: np.ndarray
     descriptors: np.ndarray
+    valid: np.ndarray | None = None
 
 
-def features(rgb: np.ndarray, cfg: DepthSearch) -> Features | None:
+def features(rgb: np.ndarray, cfg: DepthSearch, valid: np.ndarray | None = None) -> Features | None:
+    mask = None
+    if valid is not None:
+        check_valid_pixels(valid, rgb.shape[:2])
+        rgb = np.where(valid[..., None], rgb, 0)
+        mask = valid.astype(np.uint8) * 255
     gray = cv2.cvtColor((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8), cv2.COLOR_RGB2GRAY)
     sift = cv2.SIFT.create(nfeatures=cfg.features, contrastThreshold=cfg.contrast)
-    keys, descriptors = sift.detectAndCompute(gray, None)
+    keys, descriptors = sift.detectAndCompute(gray, mask)
     if descriptors is None or len(keys) < cfg.min_inliers:
         return None
-    return Features(np.array([k.pt for k in keys]), descriptors)
+    return Features(np.array([k.pt for k in keys]), descriptors, valid)
 
 
 def _mutual(source: Features, target: Features, ratio: float) -> np.ndarray:
@@ -112,7 +119,7 @@ def propose(
     cam: Camera, view: RenderOutput, target: Features, shift: np.ndarray, cfg: DepthSearch
 ) -> tuple[np.ndarray | None, int, int]:
     """Propose a bounded shift with counts of usable pairs and inliers. Abstain if support is weak."""
-    source = features(view.rgb, cfg)
+    source = features(view.rgb, cfg, target.valid)
     if source is None:
         return None, 0, 0
     i, j = _mutual(source, target, cfg.ratio).T
