@@ -24,6 +24,9 @@ class SparseModel:
     mean_reproj_error: float | None = None  # px, of this model
     image_reproj_error: dict[str, float] = field(default_factory=dict)  # px, mean per registered camera name
 
+    # Spherical solves only. Indices into points_xyz from the registered feature tracks, keyed by camera stem.
+    observations: dict[str, np.ndarray] = field(default_factory=dict)
+
     def save(self, out_dir: Path) -> None:
         out_dir.mkdir(parents=True, exist_ok=True)
         save_cameras(out_dir / "cameras.json", self.cameras)
@@ -51,29 +54,44 @@ def _camera_name(img: Any, image_name_to_camera_name: dict[str, str] | None) -> 
     return name
 
 
-def image_reproj_errors(rec: Any, image_name_to_camera_name: dict[str, str] | None = None) -> dict[str, float]:
+def image_reproj_errors(
+    rec: Any,
+    image_name_to_camera_name: dict[str, str] | None = None,
+    *,
+    observations: dict[str, np.ndarray] | None = None,
+) -> dict[str, float]:
     """Mean reprojection error in px per registered image, keyed by its camera name.
 
     For each observation that has a 3D point: the distance between the observed pixel and the point
     projected through the image's pose and camera. An image with no such observation is left out.
     """
     out: dict[str, float] = {}
+    indices = {point: i for i, point in enumerate(rec.points3D)} if observations is not None else {}
     for img in rec.images.values():
         if not _has_pose(img):
             continue
         errors = []
+        observed = []
+        name = _camera_name(img, image_name_to_camera_name)
         for p in img.points2D:
             if not p.has_point3D():
                 continue
             proj = img.project_point(rec.points3D[p.point3D_id].xyz)
             if proj is not None:
-                errors.append(float(np.linalg.norm(np.asarray(proj) - np.asarray(p.xy))))
+                error = float(np.linalg.norm(np.asarray(proj) - np.asarray(p.xy)))
+                errors.append(error)
+                if observations is not None and error <= 4.0:
+                    observed.append(indices[p.point3D_id])
+        if observations is not None:
+            observations[name] = np.asarray(observed, dtype=np.int64)
         if errors:
-            out[_camera_name(img, image_name_to_camera_name)] = float(np.mean(errors))
+            out[name] = float(np.mean(errors))
     return out
 
 
-def read_pycolmap_reconstruction(rec: object, image_name_to_camera_name: dict[str, str] | None = None) -> SparseModel:
+def read_pycolmap_reconstruction(
+    rec: object, image_name_to_camera_name: dict[str, str] | None = None, *, with_tracks: bool = False
+) -> SparseModel:
     """pycolmap.Reconstruction → SparseModel. Keeps fx, fy, cx, cy per camera; the distortion terms are carried
     on ``camera_model`` / ``camera_params`` only, never in ``cameras.json``."""
     import pycolmap
@@ -103,6 +121,7 @@ def read_pycolmap_reconstruction(rec: object, image_name_to_camera_name: dict[st
         first = rec.cameras[min(rec.cameras)]  # the stage fits one shared camera (single_camera=True)
         camera_model = str(getattr(first, "model_name", first.model))
         camera_params = [float(p) for p in first.params]
+    observations: dict[str, np.ndarray] = {}
     return SparseModel(
         cams,
         xyz,
@@ -113,7 +132,10 @@ def read_pycolmap_reconstruction(rec: object, image_name_to_camera_name: dict[st
         camera_params=camera_params,
         model_sizes=[len(cams)],
         mean_reproj_error=float(rec.compute_mean_reprojection_error()) if len(pts) else None,
-        image_reproj_error=image_reproj_errors(rec, image_name_to_camera_name),
+        image_reproj_error=image_reproj_errors(
+            rec, image_name_to_camera_name, observations=observations if with_tracks else None
+        ),
+        observations=observations,
     )
 
 

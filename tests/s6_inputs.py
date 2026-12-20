@@ -6,6 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
+from world2.capture import views
+from world2.capture.panorama import MaskSettings, ViewLayout
 from world2.capture.synthetic_clip import write_clip
 from world2.capture.views import ViewIndex, export_views
 from world2.common.camera import Camera, save_cameras
@@ -53,3 +55,42 @@ def posed_export(root: Path, count: int = 5, size: int = 32, *, full_layout: boo
     xyz = rng.uniform([-0.6, -1.5, -0.2], [0.6, 1.5, 0.2], (160, 3)).astype(np.float32)
     save_npz(root / "points.npz", xyz=xyz, rgb=rng.random(xyz.shape).astype(np.float32))
     return index
+
+
+def ordered_index() -> views.ViewIndex:
+    layout = ViewLayout(size=32)
+    source = views.ViewSource(
+        width=128,
+        height=64,
+        frame_count=480,
+        decoder="fixture",
+        export_sha256="a" * 64,
+        original_sha256="b" * 64,
+        note="test",
+        target_frames=120,
+        min_sharpness=0.0,
+    )
+    frames = {
+        f"p{s:06d}_v{v:02d}.jpg": views.Frame(
+            panorama=f"p{s:06d}",
+            view=v,
+            yaw_deg=yaw,
+            pitch_deg=pitch,
+            masked_frac=0.0,
+            sha256="c" * 64,
+            mask_sha256="f" * 64,
+        )
+        for s in range(120)
+        for v, (yaw, pitch) in enumerate(layout.angles())
+    }
+    return views.ViewIndex(
+        schema="world2.views/1",
+        projection="equirectangular",
+        source=source,
+        layout=layout,
+        mask=MaskSettings(nadir_deg=0),
+        intrinsics=views.Intrinsics.for_layout(layout),
+        frames=frames,
+        panoramas=[views.Panorama(frame_index=4 * s, status="retained") for s in range(120)],
+        skipped={},
+    )

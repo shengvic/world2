@@ -1,7 +1,7 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
 - **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and extraction have synthetic CPU evidence. [Source-level hold-out and pixel masking](../results/s6-sprint2.md) also passed on T4 with supplied poses. Full installation remains open. Thresholds tagged `[estimate]` await confirmation.
-- **Last updated:** 2026-12-20 (source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
+- **Last updated:** 2026-12-20 (fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
 ## 1. Intent
@@ -22,9 +22,9 @@ workflow. S4 remains a separate flat control. It can use the same physical place
 |---|---|---|
 | Registry | 22 captures: 10 raw `.insv` and 12 `.mp4`; at least one `.mp4` is a 7680 × 3840 equirectangular export (ADR-020) | An eligible export and permission for rehearsal remain open |
 | `.insv` | The reader asks for a stitched MP4 | Stays refused in P0. Direct reading is P1 |
-| Equirectangular `.mp4` | All video entry points check projection before flat ingest (ADR-064) | Spherical quality checks and pose solving remain open |
-| View cutting | `world2 cut-views` produces calibrated crops and a verified `world2.views/1` index | No registration or camera poses yet |
-| Poses | `run_colmap(..., single_camera=True, camera_model="SIMPLE_RADIAL")`; intrinsics are estimated | No fixed intrinsics; no grouping of views that share a centre. pycolmap 4.2.1 exposes `Rig`, `RigConfig` and `apply_rig_config` (names seen; behaviour `[verify]`) |
+| Equirectangular `.mp4` | All video entry points check projection before flat ingest (ADR-064) | Spherical quality checks and stage integration remain open |
+| View cutting | `world2 cut-views` produces calibrated crops and a verified `world2.views/1` index | Exercise the physical export under Q11 |
+| Poses | Fixed PINHOLE rig and independent fallback solved a synthetic walk (ADR-068) | Field comparison and measured fallback spread remain open |
 | Hold-out | Reconstruction and evaluation group registered crops by original source and check their split digest (ADR-066) | Supplied synthetic poses only. The real walk needs shared poses and a verified scale |
 | Masks | COLMAP, reconstruction, object fitting, naming and evaluation use the verified per-view masks (ADR-067) | Confirm the actual export orientation and inspect the handoff for visible people or equipment |
 | Pre-flight, registration gate, scale check | S4 checks flat input and registration. Its scale method is specified. | Add panorama checks and verify scale independently before handoff. |
@@ -304,34 +304,35 @@ It used no field footage. It covers extraction only.
 
 ### 6.4 Poses
 
-The views of one panorama share one centre and have known rotations between them. Two ways to use
-that:
+[The CPU test](../../tests/test_s6_rig.py) recovered all eight positions of a textured
+synthetic walk with pycolmap 4.2.1. The 72 views had no supplied poses. It also exercised
+independent recovery and rejected a stationary pan. The [rig](../../src/world2/capture/rig.py)
+uses one COLMAP frame per retained panorama and one sensor per direction. A sensor has a
+known rotation and zero offset. Check centres and relative rotations again after mapping.
 
-- **Rig (preferred).** COLMAP treats the views of a panorama as one rig frame: one pose per
-  panorama, relative rotations fixed, zero offset between views. `rig: rig` asks for it;
-  `rig: auto` tries it and falls back. Whether pycolmap 4.2.1 supports this for cut views is
-  `[verify]`; the rehearsal settles it.
-- **Independent (fallback).** Every view is an ordinary image with fixed, shared intrinsics. After
-  mapping, the spread of the view centres inside each panorama is measured. It should be near zero;
-  FR-H3 targets a median ≤ 2 cm `[estimate]`. The manifest records the spread.
-
-Either way:
-
-- Intrinsics are fixed, not refined. `run_colmap` needs an option for that.
-- Matching pairs are: the same direction in neighbouring panoramas, neighbouring directions inside
-  one panorama, and loop closure. A plain sequential matcher does not give these pairs unless the
-  frame order is chosen with care; an explicit pair list is the clean answer `[verify]`.
-- Masked pixels give no features (§6.5).
-- Record per-view and per-panorama registration, centre spread and reprojection error by
-  yaw. Express spread in metres after scaling. A fallback with unverified scale or spread
-  above the target cannot qualify. Report how many groups actually have multiple solved views.
-- Fix the sampled source indices before quality filtering or cutting. For example, 120
-  panoramas with 12 directions yield up to 1,440 views. At the proposed 90 % target at
-  least 108 of the original 120 panorama IDs must register in one model. Count an ID once
-  when a retained view has a valid pose in the largest model supported by matches across
-  translated panoramas. A rig pose inferred only from sibling directions earns no extra
-  credit. Keep fully masked, rejected and unsolved samples in the denominator and report
-  retained directions and missing sectors separately. This ratio alone cannot prove coverage.
+- `rig: rig` requires the shared pose. `auto` tries it first and can restart from the matched
+  database with independent poses if rig setup is unavailable or yields no supported model.
+  Record the reason. `independent` starts with one ordinary image per retained cut.
+- For either path the calibration is fixed through absolute pose estimation and bundle
+  adjustment. The flat matcher setting has no effect here. Match neighbouring directions
+  around each ring and between adjacent rings, then the same direction in the next three
+  retained samples with end-to-start wrap for loop candidates. Use the §6.5 masks.
+- [Registration](../../src/world2/capture/registration.py) counts distinct original decoder
+  indices from this export. Require at least eight shared sparse tracks on a pair of views
+  from different sources, observed in front of each camera, with at most 4 px residual
+  per observation and triangulation angle between 1.5° and 178.5° `[estimate]` (ADR-068).
+  Use the largest connected group of such sources in one model. Never combine models.
+  A pose inferred only from other sensors in a frame adds no support.
+- Keep every sampled source in the denominator including blurred, masked and unsolved
+  samples. 108 of 120 reaches 90% `[estimate]`. 107 misses it, even with more crops.
+  Keep retained, posed and supported directions separate. Report each view’s mean
+  reprojection residual and the unweighted mean of observed views by yaw. Missing
+  observations are unknown. Coverage still needs separate inspection.
+- Spread is the maximum distance between any two solved camera centres in a source.
+  Record how many sources have at least two poses. Report the median of these diameters
+  in reconstruction units, and in metres only with measured scale. The fallback diagnostic
+  needs at least two supported multi-view groups and measured scale. The proposed limit
+  is 2 cm `[estimate]`. Field coverage and sufficiency remain subject to rehearsal.
 
 ### 6.5 Keeping the operator out
 
@@ -538,7 +539,7 @@ Only aggregate, numbers-only findings belong in the repository.
   rendered view at ≥ 35 dB PSNR `[estimate]`, and its intrinsics equal the analytic values.
 - [x] **S6-A3** On CPU, `views.json` validates against `world2.views/1`. Frame names and contents are
   the same on two runs.
-- [ ] **S6-A4** CPU: given per-view poses of synthetic panoramas with known noise, the centre
+- [x] **S6-A4** CPU: given per-view poses of synthetic panoramas with known noise, the centre
   spread is computed correctly; with the rig constraint the views of a panorama share one centre.
 - [x] **S6-A5** CPU: a split built from `views.json` has no panorama on both sides; a planted leak
   fails the test.
@@ -565,7 +566,7 @@ Only aggregate, numbers-only findings belong in the repository.
   metrics use unmasked pixels; the ADR at the step exit confirms or changes the `[estimate]`
   thresholds and references the protocol fixed before the run. A revised threshold requires
   fresh evaluation before it can support a pass.
-- [ ] **S6-A13** CPU fixtures count 108 solved source groups of 120 as 90 %, regardless of
+- [x] **S6-A13** CPU fixtures count 108 solved source groups of 120 as 90 %, regardless of
   crop count. With 107 solved groups the target is missed. Test repeated crops, a fully
   masked sample, missing grouping, a missing mask, empty scoring support and a stationary pan.
 - [ ] **S6-A14** An operator follows §5 and produces the handoff. A reviewer can open the
@@ -597,7 +598,7 @@ need their own evidence to close v1.0.
 | Risk or question | Response |
 |---|---|
 | Stitch seams and parallax near the camera break matching | The guide keeps things ≥ 1 m away. Reprojection error is reported by yaw. The rehearsal measures it before any new recording. |
-| The rig constraint does not work for cut views in pycolmap `[verify]` | The independent fallback is specified and measured (S6-R4). |
+| The physical walk may violate the rig model | Check yaw errors and coverage. Independent recovery requires verified scale and spread (S6-R4). |
 | Stabilisation re-orients each panorama, so the yaw mask points the wrong way `[verify]` | Prefer the stick-up pose, which needs only the nadir cone. Record the export mode. |
 | Up to 1,440 views `[estimate]` could slow COLMAP and reconstruction | Limit matching pairs, choose a frame budget at rehearsal and use `TimeBudget` with resume. |
 | The registered captures were not recorded to the guide | The rehearsal can validate ingest without closing the installation. Missing measurements require separately authorized evidence. |
@@ -623,7 +624,7 @@ need their own evidence to close v1.0.
 
 - The view layout: number of views, field of view, whether to add a ring that looks up.
 - Rig or independent poses, decided by the rehearsal.
-- The exact pair list and the loop-closure method.
+- Verify the §6.4 pair graph and loop candidates on the selected export.
 - The sampling filter of the cutter.
 - Mask angles, and the limit for skipping a view.
 - The number of reconstruction steps for the rehearsed view budget.

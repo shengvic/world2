@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from world2.capture.sparse_model import SparseModel, read_pycolmap_reconstruction
 from world2.common.io import save_json
 from world2.common.log import get_logger
+
+if TYPE_CHECKING:
+    from world2.capture.views import ViewIndex
 
 log = get_logger("world2.capture")
 
@@ -23,17 +28,17 @@ class ColmapNoModel(RuntimeError):  # noqa: N818 - name fixed by the S4 plan
 
 
 @contextmanager
-def _feature_inputs(images: Path, projection: str) -> Iterator[tuple[Path, Path | None]]:
+def _feature_inputs(images: Path, projection: str) -> Iterator[tuple[Path, Path | None, ViewIndex | None]]:
     """Keep excluded texture out of SIFT neighbourhoods and point colours, including during mapping."""
     from world2.capture.views import capture_views, read_masked_frame
 
     frames = images.parent
     if frames.name != "frames" and projection == "auto" and not (frames / "masks").exists():
-        yield images, None
+        yield images, None, None
         return
     index = capture_views(frames.parent, projection=projection)
     if index is None:
-        yield images, None
+        yield images, None, None
         return
     if images != frames / "images":
         raise ValueError("Use the spherical images verified with views.json")
@@ -53,7 +58,70 @@ def _feature_inputs(images: Path, projection: str) -> Iterator[tuple[Path, Path 
             if not ok or not cv2.imwrite(str(masks / (name + ".png")), valid.astype(np.uint8) * 255):
                 raise ValueError(f"Failed to prepare COLMAP mask for {name}")
             (clean / name).write_bytes(png.tobytes())
-        yield clean, masks
+        yield clean, masks, index
+
+
+def _map_sphere(
+    db: Path,
+    prepared: Path,
+    sparse: Path,
+    index: ViewIndex,
+    mode: str,
+    mapper: Any,
+) -> tuple[dict[int, Any], int, SparseModel, dict[str, Any]]:
+    """Try a single constrained solve. An automatic retry starts from the untouched matched database."""
+    import pycolmap
+
+    from world2.capture.registration import best_group_model, summarize_groups
+    from world2.capture.rig import fix_calibration, install_rig, match_views, verify_rig
+
+    fix_calibration(mapper)
+    count = match_views(db, index, prepared.parent)
+    pristine = prepared.parent / "matched.db"
+    if mode == "auto":
+        shutil.copyfile(db, pristine)
+    failures: list[str] = []
+    for attempt in ("rig", "independent") if mode == "auto" else (mode,):
+        if failures:
+            for stale in db.parent.glob("database.db*"):
+                stale.unlink()
+            shutil.copyfile(pristine, db)
+            shutil.rmtree(sparse)
+            sparse.mkdir()
+        if attempt == "rig":
+            try:
+                install_rig(db, index)
+            except (AttributeError, TypeError, RuntimeError) as exc:
+                if mode != "auto":
+                    raise
+                failures.append(f"rig setup failed ({type(exc).__name__})")
+                continue
+        maps = pycolmap.incremental_mapping(str(db), str(prepared), str(sparse), options=mapper)
+        reports = {}
+        models = {}
+        for k, rec in maps.items():
+            sm = read_pycolmap_reconstruction(rec, with_tracks=True)
+            if attempt == "rig":
+                verify_rig(index, sm.cameras)
+            reports[k] = summarize_groups(index, sm, None)
+            models[k] = sm
+        if reports:
+            best = best_group_model(reports)
+            if reports[best].n_registered:
+                return (
+                    maps,
+                    best,
+                    models[best],
+                    {
+                        "rig": attempt,
+                        "fallback_reason": failures[0] if failures else None,
+                        "pairs": count,
+                        "model_groups": {str(i): r.n_registered for i, r in reports.items()},
+                        "groups": asdict(reports[best]),
+                    },
+                )
+        failures.append(f"{attempt}: no model supported by translated panoramas")
+    raise ColmapNoModel(". ".join(failures))
 
 
 def run_colmap(
@@ -67,20 +135,19 @@ def run_colmap(
     max_num_models: int = MAPPER_MAX_NUM_MODELS,
     *,
     projection: str = "auto",
+    rig: Literal["auto", "rig", "independent"] = "auto",
 ) -> SparseModel:
     """Runs pycolmap (CPU SIFT) and writes ``sparse/0`` + ``cameras.json`` + ``points.npz`` [verify API on 4.x].
 
-    The mapper runs with ``max_model_overlap`` and ``max_num_models`` set as given and every other option at
-    COLMAP's default.
+    Flat capture uses COLMAP defaults except for ``max_model_overlap`` and ``max_num_models``. Spherical
+    capture uses explicit pairs and fixed PINHOLE calibration, selecting by translated source count.
 
     Everything an earlier run left in ``out_dir`` is removed first (``database.db`` and its journal, WAL and
     shared-memory files, ``sparse/``, ``cameras.json``, ``points.npz``, ``colmap_info.json``), so ``sparse/``
-    holds only this run's models, each once: the best model (most registered images) in ``sparse/0``, where
+    holds only this run's models, each once: the best model (most images for flat input) in ``sparse/0``, where
     readers expect it, and COLMAP's model 0 in the best model's folder; every other model keeps its index.
     ``colmap_info.json`` records the best model's COLMAP index (``best_model_index``) and, per folder, the
     COLMAP index of the model it holds (``sparse_folders``)."""
-    import shutil
-
     import pycolmap
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -94,8 +161,17 @@ def run_colmap(
     extraction.sift.max_num_features = max_num_features
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = camera_model
-    with _feature_inputs(images_dir, projection) as (prepared, masks):
-        if masks is not None:
+    sphere: dict[str, Any] = {}
+    with _feature_inputs(images_dir, projection) as (prepared, masks, index):
+        if index is not None and masks is not None:
+            if rig not in ("auto", "rig", "independent"):
+                raise ValueError("Choose rig, auto or independent for spherical capture")
+            if len({v.panorama for v in index.frames.values()}) < 2:
+                raise ColmapNoModel("Need at least two retained panorama centres")
+            camera = index.intrinsics
+            single_camera = True
+            reader.camera_model = "PINHOLE"
+            reader.camera_params = f"{camera.fx},{camera.fy},{camera.cx},{camera.cy}"
             reader.mask_path = str(masks)
         pycolmap.extract_features(
             str(db),
@@ -104,23 +180,26 @@ def run_colmap(
             reader_options=reader,
             extraction_options=extraction,
         )
-        if matcher == "sequential":
-            seq = pycolmap.SequentialPairingOptions()
-            seq.overlap = 15
-            pycolmap.match_sequential(str(db), pairing_options=seq)
-        else:
-            pycolmap.match_exhaustive(str(db))
         sparse = out_dir / "sparse"
         sparse.mkdir()
         mapper = pycolmap.IncrementalPipelineOptions()
         mapper.max_model_overlap = max_model_overlap
         mapper.max_num_models = max_num_models
-        maps = pycolmap.incremental_mapping(str(db), str(prepared), str(sparse), options=mapper)
-    if not maps:
-        raise ColmapNoModel("COLMAP registered no images")
+        if index is not None:
+            maps, best_idx, sm, sphere = _map_sphere(db, prepared, sparse, index, rig, mapper)
+        else:
+            if matcher == "sequential":
+                seq = pycolmap.SequentialPairingOptions()
+                seq.overlap = 15
+                pycolmap.match_sequential(str(db), pairing_options=seq)
+            else:
+                pycolmap.match_exhaustive(str(db))
+            maps = pycolmap.incremental_mapping(str(db), str(prepared), str(sparse), options=mapper)
+            if not maps:
+                raise ColmapNoModel("COLMAP registered no images")
+            best_idx = max(maps, key=lambda k: maps[k].num_reg_images())
+            sm = read_pycolmap_reconstruction(maps[best_idx])
     model_sizes = sorted((int(m.num_reg_images()) for m in maps.values()), reverse=True)
-    best_idx = max(maps, key=lambda k: maps[k].num_reg_images())
-    rec = maps[best_idx]
     # The mapper writes each model to sparse/<index>. The models are written again from the returned
     # reconstructions into a clean folder, the best and COLMAP's model 0 exchanging folders, so no model is
     # lost and none is stored twice.
@@ -135,7 +214,6 @@ def run_colmap(
         model_dir = sparse / str(folder_of[k])
         model_dir.mkdir()
         model.write(str(model_dir))
-    sm = read_pycolmap_reconstruction(rec)
     sm.model_sizes = model_sizes
     sm.save(out_dir)
     n_images = len(list(images_dir.glob("*.jpg"))) + len(list(images_dir.glob("*.png")))
@@ -143,7 +221,8 @@ def run_colmap(
         "registered": sm.n_registered,
         "images": n_images,
         "points": int(sm.points_xyz.shape[0]),
-        "matcher": matcher,
+        "matcher": "pairs" if sphere else matcher,
+        **sphere,
         "maps": len(maps),
         "model_sizes": model_sizes,
         "best_model_index": int(best_idx),
@@ -154,7 +233,7 @@ def run_colmap(
         "mapper": {"max_model_overlap": max_model_overlap, "max_num_models": max_num_models},
     }
     save_json(out_dir / "colmap_info.json", info)
-    log.info("COLMAP: %s", info)
+    log.info("COLMAP: %s", {k: v for k, v in info.items() if k != "groups"})
     return sm
 
 

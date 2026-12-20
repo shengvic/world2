@@ -3856,3 +3856,31 @@ refit. The guarantee begins with the decoded crop. JPEG encoding and stitching c
 mix pixels before this point. The original media and crop files remain private
 and unredacted. Inspect the actual export and retake if the operator is visible.
 Synthetic fixtures with supplied poses establish no field result.
+
+## ADR-068 — Register translated source panoramas in one model (2026-12-20)
+
+**Context.** Twelve cuts can all come from one stationary exposure. A model with
+more images can cover fewer camera positions. The S4 image count remains appropriate
+for flat input.
+
+**Decision.** Use fixed PINHOLE calibration, the explicit pair schedule in
+[S6 §6.4](../docs/specs/S6-360-footage.md#64-poses) and zero-offset rig sensors.
+Preserve the original image keys and the camera interchange format. In automatic
+mode retry an unavailable or unsupported rig solve on the untouched matched database.
+Record the chosen mode and fallback reason.
+
+Count only the largest connected set of translated source IDs in one model. Two
+views belonging to different sources need eight distinct observed 3D tracks with
+positive depth, reprojection error ≤ 4 px and ray angles strictly between 1.5° and
+178.5° each `[estimate]`. Rank models by this count, breaking ties by COLMAP index.
+Use every scheduled source as the denominator. Show retained, posed and supported
+directions separately, together with per-view and per-yaw reprojection errors.
+
+Measure the diameter of each group with at least two posed views. Keep unscaled
+values in reconstruction units. The median spread diagnostic needs measured
+scale and two or more supported multi-view groups. The fallback limit remains
+2 cm `[estimate]`. No acceptance gate changes here.
+
+**Consequences.** Weak tracks can undercount real motion. Restricting pitch and
+yaw pairs saves work but can miss a strong turn. Test the field layout, translation,
+sufficient multi-view coverage and scale under Q11 before making installation claims.

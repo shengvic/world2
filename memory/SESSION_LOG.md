@@ -3643,3 +3643,20 @@ and keep the new PLY review pending.
   revised source. The original reference values and tolerances stayed in place.
 - Next planned work is Sprint 3 on synthetic shared poses, translation and
   independent scale. Real footage remains subject to Q11.
+
+## 2026-12-20 — S6 Sprint 3 shared poses and registration
+
+- Added the fixed rig and independent CPU solve, explicit view pairs and translated
+  source counting (ADR-068). The mapper receives masked images without supplied poses.
+- The first real rig attempt exposed stale frame IDs during database conversion.
+  Writing the new frames before assigning images fixed it. On a synthetic 5 × 4 m
+  room pycolmap 4.2.1 then registered all eight positions and 72 views. After one
+  similarity alignment for evaluation, the largest position error was 0.37 mm
+  (rounded up) and the largest orientation error was 0.013°. All centres within
+  each group agreed to less than 1e-10 reconstruction units.
+- A simulated unavailable rig API exercised actual independent recovery. Eight
+  positions registered and metric spread remained pending. A stationary spin had
+  no supported model. 57 targeted checks passed including 108/120 and 107/120,
+  the competing-model case, identity changes, masks, flat capture and torch isolation.
+- Synthetic work only. Field selection and measurements, PLY review and SimRoom
+  silhouette approval remain pending.
