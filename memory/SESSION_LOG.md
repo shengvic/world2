@@ -3693,3 +3693,28 @@ and keep the new PLY review pending.
   `make check` on the preceding geometry tree passed 1,894 tests. Fresh SimRoom
   CPU artifacts matched the existing 64 frames and all 209 object-frame
   comparisons. S6-A8 is checked. The PLY and SimRoom reviews remain pending.
+
+## 2026-12-20 — S6 Sprint 3 synthetic evidence
+
+- [Private CPU rehearsal](../docs/results/s6-sprint3.md) v1 ran the 47-file
+  package from `90fcaadb3b47`. All 27 tests passed. The worker generated the
+  synthetic video, posed 96/96 views on 8/8 supported source panoramas and
+  stopped after capture. No real media, registry, accelerator or downstream job.
+- The fixed rig had 0.3380 px model reprojection error and 0.3660 px mean
+  per-view error at the wrap. COLMAP took 400.44 s. Maximum position error
+  was 0.105 mm after one global alignment. An independent fit corrected the
+  sign ambiguity of a planar path by requiring a proper rotation. It matched
+  the native calculation. The similarity was used only to assess pose accuracy.
+- A measured synthetic height of 1.40 m produced 0.997454 m on the withheld
+  metre. Independent OpenCV triangulation agreed to six decimals. Changing the
+  reference to 2 m left the estimate fixed and produced a miss. With 4 px
+  perturbations, 131/300 checks stayed pending and 16 estimates missed by
+  more than 20 mm. The synthetic result cannot qualify an opening in the field.
+- The downloaded script, source, receipt, outputs and test inventory matched.
+  All 30 altered receipts were rejected. Checks on the measured revision passed
+  1,900 tests, 1,650 in the fast suite in 84.75 s, and the isolated CPU pipeline.
+  Synthetic parity held for the five flat configurations and SimRoom.
+- Keep the six-hour estimate provisional. The six matching phone stages project
+  to 3.17 or 6.42 h at 1,440 views under the two stated assumptions. Q11, the
+  registered rehearsal and physical measurements remain open. No change to
+  the archived results, PLY review or SimRoom decision.

@@ -1,6 +1,6 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
-- **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and extraction have synthetic CPU evidence. [Source-level hold-out and pixel masking](../results/s6-sprint2.md) also passed on T4 with supplied poses. Full installation remains open. Thresholds tagged `[estimate]` await confirmation.
+- **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and extraction have synthetic CPU evidence. [Source-level hold-out and pixel masking](../results/s6-sprint2.md) also passed on T4 with supplied poses. [Sprint 3](../results/s6-sprint3.md) recovered shared poses and scale on a synthetic walk. Field installation remains open. Thresholds tagged `[estimate]` await confirmation.
 - **Last updated:** 2026-12-20 (private synthetic rehearsal, motion checks, independent scale, fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
@@ -495,7 +495,8 @@ actual source count from 3D tracks.
 checks a dedicated one-file directory against the reviewed export digest. It
 preserves the original and export digests privately and omits the mounted path,
 registry ID and operator's note. A synthetic job generates its own input on the
-worker. This tests the capture path and leaves S6-A9 open.
+worker. [The synthetic check](../results/s6-sprint3.md) recovered 8/8 source poses and
+96/96 cut views. S6-A9 requires an authorized registered clip and stays open.
 
 After CPU fixtures pass, rehearse capture only on an authorized registered equirectangular
 export before requesting a new recording. Without one, keep rehearsal pending. The

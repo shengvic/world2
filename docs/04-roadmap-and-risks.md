@@ -1,7 +1,7 @@
 # 04 — Roadmap, milestones and risks
 
 - **Status:** M0–M6 is the accepted historical plan. The owner set the capture priority on 2026-12-16. The release mapping below comes from [ADR-052](../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16). [ADR-053](../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16) sets the exit rules below, and the owner accepted both on 2026-12-16 ([ADR-054](../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)). No release has passed.
-- **Last updated:** 2026-12-20 (S6 synthetic hold-out and masks), 2026-12-19 (Garden verification and new SimRoom review evidence), 2026-12-18 (S4 rerun), 2026-12-17 (CI installs from `uv.lock`, phone repairs and paired edit report), 2026-12-16 (closure plan, ADR-054 rulings)
+- **Last updated:** 2026-12-20 (S6 synthetic registration and scale), 2026-12-19 (Garden verification and new SimRoom review evidence), 2026-12-18 (S4 rerun), 2026-12-17 (CI installs from `uv.lock`, phone repairs and paired edit report), 2026-12-16 (closure plan, ADR-054 rulings)
 
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `docs/05-prd.md`, `docs/specs/`, `memory/DECISIONS.md`, `memory/SESSION_LOG.md`
 
@@ -76,11 +76,11 @@ the owner releases the hold. The simulation edit on object 64 is separate.
 
 [S6 Sprint 1](specs/S6-360-footage.md#63-cutting-views) covers projection and repeatable
 extraction on synthetic fixtures. [Sprint 2](results/s6-sprint2.md) verified separate
-source panoramas and masked training and scoring on T4. Sprint 3 checks shared poses,
-movement and scale. Rehearse capture only on an
-authorized registered export. After rehearsal and before the full S6 run, an **optional**
-small comparison needs separate authorization. Compare 360° and phone coverage of the
-same openings, width errors and effort. Reconsider the 360°-first assumption if the
+source panoramas and masked training and scoring on T4. [Sprint 3](results/s6-sprint3.md)
+verified shared poses, translation and independent scale on synthetic video. The next
+field step is capture alone on an authorized registered export. After rehearsal and
+before the full S6 run, an **optional** small comparison needs separate authorization.
+Compare 360° and phone coverage of the same openings, width errors and effort. Reconsider the 360°-first assumption if the
 advantage is unclear. This cannot replace the full v1.1 comparison. A new living-room walk needs
 permission, measured camera height and an independent length ([Q11](05-prd.md#11-open-questions)).
 Review S6 independently of S4. A result relying on C3 B is credited under

@@ -1,0 +1,376 @@
+{
+  "capture": {
+    "camera_model": "PINHOLE",
+    "colmap_seconds": 400.44382419499993,
+    "direction_masks": {
+      "directions": 12,
+      "fraction": 0.09390769675925925,
+      "per_direction": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.28172309027777775,
+        0.28172309027777775,
+        0.28172309027777775,
+        0.28172309027777775
+      ],
+      "stable_directions": 12
+    },
+    "effective_px": 960.0,
+    "fallback_reason": null,
+    "kind": "video",
+    "linked": 7,
+    "max_spread_units": 3.0638151539028355e-15,
+    "mean_reproj_error": 0.33802096263245635,
+    "median_spread_units": 2.5594792544600646e-15,
+    "multi_view_groups": 8,
+    "n_frames": 96,
+    "n_models": 1,
+    "pairs": 448,
+    "pose_source": "colmap",
+    "preflight_status": "pass",
+    "projection": "equirectangular",
+    "registered": 96,
+    "registered_frac": 1.0,
+    "registered_panoramas": 8,
+    "reprojection_by_yaw": {
+      "0": {
+        "mean_px": 0.37326192055737006,
+        "views": 16
+      },
+      "135": {
+        "mean_px": 0.4098343127356084,
+        "views": 8
+      },
+      "180": {
+        "mean_px": 0.3659767562174452,
+        "views": 16
+      },
+      "225": {
+        "mean_px": 0.4095067167905917,
+        "views": 8
+      },
+      "270": {
+        "mean_px": 0.37567782912498404,
+        "views": 16
+      },
+      "315": {
+        "mean_px": 0.4184280582636807,
+        "views": 8
+      },
+      "45": {
+        "mean_px": 0.4076147992360957,
+        "views": 8
+      },
+      "90": {
+        "mean_px": 0.37733138220697454,
+        "views": 16
+      }
+    },
+    "residuals_deg": [
+      5.689409933645252,
+      8.831630016763365,
+      8.578154304629118,
+      6.976083964431882,
+      7.291472264332214,
+      8.377074829862153,
+      8.877316772269765
+    ],
+    "rig": "rig",
+    "sampled_panoramas": 8,
+    "seconds": 444.4590787887573,
+    "supported_multi_view_groups": 8,
+    "supported_views": 96,
+    "translated": 7,
+    "undistorted": false
+  },
+  "combined": {
+    "allocated_gpu_hours": 0,
+    "failed_attempts": 0,
+    "successful_versions": [
+      1
+    ],
+    "worker_seconds": 715.482556982
+  },
+  "download_check": {
+    "alignment_m_per_unit": 0.20192027480793445,
+    "centre_max_mm": 0.10460815415213054,
+    "floor_method": "candidate",
+    "length_opencv_m": 0.9974543675236976,
+    "metres_per_unit": 0.20141439592970437,
+    "reconstructed_height": 6.950843774288179,
+    "rotation_max_deg": 0.002736125770385627
+  },
+  "earlier_verified_runs": [],
+  "fixture": {
+    "fov_deg": 90,
+    "height_m": 1.4,
+    "nadir_deg": 35,
+    "panorama_px": [
+      3840,
+      1920
+    ],
+    "pose_source": "estimated",
+    "positions": 8,
+    "rings": [
+      {
+        "count": 8,
+        "pitch_deg": 0.0
+      },
+      {
+        "count": 4,
+        "pitch_deg": -45.0
+      }
+    ],
+    "room_m": [
+      5,
+      4,
+      3
+    ],
+    "seed": 1907,
+    "video_fps": 4,
+    "view_px": 960
+  },
+  "kaggle": {
+    "allocated_gpu_hours": 0,
+    "altered_receipts_rejected": 30,
+    "archive_sha256": "c791748e361576bc2caf49fadb5a29502f05aa10e539e08817f6b4a7539e9f36",
+    "downstream_submissions": 0,
+    "failed_or_skipped": 0,
+    "files": 47,
+    "generation_seconds": 9.31657325399999,
+    "gpu_count": 0,
+    "input_version": 1,
+    "inventory_sha256": "716b2e929e6e089e4f31b697b0ade07d7d8cf88ed1b4f914f4bb7b010ce1504a",
+    "kernel": "shengruan/world2-s6-s3-check-1220",
+    "kernel_sha256": "7a630acb4f610efc3c8dfd36fc1b9aebe8eb992873d17a612f88d7b2bf7755e4",
+    "logical_cpus": 4,
+    "manifest_sha256": "72497f977d98a5ab4fe153bfce5f3b2eaaba7de093343d718b1625006d8757de",
+    "metrics_sha256": "a6a28a24d13f9b205eb29510ca4e1fcd854aec60b4632ec08bda6b800749879a",
+    "passed": 27,
+    "peak_child_rss_kib": 1529680,
+    "private_cpu": true,
+    "python": "3.13.18",
+    "receipt_sha256": "751efa0f21ef0f46acc2f50510c27a6c512fe91a96f7ae210b6e3313c1d3dc88",
+    "rehearsal_seconds": 444.58385350900005,
+    "setup_seconds": 15.168007823999972,
+    "source_commit": "90fcaadb3b476be20d793d9a654d5a5df15413ff",
+    "test_seconds": 224.23736325399994,
+    "tests": 27,
+    "version": 1,
+    "versions": {
+      "numpy": "2.5.4",
+      "opencv-python-headless": "5.0.0.93",
+      "pycolmap": "4.2.1",
+      "pytest": "9.2.0",
+      "scipy": "1.18.1"
+    },
+    "worker_seconds": 715.482556982
+  },
+  "local": {
+    "check": {
+      "deselected": 6,
+      "passed": 1900,
+      "seconds": 671.07
+    },
+    "check_fast": {
+      "deselected": 256,
+      "passed": 1650,
+      "seconds": 84.75
+    },
+    "controls": {
+      "extra_spin_pairs": 24,
+      "false_translations": 0,
+      "linked": 22,
+      "max_spin_residual_deg": 0.07730534195872475
+    },
+    "flat_comparison": {
+      "base": "31840ad5b1d90b1343d89afa41629ec41c1482b7",
+      "configs": 5,
+      "fixture_changes": 0,
+      "frames": 36,
+      "simroom_frames": 64,
+      "simroom_object_frames": 209
+    },
+    "independent_fallback": {
+      "length_m": 1.0066475053916946,
+      "median_spread_m": 0.005975996754413252,
+      "posed_views": 72,
+      "positions": 8,
+      "size_px": 256
+    },
+    "marks": {
+      "rows": [
+        {
+          "max_absolute_error_mm": 2.5456917921639066,
+          "max_perturbation_each_axis_px": 0.0,
+          "measured": 1,
+          "measured_error_over_20mm": 0,
+          "p95_absolute_error_mm": 2.5456917921639066,
+          "pending": 0
+        },
+        {
+          "max_absolute_error_mm": 5.82621409105788,
+          "max_perturbation_each_axis_px": 0.5,
+          "measured": 300,
+          "measured_error_over_20mm": 0,
+          "p95_absolute_error_mm": 4.804351175862514,
+          "pending": 0
+        },
+        {
+          "max_absolute_error_mm": 9.149771030392717,
+          "max_perturbation_each_axis_px": 1.0,
+          "measured": 300,
+          "measured_error_over_20mm": 0,
+          "p95_absolute_error_mm": 7.0997907415490396,
+          "pending": 0
+        },
+        {
+          "max_absolute_error_mm": 15.729260759377862,
+          "max_perturbation_each_axis_px": 2.0,
+          "measured": 300,
+          "measured_error_over_20mm": 0,
+          "p95_absolute_error_mm": 12.111712440313227,
+          "pending": 0
+        },
+        {
+          "max_absolute_error_mm": 32.460380323603765,
+          "max_perturbation_each_axis_px": 4.0,
+          "measured": 169,
+          "measured_error_over_20mm": 16,
+          "p95_absolute_error_mm": 21.651289109811287,
+          "pending": 131
+        }
+      ],
+      "seed": 4471
+    },
+    "masked_sector": {
+      "camera_model": "PINHOLE",
+      "fraction": 1.0,
+      "max_spread": 4.1015482308495504e-15,
+      "parameters": [
+        100.84525296135809,
+        100.84525296135809,
+        112.0,
+        112.0
+      ],
+      "posed": 80,
+      "registered": 8,
+      "retained": 80,
+      "skipped": 16
+    },
+    "registration": {
+      "cases": 100,
+      "mismatches": 0,
+      "poses": 20053,
+      "sampled": 12000,
+      "seed": 3305
+    },
+    "tilted_pairs": {
+      "count": 24,
+      "false_translations": 0,
+      "linked_steps": 24,
+      "linked_turns": 24,
+      "max_turn": 0.08323688086165679,
+      "min_step": 4.103203175661152,
+      "seed": 31120,
+      "translated_steps": 24
+    },
+    "triangulation": {
+      "count": 500,
+      "max_abs_m": 9.2148511043888e-15,
+      "mismatches": 0,
+      "seed": 19403
+    }
+  },
+  "planning": {
+    "estimates": [
+      {
+        "all_six_linear_h": 0.428,
+        "legacy_seven_linear_h": 0.4833,
+        "recon_proxy_linear_h": 2.4412,
+        "views": 96
+      },
+      {
+        "all_six_linear_h": 5.1361,
+        "legacy_seven_linear_h": 5.7991,
+        "recon_proxy_linear_h": 3.0132,
+        "views": 1152
+      },
+      {
+        "all_six_linear_h": 5.9921,
+        "legacy_seven_linear_h": 6.7657,
+        "recon_proxy_linear_h": 3.1173,
+        "views": 1344
+      },
+      {
+        "all_six_linear_h": 6.4201,
+        "legacy_seven_linear_h": 7.2489,
+        "recon_proxy_linear_h": 3.1693,
+        "views": 1440
+      }
+    ],
+    "matched_stages_h": 2.719633986486329,
+    "max_whole_sources_under_all_six": 112,
+    "other_four_h": 2.3891829522450765,
+    "phone_h": 3.0707229414251116,
+    "phone_seconds": {
+      "jepa_features": 273.78690481185913,
+      "jepa_plan_eval": 3212.6691131591797,
+      "jepa_train": 4305.590260505676,
+      "proxy": 572.3949263095856,
+      "recon": 617.2287969589233,
+      "reloc_real": 1263.9202377796173,
+      "rollouts": 809.0123496055603
+    },
+    "provisional_target_h": 6.0,
+    "recon_proxy_h": 0.3304510342412525,
+    "source_hash": "1cabbafbb58a5627b76f6c0feb8cbaf091f0fac1d825647181c5f7fdea6905d4"
+  },
+  "poses": {
+    "alignment_m_per_unit": 0.2019202748079345,
+    "max_centre_error_mm": 0.10460815415185426,
+    "max_rotation_error_deg": 0.002736125770397266,
+    "min_multiparent_tracks": 45313,
+    "points": 91611,
+    "poses": 8,
+    "rigs": 1,
+    "sensors": 12,
+    "views": 96
+  },
+  "scale": {
+    "height_m": 1.4,
+    "height_units": 6.950843774288179,
+    "lengths": {
+      "held_out": {
+        "estimated_m": 0.997454308207836,
+        "reference_m": 1.0,
+        "relative_error": 0.0025456917921640176,
+        "status": "pass"
+      },
+      "unscaled": {
+        "estimated_m": null,
+        "reference_m": 1.0,
+        "relative_error": null,
+        "status": "pending"
+      },
+      "wrong_length": {
+        "estimated_m": 0.997454308207836,
+        "reference_m": 2.0,
+        "relative_error": 0.501272845896082,
+        "status": "miss"
+      }
+    },
+    "max_spread_m": 6.170964784636139e-16,
+    "median_spread_m": 5.15515967931684e-16,
+    "metres_per_unit": 0.20141439592970437
+  },
+  "schema": "world2.s6-sprint3/1",
+  "scope": "Synthetic capture and geometry only. Field rehearsal and installation open.",
+  "source_commit": "90fcaadb3b476be20d793d9a654d5a5df15413ff"
+}

@@ -73,7 +73,8 @@ each scored view under [S6 §§6.5–6.6](specs/S6-360-footage.md#65-keeping-the
 The 12-step control tests invariance to excluded pixels. It supplies no M1 quality result.
 
 [S6 geometry](specs/S6-360-footage.md#64-poses) now counts translated, track-supported
-source panoramas in one model. The synthetic CPU test estimated poses from the images.
+source panoramas in one model. The [private CPU rehearsal](results/s6-sprint3.md)
+recovered all eight positions and measured the held-out metre with 0.25% error.
 Fit scale from measured height, withhold tape until evaluation and retain both a true
 miss and missing evidence separately. Check every opening and actual simulated route
 under [§6.8](specs/S6-360-footage.md#68-the-run-and-its-gates). ADR-068 and ADR-069
@@ -90,7 +91,9 @@ add diagnostics only. Field acceptance and the existing flat results are unchang
 
 S6 could produce up to 1,440 cut views `[estimate]` against 610 input frames and 3.0707 h
 for the [phone chain](runbooks/living-room-verification.md#9-work-completed-and-time-used).
-Keep ≤ 6 GPU-hours `[estimate]` provisional until rehearsal. An increase needs an ADR.
+[Two planning scenarios](results/s6-sprint3.md#compute-and-next-decision)
+give 3.17 h or 6.42 h for the six common stages at full view count. Keep ≤ 6 GPU-hours
+`[estimate]` provisional until a field rehearsal. An increase needs an ADR.
 
 After rehearsal and before the full S6 run, an optional, separately authorized small
 comparison can test the 360°-first assumption. In v1.1 compare full installations on

@@ -2,7 +2,7 @@
 
 > **For agentic workers** — Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` on authorized implementation. Steps are checkboxes.
 
-**Status** — Sprints 1 and 2 verified on synthetic fixtures. [Sprint 2 T4 measurements](../../results/s6-sprint2.md) cover supplied poses. Sprints 3–4 remain open. **Last updated** — 2026-12-20 (ADR-066, ADR-067). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
+**Status** — Sprints 1 and 2 verified on synthetic fixtures. [Sprint 2 T4 measurements](../../results/s6-sprint2.md) cover supplied poses. [Sprint 3](../../results/s6-sprint3.md) passed on synthetic inputs. Field rehearsal and Sprint 4 remain open. **Last updated** — 2026-12-20 (ADR-066 through ADR-070). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
 
 **Goal** — Install one measured zone internally for the project owner, preserving flat outputs. Under [ADR-054](../../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16) the zone is the living room. The [complex-zone claim](../../05-prd.md#proposed-zone-definitions) is untested.
 
@@ -110,10 +110,10 @@ assert split.train_groups.isdisjoint(split.val_groups)
 
 **Interfaces** — `pairs(index: ViewIndex) -> list[tuple[str, str]]` and `summarize_groups(index: ViewIndex, model: SparseModel, metres_per_unit: float | None) -> GroupReport`. Record translated support, solved IDs, retained directions, seam errors, multi-view counts and centre residuals.
 
-- [ ] Write `test_registration_denominator`, `test_rig_centres` and `test_no_translation`. Include repeated crops, failed samples, fully masked groups, competing models and a stationary spin. For 120 original sources, assert 108 unique supported groups meet 90% `[estimate]` and 107 miss it. Adding crops to a solved group cannot change the numerator.
-- [ ] Run `uv run pytest -q tests/test_s6_rig.py`. Confirm the existing image-count result cannot satisfy these cases.
-- [ ] Use fixed undistorted PINHOLE intrinsics. Pair neighbouring directions, like directions across nearby sources and loop candidates. Verify the installed pycolmap rig API with known rotations and zero offsets. If independent poses are needed, retain the fallback mode and reason. Calculate spread only for groups with multiple solved views. Record units and group count. Never claim metric spread without measured scale.
-- [ ] Rerun the module and `tests/test_capture_registration.py`. Verify exact common centres in the rig fixture and known residuals in the noisy fixture. Review the definition of centre spread and choice of largest supported model before rehearsal. Prepare `Capture: register and count source panoramas`.
+- [x] Write `test_registration_denominator`, `test_rig_centres` and `test_no_translation`. Include repeated crops, failed samples, fully masked groups, competing models and a stationary spin. For 120 original sources, assert 108 unique supported groups meet 90% `[estimate]` and 107 miss it. Adding crops to a solved group cannot change the numerator.
+- [x] Run `uv run pytest -q tests/test_s6_rig.py`. Confirm the existing image-count result cannot satisfy these cases.
+- [x] Use fixed undistorted PINHOLE intrinsics. Pair neighbouring directions, like directions across nearby sources and loop candidates. Verify the installed pycolmap rig API with known rotations and zero offsets. If independent poses are needed, retain the fallback mode and reason. Calculate spread only for groups with multiple solved views. Record units and group count. Never claim metric spread without measured scale.
+- [x] Rerun the module and `tests/test_capture_registration.py`. Verify exact common centres in the rig fixture and known residuals in the noisy fixture. Review the definition of centre spread and choice of largest supported model before rehearsal. Prepare `Capture: register and count source panoramas`.
 
 ### Task 6 — Check movement, view quality and scale
 
@@ -121,24 +121,28 @@ assert split.train_groups.isdisjoint(split.val_groups)
 
 **Interface** — `check_length(observation: LengthObservation, cameras: dict[str, Camera], world_T_recon: np.ndarray) -> ScaleResult`. Store endpoint observations, source groups, positive tape value with units, estimated metres, relative error and status.
 
-- [ ] Write `test_preflight_boundaries` and `test_independent_scale`. At 90° field of view, use source widths 2,556, 2,560 and 3,840 for 639, 640 and 960 effective pixels. Assert fail, warn and no resolution warning respectively. Seed a stationary pan and a translated walk. Test known 1 m geometry against 1 m and 2 m references, missing units and two views from one centre.
-- [ ] Run `uv run pytest -q tests/test_s6_geometry.py` and confirm the absence of spherical preflight and scale outcomes.
-- [ ] Follow S6 §6.7. Warn below 960 effective pixels or above 30% masked, fail below 640 or above 50% `[estimate]`. Check usable motion and overlap. Report corrective action. Set scale from measured camera height. Triangulate each endpoint from distinct translated centres and transform with `world_T_recon`. Use `abs(estimate - reference) / reference`. Invalid evidence stays pending. Retain a genuine miss.
-- [ ] Apply [S6 §6.8](../../specs/S6-360-footage.md#68-the-run-and-its-gates) separately to each opening used in a simulated clearance decision. Test a pass on global scale with a width error above 2 cm `[estimate]`, an occluded edge and a borderline lower bound. Mark each unresolved. A width check alone never certifies passage.
-- [ ] Rerun with `tests/test_preflight.py tests/test_lens.py tests/test_multi_clip.py`. Compare existing flat outputs, including camera names, calibration and frame content. Require `make check` and `make e2e-cpu` for A8. Review the error calculation and prepare `Capture: validate spherical preflight and held-out scale`.
+- [x] Write `test_preflight_boundaries` and `test_independent_scale`. At 90° field of view, use source widths 2,556, 2,560 and 3,840 for 639, 640 and 960 effective pixels. Assert fail, warn and no resolution warning respectively. Seed a stationary pan and a translated walk. Test known 1 m geometry against 1 m and 2 m references, missing units and two views from one centre.
+- [x] Run `uv run pytest -q tests/test_s6_geometry.py` and confirm the absence of spherical preflight and scale outcomes.
+- [x] Follow S6 §6.7. Warn below 960 effective pixels or above 30% masked, fail below 640 or above 50% `[estimate]`. Check usable motion and overlap. Report corrective action. Set scale from measured camera height. Triangulate each endpoint from distinct translated centres and transform with `world_T_recon`. Use `abs(estimate - reference) / reference`. Invalid evidence stays pending. Retain a genuine miss.
+- [x] Apply [S6 §6.8](../../specs/S6-360-footage.md#68-the-run-and-its-gates) separately to each opening used in a simulated clearance decision. Test a pass on global scale with a width error above 2 cm `[estimate]`, an occluded edge and a borderline lower bound. Mark each unresolved. A width check alone never certifies passage.
+- [x] Rerun with `tests/test_preflight.py tests/test_lens.py tests/test_multi_clip.py`. Compare existing flat outputs, including camera names, calibration and frame content. Require `make check` and `make e2e-cpu` for A8. Review the error calculation and prepare `Capture: validate spherical preflight and held-out scale`.
 
 ### Task 7 — Rehearse an approved export on a private CPU worker
+
+**Synthetic part verified.** [Kaggle CPU](../../results/s6-sprint3.md) ran the
+proposed layout on worker-generated footage. The field steps below remain open.
+The provisional budget is unchanged.
 
 **Files** — Update `capture/source.py`, `src/world2/stages.py` and `docs/runbooks/kaggle-run.md`. Add `tests/test_s6_rehearsal.py`. Keep approved files and the private rehearsal manifest outside Git.
 
 **Interface** — `resolve_reviewed_export(mount: Path, expected_sha256: str) -> Path` accepts one explicitly approved, digest-matched input. The local registry stays authoritative. Preserve its original identity privately without needing the shared drive on the worker.
 
-- [ ] Test `test_wrong_mount_refused`, `test_hash_mismatch_before_decode` and `test_rehearsal_capture_only` with synthetic mounts. Reject an absent or ambiguous input. Require a private CPU kernel with no benchmark dependency and zero downstream submissions.
-- [ ] Run `uv run pytest -q tests/test_s6_rehearsal.py`. Demonstrate the missing mount resolver, then implement the verified resolver and rerun until green. Inspect manifests and logs for raw paths or identifiers. Review the runbook and prepare `Capture: verify private rehearsal inputs`.
+- [x] Test `test_wrong_mount_refused`, `test_hash_mismatch_before_decode` and `test_rehearsal_capture_only` with synthetic mounts. Reject an absent or ambiguous input. Require a private CPU kernel with no benchmark dependency and zero downstream submissions.
+- [x] Run `uv run pytest -q tests/test_s6_rehearsal.py`. Demonstrate the missing mount resolver, then implement the verified resolver and rerun until green. Inspect manifests and logs for raw paths or identifiers. Review the runbook and prepare `Capture: verify private rehearsal inputs`.
 - [ ] **Field decision** — Resolve PRD Q11 for an existing registered stitched export. Confirm the owner has inspected every direction and authorized the transfer and job. If only derived files may travel, keep the raw clip local and use a separately permitted preparation path. If no eligible route exists, keep A9 pending and continue synthetic work. Do not assume a new recording.
 - [ ] **When authorized**, run capture only. Inspect the manifest, source fraction, seam error by yaw, centre spread and units, mask stability, COLMAP time and output identity. Decide rig or measured fallback, layout, sample budget and remaining verification needs. Missing scale limits this result to an engineering rehearsal.
 - [ ] After rehearsal, before the full run, consider an **optional** small 360°/phone comparison only with separate authorization. Compare opening accuracy, missing area and effort. Reconsider the approach if the advantage is unclear. Keep the full comparison in v1.1.
-- [ ] Revisit the provisional ≤ 6 GPU-hours `[estimate]` for S6. Up to 120 × 12 = 1,440 views `[estimate]` before masking differ from [f1214](../../runbooks/living-room-verification.md#9-work-completed-and-time-used), with 610 phone frames and 3.0707 h on a different chain. Record the retained view count and projected runtime. An increase requires an ADR.
+- [x] Revisit the provisional ≤ 6 GPU-hours `[estimate]` for S6. Up to 120 × 12 = 1,440 views `[estimate]` before masking differ from [f1214](../../runbooks/living-room-verification.md#9-work-completed-and-time-used), with 610 phone frames and 3.0707 h on a different chain. Record the retained view count and projected runtime. An increase requires an ADR.
 
 ## Sprint 4
 
