@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
@@ -18,7 +19,7 @@ from world2.capture.panorama import CutView, MaskSettings, ViewLayout, cut_views
 from world2.capture.projection import SHA256, inspect_projection
 from world2.capture.settings import CaptureRejected, capture_settings
 from world2.capture.source import resolve_capture_sources
-from world2.common.io import save_json_strict, sha256_file
+from world2.common.io import save_json_strict, sha256_file, sha256_json
 
 Digest = Annotated[str, Field(pattern=SHA256)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
@@ -104,7 +105,7 @@ class ViewIndex(_Record):
         return self.source.export_sha256, self.panoramas[sample].frame_index
 
     def split(self, name: str, val_every: int = 8) -> Literal["train", "val"]:
-        """Diagnostic assignment by sampled order. Training still needs a complete checked split."""
+        """Diagnostic assignment by sampled order. Use split_views to verify both sets."""
         if val_every < 2:
             raise ValueError("val_every must be at least two")
         return "val" if int(self.frames[name].panorama[1:]) % val_every == 0 else "train"
@@ -147,6 +148,122 @@ class ViewIndex(_Record):
             if kept != (p.status == "retained"):
                 raise ValueError("Sample status disagrees with its views")
         return self
+
+
+Group = tuple[str, int]
+
+
+@dataclass(frozen=True)
+class ViewSplit:
+    """The registered subsets of the sampled panorama schedule, in source and direction order."""
+
+    train: tuple[str, ...]
+    val: tuple[str, ...]
+    train_groups: frozenset[Group]
+    val_groups: frozenset[Group]
+    val_every: int
+    sampled: int
+    skipped: int
+    unregistered: int
+    digest: str
+
+    def record(self) -> dict[str, Any]:
+        """Private recon manifest. The digest also commits to the index, including dropped views."""
+        return {
+            "schema": "world2.view-split/1",
+            "digest": self.digest,
+            "val_every": self.val_every,
+            "sampled": self.sampled,
+            "skipped": self.skipped,
+            "unregistered": self.unregistered,
+            "train": list(self.train),
+            "val": list(self.val),
+            "train_groups": len(self.train_groups),
+            "val_groups": len(self.val_groups),
+        }
+
+
+def validate_split(
+    index: ViewIndex, train: Sequence[str], val: Sequence[str]
+) -> tuple[frozenset[Group], frozenset[Group]]:
+    """Check actual source keys independently of the rule used to assign the views."""
+    if not train or not val:
+        raise ValueError("A panorama split needs both training and held-out views")
+    for side in (train, val):
+        if len(side) != len(set(side)) or not index.frames.keys() >= set(side):
+            raise ValueError("Duplicate or unindexed view in panorama split")
+    left = frozenset(map(index.group, train))
+    right = frozenset(map(index.group, val))
+    if not left.isdisjoint(right):
+        raise ValueError("Training and validation source panoramas overlap")
+    return left, right
+
+
+def split_views(index: ViewIndex, val_every: int = 8, *, registered: Iterable[str] | None = None) -> ViewSplit:
+    """Hold out every Nth sampled source, starting at zero, *before* quality/registration filtering."""
+    if type(val_every) is not int or val_every < 2:
+        raise ValueError("val_every must be an integer of at least two")
+    # Frozen records still contain mutable lists and dictionaries. Recheck all parent assignments.
+    raw = index.model_dump(mode="json", by_alias=True)
+    index = ViewIndex.model_validate(raw)
+    selected = tuple(index.frames if registered is None else registered)
+    if len(set(selected)) != len(selected) or not index.frames.keys() >= set(selected):
+        raise ValueError("Duplicate or unknown registered camera in panorama split")
+    held_out = {
+        (index.source.export_sha256, p.frame_index)
+        for sample, p in enumerate(index.panoramas)
+        if sample % val_every == 0
+    }
+    train: list[str] = []
+    val: list[str] = []
+    for name in sorted(selected, key=lambda n: (index.group(n)[1], index.frames[n].view)):
+        (val if index.group(name) in held_out else train).append(name)
+    left, right = validate_split(index, train, val)
+    payload = {"index": raw, "val_every": val_every, "train": train, "val": val}
+    digest = sha256_json(payload)
+    return ViewSplit(
+        tuple(train),
+        tuple(val),
+        left,
+        right,
+        val_every,
+        len(index.panoramas),
+        len(index.skipped),
+        len(index.frames) - len(selected),
+        digest,
+    )
+
+
+def capture_views(capture: Path, *, projection: str = "auto") -> ViewIndex | None:
+    """Resolve the private sidecar at the consumption boundary, including standalone restart checks."""
+    path = capture / "views.json"
+    manifest = capture / "manifest.json"
+    record = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
+    config = record.get("config") or {}
+    source = config.get("source") or {}
+    provenance = source.get("provenance") or {}
+    declarations = {
+        projection,
+        source.get("projection"),
+        provenance.get("projection"),
+        record.get("projection"),
+        config.get("projection"),
+        (record.get("metrics") or {}).get("projection"),
+    }
+    if not declarations <= {None, "auto", "pinhole", "equirectangular"}:
+        raise ValueError("Unknown capture projection")
+    if path.is_symlink():
+        raise ValueError("Expected a local views.json")
+    if not path.exists():
+        if "equirectangular" in declarations or (capture / "frames/masks").exists():
+            raise ValueError("Missing views.json for spherical capture")
+        return None
+    if "pinhole" in declarations or not path.is_file():
+        raise ValueError("Capture projection disagrees with views.json")
+    index = read_views(path)
+    if provenance.get("export_sha256", index.source.export_sha256) != index.source.export_sha256:
+        raise ValueError("Export identity disagrees with views.json")
+    return index
 
 
 def write_views(index: ViewIndex, path: Path) -> None:

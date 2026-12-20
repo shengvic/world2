@@ -1,7 +1,7 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
 - **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and deterministic view extraction have synthetic CPU evidence. Full installation remains open. Thresholds tagged `[estimate]` await confirmation.
-- **Last updated:** 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
+- **Last updated:** 2026-12-20 (source-level split), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
 ## 1. Intent
@@ -25,7 +25,7 @@ workflow. S4 remains a separate flat control. It can use the same physical place
 | Equirectangular `.mp4` | All video entry points check projection before flat ingest (ADR-064) | Spherical quality checks and pose solving remain open |
 | View cutting | `world2 cut-views` produces calibrated crops and a verified `world2.views/1` index | No registration or camera poses yet |
 | Poses | `run_colmap(..., single_camera=True, camera_model="SIMPLE_RADIAL")`; intrinsics are estimated | No fixed intrinsics; no grouping of views that share a centre. pycolmap 4.2.1 exposes `Rig`, `RigConfig` and `apply_rig_config` (names seen; behaviour `[verify]`) |
-| Hold-out | The view index preserves original source groups | The trainer still splits flat images by index. Spherical training is blocked |
+| Hold-out | Reconstruction and evaluation group registered crops by original source and check their split digest (ADR-066) | Supplied synthetic poses only. The real walk needs shared poses and mask support |
 | Masks | A geometric cone and optional yaw sector produce per-view PNG masks | COLMAP, reconstruction and scoring still need valid-pixel support |
 | Pre-flight, registration gate, scale check | S4 checks flat input and registration. Its scale method is specified. | Add panorama checks and verify scale independently before handoff. |
 
@@ -363,6 +363,18 @@ Either way:
   identity in the manifest. Score only held-out, unmasked pixels and show pixel counts.
 - A CPU test rejects any overlap between the training and held-out source groups.
 
+**Synthetic verification (ADR-066).** Run `uv run pytest tests/test_s6_split.py`.
+For 120 sampled panoramas with 12 views each and a stride of eight, splitting by
+image put all 120 source keys on both sides. Grouping by panorama yielded 105 training
+and 15 validation sources (1,260 and 180 views), with no shared key. The test also
+plants a shared source and checks that validation stops.
+
+The private recon manifest stores `view_split` with the stride, ordered registered names,
+sample and drop counts, and a digest covering the complete capture index and both
+assignments. A second digest binds the camera poses and resize scale. Checkpoints and
+evaluation use both digests. Changing the sample set, masks or assignments requires a
+fresh run. A change in JSON row order alone leaves both assignments unchanged.
+
 ### 6.7 Pre-flight for 360 footage
 
 This extends `world2 capture-check` from S4 §6.2. On equirectangular input:
@@ -504,7 +516,7 @@ Only aggregate, numbers-only findings belong in the repository.
   the same on two runs.
 - [ ] **S6-A4** CPU: given per-view poses of synthetic panoramas with known noise, the centre
   spread is computed correctly; with the rig constraint the views of a panorama share one centre.
-- [ ] **S6-A5** CPU: a split built from `views.json` has no panorama on both sides; a planted leak
+- [x] **S6-A5** CPU: a split built from `views.json` has no panorama on both sides; a planted leak
   fails the test.
 - [ ] **S6-A6** CPU: masks follow the configured cone and sector; a view masked beyond the limit is
   skipped; garbage written into masked pixels does not change the reconstruction loss or the image

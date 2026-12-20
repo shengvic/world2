@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
 
+from world2.capture.views import ViewSplit, capture_views, split_views
 from world2.common.camera import Camera, load_cameras
-from world2.common.io import read_image
+from world2.common.io import read_image, sha256_json
 
 
 @dataclass
@@ -40,8 +42,8 @@ def cap_image_to_camera(cam: Camera, image: np.ndarray, max_side: int | None) ->
 
 class ColmapDataset:
     """Images named after cameras (``<name>.png|jpg``) under ``images_dir``; every ``val_every``-th
-    camera is held out. ``downscale`` resizes both images and intrinsics; when it is 1.0 and
-    ``max_image_side`` is set, the downscale is derived so the longest camera side fits it
+    flat camera or sampled source panorama is held out. ``downscale`` resizes images and intrinsics.
+    When it is 1.0 and ``max_image_side`` is set, the downscale is derived so the longest camera side fits it
     (garden's 1297 × 840 frames train at 1024 × 663; room's 779 × 519 are left alone)."""
 
     def __init__(
@@ -53,22 +55,53 @@ class ColmapDataset:
         downscale: float = 1.0,
         cameras: list[Camera] | None = None,
         max_image_side: int | None = None,
+        *,
+        projection: str = "auto",
     ) -> None:
         self.images_dir = Path(images_dir)
         cams = cameras if cameras is not None else load_cameras(cameras_json)
         if downscale == 1.0 and max_image_side and cams:
             side = max(max(c.w, c.h) for c in cams)
             downscale = side_cap_scale(side, side, max_image_side)
-        idx = (
-            [i for i in range(len(cams)) if (i % val_every == 0) == (split == "val")]
-            if val_every > 0
-            else list(range(len(cams)))
-        )
-        if split == "all":
-            idx = list(range(len(cams)))
-        self.cameras = [cams[i].resized(downscale) if downscale != 1.0 else cams[i] for i in idx]
+        root = Path(cameras_json).parent
+        self.index = capture_views(root, projection=projection)
+        self.view_split: ViewSplit | None = None
+        self.split_record: dict[str, Any] | None = None
+        self.checkpoint_meta: dict[str, str] = {}
+        self.split = split
+        if self.index is not None:
+            if self.images_dir.resolve() != (root / "frames/images").resolve():
+                raise ValueError("Use the images verified with views.json")
+            if split not in ("train", "val", "all"):
+                raise ValueError("Expected train, val or all for a panorama dataset")
+            size, intr = self.index.layout.size, self.index.intrinsics
+            for c in cams:
+                if (c.w, c.h) != (size, size) or not np.allclose(
+                    [c.fx, c.fy, c.cx, c.cy], [intr.fx, intr.fy, intr.cx, intr.cy], rtol=0, atol=1e-6
+                ):
+                    raise ValueError(f"Camera {c.name} disagrees with cut-view calibration")
+            names = [c.name + ".jpg" for c in cams]
+            groups = split_views(self.index, val_every, registered=names)
+            by_name = dict(zip(names, cams, strict=True))
+            used = {"train": groups.train, "val": groups.val, "all": sorted(names)}[split]
+            # Bind the complete camera set and resolution, including the held-out poses, to resumes.
+            poses = [by_name[n].to_dict() for n in sorted(names)]
+            inputs = sha256_json({"split": groups.digest, "cameras": poses, "scale": downscale})
+            self.view_split = groups
+            self.split_record = {**groups.record(), "inputs_sha256": inputs}
+            self.checkpoint_meta = {"split_sha256": groups.digest, "inputs_sha256": inputs}
+            cams = [by_name[name] for name in used]
+        elif split != "all" and val_every > 0:
+            cams = [c for i, c in enumerate(cams) if (i % val_every == 0) == (split == "val")]
+        self.cameras = [c.resized(downscale) if downscale != 1.0 else c for c in cams]
         self.downscale = downscale
         self._cache: dict[int, torch.Tensor] = {}
+
+    def require_reconstruction(self, manifest: dict[str, Any] | None) -> None:
+        """Reconstruct the recorded assignment before using a model for another evaluation."""
+        saved = (manifest or {}).get("view_split")
+        if self.split_record != saved or (saved is not None and (manifest or {}).get("status") != "done"):
+            raise ValueError("A matching completed reconstruction and panorama split are required")
 
     def __len__(self) -> int:
         return len(self.cameras)
@@ -98,3 +131,30 @@ class ColmapDataset:
 
     def centre(self) -> np.ndarray:
         return np.stack([c.position for c in self.cameras]).mean(0)
+
+
+def reconstruction_sets(
+    capture: Path,
+    *,
+    downscale: float = 1.0,
+    max_image_side: int | None = None,
+    val_every: int = 8,
+    projection: str = "auto",
+) -> tuple[ColmapDataset, ColmapDataset]:
+    """Use the same checked assignment in normal and interruption runs."""
+
+    def make(side: str) -> ColmapDataset:
+        return ColmapDataset(
+            capture / "cameras.json",
+            capture / "frames/images",
+            side,
+            val_every=val_every,
+            downscale=downscale,
+            max_image_side=max_image_side,
+            projection=projection,
+        )
+
+    train, val = make("train"), make("val")
+    if train.split_record != val.split_record:
+        raise ValueError("Capture changed while preparing the panorama split")
+    return train, val

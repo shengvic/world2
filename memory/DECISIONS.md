@@ -3805,3 +3805,20 @@ masks as validity data. The original pixels remain private. These choices implem
 - For ADR-054 D2 and ADR-060 through ADR-062, use the evaluated planning configuration
   to disclose route guidance, goal replacement, coverage and the living-room exception.
   Preserve archived metrics and stop on conflicting protocol records.
+
+## ADR-066 — Hold out entire sampled panoramas (2026-12-20)
+
+A direction cut from a panorama shares its source position with the other directions.
+An image-index split put all 120 sources in both sets in the synthetic control.
+For S6, assign sample 0 and every Nth sampled panorama to validation. Use the stitched
+export SHA-256 and original decoder frame index as the identity. Assign before filtering
+and registration. Keep dropped sources in the sample count. Require nonempty,
+disjoint registered sets and unique camera stems that match retained views. The flat
+camera-order protocol stays unchanged.
+
+Store the ordered names, sample counts and split digest in the private reconstruction
+manifest. Include the complete normalized index in the digest. Bind it, the registered
+poses and image scale to the checkpoint and fitted model. Refuse a changed or missing
+identity on restart or evaluation. A fresh fit can cost more than reusing a checkpoint,
+but reusing it could put trained views in a reported held-out score. Only synthetic inputs
+with supplied cameras exercise this path before shared poses and field verification.

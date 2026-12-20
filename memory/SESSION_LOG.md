@@ -3569,3 +3569,12 @@ and keep the new PLY review pending.
   Receipt SHA-256 `c7a55f5d329f7612f6d255b0c908541f842ce2e559453cc3527ec401d1fbba83`.
   This run covers the two synthetic modules. Grouped hold-out, masked training,
   camera solving, scale, coverage and field approval remain open.
+
+## 2026-12-20 — Hold out panorama sources in S6 Sprint 2
+
+- Reproduced leakage across all 120 source panoramas. The image-level path also
+  accepted missing sidecars and scored training views. The new split holds out
+  180 crops from 15 parents and trains on 1,260 from 105, with no shared source.
+- The 168 focused CPU cases passed, including an injected overlap, omitted cameras,
+  a changed scale and a process interruption. Keep the PLY and SimRoom decisions pending.
+  Next, apply pixel validity through each consumer and verify both changes on T4.

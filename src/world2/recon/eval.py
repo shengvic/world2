@@ -32,6 +32,10 @@ def evaluate_nvs(
     use_lpips: bool = False,
     max_views: int | None = None,
 ) -> dict[str, Any]:
+    if ds.view_split is not None and ds.split != "val":
+        raise ValueError("Score only held-out panorama views")
+    if any(gs.meta.get(k) != ds.checkpoint_meta.get(k) for k in ("split_sha256", "inputs_sha256")):
+        raise ValueError("The reconstruction and the scoring split or inputs differ")
     fn = _lpips_fn() if use_lpips else None
     rows = []
     n = len(ds) if max_views is None else min(len(ds), max_views)

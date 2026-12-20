@@ -80,11 +80,18 @@ def _save_ckpt(
     save_json(run_dir / "state.json", {"step": step, **meta})
 
 
-def _load_ckpt(run_dir: Path) -> tuple[int, dict[str, torch.Tensor], dict[str, Any], dict[str, Any] | None] | None:
+def _load_ckpt(
+    run_dir: Path, ds: ColmapDataset
+) -> tuple[int, dict[str, torch.Tensor], dict[str, Any], dict[str, Any] | None] | None:
+    if ds.view_split is not None and ds.split != "train":
+        raise ValueError("Cannot train with held-out panorama views")
     p = run_dir / "ckpt_latest.pt"
     if not p.exists():
         return None
     d = load_torch(p)
+    meta = d.get("meta", {})
+    if any(meta.get(key) != ds.checkpoint_meta.get(key) for key in ("split_sha256", "inputs_sha256")):
+        raise ValueError("Reconstruction split or inputs changed. Use a fresh output directory.")
     return int(d["step"]), d["params"], d.get("meta", {}), d.get("training")
 
 
@@ -108,7 +115,7 @@ def train_cpu(
     opts = _make_optimizers(params, cfg, scene_scale)
     start = 0
     training = None
-    ck = _load_ckpt(run_dir)
+    ck = _load_ckpt(run_dir, ds)
     if ck is not None:
         start, saved, _, training = ck
         for k, v in saved.items():
@@ -130,7 +137,7 @@ def train_cpu(
             run_dir,
             params,
             completed,
-            {**init.meta, "backend": "cpu"},
+            {**init.meta, **ds.checkpoint_meta, "backend": "cpu"},
             {"optimizers": {name: opt.state_dict() for name, opt in opts.items()}, "rng": rng.bit_generator.state},
         )
 
@@ -154,7 +161,9 @@ def train_cpu(
                 break
     checkpoint()
     out = GaussianSet.from_params(
-        {k: v.detach() for k, v in params.items()}, init.object_ids, {**init.meta, "steps": completed, "backend": "cpu"}
+        {k: v.detach() for k, v in params.items()},
+        init.object_ids,
+        {**init.meta, **ds.checkpoint_meta, "steps": completed, "backend": "cpu"},
     )
     return out
 
@@ -265,7 +274,7 @@ def _train_gsplat(
     state = strategy.initialize_state()
     start = 0
     training = None
-    ck = _load_ckpt(run_dir)
+    ck = _load_ckpt(run_dir, ds)
     if ck is not None:
         start, saved, _, training = ck
         for name in list(params.keys()):
@@ -289,7 +298,7 @@ def _train_gsplat(
             run_dir,
             dict(params.items()),
             completed,
-            {**init.meta, "backend": "gsplat"},
+            {**init.meta, **ds.checkpoint_meta, "backend": "gsplat"},
             _capture_gsplat_training(optimizers, means_sched, rng, state, cfg),
         )
 
@@ -357,7 +366,7 @@ def _train_gsplat(
         params["sh0"].detach(),
         params["shN"].detach(),
         torch.full((len(params["means"]),), -1, dtype=torch.int64, device=dev),
-        {**init.meta, "steps": completed, "backend": "gsplat"},
+        {**init.meta, **ds.checkpoint_meta, "steps": completed, "backend": "gsplat"},
     )
     return out.to("cpu")
 

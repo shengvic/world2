@@ -2,7 +2,7 @@
 
 > **For agentic workers** — Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` on authorized implementation. Steps are checkboxes.
 
-**Status** — Sprint 1 implemented on synthetic fixtures. Sprints 2–4 remain open. **Last updated** — 2026-12-19 (ADR-064 and ADR-065). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
+**Status** — Sprint 1 and the Sprint 2 hold-out implemented on synthetic fixtures. Masking and Sprints 3–4 remain open. **Last updated** — 2026-12-20 (ADR-066). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
 
 **Goal** — Install one measured zone internally for the project owner, preserving flat outputs. Under [ADR-054](../../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16) the zone is the living room. The [complex-zone claim](../../05-prd.md#proposed-zone-definitions) is untested.
 
@@ -76,7 +76,7 @@ assert first_crop_sha256s == second_crop_sha256s
 
 **Interface** — `split_views(index: ViewIndex, val_every: int) -> ViewSplit` returns the ordered training and held-out names, distinct source keys and a digest. Group by `(export_sha256, original_frame_index)` in sampled order before discarding views. For a confirmed flat scene preserve image-index splitting.
 
-- [ ] Reproduce the [December 16 check](../../../memory/SESSION_LOG.md#2026-12-16--s6-implementation-order-and-split-check) in `test_whole_panorama_split` with 120 ordered sources, 12 views each and stride 8. Check repeated filenames, reordered crop rows, duplicated identities, missing mappings, empty support and a planted overlap.
+- [x] Reproduce the [December 16 check](../../../memory/SESSION_LOG.md#2026-12-16--s6-implementation-order-and-split-check) in `test_whole_panorama_split` with 120 ordered sources, 12 views each and stride 8. Check repeated filenames, reordered crop rows, duplicated identities, missing mappings, empty support and a planted overlap.
 
 ```python
 assert len(old_train_groups & old_val_groups) == 120
@@ -85,9 +85,9 @@ assert (len(split.train_groups), len(split.val_groups)) == (105, 15)
 assert split.train_groups.isdisjoint(split.val_groups)
 ```
 
-- [ ] Run `uv run pytest -q tests/test_s6_split.py` and confirm the current image-index route leaks sibling views.
-- [ ] Require the index on a declared spherical capture. A missing file must never silently select the flat split. Enforce one parent per cut view, persist the split digest and invalidate incompatible resume state. Validate camera names against the retained, registered subset.
-- [ ] Run the new module and `tests/test_recon_resume_validation.py`. Require zero overlap and a failed validation on the planted leak. Review S6 §6.6 and prepare `Recon: hold out complete panorama groups`.
+- [x] Run `uv run pytest -q tests/test_s6_split.py` and confirm the current image-index route leaks sibling views.
+- [x] Require the index on a declared spherical capture. A missing file must never silently select the flat split. Enforce one parent per cut view, persist the split digest and invalidate incompatible resume state. Validate camera names against the retained, registered subset.
+- [x] Run the new module and `tests/test_recon_resume_validation.py`. Require zero overlap and a failed validation on the planted leak. Review S6 §6.6 and prepare `Recon: hold out complete panorama groups`.
 
 ### Task 4 — Exclude the operator and stick from every image consumer
 

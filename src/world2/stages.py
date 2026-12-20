@@ -483,7 +483,7 @@ def _record_capture_ingest(
 
 @stage("recon")
 def stage_recon(ctx: StageContext) -> dict[str, Any]:
-    from world2.recon.dataset import ColmapDataset
+    from world2.recon.dataset import reconstruction_sets
     from world2.recon.eval import evaluate_nvs
     from world2.recon.gaussians import GaussianSet
     from world2.recon.init import init_from_points, init_random
@@ -492,13 +492,15 @@ def stage_recon(ctx: StageContext) -> dict[str, Any]:
     cap = ctx.input("capture")
     assert cap is not None
     cfg = ReconConfig(**{k: v for k, v in ctx.cfg.items() if k in ReconConfig.model_fields})
-    images = cap / "frames" / "images"
-    ds = ColmapDataset(
-        cap / "cameras.json", images, "train", downscale=cfg.downscale, max_image_side=cfg.max_image_side
+    ds, ds_val = reconstruction_sets(
+        cap,
+        downscale=cfg.downscale,
+        max_image_side=cfg.max_image_side,
+        val_every=ctx.cfg.get("val_every", 8),
+        projection=ctx.cfg.get("projection", "auto"),
     )
-    ds_val = ColmapDataset(
-        cap / "cameras.json", images, "val", downscale=cfg.downscale, max_image_side=cfg.max_image_side
-    )
+    if ds.split_record is not None:
+        ctx.manifest_extra["view_split"] = ds.split_record
     if ds.cameras:
         log.info(
             "recon: %d train / %d val views at %d × %d (downscale %.3f, max_image_side %s)",
@@ -2263,8 +2265,9 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     # the held-out frames are recon's val split, picked and scaled with the settings the producing recon run used
     # (its manifest's config); the repository's recon config only when no recon artifact states them
     rec = ctx.input("recon", required=False)
+    recon_manifest = read_manifest(rec) if rec is not None else None
     recon_set, warnings = rr.effective_recon_settings(
-        read_manifest(rec) if rec is not None else None,
+        recon_manifest,
         load_stage_config("recon", ctx.scene),
         ReconConfig().model_dump(include=set(rr.RECON_KEYS)),
         proxy_manifest=read_manifest(prox),
@@ -2278,7 +2281,12 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
         "val",
         downscale=recon_set["downscale"],
         max_image_side=recon_set["max_image_side"],
+        val_every=((recon_manifest or {}).get("config") or {}).get("val_every", 8),
+        projection=ctx.cfg.get("projection", "auto"),
     )
+    ds_val.require_reconstruction(recon_manifest)
+    if ds_val.split_record is not None:
+        ctx.manifest_extra["view_split"] = ds_val.split_record
     n_held_out = len(ds_val)
     max_frames = int(ctx.cfg.get("max_frames", 40))
     excluded = ctx.cfg.get("exclude_evenly_spaced", 0)
@@ -2313,6 +2321,8 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
         "n_held_out": n_held_out,
         "frame_indices": idx,
     }
+    if ds_val.split_record is not None:
+        settings.update(ds_val.checkpoint_meta)
     key = rr.progress_key(ctx.scene, rend, record_config(rr_cfg), settings, fingerprint)
     done: dict[str, Any] = {}
     resume: dict[str, Any] = {"from": None, "n_cached": 0, "rejected": []}
