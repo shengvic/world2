@@ -23,9 +23,10 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   on `5e9e7b29cd56`. The 105 training and 15 validation panoramas shared no source.
   Changing excluded pixels left fitted values and scores unchanged. A different split
   blocked reuse of checkpoints and fitted weights. Poses were supplied.
-- **S6 Sprint 3.** [Private CPU rehearsal](docs/results/s6-sprint3.md) on `90fcaadb3b47`
-  passed 27 tests and solved 96 synthetic views from eight translated positions.
-  Each set of 12 views shared a centre. The independent length error was 0.25%.
+- **S6 Sprint 3.** [Private CPU rehearsal](docs/results/s6-sprint3.md) on `23def16f3b14`
+  passed 34 tests and solved 96 synthetic views from eight translated positions.
+  Each set of 12 views shared a centre. The withheld metre measured 1.000064 m.
+  Two of 28 observation pairs had too little parallax to judge scale (ADR-071).
   No field clip was submitted. A9 and the real scale test still require Q11.
   The [runbook](docs/runbooks/kaggle-run.md#s6-capture-rehearsal) covers isolation.
 

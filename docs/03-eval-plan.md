@@ -74,11 +74,13 @@ The 12-step control tests invariance to excluded pixels. It supplies no M1 quali
 
 [S6 geometry](specs/S6-360-footage.md#64-poses) now counts translated, track-supported
 source panoramas in one model. The [private CPU rehearsal](results/s6-sprint3.md)
-recovered all eight positions and measured the held-out metre with 0.25% error.
+recovered all eight positions in both runs. The revised run measured the withheld
+metre at 1.000064 m. Two of 28 observation pairs had insufficient parallax.
 Fit scale from measured height, withhold tape until evaluation and retain both a true
 miss and missing evidence separately. Check every opening and actual simulated route
-under [§6.8](specs/S6-360-footage.md#68-the-run-and-its-gates). ADR-068 and ADR-069
-add diagnostics only. Field acceptance and the existing flat results are unchanged.
+under [§6.8](specs/S6-360-footage.md#68-the-run-and-its-gates). ADR-068, ADR-069 and
+ADR-071 define the synthetic checks. Field acceptance and the existing flat results
+are unchanged.
 
 | Evidence | Comparison | Interpretation |
 |---|---|---|

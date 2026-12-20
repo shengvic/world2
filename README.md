@@ -49,7 +49,8 @@ left training and scores unchanged.
 [Sprint 3](docs/results/s6-sprint3.md) solved all 96 synthetic views at eight camera
 positions from the video alone. A stationary turn failed the translation check.
 Using only camera height to set scale, the solver measured a separate 1 m length
-as 0.99745 m. A registered field rehearsal and the installation remain open.
+as 1.000064 m in the revised run. The two synthetic runs differed by 2.61 mm.
+A registered field rehearsal and the installation remain open.
 
 The [scoreboard](#scoreboard-acceptance-gates) comes from the [stored reports](docs/results/).
 The [Room](docs/results/mipnerf360_room.acceptance.json),

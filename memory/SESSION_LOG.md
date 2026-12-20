@@ -3740,3 +3740,26 @@ and keep the new PLY review pending.
 - The 16 focused checks passed locally. The v1 receipt still covers
   `90fcaadb3b47`. Repeat the authorized synthetic capture on private CPU
   with the revised code. Both owner reviews remain pending.
+
+## 2026-12-20 — Sprint 3 revised private CPU rehearsal
+
+- [v2 on Kaggle](../docs/results/s6-sprint3.md) used the 47-file archive from
+  `23def16f3b14`, byte-identical to the locally tested package. All 34 selected
+  tests passed. The downloaded script matched the private CPU submission.
+  Only synthetic capture ran. The verifier rejected 35 modified records.
+- One fixed rig recovered 8/8 source positions, 96/96 cut views and 91,631 points.
+  All seven neighbouring steps had translated support. The mean reprojection
+  error was 0.3380 px. The maximum position and orientation errors after one
+  global alignment were 0.104 mm and 0.0027°. COLMAP took 423.27 seconds.
+- The withheld metre measured 1.000064 m from the independent 1.40 m height.
+  The two Kaggle runs used identical cut views and masks. Their sparse solves
+  differed by 2.61 mm on the length check. This is variation across solves.
+  Attributing the difference to preflight would require a controlled study.
+- The same reference passed on 26/28 camera pairs. Two had a minimum ray angle
+  of 1.16° and stayed pending. A separate local run of the published example
+  gave 0.99990 m with the same pending pairs. Perturbing the marks by up to
+  4 px left 131 of 300 trials pending and 11 measured errors over 20 mm.
+- The revised source passed 1,915 CPU tests, 1,658 fast tests in 79.08 s
+  and the isolated end-to-end run. The five flat configurations and 64-frame
+  SimRoom comparison matched. The PLY and silhouette reviews stay pending.
+  The field walk, real openings and the installation still require Q11.
