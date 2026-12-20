@@ -6,7 +6,7 @@
   room page comes from the clean eval kernel `shengruan/world2-eval-mipnerf360-room-clean` v3 (run 2026-11-17 local
   time, 2026-11-16 UTC) plus the `edit` stage added from `shengruan/world2-edit-mipnerf360-room-s3demo-v2` v1, the
   rest of the garden page from the eval `-final` kernel of 2026-11-09 (window split, history)
-- **Last updated:** 2026-12-19
+- **Last updated:** 2026-12-20
 - **Related:** `docs/03-eval-plan.md` (gates and tables), `docs/runbooks/kaggle-run.md`, `memory/SESSION_LOG.md`
 
 Filled from pulled Kaggle outputs (`out/kaggle/`, not in git). The per-scene pages are regenerated from the `eval`
@@ -15,6 +15,12 @@ marked gate block; this page keeps the images and the reading of each round. A p
 comes from the `edit` stage, which the eval kernel does not mount: `world2 report --json … --add-artifacts <root>`
 adds it (`docs/01-architecture.md` §6.6). An added stage is marked in the JSON (`sources.<stage>.added_by`) and on
 the page (named as added in the status line and in Sources).
+
+## S6 synthetic checks on 2026-12-20
+
+[Panorama hold-out and masks](s6-sprint2.md) passed on a private T4 job.
+The [measurements](s6-sprint2.json) include support counts, CUDA controls and source hashes.
+Shared-pose registration and field acceptance remain open.
 
 ## Benchmark verification on 2026-12-19
 

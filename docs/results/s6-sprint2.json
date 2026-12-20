@@ -1,0 +1,220 @@
+{
+  "combined": {
+    "failed_attempts": 0,
+    "successful_versions": [
+      1,
+      2
+    ],
+    "worker_allocated_gpu_hours": 0.14628059290833334,
+    "worker_seconds": 263.305067235
+  },
+  "fixture": {
+    "crop_px": 48,
+    "mask_policy": "world2.spherical-support/1",
+    "nadir_deg": 35,
+    "ordered_gradients": true,
+    "poses": "supplied",
+    "sampled": 120,
+    "seed": 517,
+    "synthetic": true,
+    "train_px": 40,
+    "val_every": 8,
+    "views_per_panorama": 12
+  },
+  "initial_verification": {
+    "archive_sha256": "aa221bffa0c9efb671f032fd61972b88acc1bfc5de1a8849c224c5560e460ea6",
+    "failed": 0,
+    "kernel_sha256": "caa518bf009de3ceaf9b48c2f66aff948628110e148dff5e86ab56ff2f6b5380",
+    "log_sha256": "cb693824e5166fe53930d1992caf99e934a020bd8feab518e18032d463c22157",
+    "passed": 46,
+    "quota_remaining_hours_after": 28.49,
+    "quota_remaining_hours_before": 28.53,
+    "receipt_mutations_rejected": 22,
+    "receipt_sha256": "fc118f12a9694cf7d731253f1ab68892bbd9e9d7d645c5e589249529b6f0d820",
+    "report_commit": "b844c439240ea20b15ed762258b8ed42d29c5b99",
+    "requested_mounts": [
+      "shengruan/world2-s6-s2-t4-1220/1",
+      "shengruan/world2-wheels/8",
+      "shengruan/world2-models/5"
+    ],
+    "skipped": 0,
+    "source_commit": "996af103432799afad0c7a04cb31f25a3f0872ac",
+    "suite_sha256": "12b22575d91264f4fcd76cb359addd7e236336076ede69735affee6e2085549a",
+    "version": 1,
+    "worker_allocated_gpu_hours": 0.0734828540338889,
+    "worker_seconds": 132.26913726100003
+  },
+  "kaggle": {
+    "archive_sha256": "248ebc8d4f792f5736d9e7fc08911906b35b53b269bbfcce5082cfd11efc3920",
+    "attempts": 1,
+    "cuda": "13.0",
+    "cv2": "4.14.0",
+    "devices": [
+      "Tesla T4",
+      "Tesla T4"
+    ],
+    "end": "2026-12-20T08:49:11.035783+00:00",
+    "failed": 0,
+    "file_count": 89,
+    "gpu_memory_bytes": [
+      15636037632,
+      15636037632
+    ],
+    "inventory_sha256": "6211ea0050ce3e91703b50e20212cb6a61be0d63b247e734e7c02b54ab09eb18",
+    "kernel": "shengruan/world2-check-s6-s2-1220",
+    "kernel_sha256": "4fd0cad4a9dc8aaeb1cfa123b34bc6680bb55079fff5451e4485049c5e4a04e0",
+    "last_log_seconds": 143.617870569,
+    "log_sha256": "f4e2c8a9d4119314cb483cebe9e14c02ef9f9aecdce9abef132e5471752bef4e",
+    "passed": 55,
+    "python": "3.13.16",
+    "quota_remaining_hours_after": 28.45,
+    "quota_remaining_hours_before": 28.49,
+    "receipt_sha256": "c7ae47601c832c274c04967a280ef4818ef273960df468a3fab4f6fb1b33363e",
+    "requested_mounts": [
+      "shengruan/world2-s6-s2-t4-1220/2",
+      "shengruan/world2-wheels/8",
+      "shengruan/world2-models/5"
+    ],
+    "sam2_weights_sha256": "6d1aa6f30de5c92224f8172114de081d104bbd23dd9dc5c58996f0cad5dc4d38",
+    "skipped": 0,
+    "start": "2026-12-20T08:46:59.999942+00:00",
+    "suite_seconds": 72.58,
+    "suite_sha256": "7a3c603250c9a948df699bb7536d36924338853ba89922e6c59869d2ae115740",
+    "tests": {
+      "tests/gpu/test_s6_sprint2.py": 3,
+      "tests/test_recon_resume_validation.py": 1,
+      "tests/test_s6_masks.py": 20,
+      "tests/test_s6_split.py": 31
+    },
+    "torch_peak_bytes_current_device": 1978977792,
+    "version": 2,
+    "versions": {
+      "gsplat": "1.5.3",
+      "imageio": "2.38.1",
+      "mujoco": "4.2.0",
+      "numpy": "2.1.3",
+      "pycolmap": "4.2.1",
+      "pydantic": "2.14.1",
+      "pytest": "8.4.2",
+      "sam-2": "1.0",
+      "scipy": "1.16.3",
+      "torch": "2.11.0+cu130",
+      "torchvision": "0.26.0+cu130"
+    },
+    "worker_allocated_gpu_hours": 0.07279773887444445,
+    "worker_seconds": 131.035929974
+  },
+  "local": {
+    "check_fast_passed": 1631,
+    "check_fast_seconds": 75.0,
+    "check_gpu_deselected": 6,
+    "check_passed": 1872,
+    "full_size_mask_check": {
+      "crop_px": 960,
+      "disagreement": 0,
+      "footprint_disagreement": 0,
+      "nadir_deg": 35,
+      "native_decisions": 22118400,
+      "panorama_px": [
+        4096,
+        2048
+      ],
+      "poison_changed_values": 0,
+      "resize_px": [
+        640,
+        703
+      ],
+      "resized_decisions": 21691416,
+      "sector_settings": [
+        null,
+        [
+          179,
+          40
+        ]
+      ],
+      "subpixel_grid": [
+        2,
+        2
+      ],
+      "views_per_setting": 12
+    },
+    "isolated_python311_cpu_passed": 52,
+    "old_split_overlap": 120,
+    "receipt_mutations_rejected": 23,
+    "sift": {
+      "after": {
+        "excluded": 0,
+        "total": 1433
+      },
+      "before": {
+        "excluded": 1098,
+        "total": 2573
+      }
+    },
+    "simroom": {
+      "comparison_video_identical": true,
+      "matched_frames": 64,
+      "matched_object_frames": 209,
+      "splats_tensor_sets_identical": 3
+    },
+    "split_stress": {
+      "cases": 200,
+      "checked_view_assignments": 142046,
+      "dropped_panoramas": 4181,
+      "empty_rejected": 8,
+      "max_stride": 24,
+      "min_stride": 2,
+      "nonempty": 192,
+      "seed": 713,
+      "unregistered_probability": 0.38
+    }
+  },
+  "measurements": {
+    "cuda_loss": {
+      "excluded_gradient": 0.0,
+      "gradient_delta": 0.0,
+      "loss": 0.448075532913208,
+      "loss_delta": 0.0,
+      "valid_gradient": 0.00027496504480950534
+    },
+    "gsplat_mask": {
+      "changed_elements": 0,
+      "n_ssim_pixels": 240240,
+      "n_valid_pixels": 259440,
+      "n_views": 180,
+      "positive_changed_elements": 9379,
+      "psnr": 7.119286147753398,
+      "psnr_delta": 0.0,
+      "sampled_excluded": 2380,
+      "ssim": 0.04465702475410783,
+      "ssim_delta": 0.0,
+      "train_excluded": 199920,
+      "val_excluded": 28560
+    },
+    "ordered_split": {
+      "changed_initializer_rejected": true,
+      "changed_split_rejected": true,
+      "inputs_sha256": "5522e931bf9f6bae4d9fa2be84aa86a4354097e987acaf505e9440e54ad1a6ca",
+      "interrupted_after": 1,
+      "overlap": 0,
+      "restart_changed_elements": 0,
+      "sampled": 120,
+      "split_sha256": "e0c8068547834cc375b70aeaf76b7d74f7ff5d2ff97f334964219980a5831974",
+      "steps": 12,
+      "train": 1260,
+      "train_groups": 105,
+      "val": 180,
+      "val_groups": 15
+    },
+    "sam2_mask": {
+      "assigned": 49811,
+      "assigned_excluded": 0,
+      "changed_labels": 0,
+      "excluded": 14592,
+      "segments": 3
+    }
+  },
+  "schema": "world2.s6-sprint2/1",
+  "scope": "Synthetic checks for S6-A5 and S6-A6. No installation, field acceptance or owner decision.",
+  "source_commit": "5e9e7b29cd567e623ce0768a880ba74ca2889f8e"
+}

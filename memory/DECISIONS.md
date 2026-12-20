@@ -3805,3 +3805,54 @@ masks as validity data. The original pixels remain private. These choices implem
 - For ADR-054 D2 and ADR-060 through ADR-062, use the evaluated planning configuration
   to disclose route guidance, goal replacement, coverage and the living-room exception.
   Preserve archived metrics and stop on conflicting protocol records.
+
+## ADR-066 — Hold out entire sampled panoramas (2026-12-20)
+
+A direction cut from a panorama shares its source position with the other directions.
+An image-index split put all 120 sources in both sets in the synthetic control.
+For S6, assign sample 0 and every Nth sampled panorama to validation. Use the stitched
+export SHA-256 and original decoder frame index as the identity. Assign before filtering
+and registration. Keep dropped sources in the sample count. Require nonempty,
+disjoint registered sets and unique camera stems that match retained views. The flat
+camera-order protocol stays unchanged.
+
+Store the ordered names, sample counts and split digest in the private reconstruction
+manifest. Include the complete normalized index in the digest. Bind it, the registered
+poses and image scale to the checkpoint and fitted model. Refuse a changed or missing
+identity on restart or evaluation. A fresh fit can cost more than reusing a checkpoint,
+but reusing it could put trained views in a reported held-out score. Only synthetic inputs
+with supplied cameras exercise this path before shared poses and field verification.
+
+## ADR-067 — Exclude unsupported image samples in S6 (2026-12-20)
+
+**Context.** On the small supplied-pose fixture, changing only excluded pixels
+moved the old held-out PSNR from 5.95 to 3.26 dB. COLMAP kept 1,098 of 2,573
+keypoints inside the exclusion. Masking only the final scalar loss cannot keep
+those pixels out of feature descriptors, resizing, SSIM or box fitting.
+
+**Decision.** Bind `world2.spherical-support/1`, the registered cameras, scale
+and ADR-066 split to reconstruction inputs. Require the checked 0/255 PNG for
+every retained crop and recheck bytes when loading. Start with a 35° cone.
+Drop a fully excluded view or a fraction strictly over 0.50 by default. These
+settings remain estimates. Require explicit `yaw_stable: true` for a yaw sector.
+Reject a declared layout or mask that differs from the checked export.
+
+- Clear invalid decoded pixels before interpolation, SIFT, segmentation and naming.
+  COLMAP uses temporary lossless copies, with `.png` appended to each complete filename
+  for the feature mask. Reject any destination footprint touching an excluded sample.
+- Fit and name spherical objects using only training views. Recompute segmentation
+  instead of trusting legacy caches. Encode excluded labels as −2 on disk, distinct
+  from observed background at −1. Ignore exclusions in visibility, votes and box IoU.
+- L1 and PSNR use valid RGB samples. SSIM averages centres with no excluded pixel
+  in the in-image part of the 11 × 11 window, preserving the flat boundary padding.
+  Reject empty required support. Record both pixel counts and average per-view
+  metrics equally. Leave LPIPS unavailable until a masked protocol is verified.
+- Apply the same support to all three localization arms. Fit gain and offset only
+  on valid pixels, discard partial pooling blocks, mask SIFT and bind support to
+  restart identity.
+
+**Consequences.** Boundary support shrinks and old spherical checkpoints must be
+refit. The guarantee begins with the decoded crop. JPEG encoding and stitching can
+mix pixels before this point. The original media and crop files remain private
+and unredacted. Inspect the actual export and retake if the operator is visible.
+Synthetic fixtures with supplied poses establish no field result.

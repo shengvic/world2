@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from world2.common.camera import Camera
+from world2.common.io import check_valid_pixels
 from world2.eval.depth_matches import DepthSearch, features, propose
 from world2.eval.gates import sha256_file
 from world2.eval.relocalize import RelocConfig, photometric_score, relocalize
@@ -123,12 +124,17 @@ def planar_error(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
     return m, deg
 
 
-def fit_gain_offset(observed: np.ndarray, target: np.ndarray) -> np.ndarray:
+def fit_gain_offset(observed: np.ndarray, target: np.ndarray, *, valid: np.ndarray | None = None) -> np.ndarray:
     """``observed`` mapped by one gain and one offset per channel, fitted to ``target`` by least squares."""
     x = np.asarray(observed, dtype=np.float64)
     y = np.asarray(target, dtype=np.float64)
     if x.shape != y.shape:
         raise ValueError(f"observed {x.shape} and target {y.shape} differ in shape")
+    if valid is not None:
+        check_valid_pixels(valid, x.shape[:2])
+        corrected = np.zeros_like(x)
+        corrected[valid] = fit_gain_offset(x[valid], y[valid])
+        return corrected
     out = np.empty_like(x)
     for ch in range(x.shape[-1]):
         xc, yc = x[..., ch], y[..., ch]
@@ -172,7 +178,11 @@ def _rgb(view: np.ndarray | RenderOutput) -> np.ndarray:
 
 
 def localize_depth(
-    observed: np.ndarray, start: Camera, render: Callable[[Camera], np.ndarray | RenderOutput]
+    observed: np.ndarray,
+    start: Camera,
+    render: Callable[[Camera], np.ndarray | RenderOutput],
+    *,
+    valid: np.ndarray | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Refit correspondences after each accepted move. Score a fresh render against the observation.
 
@@ -194,8 +204,8 @@ def localize_depth(
         return view
 
     current = draw(start)
-    initial = score = photometric_score(observed, _rgb(current))
-    target = features(observed, cfg)
+    initial = score = photometric_score(observed, _rgb(current), valid=valid)
+    target = features(observed, cfg, valid)
 
     def fit(at: np.ndarray, view: RenderOutput) -> tuple[float, np.ndarray, RenderOutput] | None:
         assert target is not None
@@ -204,7 +214,7 @@ def localize_depth(
         if proposal is None:
             return None
         proposed_view = draw(pose_from_planar(origin + proposal, start))
-        new_score = photometric_score(observed, _rgb(proposed_view))
+        new_score = photometric_score(observed, _rgb(proposed_view), valid=valid)
         return new_score, proposal, proposed_view
 
     def needs_retry(first: tuple[float, np.ndarray, RenderOutput] | None) -> bool:
@@ -267,6 +277,8 @@ def run_real_reloc(
     should_stop: Callable[[], bool] | None = None,
     done: Mapping[str, Mapping[str, Any]] | None = None,
     on_frame: Callable[[dict[str, Any]], None] | None = None,
+    *,
+    validity: Mapping[str, np.ndarray] | None = None,
 ) -> dict[str, Any]:
     """The three arms on ``frames`` (name, image, reference camera). The render is the same size as the
     image. The grid also accepts RGB alone. Returns the ``world2.real-reloc/1`` record.
@@ -294,6 +306,12 @@ def run_real_reloc(
         "frames": [name for name, _, _ in frames],
         "config": config,
     }
+    if validity is not None:
+        if len(validity) != len(frames) or set(validity) != set(out["frames"]):
+            raise ValueError("Expected exactly one validity mask per frame")
+        for name, image, _ in frames:
+            check_valid_pixels(validity[name], image.shape[:2])
+        out["valid_pixels"] = {key: int(mask.sum()) for key, mask in validity.items()}
     if len(frames) < max(cfg.min_frames, 1):
         out.update(status="too_few_frames", n_done=0, arms={}, median_position_m=None, median_rotation_deg=None)
         out["seconds"] = time.perf_counter() - started
@@ -311,6 +329,7 @@ def run_real_reloc(
         if should_stop is not None and should_stop():
             stopped = True
             continue
+        valid = None if validity is None else validity[name]
         ref_p = planar_pose(ref)
         rendered_ref = _rgb(render(ref))
 
@@ -321,16 +340,20 @@ def run_real_reloc(
         for arm in ARMS:
             observed = rendered_ref if arm == "control_rendered" else image
             if cfg.gain_offset:
-                observed = fit_gain_offset(observed, rendered_ref)
+                observed = (
+                    fit_gain_offset(observed, rendered_ref)
+                    if valid is None
+                    else fit_gain_offset(observed, rendered_ref, valid=valid)
+                )
             start = ref_p if arm == "control_no_offset" else ref_p + off
             if cfg.search == "sift_depth":
-                pose, rec = localize_depth(observed, pose_from_planar(start, ref), render)
+                pose, rec = localize_depth(observed, pose_from_planar(start, ref), render, valid=valid)
                 n_renders = int(rec["n_renders"])
             else:
-                pose, rec = relocalize(observed, start, render_planar, coarse)
+                pose, rec = relocalize(observed, start, render_planar, coarse, valid=valid)
                 n_renders = int(rec["n_renders"])
                 if fine is not None:
-                    pose, rec = relocalize(observed, pose, render_planar, fine)
+                    pose, rec = relocalize(observed, pose, render_planar, fine, valid=valid)
                     n_renders += int(rec["n_renders"])
             m, deg = planar_error(pose, ref_p)
             start_m, start_deg = planar_error(start, ref_p)
@@ -338,6 +361,8 @@ def run_real_reloc(
                 "name": name, "position_m": m, "rotation_deg": deg,
                 "start_position_m": start_m, "start_rotation_deg": start_deg, "n_renders": n_renders,
             }  # fmt: skip
+            if valid is not None:
+                frame_rows[arm]["n_valid_pixels"] = rec.get("n_valid_pixels", int(valid.sum()))
             if cfg.search == "sift_depth":
                 frame_rows[arm]["alignment"] = {k: v for k, v in rec.items() if k != "n_renders"}
         checkpoint[str(i)] = {"name": name, "rows": frame_rows}

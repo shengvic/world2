@@ -2,7 +2,7 @@
 
 > **For agentic workers** — Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` on authorized implementation. Steps are checkboxes.
 
-**Status** — Sprint 1 implemented on synthetic fixtures. Sprints 2–4 remain open. **Last updated** — 2026-12-19 (ADR-064 and ADR-065). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
+**Status** — Sprints 1 and 2 verified on synthetic fixtures. [Sprint 2 T4 measurements](../../results/s6-sprint2.md) cover supplied poses. Sprints 3–4 remain open. **Last updated** — 2026-12-20 (ADR-066, ADR-067). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
 
 **Goal** — Install one measured zone internally for the project owner, preserving flat outputs. Under [ADR-054](../../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16) the zone is the living room. The [complex-zone claim](../../05-prd.md#proposed-zone-definitions) is untested.
 
@@ -76,7 +76,7 @@ assert first_crop_sha256s == second_crop_sha256s
 
 **Interface** — `split_views(index: ViewIndex, val_every: int) -> ViewSplit` returns the ordered training and held-out names, distinct source keys and a digest. Group by `(export_sha256, original_frame_index)` in sampled order before discarding views. For a confirmed flat scene preserve image-index splitting.
 
-- [ ] Reproduce the [December 16 check](../../../memory/SESSION_LOG.md#2026-12-16--s6-implementation-order-and-split-check) in `test_whole_panorama_split` with 120 ordered sources, 12 views each and stride 8. Check repeated filenames, reordered crop rows, duplicated identities, missing mappings, empty support and a planted overlap.
+- [x] Reproduce the [December 16 check](../../../memory/SESSION_LOG.md#2026-12-16--s6-implementation-order-and-split-check) in `test_whole_panorama_split` with 120 ordered sources, 12 views each and stride 8. Check repeated filenames, reordered crop rows, duplicated identities, missing mappings, empty support and a planted overlap.
 
 ```python
 assert len(old_train_groups & old_val_groups) == 120
@@ -85,20 +85,20 @@ assert (len(split.train_groups), len(split.val_groups)) == (105, 15)
 assert split.train_groups.isdisjoint(split.val_groups)
 ```
 
-- [ ] Run `uv run pytest -q tests/test_s6_split.py` and confirm the current image-index route leaks sibling views.
-- [ ] Require the index on a declared spherical capture. A missing file must never silently select the flat split. Enforce one parent per cut view, persist the split digest and invalidate incompatible resume state. Validate camera names against the retained, registered subset.
-- [ ] Run the new module and `tests/test_recon_resume_validation.py`. Require zero overlap and a failed validation on the planted leak. Review S6 §6.6 and prepare `Recon: hold out complete panorama groups`.
+- [x] Run `uv run pytest -q tests/test_s6_split.py` and confirm the current image-index route leaks sibling views.
+- [x] Require the index on a declared spherical capture. A missing file must never silently select the flat split. Enforce one parent per cut view, persist the split digest and invalidate incompatible resume state. Validate camera names against the retained, registered subset.
+- [x] Run the new module and `tests/test_recon_resume_validation.py`. Require zero overlap and a failed validation on the planted leak. Review S6 §6.6 and prepare `Recon: hold out complete panorama groups`.
 
 ### Task 4 — Exclude the operator and stick from every image consumer
 
-**Files** — Update `capture/panorama.py`, `capture/colmap.py`, `recon/dataset.py`, `recon/losses.py`, `recon/train.py`, `recon/eval.py`, `proxy/segment.py` and `proxy/lift.py`. Add `tests/test_s6_masks.py`.
+**Files** — Update `capture/panorama.py`, `capture/colmap.py`, `recon/dataset.py`, `recon/losses.py`, `recon/train.py`, `recon/eval.py`, `proxy/segment.py` and `proxy/lift.py`. Cover the downstream proxy, naming and localization stages, including their input checks. Add `tests/test_s6_masks.py` and `tests/gpu/test_s6_sprint2.py`.
 
 **Interface** — `valid_pixels(rays: np.ndarray, mask: MaskSettings) -> np.ndarray` produces a Boolean valid-pixel mask for each view. Extend `PosedImage` with an optional `valid: torch.Tensor | None`. Only flat captures may omit masks.
 
-- [ ] Write `test_invalid_pixels_invariant` and `test_mask_policy`. Assert equal losses, gradients, scores and valid-pixel counts after changing only invalid pixels. Require zero gradients there. Cover resize, SSIM window boundaries, missing masks, no valid support and an operator sector made unreliable by stabilization.
-- [ ] Run `uv run pytest -q tests/test_s6_masks.py` and demonstrate the existing unmasked difference.
-- [ ] Start with a 35° nadir cone and optional stable yaw sector. Skip above 50% masked `[estimate]`. Store masks beside frames and include their hashes and support. Exclude invalid features and segmentation pixels. Prevent interpolation and windowed metrics from mixing masked content into valid samples. Specify the support rule in an ADR. Leave unsupported metrics unavailable until verified.
-- [ ] Rerun the suite including `tests/test_s6_split.py`. Verify a fully masked source remains in the denominator. Exercise the CPU trainer and both mask consumers on fixtures. Verify the gsplat path on an authorized T4 before field use. Recheck the GPU smoke kernel if dependencies change. Review S6 §6.5 and prepare `Recon: apply spherical validity masks end to end`.
+- [x] Write `test_invalid_pixels_invariant` and `test_mask_policy`. Assert equal losses, gradients, scores and valid-pixel counts after changing only invalid pixels. Require zero gradients there. Cover resize, SSIM window boundaries, missing masks, no valid support and an operator sector made unreliable by stabilization.
+- [x] Run `uv run pytest -q tests/test_s6_masks.py` and demonstrate the existing unmasked difference.
+- [x] Start with a 35° nadir cone and optional stable yaw sector. Skip above 50% masked `[estimate]`. Store masks beside frames and include their hashes and support. Exclude invalid features and segmentation pixels. Prevent interpolation and windowed metrics from mixing masked content into valid samples. Specify the support rule in an ADR. Leave unsupported metrics unavailable until verified.
+- [x] Rerun the suite including `tests/test_s6_split.py`. Verify a fully masked source remains in the denominator. Exercise the CPU trainer and both mask consumers on fixtures. Verify the gsplat path on an authorized T4 before field use. Recheck the GPU smoke kernel if dependencies change. Review S6 §6.5 and prepare `Recon: apply spherical validity masks end to end`.
 
 ## Sprint 3
 

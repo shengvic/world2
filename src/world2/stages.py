@@ -18,7 +18,7 @@ import numpy as np
 
 from world2.common.budget import TimeBudget
 from world2.common.camera import load_cameras
-from world2.common.io import load_json, load_npz, read_image, save_json, write_image
+from world2.common.io import load_json, load_npz, save_json, write_image
 from world2.common.log import get_logger
 from world2.common.paths import Workspace
 from world2.eval.edit_plan import DRIVE_STEPS as DRIVE_STEPS  # re-exported
@@ -483,7 +483,7 @@ def _record_capture_ingest(
 
 @stage("recon")
 def stage_recon(ctx: StageContext) -> dict[str, Any]:
-    from world2.recon.dataset import ColmapDataset
+    from world2.recon.dataset import reconstruction_sets
     from world2.recon.eval import evaluate_nvs
     from world2.recon.gaussians import GaussianSet
     from world2.recon.init import init_from_points, init_random
@@ -492,13 +492,15 @@ def stage_recon(ctx: StageContext) -> dict[str, Any]:
     cap = ctx.input("capture")
     assert cap is not None
     cfg = ReconConfig(**{k: v for k, v in ctx.cfg.items() if k in ReconConfig.model_fields})
-    images = cap / "frames" / "images"
-    ds = ColmapDataset(
-        cap / "cameras.json", images, "train", downscale=cfg.downscale, max_image_side=cfg.max_image_side
+    ds, ds_val = reconstruction_sets(
+        cap,
+        downscale=cfg.downscale,
+        max_image_side=cfg.max_image_side,
+        val_every=ctx.cfg.get("val_every", 8),
+        projection=ctx.cfg.get("projection", "auto"),
     )
-    ds_val = ColmapDataset(
-        cap / "cameras.json", images, "val", downscale=cfg.downscale, max_image_side=cfg.max_image_side
-    )
+    if ds.split_record is not None:
+        ctx.manifest_extra["view_split"] = ds.split_record
     if ds.cameras:
         log.info(
             "recon: %d train / %d val views at %d × %d (downscale %.3f, max_image_side %s)",
@@ -575,8 +577,13 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     rec = ctx.input("recon")
     assert cap is not None and rec is not None
     gs = GaussianSet.load_pt(rec / "splats.pt")
-    cams = load_cameras(cap / "cameras.json")
-    n_views_total = len(cams)
+    from world2.recon.dataset import fitting_photos
+
+    photos = fitting_photos(cap, read_manifest(rec), gs.meta, projection=ctx.cfg.get("projection", "auto"))
+    if photos.split_record is not None:
+        ctx.manifest_extra["view_split"] = photos.split_record
+    cams = photos.cameras
+    n_views_total = len(cams) + (len(photos.view_split.val) if photos.view_split is not None else 0)
     max_views = ctx.cfg.get("max_views")
     if max_views and len(cams) > int(max_views):
         # evenly spaced over the capture order so the subset still covers the whole orbit
@@ -585,13 +592,14 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     log.info("proxy: %d Gaussians, %d/%d views", len(gs), len(cams), n_views_total)
     # the same side cap as recon (ColmapDataset), so SAM 2 masks and the lifting cameras match the
     # cameras the splat was trained with (garden: 1297 × 840 → 1024 × 663)
-    from world2.recon.dataset import cap_image_to_camera
-
+    validity: dict[str, np.ndarray] = {}
     max_side = ctx.cfg.get("max_image_side")
     images: dict[str, np.ndarray] = {}
     capped: list[Any] = []
     for c in cams:
-        c2, img = cap_image_to_camera(c, read_image(next((cap / "frames" / "images").glob(f"{c.name}.*"))), max_side)
+        c2, img, valid = photos.photo(c, max_side)
+        if valid is not None:
+            validity[c.name] = valid
         images[c.name] = img
         capped.append(c2)
     if capped and capped[0].w != cams[0].w:
@@ -737,7 +745,8 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     gt_masks = cap / "gt" / "masks.npz"
     if seg_kind == "synthetic" or (seg_kind == "auto" and gt_masks.exists()):
         names = {o.id: o.cls for o in gt_program.objects} if gt_program else {}
-        segmenter: Any = SyntheticSegmenter(load_npz(gt_masks), names=names, shuffle=True)
+        native_size = photos.index.layout.size if photos.index is not None else None
+        segmenter: Any = SyntheticSegmenter(load_npz(gt_masks), names=names, shuffle=True, native_size=native_size)
     else:
         segmenter = Sam2Segmenter(
             model_id=ctx.cfg.get("sam2_model", "facebook/sam2.1-hiera-small"), device=ctx.device()
@@ -745,13 +754,17 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     # masks already segmented (a resumed kernel, or an offline re-run of everything after SAM 2)
     stored: dict[str, Any] = {}
     masks_in = Path(str(ctx.cfg["masks"])) if ctx.cfg.get("masks") else ctx.out / "masks.npz"
-    if ctx.cfg.get("reuse_masks", True) and masks_in.exists():
+    # A legacy cache says nothing about the pixels or source groups that reached the segmenter.
+    if photos.index is None and ctx.cfg.get("reuse_masks", True) and masks_in.exists():
         stored = {m.name: m for m in load_masks(masks_in)}
         log.info("proxy: reusing %d stored views from %s", len(stored), masks_in)
     t_phase = time.time()
     views = []
     for i, c in enumerate(cams_w):
-        views.append(stored[c.name] if c.name in stored else segmenter.segment(images[c.name], c.name))
+        if c.name in validity:
+            views.append(segmenter.segment(images[c.name], c.name, valid=validity[c.name]))
+        else:
+            views.append(stored[c.name] if c.name in stored else segmenter.segment(images[c.name], c.name))
         if i % 20 == 0 or i == len(cams_w) - 1:
             log.info(
                 "proxy: segmented %d/%d views (%d segments in %s, %.1f s/view)",
@@ -2202,7 +2215,7 @@ def stage_name_objects(ctx: StageContext) -> dict[str, Any]:
     from world2.proxy.naming import run_naming
     from world2.proxy.program import SceneProgram
     from world2.proxy.segment import load_masks
-    from world2.recon.dataset import cap_image_to_camera
+    from world2.recon.dataset import fitting_photos
     from world2.recon.gaussians import GaussianSet
 
     prox = ctx.input("proxy")
@@ -2212,16 +2225,24 @@ def stage_name_objects(ctx: StageContext) -> dict[str, Any]:
     gs = GaussianSet.load_pt(prox / "splats.pt")
     views = load_masks(prox / "masks.npz")
     T = np.asarray(program.world_T_recon, dtype=np.float64)
-    cams_by_name = {c.name: c for c in load_cameras(cap / "cameras.json")}
+    photos = fitting_photos(cap, read_manifest(prox), gs.meta, projection=ctx.cfg.get("projection", "auto"))
+    if photos.split_record is not None:
+        ctx.manifest_extra["view_split"] = photos.split_record
+    cams_by_name = {c.name: c for c in photos.cameras}
     cams, images = [], {}
     for vm in views:
         c = cams_by_name.get(vm.name)
         if c is None:
+            if photos.index is not None:
+                raise ValueError("Mask outside the spherical training split")
             continue
         # the masks fix the image cap (garden's proxy ran at 1024 × 663 on 1297 × 840 frames; the old
         # manifest does not record it), so the image is capped to the label map's longer side
         max_side = ctx.cfg.get("max_image_side") or int(max(vm.labels.shape))
-        c2, img = cap_image_to_camera(c, read_image(next((cap / "frames" / "images").glob(f"{c.name}.*"))), max_side)
+        c2, img, valid = photos.photo(c, max_side)
+        same_support = valid is vm.valid if valid is None or vm.valid is None else np.array_equal(valid, vm.valid)
+        if not same_support:
+            raise ValueError(f"Segmentation validity mask disagrees with the capture for {c.name}")
         if (c2.w, c2.h) != (vm.labels.shape[1], vm.labels.shape[0]):
             log.warning("name_objects: view %s is %dx%d, its masks %dx%d", c.name, c2.w, c2.h, *vm.labels.shape[::-1])
         cams.append(c2.transformed(T) if not np.allclose(T, np.eye(4)) else c2)
@@ -2260,17 +2281,31 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     cap = ctx.input("capture")
     prox = ctx.input("proxy")
     assert cap is not None and prox is not None
-    # the held-out frames are recon's val split, picked and scaled with the settings the producing recon run used
-    # (its manifest's config); the repository's recon config only when no recon artifact states them
+    # Kaggle normally mounts the proxy and capture without a separate recon.
+    # The spherical proxy preserves the producing split, including its effective resize.
     rec = ctx.input("recon", required=False)
-    recon_set, warnings = rr.effective_recon_settings(
-        read_manifest(rec) if rec is not None else None,
-        load_stage_config("recon", ctx.scene),
-        ReconConfig().model_dump(include=set(rr.RECON_KEYS)),
-        proxy_manifest=read_manifest(prox),
-    )
-    for w in warnings:
-        log.warning("reloc_real: %s", w)
+    recon_manifest = read_manifest(rec) if rec is not None else None
+    proxy_manifest = read_manifest(prox)
+    proxy_split = (proxy_manifest or {}).get("view_split")
+    if rec is None and proxy_split is not None:
+        if not isinstance(proxy_split, dict) or not {"downscale", "val_every"} <= proxy_split.keys():
+            raise ValueError("Incomplete panorama split in proxy manifest")
+        val_every = proxy_split["val_every"]
+        recon_set: dict[str, Any] = {
+            "downscale": proxy_split["downscale"],
+            "max_image_side": None,
+            "source": "proxy panorama split",
+        }
+    else:
+        recon_set, warnings = rr.effective_recon_settings(
+            recon_manifest,
+            load_stage_config("recon", ctx.scene),
+            ReconConfig().model_dump(include=set(rr.RECON_KEYS)),
+            proxy_manifest=proxy_manifest,
+        )
+        for w in warnings:
+            log.warning("reloc_real: %s", w)
+        val_every = ((recon_manifest or {}).get("config") or {}).get("val_every", 8)
     images = cap / "frames" / "images"
     ds_val = ColmapDataset(
         cap / "cameras.json",
@@ -2278,7 +2313,14 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
         "val",
         downscale=recon_set["downscale"],
         max_image_side=recon_set["max_image_side"],
+        val_every=val_every,
+        projection=ctx.cfg.get("projection", "auto"),
     )
+    if rec is not None:
+        ds_val.require_reconstruction(recon_manifest)
+    ds_val.require_reconstruction(proxy_manifest)
+    if ds_val.split_record is not None:
+        ctx.manifest_extra["view_split"] = ds_val.split_record
     n_held_out = len(ds_val)
     max_frames = int(ctx.cfg.get("max_frames", 40))
     excluded = ctx.cfg.get("exclude_evenly_spaced", 0)
@@ -2286,16 +2328,20 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     program = SceneProgram.load(prox / "scene_program.json")
     T = np.asarray(program.world_T_recon, dtype=np.float64)
     gs = GaussianSet.load_pt(prox / "splats.pt")  # the whole splat in the world frame, with object ids
+    ds_val.require_model(gs.meta)
     renderer = ctx.renderer()
 
     def render(cam: Any) -> RenderOutput:
         return renderer.render(gs, cam)
 
+    validity: dict[str, np.ndarray] = {}
     frames: list[tuple[str, np.ndarray, Any]] = []
     for i in idx:
         item = ds_val[i]
         cam = item.camera.transformed(T) if not np.allclose(T, np.eye(4)) else item.camera
         frames.append((cam.name, item.image.numpy(), cam))
+        if item.valid is not None:
+            validity[cam.name] = item.valid.numpy()
     keys = {f.name for f in dataclasses.fields(RealRelocConfig)}
     rr_kw: dict[str, Any] = {k: tuple(v) if isinstance(v, list) else v for k, v in ctx.cfg.items() if k in keys}
     rr_cfg = RealRelocConfig(**rr_kw)
@@ -2313,6 +2359,9 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
         "n_held_out": n_held_out,
         "frame_indices": idx,
     }
+    if ds_val.split_record is not None:
+        settings.update(ds_val.checkpoint_meta)
+        fingerprint["valid_sha256"] = {name: rr.array_sha256(mask) for name, mask in validity.items()}
     key = rr.progress_key(ctx.scene, rend, record_config(rr_cfg), settings, fingerprint)
     done: dict[str, Any] = {}
     resume: dict[str, Any] = {"from": None, "n_cached": 0, "rejected": []}
@@ -2334,7 +2383,15 @@ def stage_reloc_real(ctx: StageContext) -> dict[str, Any]:
     def on_frame(checkpoint: dict[str, Any]) -> None:
         save_json(ctx.out / progress_name, {"key": key, "frames": checkpoint})
 
-    result = run_real_reloc(frames, render, rr_cfg, should_stop=ctx.budget.should_stop, done=done, on_frame=on_frame)
+    result = run_real_reloc(
+        frames,
+        render,
+        rr_cfg,
+        should_stop=ctx.budget.should_stop,
+        done=done,
+        on_frame=on_frame,
+        validity=validity if ds_val.view_split is not None else None,
+    )
     if result["status"] == "partial":
         log.warning(
             "reloc_real: the time budget stopped the run after %d of %d frames; the record is partial (no median)",

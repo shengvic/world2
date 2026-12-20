@@ -20,16 +20,13 @@ from world2.recon.train import ReconConfig
 
 def _worker(capture: Path, out: Path, steps: int, interrupt_at: int, backend: str, kill: bool) -> None:
     from world2.recon import train as training
-    from world2.recon.dataset import ColmapDataset
+    from world2.recon.dataset import reconstruction_sets
     from world2.recon.eval import evaluate_nvs
     from world2.recon.init import init_from_points
     from world2.render.backend import CpuSplatRenderer, GsplatRenderer
 
     cfg = ReconConfig(max_steps=steps, backend=backend, checkpoint_every=interrupt_at)
-    ds = ColmapDataset(capture / "cameras.json", capture / "frames" / "images", max_image_side=cfg.max_image_side)
-    val = ColmapDataset(
-        capture / "cameras.json", capture / "frames" / "images", "val", max_image_side=cfg.max_image_side
-    )
+    ds, val = reconstruction_sets(capture, max_image_side=cfg.max_image_side)
     pts = load_npz(capture / "points.npz")
     init = init_from_points(pts["xyz"], pts["rgb"], cfg.sh_degree, cfg.init_opacity, max_points=300_000)
     if kill:
@@ -45,6 +42,8 @@ def _worker(capture: Path, out: Path, steps: int, interrupt_at: int, backend: st
     gs = training.train(cfg, ds, init, out / "run")
     renderer = GsplatRenderer() if backend == "gsplat" else CpuSplatRenderer()
     metrics = evaluate_nvs(gs, val, renderer, max_views=8)
+    if ds.split_record is not None:
+        metrics["view_split"] = ds.split_record
     save_json(out / "metrics.json", {**metrics, "steps": gs.meta["steps"], "config": cfg.model_dump()})
 
 
@@ -92,6 +91,8 @@ def validate_resume(
     full, resumed = (load_json(out / name / "metrics.json") for name in ("full", "resumed"))
     child("resumed", log_name="completed-noop")
     noop = load_json(out / "resumed" / "metrics.json")
+    if not full.get("view_split") == resumed.get("view_split") == noop.get("view_split"):
+        raise ValueError("Different panorama inputs in the restart comparison")
     delta = abs(full["psnr"] - resumed["psnr"])
     result = {
         "backend": backend,
@@ -108,6 +109,8 @@ def validate_resume(
         "capture": str(capture),
         "protocol": "SIGKILL after atomic checkpoint; same total schedule; fresh worker processes",
     }
+    if "view_split" in full:
+        result["view_split"] = full["view_split"]
     save_json(out / "metrics.json", result)
     return result
 

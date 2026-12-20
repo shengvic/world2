@@ -169,6 +169,12 @@ def sha256_json(obj: Mapping[str, Any] | list[Any]) -> str:
 # ---- images / video -------------------------------------------------------------------------
 
 
+def check_valid_pixels(valid: np.ndarray, shape: tuple[int, ...]) -> None:
+    """Require a nonempty Boolean mask matching the image's two spatial dimensions."""
+    if valid.ndim != 2 or valid.dtype != np.bool_ or valid.shape != shape or not valid.any():
+        raise ValueError("Expected a nonempty Boolean validity mask matching the image")
+
+
 def to_uint8(img: np.ndarray) -> np.ndarray:
     if img.dtype == np.uint8:
         return img

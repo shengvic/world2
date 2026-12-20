@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Literal
 
 from world2.capture.sparse_model import SparseModel, read_pycolmap_reconstruction
@@ -19,6 +22,40 @@ class ColmapNoModel(RuntimeError):  # noqa: N818 - name fixed by the S4 plan
     """``incremental_mapping`` produced no model at all."""
 
 
+@contextmanager
+def _feature_inputs(images: Path, projection: str) -> Iterator[tuple[Path, Path | None]]:
+    """Keep excluded texture out of SIFT neighbourhoods and point colours, including during mapping."""
+    from world2.capture.views import capture_views, read_masked_frame
+
+    frames = images.parent
+    if frames.name != "frames" and projection == "auto" and not (frames / "masks").exists():
+        yield images, None
+        return
+    index = capture_views(frames.parent, projection=projection)
+    if index is None:
+        yield images, None
+        return
+    if images != frames / "images":
+        raise ValueError("Use the spherical images verified with views.json")
+
+    import cv2
+    import numpy as np
+
+    with TemporaryDirectory(prefix="world2-colmap-") as tmp:
+        clean, masks = Path(tmp) / "images", Path(tmp) / "masks"
+        clean.mkdir()
+        masks.mkdir()
+        for name in index.frames:
+            rgb, valid = read_masked_frame(frames, index, name)
+            # Preserve the camera key. COLMAP detects the lossless format from the header.
+            ok, png = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+            # ImageReader appends .png to the full image filename, including its .jpg suffix.
+            if not ok or not cv2.imwrite(str(masks / (name + ".png")), valid.astype(np.uint8) * 255):
+                raise ValueError(f"Failed to prepare COLMAP mask for {name}")
+            (clean / name).write_bytes(png.tobytes())
+        yield clean, masks
+
+
 def run_colmap(
     images_dir: Path,
     out_dir: Path,
@@ -28,6 +65,8 @@ def run_colmap(
     camera_model: str = "SIMPLE_RADIAL",
     max_model_overlap: int = MAPPER_MAX_MODEL_OVERLAP,
     max_num_models: int = MAPPER_MAX_NUM_MODELS,
+    *,
+    projection: str = "auto",
 ) -> SparseModel:
     """Runs pycolmap (CPU SIFT) and writes ``sparse/0`` + ``cameras.json`` + ``points.npz`` [verify API on 4.x].
 
@@ -55,25 +94,28 @@ def run_colmap(
     extraction.sift.max_num_features = max_num_features
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = camera_model
-    pycolmap.extract_features(
-        str(db),
-        str(images_dir),
-        camera_mode=pycolmap.CameraMode.SINGLE if single_camera else pycolmap.CameraMode.AUTO,
-        reader_options=reader,
-        extraction_options=extraction,
-    )
-    if matcher == "sequential":
-        seq = pycolmap.SequentialPairingOptions()
-        seq.overlap = 15
-        pycolmap.match_sequential(str(db), pairing_options=seq)
-    else:
-        pycolmap.match_exhaustive(str(db))
-    sparse = out_dir / "sparse"
-    sparse.mkdir()
-    mapper = pycolmap.IncrementalPipelineOptions()
-    mapper.max_model_overlap = max_model_overlap
-    mapper.max_num_models = max_num_models
-    maps = pycolmap.incremental_mapping(str(db), str(images_dir), str(sparse), options=mapper)
+    with _feature_inputs(images_dir, projection) as (prepared, masks):
+        if masks is not None:
+            reader.mask_path = str(masks)
+        pycolmap.extract_features(
+            str(db),
+            str(prepared),
+            camera_mode=pycolmap.CameraMode.SINGLE if single_camera else pycolmap.CameraMode.AUTO,
+            reader_options=reader,
+            extraction_options=extraction,
+        )
+        if matcher == "sequential":
+            seq = pycolmap.SequentialPairingOptions()
+            seq.overlap = 15
+            pycolmap.match_sequential(str(db), pairing_options=seq)
+        else:
+            pycolmap.match_exhaustive(str(db))
+        sparse = out_dir / "sparse"
+        sparse.mkdir()
+        mapper = pycolmap.IncrementalPipelineOptions()
+        mapper.max_model_overlap = max_model_overlap
+        mapper.max_num_models = max_num_models
+        maps = pycolmap.incremental_mapping(str(db), str(prepared), str(sparse), options=mapper)
     if not maps:
         raise ColmapNoModel("COLMAP registered no images")
     model_sizes = sorted((int(m.num_reg_images()) for m in maps.values()), reverse=True)

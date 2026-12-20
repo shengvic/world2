@@ -80,11 +80,17 @@ def _save_ckpt(
     save_json(run_dir / "state.json", {"step": step, **meta})
 
 
-def _load_ckpt(run_dir: Path) -> tuple[int, dict[str, torch.Tensor], dict[str, Any], dict[str, Any] | None] | None:
+def _load_ckpt(
+    run_dir: Path, ds: ColmapDataset
+) -> tuple[int, dict[str, torch.Tensor], dict[str, Any], dict[str, Any] | None] | None:
+    if ds.view_split is not None and ds.split != "train":
+        raise ValueError("Cannot train with held-out panorama views")
     p = run_dir / "ckpt_latest.pt"
     if not p.exists():
         return None
     d = load_torch(p)
+    meta = d.get("meta", {})
+    ds.require_model(meta)
     return int(d["step"]), d["params"], d.get("meta", {}), d.get("training")
 
 
@@ -97,6 +103,7 @@ def train_cpu(
     steps: int | None = None,
 ) -> GaussianSet:
     """Plain Adam fit with the CPU renderer (no densification). For tests and tiny scenes."""
+    ds.require_model(init.meta, initializer=True)
     budget = budget or TimeBudget.unlimited()
     run_dir.mkdir(parents=True, exist_ok=True)
     renderer = CpuSplatRenderer()
@@ -108,7 +115,7 @@ def train_cpu(
     opts = _make_optimizers(params, cfg, scene_scale)
     start = 0
     training = None
-    ck = _load_ckpt(run_dir)
+    ck = _load_ckpt(run_dir, ds)
     if ck is not None:
         start, saved, _, training = ck
         for k, v in saved.items():
@@ -130,7 +137,7 @@ def train_cpu(
             run_dir,
             params,
             completed,
-            {**init.meta, "backend": "cpu"},
+            {**init.meta, **ds.checkpoint_meta, "backend": "cpu"},
             {"optimizers": {name: opt.state_dict() for name, opt in opts.items()}, "rng": rng.bit_generator.state},
         )
 
@@ -138,7 +145,7 @@ def train_cpu(
         item = ds[int(rng.integers(len(ds)))]
         gs = GaussianSet.from_params(params, init.object_ids)
         render, _depth, _alpha = renderer.render_torch(gs, item.camera, background=bg)
-        loss = photometric_loss(render, item.image, cfg.ssim_weight)
+        loss = photometric_loss(render, item.image, cfg.ssim_weight, valid=item.valid)
         for o in opts.values():
             o.zero_grad(set_to_none=True)
         loss.backward()
@@ -154,7 +161,9 @@ def train_cpu(
                 break
     checkpoint()
     out = GaussianSet.from_params(
-        {k: v.detach() for k, v in params.items()}, init.object_ids, {**init.meta, "steps": completed, "backend": "cpu"}
+        {k: v.detach() for k, v in params.items()},
+        init.object_ids,
+        {**init.meta, **ds.checkpoint_meta, "steps": completed, "backend": "cpu"},
     )
     return out
 
@@ -205,6 +214,7 @@ def train_gsplat(
 ) -> GaussianSet:
     """gsplat training with the MCMC strategy (CUDA). Checkpoints every ``checkpoint_every`` steps
     and on budget exhaustion; restores optimizer, schedule, strategy and RNG state."""
+    ds.require_model(init.meta, initializer=True)
     # SSIM uses depthwise convolutions. Their input gradients must also be reproducible.
     flags = (
         torch.backends.cudnn.flags(enabled=True, benchmark=False, deterministic=True)
@@ -265,7 +275,7 @@ def _train_gsplat(
     state = strategy.initialize_state()
     start = 0
     training = None
-    ck = _load_ckpt(run_dir)
+    ck = _load_ckpt(run_dir, ds)
     if ck is not None:
         start, saved, _, training = ck
         for name in list(params.keys()):
@@ -289,7 +299,7 @@ def _train_gsplat(
             run_dir,
             dict(params.items()),
             completed,
-            {**init.meta, "backend": "gsplat"},
+            {**init.meta, **ds.checkpoint_meta, "backend": "gsplat"},
             _capture_gsplat_training(optimizers, means_sched, rng, state, cfg),
         )
 
@@ -318,7 +328,8 @@ def _train_gsplat(
             renders, alphas, info = rasterization(*raster_args, sh_degree=sh_deg, packed=False, render_mode="RGB")
         # background composited here, not through gsplat's ``backgrounds=`` (see render.backend)
         render = renders[0] + (1.0 - alphas[0]) * bg[0]
-        loss = photometric_loss(render, target, cfg.ssim_weight)
+        valid = None if item.valid is None else item.valid.to(dev)
+        loss = photometric_loss(render, target, cfg.ssim_weight, valid=valid)
         loss = (
             loss
             + cfg.opacity_reg * torch.sigmoid(params["opacities"]).mean()
@@ -357,7 +368,7 @@ def _train_gsplat(
         params["sh0"].detach(),
         params["shN"].detach(),
         torch.full((len(params["means"]),), -1, dtype=torch.int64, device=dev),
-        {**init.meta, "steps": completed, "backend": "gsplat"},
+        {**init.meta, **ds.checkpoint_meta, "steps": completed, "backend": "gsplat"},
     )
     return out.to("cpu")
 

@@ -3569,3 +3569,77 @@ and keep the new PLY review pending.
   Receipt SHA-256 `c7a55f5d329f7612f6d255b0c908541f842ce2e559453cc3527ec401d1fbba83`.
   This run covers the two synthetic modules. Grouped hold-out, masked training,
   camera solving, scale, coverage and field approval remain open.
+
+## 2026-12-20 — Hold out panorama sources in S6 Sprint 2
+
+- Reproduced leakage across all 120 source panoramas. The image-level path also
+  accepted missing sidecars and scored training views. The new split holds out
+  180 crops from 15 parents and trains on 1,260 from 105, with no shared source.
+- The 168 focused CPU cases passed, including an injected overlap, omitted cameras,
+  a changed scale and a process interruption. Keep the PLY and SimRoom decisions pending.
+  Next, apply pixel validity through each consumer and verify both changes on T4.
+
+## 2026-12-20 — Carry S6 validity through image consumers
+
+- Verified equal CPU training parameters, held-out scores, counts and gradients
+  under changes to excluded pixels. The CPU SIFT database contained no excluded
+  centres after the fix. The mapping input retained the original valid pixels.
+- On the ten-view fixture, proxy fitting previously consumed all ten. It now uses
+  the six training views under stride three. Naming rejects missing support.
+  Both localization searches use the verified footprint. The flat control remains
+  separate. No owner decision was recorded.
+- Prepare a private Kaggle T4 check of both fixes from the committed source.
+  Keep real media out of the job. The shared-pose solve belongs to Sprint 3.
+
+## 2026-12-20 — Verify S6 Sprint 2 on Kaggle T4
+
+- [Verified run and measurements](../docs/results/s6-sprint2.md) for source
+  `996af103432799afad0c7a04cb31f25a3f0872ac`. Private kernel
+  `shengruan/world2-check-s6-s2-1220` v1 passed 46/46 in one attempt.
+  The worker took 132.27 seconds on two allocated T4s (0.07348 GPU-hours).
+  Verified the script, all 89 source files, test IDs, output hashes, nonempty
+  controls and numeric results. Rejected 22 changed receipt controls.
+- The 105 training and 15 validation sources shared no identity. A changed stride
+  failed to resume. With ordered gradients a restart from step 1 matched step 12
+  exactly. Changing only excluded pixels changed zero model values, gradients,
+  scores or SAM 2 labels. Changing valid targets changed 9,379 values.
+- Local `make check` passed 1,863 tests. The fast run took 68.85 seconds. The
+  isolated Python 3.11 package passed 43 CPU cases. Fresh SimRoom CPU output
+  matched all 64 saved frames and 209 object-frame comparisons, all three
+  sets of splat tensors and the edit comparison video. PLY and SimRoom reviews
+  remain pending. Field registration and scale remain open.
+
+## 2026-12-20 — Close S6 split and mask gaps found after the first T4 run
+
+- Reproduced a copied pose file losing the spherical index, fitted weights taking
+  a different split, and a proxy being scored with a replacement flat capture.
+  Both trainers check prior model identity. A proxy and its matching capture
+  can reproduce the held-out set without a separate reconstruction mount.
+- A 23 px resolution cap exposed native 32 px segmentation labels. Resize
+  categorical labels with nearest-neighbour sampling and apply image support
+  afterwards. The same proxy, naming and localization test covers both sizes.
+- Eight of ten targeted cases failed before the changes. The first T4 result
+  covers the earlier source. Repeat the synthetic T4 verification with a
+  mismatched warm start as a separate control. Leave both reviews pending.
+
+## 2026-12-20 — Verify revised S6 Sprint 2 source
+
+- [Private version 2](../docs/results/s6-sprint2.md) ran `5e9e7b29cd567e623ce0768a880ba74ca2889f8e`
+  on two Tesla T4s and passed all 55 cases. Version 2 used 131.04 seconds,
+  or 0.07280 allocated GPU-hours. Both versions together used
+  0.14628 allocated GPU-hours. Verified 89 packaged files against Git,
+  all expected test IDs and the submitted script. The log matched the receipt
+  and 23 altered receipts failed verification.
+- The CUDA split, held-out scores, masked changes and restart measurements
+  matched version 1. A different split also blocked a warm start from a
+  fitted model. Local checks covered 200 randomized assignments and both
+  960 px mask configurations, including a sector crossing the panorama seam.
+- `make check` passed 1,872 cases, `make check-fast` passed 1,631 in
+  75.00 seconds, and the isolated Python 3.11 package passed all 52 CPU cases.
+  The fresh SimRoom CPU pipeline passed. Both owner decisions remain pending.
+- An extra run with one CPU thread changed the last digits in five existing
+  S2 comparisons. On `b844c43`, `OMP_NUM_THREADS=1` reproduced all five
+  differences. With the normal six threads the same checks passed on the
+  revised source. The original reference values and tolerances stayed in place.
+- Next planned work is Sprint 3 on synthetic shared poses, translation and
+  independent scale. Real footage remains subject to Q11.

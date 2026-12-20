@@ -70,7 +70,7 @@ def test_area_filter_suppresses_high_frequency_aliasing() -> None:
 def test_mask_angles_and_nondefault_intrinsics() -> None:
     image = np.full((60, 120, 3), 120, np.uint8)
     layout = ViewLayout(size=61, fov_deg=60)
-    mask = MaskSettings(nadir_deg=35, operator_yaw_deg=(179, 40))
+    mask = MaskSettings(nadir_deg=35, operator_yaw_deg=(179, 40), yaw_stable=True)
     views = list(cut_views(image, layout, mask))
     assert views[0].fx == pytest.approx(30.5 / np.tan(np.pi / 6))
     assert views[0].masked_frac == 0
@@ -95,7 +95,7 @@ def _source(clip: Path) -> dict[str, Any]:
         "target_frames": 4,
         "min_sharpness": 20.0,
         "views": {"size": 32},
-        "mask": {"nadir_deg": 35, "operator_yaw_deg": [180, 100], "skip_view_above": 0.5},
+        "mask": {"nadir_deg": 35, "operator_yaw_deg": [180, 100], "yaw_stable": True, "skip_view_above": 0.5},
     }
 
 
@@ -175,7 +175,7 @@ def test_sample_number_is_not_the_parent_frame(tmp_path: Path) -> None:
 
 
 def test_every_view_masked_is_recorded(source: dict[str, Any], tmp_path: Path) -> None:
-    source["mask"] = {"operator_yaw_deg": [0, 360], "skip_view_above": 0.5}
+    source["mask"] = {"operator_yaw_deg": [0, 360], "yaw_stable": True, "skip_view_above": 0.5}
     out = tmp_path / "all-masked"
     index = export_views({"source": source}, out)
     assert not index.frames and len(index.skipped) == 48
@@ -382,7 +382,7 @@ def test_verify_replays_source_even_when_replaced_hashes_match(source: dict[str,
 def test_mask_at_threshold_is_retained(source: dict[str, Any], tmp_path: Path) -> None:
     # Exactly three of ten columns are in this sector. 1 - (7 / 10) rounds *above* 0.3.
     source["views"] = {"size": 10, "rings": [{"pitch_deg": 0, "count": 1}]}
-    source["mask"] = {"nadir_deg": 0, "operator_yaw_deg": [5, 32], "skip_view_above": 0.3}
+    source["mask"] = {"nadir_deg": 0, "operator_yaw_deg": [5, 32], "yaw_stable": True, "skip_view_above": 0.3}
     cfg = {"source": source}
     out = tmp_path / "edge"
     index = export_views(cfg, out)
