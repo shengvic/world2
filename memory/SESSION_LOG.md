@@ -3590,3 +3590,21 @@ and keep the new PLY review pending.
   separate. No owner decision was recorded.
 - Prepare a private Kaggle T4 check of both fixes from the committed source.
   Keep real media out of the job. The shared-pose solve belongs to Sprint 3.
+
+## 2026-12-20 — Verify S6 Sprint 2 on Kaggle T4
+
+- [Verified run and measurements](../docs/results/s6-sprint2.md) for source
+  `996af103432799afad0c7a04cb31f25a3f0872ac`. Private kernel
+  `shengruan/world2-check-s6-s2-1220` v1 passed 46/46 in one attempt.
+  The worker took 132.27 seconds on two allocated T4s (0.07348 GPU-hours).
+  Verified the script, all 89 source files, test IDs, output hashes, nonempty
+  controls and numeric results. Rejected 22 changed receipt controls.
+- The 105 training and 15 validation sources shared no identity. A changed stride
+  failed to resume. With ordered gradients a restart from step 1 matched step 12
+  exactly. Changing only excluded pixels changed zero model values, gradients,
+  scores or SAM 2 labels. Changing valid targets changed 9,379 values.
+- Local `make check` passed 1,863 tests. The fast run took 68.85 seconds. The
+  isolated Python 3.11 package passed 43 CPU cases. Fresh SimRoom CPU output
+  matched all 64 saved frames and 209 object-frame comparisons, all three
+  sets of splat tensors and the edit comparison video. PLY and SimRoom reviews
+  remain pending. Field registration and scale remain open.

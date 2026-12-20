@@ -1,6 +1,6 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
-- **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing, extraction, source-level hold-out and pixel masking have synthetic CPU evidence. Full installation remains open. Thresholds tagged `[estimate]` await confirmation.
+- **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and extraction have synthetic CPU evidence. [Source-level hold-out and pixel masking](../results/s6-sprint2.md) also passed on T4 with supplied poses. Full installation remains open. Thresholds tagged `[estimate]` await confirmation.
 - **Last updated:** 2026-12-20 (source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
@@ -365,6 +365,9 @@ Run `uv run pytest tests/test_s6_masks.py tests/test_s6_split.py tests/test_s6_v
 The controls cover a fully discarded panorama, stale or missing masks, changing
 only excluded samples, gradients, feature locations, fitting, naming and localization.
 They do not show whether a real operator fits inside the geometric exclusion.
+The [12-step T4 check](../results/s6-sprint2.md) covered 180 held-out views with 259,440
+valid pixels and 240,240 SSIM centres. Excluded changes produced identical model
+tensors, gradients and scores. A change to valid samples changed 9,379 tensor values.
 
 ### 6.6 Hold-out by panorama
 

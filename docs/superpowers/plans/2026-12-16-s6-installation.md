@@ -2,7 +2,7 @@
 
 > **For agentic workers** — Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` on authorized implementation. Steps are checkboxes.
 
-**Status** — Sprints 1 and 2 implemented on synthetic fixtures. The Sprint 2 T4 check and Sprints 3–4 remain open. **Last updated** — 2026-12-20 (ADR-066, ADR-067). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
+**Status** — Sprints 1 and 2 verified on synthetic fixtures. [Sprint 2 T4 measurements](../../results/s6-sprint2.md) cover supplied poses. Sprints 3–4 remain open. **Last updated** — 2026-12-20 (ADR-066, ADR-067). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
 
 **Goal** — Install one measured zone internally for the project owner, preserving flat outputs. Under [ADR-054](../../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16) the zone is the living room. The [complex-zone claim](../../05-prd.md#proposed-zone-definitions) is untested.
 
@@ -98,7 +98,7 @@ assert split.train_groups.isdisjoint(split.val_groups)
 - [x] Write `test_invalid_pixels_invariant` and `test_mask_policy`. Assert equal losses, gradients, scores and valid-pixel counts after changing only invalid pixels. Require zero gradients there. Cover resize, SSIM window boundaries, missing masks, no valid support and an operator sector made unreliable by stabilization.
 - [x] Run `uv run pytest -q tests/test_s6_masks.py` and demonstrate the existing unmasked difference.
 - [x] Start with a 35° nadir cone and optional stable yaw sector. Skip above 50% masked `[estimate]`. Store masks beside frames and include their hashes and support. Exclude invalid features and segmentation pixels. Prevent interpolation and windowed metrics from mixing masked content into valid samples. Specify the support rule in an ADR. Leave unsupported metrics unavailable until verified.
-- [ ] Rerun the suite including `tests/test_s6_split.py`. Verify a fully masked source remains in the denominator. Exercise the CPU trainer and both mask consumers on fixtures. Verify the gsplat path on an authorized T4 before field use. Recheck the GPU smoke kernel if dependencies change. Review S6 §6.5 and prepare `Recon: apply spherical validity masks end to end`.
+- [x] Rerun the suite including `tests/test_s6_split.py`. Verify a fully masked source remains in the denominator. Exercise the CPU trainer and both mask consumers on fixtures. Verify the gsplat path on an authorized T4 before field use. Recheck the GPU smoke kernel if dependencies change. Review S6 §6.5 and prepare `Recon: apply spherical validity masks end to end`.
 
 ## Sprint 3
 

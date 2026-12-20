@@ -42,7 +42,9 @@ field evidence.
 [360° capture](docs/specs/S6-360-footage.md#63-cutting-views) now checks projection and cuts
 a documented panorama into calibrated perspective views. The 12 synthetic views scored
 45.12–47.67 dB against direct renders. `world2 cut-views --verify` checks the original
-decoder indices and replays the export. Spherical training and real-site acceptance remain open.
+decoder indices and replays the export. The [Sprint 2 T4 checks](docs/results/s6-sprint2.md)
+held out 15 of 120 synthetic panoramas with zero overlap. Changing excluded pixels
+left training and scores unchanged. Shared camera poses, scale and field checks remain open.
 
 The [scoreboard](#scoreboard-acceptance-gates) comes from the [stored reports](docs/results/).
 The [Room](docs/results/mipnerf360_room.acceptance.json),

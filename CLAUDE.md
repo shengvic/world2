@@ -10,7 +10,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 
 ## Current phase
 
-**Last updated** — 2026-12-19 (clean benchmark reports and ADR-065)
+**Last updated** — 2026-12-20 (S6 synthetic hold-out and masks, ADR-066 and ADR-067)
 
 - **Integration.** Local `make check-record` (1821 passed, 3 deselected) and [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556)
   cover `03414bbc591b`, including Python 3.11, 3.13 and the viewer. Room has 24 binding
@@ -18,8 +18,12 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   The later report commit records the tested revision. Always refresh M0 for a new HEAD.
 - **S6 Sprint 1.** [Synthetic extraction](docs/specs/S6-360-footage.md#63-cutting-views)
   passed. `world2 cut-views` writes private crops, masks and source identities. `--verify`
-  replays them. Keep spherical training blocked until source-level splits, downstream masks
-  and shared poses are ready. No real walk was rehearsed.
+  replays them.
+- **S6 Sprint 2.** The [private T4 check](docs/results/s6-sprint2.md) passed all 46 cases
+  on `996af1034327`. The 105 training and 15 validation panoramas shared no source.
+  Masked perturbations changed no trained values or scores. Poses were supplied.
+  Sprint 3 starts with synthetic shared poses and independent checks of movement
+  and scale. No real walk was rehearsed. Keep field work subject to Q11.
 
 - **Garden.** The [private T4 checks](docs/results/mipnerf360_garden.verification.md) passed
   on the normal Garden settings. The independent interruption gap was 0.05946 dB and
