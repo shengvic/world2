@@ -66,3 +66,24 @@ def resolve_capture_source(src: dict[str, Any]) -> tuple[Path, Path | None]:
             "(for raw .insv export a stitched equirectangular .mp4 first)"
         )
     return sli_sources.check(sli_root, str(capture_id), full=True), sli_root
+
+
+def resolve_reviewed_export(mount: Path, expected_sha256: str) -> Path:
+    """Match a private, single-file mount to a digest from the separate local export record."""
+    import re
+
+    from world2.capture.projection import SHA256
+    from world2.capture.settings import CaptureRejected
+    from world2.common.io import sha256_file
+
+    if not isinstance(expected_sha256, str) or not re.fullmatch(SHA256, expected_sha256):
+        raise CaptureRejected("Invalid reviewed export SHA-256.")
+    try:
+        files = list(mount.iterdir()) if not mount.is_symlink() and mount.is_dir() else []
+        if len(files) != 1 or files[0].suffix.lower() != ".mp4" or files[0].is_symlink() or not files[0].is_file():
+            raise CaptureRejected("Mount exactly one regular stitched MP4 in a dedicated directory.")
+        if sha256_file(files[0]) != expected_sha256:
+            raise CaptureRejected("Reviewed export SHA-256 mismatch. Check the approved version before decoding.")
+        return files[0]
+    except OSError:
+        raise CaptureRejected("Cannot read the reviewed export mount.") from None

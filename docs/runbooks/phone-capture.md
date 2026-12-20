@@ -1,7 +1,7 @@
 # Phone capture runbook
 
 - **Status:** active
-- **Last updated:** 2026-12-16 (which capture path to use), 2026-12-15 (completed C3 B comparison), 2026-12-14 (separate verification record for the frozen chain), 2026-12-12 (§10: a coverage setting for `living_room`, ADR-048 C3 B, built and not run: the setting, why 0.005, its price and its rollback, and how to read the run with the drive breakdown; after review: the render check's hole result restated, and what the breakdown's `verified` and `caveats` say); 2026-12-07 (§10: the re-localisation reading after ADR-041: the control's miss keeps the error from being put on the photos alone); 2026-12-05 (§6: COLMAP starts from an empty result, the folders moved by hand on 2026-12-03; §7: the exit codes of an unknown id and a missing clip, what a promotion leaves out and refuses; §10: each number with its source, the re-localisation search's start and end distances, the carried-over camera height, the claims worded as measured); 2026-12-04 (§10: the chain on Kaggle, the results of `living_room`, the camera height as measured, whether the pre-flight warnings were right); 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
+- **Last updated:** 2026-12-20 (separate flat and spherical projection checks), 2026-12-16 (which capture path to use), 2026-12-15 (completed C3 B comparison), 2026-12-14 (separate verification record for the frozen chain), 2026-12-12 (§10: a coverage setting for `living_room`, ADR-048 C3 B, built and not run: the setting, why 0.005, its price and its rollback, and how to read the run with the drive breakdown; after review: the render check's hole result restated, and what the breakdown's `verified` and `caveats` say); 2026-12-07 (§10: the re-localisation reading after ADR-041: the control's miss keeps the error from being put on the photos alone); 2026-12-05 (§6: COLMAP starts from an empty result, the folders moved by hand on 2026-12-03; §7: the exit codes of an unknown id and a missing clip, what a promotion leaves out and refuses; §10: each number with its source, the re-localisation search's start and end distances, the carried-over camera height, the claims worded as measured); 2026-12-04 (§10: the chain on Kaggle, the results of `living_room`, the camera height as measured, whether the pre-flight warnings were right); 2026-12-03 (§10: the own-place findings, four recordings of the living room; the opening paragraph); 2026-12-02 (§8: a later COLMAP model grows through every frame it links to); 2026-12-01 (§7 and §8: pre-flight warns on a portrait clip, `orientation`); 2026-11-27 (§8 and §9: the capture stage refuses a lens fit with unequal focal lengths; §9: the first rehearsal's findings; §7: format-fail sentences, the threshold source, what follows a pass)
 - **Related:** ../specs/S4-phone-capture.md (§5 guide, §6.1 scene file, §6.2 pre-flight, §6.3 lens); ADR-025; ADR-027 (memory/DECISIONS.md)
 
 **When to use this guide.** This is the working S4 dense flat path and the basis for future
@@ -203,14 +203,14 @@ what to do:
 
 | Check | Sentence (as printed) | What to do |
 |---|---|---|
-| Format, fail | "`<file>` is an Insta360 .insv file; export it to a flat .mp4 first" | export a flat `.mp4` |
+| Format, fail | "Raw .insv has no stitched projection." | Use a flat phone export here. For a spherical installation follow [S6](../specs/S6-360-footage.md#62-projection). |
 | Format, fail | "`<file>` does not open as a video; record a phone .mp4 or .mov clip" | copy the original file again, or re-record |
 | Format, fail | "`<file>` opens but no frame decodes; re-export the clip as H.264 .mp4" | re-export the clip as H.264 `.mp4` |
 | Format, fail | "`<file>` could not be read (`<error>`); check the file" | copy the original file again |
 | Format, fail (photos) | "`<folder>` is not a folder of photos; point the source at the folder" | point `path` at the folder that holds the photos |
 | Format, fail (photos) | "no readable photo in `<folder>`; use .jpg or .png files" | put `.jpg` or `.png` photos in the folder |
 | Format, warn | "the clip is N s long, under 60 s; walk the place more slowly or cover more of it" | walk more slowly |
-| Projection, fail | "equirectangular 360 footage is not supported" | use the phone's flat main lens (360 waits for S6) |
+| Projection, fail | "Ambiguous projection." | For a 2:1 flat video specify `pinhole` with matching export provenance. A confirmed sphere uses [S6 preflight](../specs/S6-360-footage.md#67-pre-flight-for-360-footage). |
 | Orientation, warn | "the frames are W × H, portrait: a portrait frame sees less to each side, so a close wall can fill it and frames stop linking; hold the phone in landscape (the capture guide)" | record again with the phone held in landscape |
 | Frame count, fail | "only N frames would be kept, under 80; record a longer, steadier clip" | record again, slower and steadier |
 | Frame count, warn | "N frames would be kept, under 150; a longer or slower walk gives a better world" | optional: a slower walk |
@@ -227,8 +227,9 @@ what to do:
 | Join, warn (several clips) | "`<clip>` shares no view with `<first clip>` or a clip joined to it; COLMAP may build a separate model for it; let each loop cover part of another's route" | record that loop again, starting at something an earlier loop showed |
 
 Thresholds (`configs/capture.yaml` under `preflight_thresholds`; a scene file may override them key by key,
-section 6): format warn under 60 s; projection fail when width ÷ height is 2:1 within 2 % (the limit
-included); orientation warn when the decoded frame is taller than wide (portrait), no number and no fail
+section 6). Width within 2% of twice the height, inclusive, requires projection evidence before
+flat preflight. A flat clip under 60 s receives a format warning. Orientation warns when the
+decoded frame is taller than wide (portrait), with no numeric threshold and no fail
 level (not checked for a photo folder); frame count warn under 150, fail under 80; sharpness warn over
 20 %, fail over 40 %; soft stretch warn over 2 s, no fail level; exposure warn when over 20 % of sampled
 frames are badly exposed, a frame being badly exposed when over 10 % of its pixels are clipped (grey level 5 or below, or 250 or above);

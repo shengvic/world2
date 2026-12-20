@@ -3856,3 +3856,116 @@ refit. The guarantee begins with the decoded crop. JPEG encoding and stitching c
 mix pixels before this point. The original media and crop files remain private
 and unredacted. Inspect the actual export and retake if the operator is visible.
 Synthetic fixtures with supplied poses establish no field result.
+
+## ADR-068 — Register translated source panoramas in one model (2026-12-20)
+
+**Context.** Twelve cuts can all come from one stationary exposure. A model with
+more images can cover fewer camera positions. The S4 image count remains appropriate
+for flat input.
+
+**Decision.** Use fixed PINHOLE calibration, the explicit pair schedule in
+[S6 §6.4](../docs/specs/S6-360-footage.md#64-poses) and zero-offset rig sensors.
+Preserve the original image keys and the camera interchange format. In automatic
+mode retry an unavailable or unsupported rig solve on the untouched matched database.
+Record the chosen mode and fallback reason.
+
+Count only the largest connected set of translated source IDs in one model. Two
+views belonging to different sources need eight distinct observed 3D tracks with
+positive depth, reprojection error ≤ 4 px and ray angles strictly between 1.5° and
+178.5° each `[estimate]`. Rank models by this count, breaking ties by COLMAP index.
+Use every scheduled source as the denominator. Show retained, posed and supported
+directions separately, together with per-view and per-yaw reprojection errors.
+
+Measure the diameter of each group with at least two posed views. Keep unscaled
+values in reconstruction units. The median spread diagnostic needs measured
+scale and two or more supported multi-view groups. The fallback limit remains
+2 cm `[estimate]`. No acceptance gate changes here.
+
+**Consequences.** Weak tracks can undercount real motion. Restricting pitch and
+yaw pairs saves work but can miss a strong turn. Test the field layout, translation,
+sufficient multi-view coverage and scale under Q11 before making installation claims.
+
+## ADR-069 — Check motion and withhold the taped reference (2026-12-20)
+
+**Context.** On synthetic video every neighbouring pair linked on both a walk and
+a stationary pan. Image displacement alone gives the wrong answer on a turn.
+The S4 proxy also has a 1.5 m default height. That prior cannot count as a measurement
+of a new walk. A deliberately wrong tape value must stay visible as a miss.
+
+**Decision for synthetic verification.** Apply [S6 §6.7](../docs/specs/S6-360-footage.md#67-pre-flight-for-360-footage)
+before mapping. Use the same sample schedule as extraction. Measure resolution from
+the panorama and angular field, masked fraction over every requested cut and image
+quality on supported level pixels. Compare thresholds before rounding. At least 30
+geometrically verified SIFT correspondences from at least two level directions must
+link a pair. Fit a common rotation of their unit bearings. The median angular residual
+must reach 1.5° to count a translated pair. Prefer the same yaw, then adjacent cuts.
+Apply the S4 turn-share limits to pairs without demonstrated translation. Missing
+motion, resolution and mask failures block spherical capture even in report mode.
+Record the actual support after sparse mapping under ADR-068.
+
+Use the S4 floor transform and the ratio of an explicit measured height to median
+recovered height. Bind scale evidence to the capture manifest and produced program.
+In evaluation, read full-resolution pixel marks from registered panorama IDs,
+reject masked marks and triangulate each endpoint independently. Require distinct
+centres over 2 cm apart, rays separated from parallel or antiparallel by at least
+1.5°, positive depths and reprojection within 2 px for every observation. Compare
+the length in world coordinates with the independent tape. Missing height, units,
+positive tape value or valid triangulation leaves the result pending. Retain a
+relative error over 10% as a miss.
+
+For each opening require a passing scale comparison, verified poses, visibility
+of both edges, grid and route evidence, and width error at most 2 cm. The smaller
+of the model and tape widths less uncertainty must strictly exceed the effective
+width required at that grid alignment. An unverified independent fallback cannot
+support an opening. Report simulation evidence only.
+
+**Consequences.** These are engineering estimates. Very slow motion and short
+baselines can leave a good walk unresolved. A 2 cm baseline could itself be
+explained by the proposed fallback spread. The tests cannot settle field accuracy,
+certify physical passage, amend flat gates or replace owner authorization.
+
+
+## ADR-070 — Isolate the S6 capture rehearsal (2026-12-20)
+
+**Context.** The ordinary capture stage accepts local paths or registry IDs,
+records its configuration before execution and can consume an existing dataset.
+The private worker has no shared drive. The owner approved synthetic CPU fixtures.
+
+**Decision.** Verify a dedicated one-file mount against a separate export record
+before decode. Recheck a temporary copy under a neutral filename to protect native
+decoder diagnostics and detect replacement. Save the original and export digests
+and sanitized configuration in the private capture manifest on every stage outcome.
+Use a dedicated CPU script with a single pinned source dataset, generate the fixture
+on the worker and invoke capture alone. Use the same stage and geometry gates as a
+local capture. Publish only aggregate synthetic results.
+
+**Consequences.** The copy costs one export's worth of scratch space and an extra
+digest pass. Synthetic results can verify plumbing and geometry. Q11, an inspected
+registered export for S6-A9 and field measurements still require owner action.
+
+
+## ADR-071 — Check rotation, retained panoramas and the source of metric scale (2026-12-20)
+
+**Context.** In a synthetic room with the same texture on all walls, a stationary
+90° turn produced a 5.53° residual. The fallback solver then credited both positions.
+Another fixture passed motion on five blurred panoramas that extraction discarded.
+The flat camera-height default and a replaced sparse cloud could each support an
+incorrect scale result.
+
+**Decision.** Match across the level ring and compare the local rotation fit with
+the best supported cyclic shift. A valid rotation on either assignment vetoes
+translation. Use the same full-resolution sharpness and mask decisions as the
+extractor. Preserve gaps between samples. Stop if the retained count cannot meet
+the configured registration fraction or supply two positions.
+
+Verify the view index, cameras and sparse cloud against the solved capture manifest
+before consuming that geometry. Require an explicit height for a spherical fit and
+record its provenance. Older proxies without this evidence need a fresh fit.
+Clear the previous scale result at evaluation start and write the private check
+only for a spherical capture. A rejected registered sphere leaves its evidence in
+the local workspace. Preserve S4 product ingest records under ADR-020.
+
+**Consequences.** The second fit checks additional view pairs and can reject small
+steps in ambiguous rooms. It recovered a 0.019° residual on the 90° turn. The added
+digest check reads the sparse file before use. Neither the synthetic tests nor the
+field estimates change the scope of the pending owner reviews.

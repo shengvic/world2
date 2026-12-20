@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-20 (private S6 CPU rehearsal), 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## Review a completed run on a busy Mac
@@ -36,6 +36,48 @@ at 256 × 192 and 12 fps. The CLI can also save the job log. Keep these outputs 
 object edits or the S5-A10 device measurement, use the [viewer](viewer.md). Its WebGL renderer
 runs on the browser's device. Streaming an interactive view would require a separate remote
 rendering service. Preserve the M1 Pro and regular Chrome as the S5-A10 reference.
+
+## S6 capture rehearsal
+
+Sprint 3 uses private CPU compute for synthetic inputs only. For a field export,
+keep [Q11](../05-prd.md) and [S6 §6.9](../specs/S6-360-footage.md#69-rehearsal)
+open until the owner reviews every direction, approves the particular transfer
+and authorizes computation. The shared registry stays authoritative and read-only.
+If only derived files may travel, keep the raw export local and agree on a separate
+preparation route. A synthetic rehearsal grants no field permissions.
+
+1. Run `uv run pytest tests/test_s6_rig.py tests/test_s6_geometry.py tests/test_s6_rehearsal.py`.
+   Use `world2.kaggle.rehearsal.rehearsal_metadata(kernel, dataset)` for the
+   dedicated synthetic script. Both references start with `<owner>/world2-s6-`.
+   Pin a positive numeric dataset version. Screen the exact source inventory and
+   test selection, verify private visibility and match the downloaded checksums.
+   Mount only that code archive. Leave the benchmark, models, other kernels and
+   accelerators out. Use the network for pinned package installation only.
+2. Generate a synthetic stitched MP4 inside an empty private temporary directory
+   on the worker. Keep the export record separate. For a future authorized
+   registered export, take both digests from the local review record. Never
+   approve bytes by hashing a received file on the worker. Allow temporary space
+   for a verified copy, the cut frames, masks and sparse mapper.
+3. Call `world2.stages.rehearse_capture(mount, provenance, Workspace(scratch))`
+   in a fresh private scratch directory. `mount` is a directory containing one
+   regular MP4. The export must match before decoding, including after staging.
+   `provenance` contains the projection, original and export SHA-256 values and
+   a neutral description as in [§6.1](../specs/S6-360-footage.md#61-scene-file).
+   Only the digests and a generic note enter the private capture record. The
+   defaults use 120 source samples at most, 12 cuts at 960 px, a 35° nadir
+   exclusion, enforced preflight and automatic rig selection. Optional `views`
+   and `mask` take validated `ViewLayout` and `MaskSettings` objects. Freeze
+   them before the run. Stop after capture.
+4. Inspect `artifacts/capture/rehearsal/manifest.json` and `metrics.json`.
+   Require `done`, the expected commit, both identities and no upstream inputs.
+   Check the hashes of `views.json`, `cameras.json` and `points.npz` and call
+   `read_views(..., export=clip)` before scoring. Compare sampled, retained and
+   registered counts, support by original frame, yaw errors including the seam,
+   centre spread and units, mask stability, fallback reason and COLMAP time.
+   A stable cone alone cannot validate an operator sector on a stabilized walk.
+   Retain receipts, manifests and logs privately under `out/`. Publish only
+   aggregate synthetic measurements. Remove temporary frames on worker exit.
+   Do not promote the capture or submit any dependent stages.
 
 ## 0. Prerequisites
 

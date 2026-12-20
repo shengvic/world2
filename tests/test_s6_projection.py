@@ -118,16 +118,18 @@ def test_projection_precedes_flat_ingest(
             source["projection"] = FLAT
         if mode == "stale":
             source["provenance"]["export_sha256"] = "f" * 64
-    check = _capture_check(tmp_path, source, 0 if mode == "known" else 1)
+    check = _capture_check(tmp_path, source, 1)
     if mode == "known":
-        assert check["projection"] == SPHERE and check["status"] == "warn"
-        assert all(c["status"] == "not_checked" for c in check["checks"][2:])
+        assert check["projection"] == SPHERE and check["status"] == "fail"
+        assert check["checks"][1]["status"] == "pass"
+        assert check["checks"][2]["name"] == "view_resolution" and check["checks"][2]["value"] == 32
+        assert check["checks"][2]["status"] == "fail"
     else:
         assert check["status"] == "fail"
         reason = next(c["sentence"] for c in check["checks"] if c["status"] == "fail")
         assert ("stitched" if mode == "insv" else "projection") in reason
     out = tmp_path / "artifacts/capture/s"
-    with pytest.raises(CaptureRejected, match="poses" if mode == "known" else "stitched|projection"):
+    with pytest.raises(CaptureRejected, match="poses|resolution" if mode == "known" else "stitched|projection"):
         _stage(tmp_path, source)
     assert not (out / "frames").exists() and not (out / "cameras.json").exists()
     assert json.loads((out / "manifest.json").read_text())["status"] == "failed"
@@ -154,7 +156,7 @@ def test_reads_container_projection_before_accepting_flat_provenance(tmp_path: P
         check=True,
     )
     src = {"kind": "video", "path": str(tagged)}
-    assert _capture_check(tmp_path, src, 0)["projection"] == SPHERE
+    assert _capture_check(tmp_path, src, 1)["projection"] == SPHERE  # low-resolution export
     flat = dict(src, projection=FLAT, provenance=_record(tagged, FLAT))
     assert _capture_check(tmp_path, flat, 1)["status"] == "fail"
     with pytest.raises(CaptureRejected, match="projection"):
@@ -318,3 +320,25 @@ def test_failed_replacement_cannot_supply_old_flat_frames(
     with pytest.raises(FileNotFoundError, match="capture"):
         ctx.input("capture")
     assert _stage(tmp_path, src)["n_frames"] == 4 and ctx.input("capture") == folder
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_rejected_sphere_keeps_registry_read_only(
+    tmp_path: Path, wide: Path, monkeypatch: pytest.MonkeyPatch, stale: bool
+) -> None:
+    from world2.capture import sli_sources as sli
+
+    root = tmp_path / "registry"
+    clip = root / "sources/sli-data/DCIM/Camera01/clip.mp4"
+    clip.parent.mkdir(parents=True)
+    clip.write_bytes(wide.read_bytes())
+    sli.scan(root)
+    monkeypatch.setenv("SLI_DATA_ROOT", str(root))
+    record = _record(clip, SPHERE)
+    if stale:
+        record["export_sha256"] = "a" * 64
+    before = {p: sha256_file(p) for p in root.rglob("*") if p.is_file()}
+    with pytest.raises(CaptureRejected):
+        _stage(tmp_path, dict(kind="video", capture="clip", projection="auto", provenance=record))
+    assert json.loads((tmp_path / "artifacts/capture/s/manifest.json").read_text())["status"] == "failed"
+    assert {p: sha256_file(p) for p in root.rglob("*") if p.is_file()} == before

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from world2.capture.panorama import MaskSettings, ViewLayout
+
 if TYPE_CHECKING:
     from world2.capture.projection import ProjectionProvenance
 
@@ -40,6 +42,9 @@ class CaptureSettings:
     target_frames: int = 120
     max_side: int = 1024
     projection: str = "auto"
+    views: ViewLayout = field(default_factory=ViewLayout)
+    mask: MaskSettings = field(default_factory=MaskSettings)
+    rig: str = "auto"
     provenance: ProjectionProvenance | None = None
 
 
@@ -81,6 +86,9 @@ def capture_settings(cfg: dict[str, Any]) -> CaptureSettings:
     return CaptureSettings(
         projection=src.get("projection", "auto"),
         provenance=provenance,
+        views=ViewLayout.model_validate(src.get("views", {})),
+        mask=MaskSettings.model_validate(src.get("mask", {})),
+        rig=_choice("rig", src.get("rig", "auto"), ("auto", "rig", "independent")),
         min_sharpness=float(src.get("min_sharpness", d.min_sharpness)),
         camera_model=_choice("camera_model", src.get("camera_model", d.camera_model), CAMERA_MODELS),
         undistort=_undistort(src.get("undistort", d.undistort)),

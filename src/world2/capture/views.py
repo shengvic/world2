@@ -15,11 +15,14 @@ import cv2
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from world2.capture.ingest import frame_sharpness
 from world2.capture.panorama import CutView, MaskSettings, ViewLayout, cut_views
 from world2.capture.projection import SHA256, inspect_projection
 from world2.capture.settings import CaptureRejected, capture_settings
 from world2.capture.source import resolve_capture_sources
 from world2.common.io import save_json_strict, sha256_bytes, sha256_file, sha256_json
+
+SOLVED_FILES = ("views.json", "cameras.json", "points.npz")
 
 Digest = Annotated[str, Field(pattern=SHA256)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
@@ -43,8 +46,15 @@ class ViewSource(_Record):
     @property
     def sampled(self) -> tuple[int, ...]:
         """The first frame in each equal interval. Freeze at most target_frames unique parents."""
-        count = min(self.frame_count, self.target_frames)
-        return tuple(i * self.frame_count // count for i in range(count))
+        return sampled_indices(self.frame_count, self.target_frames)
+
+
+def sampled_indices(frame_count: int, target_frames: int) -> tuple[int, ...]:
+    """Freeze the preflight and extraction schedule before any frame is filtered."""
+    count = min(frame_count, target_frames)
+    if count <= 0:
+        raise CaptureRejected("Need a readable video and a positive target_frames.")
+    return tuple(i * frame_count // count for i in range(count))
 
 
 class Panorama(_Record):
@@ -80,7 +90,7 @@ class Skipped(_Record):
     masked_frac: Fraction | None
 
 
-def _drop(fraction: float, mask: MaskSettings) -> bool:
+def drop_view(fraction: float, mask: MaskSettings) -> bool:
     return fraction == 1 or fraction > mask.skip_view_above
 
 
@@ -134,14 +144,16 @@ class ViewIndex(_Record):
                 if row := self.frames.get(name):
                     if (row.panorama, row.view, row.yaw_deg, row.pitch_deg) != (f"p{sample:06d}", i, yaw, pitch):
                         raise ValueError(f"Unexpected parent or direction for {name}")
-                    if _drop(row.masked_frac, self.mask):
+                    if drop_view(row.masked_frac, self.mask):
                         raise ValueError(f"Excessive masked fraction for {name}")
                     kept = True
                 elif skip := self.skipped.get(name):
                     if skip.reason == "blurred":
                         if p.status != "blurred" or skip.masked_frac is not None:
                             raise ValueError(f"Unexpected blurred view {name}")
-                    elif p.status == "blurred" or skip.masked_frac is None or not _drop(skip.masked_frac, self.mask):
+                    elif (
+                        p.status == "blurred" or skip.masked_frac is None or not drop_view(skip.masked_frac, self.mask)
+                    ):
                         raise ValueError(f"Incorrect mask skip for {name}")
                 else:
                     raise ValueError(f"Missing direction {name}")
@@ -239,6 +251,8 @@ def capture_views(capture: Path, *, projection: str = "auto") -> ViewIndex | Non
     path = capture / "views.json"
     manifest = capture / "manifest.json"
     record = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
+    diagnostics = record.get("diagnostics") or {}
+    metrics = record.get("metrics") or {}
     config = record.get("config") or {}
     source = config.get("source") or {}
     provenance = source.get("provenance") or {}
@@ -248,18 +262,36 @@ def capture_views(capture: Path, *, projection: str = "auto") -> ViewIndex | Non
         provenance.get("projection"),
         record.get("projection"),
         config.get("projection"),
-        (record.get("metrics") or {}).get("projection"),
+        metrics.get("projection"),
     }
     if not declarations <= {None, "auto", "pinhole", "equirectangular"}:
         raise ValueError("Unknown capture projection")
     if path.is_symlink():
         raise ValueError("Expected a local views.json")
     if not path.exists():
-        if "equirectangular" in declarations or (capture / "frames/masks").exists():
+        if "equirectangular" in declarations or "spherical_files" in diagnostics or (capture / "frames/masks").exists():
             raise ValueError("Missing views.json for spherical capture")
         return None
     if "pinhole" in declarations or not path.is_file():
         raise ValueError("Capture projection disagrees with views.json")
+    # A new export and a supplied-pose fixture have no solver record. Once solved, the
+    # points that establish the floor are as much a part of the solution as the cameras.
+    if (
+        "spherical_files" in diagnostics
+        or "registration" in diagnostics
+        or metrics.get("pose_source") == "colmap"
+        or "rig" in metrics
+    ):
+        expected = diagnostics.get("spherical_files")
+        for name in SOLVED_FILES:
+            item = capture / name
+            if (
+                not isinstance(expected, dict)
+                or item.is_symlink()
+                or not item.is_file()
+                or sha256_file(item) != expected.get(name)
+            ):
+                raise ValueError(f"The solved {name} is missing or has changed since registration.")
     index = read_views(path)
     if provenance.get("export_sha256", index.source.export_sha256) != index.source.export_sha256:
         raise ValueError("Export identity disagrees with views.json")
@@ -341,8 +373,7 @@ def _video(cfg: dict[str, Any]) -> Iterator[tuple[Path, cv2.VideoCapture, ViewSo
         raise CaptureRejected("Expected a confirmed equirectangular MP4. Use flat capture for pinhole video.")
     if proof.provenance is None:
         raise CaptureRejected("For an export record, add source.provenance with original and export SHA-256 digests.")
-    layout = ViewLayout.model_validate(src.get("views", {}))
-    mask = MaskSettings.model_validate(src.get("mask", {}))
+    layout, mask = settings.views, settings.mask
     cap = cv2.VideoCapture(str(path))
     try:
         if not cap.isOpened():
@@ -416,9 +447,7 @@ def _extract(
         if not ok or pano is None or pano.shape[:2] != (source.height, source.width):
             raise CaptureRejected(f"Invalid panorama at frame {frame}. Check dimensions and decoder.")
         sample = sampled[frame]
-        gray = cv2.cvtColor(pano, cv2.COLOR_BGR2GRAY)
-        sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-        if sharp < source.min_sharpness:
+        if frame_sharpness(pano) < source.min_sharpness:
             for i, _ in enumerate(layout.angles()):
                 skipped[_name(sample, i)] = Skipped(reason="blurred", masked_frac=None)
             panoramas.append(Panorama(frame_index=frame, status="blurred"))
@@ -426,7 +455,7 @@ def _extract(
         before = len(frames)
         for i, view in enumerate(cut_views(pano, layout, mask)):
             name = _name(sample, i)
-            if _drop(view.masked_frac, mask):
+            if drop_view(view.masked_frac, mask):
                 skipped[name] = Skipped(reason="masked", masked_frac=view.masked_frac)
             else:
                 frames[name] = _frame(root, name, view, sample, i)

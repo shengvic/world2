@@ -3643,3 +3643,123 @@ and keep the new PLY review pending.
   revised source. The original reference values and tolerances stayed in place.
 - Next planned work is Sprint 3 on synthetic shared poses, translation and
   independent scale. Real footage remains subject to Q11.
+
+## 2026-12-20 — S6 Sprint 3 shared poses and registration
+
+- Added the fixed rig and independent CPU solve, explicit view pairs and translated
+  source counting (ADR-068). The mapper receives masked images without supplied poses.
+- The first real rig attempt exposed stale frame IDs during database conversion.
+  Writing the new frames before assigning images fixed it. On a synthetic 5 × 4 m
+  room pycolmap 4.2.1 then registered all eight positions and 72 views. After one
+  similarity alignment for evaluation, the largest position error was 0.37 mm
+  (rounded up) and the largest orientation error was 0.013°. All centres within
+  each group agreed to less than 1e-10 reconstruction units.
+- A simulated unavailable rig API exercised actual independent recovery. Eight
+  positions registered and metric spread remained pending. A stationary spin had
+  no supported model. 57 targeted checks passed including 108/120 and 107/120,
+  the competing-model case, identity changes, masks, flat capture and torch isolation.
+- Synthetic work only. Field selection and measurements, PLY review and SimRoom
+  silhouette approval remain pending.
+
+## 2026-12-20 — S6 Sprint 3 motion and independent scale
+
+- Connected verified spherical sources to preflight and capture (ADR-069).
+  The initial tests reproduced the former projection-only warning for a 639 px
+  view. It now fails with retake instructions. The 640 and 960 px limits produce
+  a warning and a pass respectively. All seven neighbouring pairs linked on both
+  the seeded walk and the turn. After fitting rotation, residuals were 5.62–9.98°
+  on the walk and under 0.06° on the turn. Only the walk passed.
+- A fresh CPU solve on the 3840 × 1920 fixture recovered all 72 poses across eight
+  positions. Sparse floor alignment with 1.4 m camera height gave 1.00759 m for
+  a withheld metre. The same marks missed an intentionally wrong 2 m reference
+  by 49.62%. A separate OpenCV triangulation on the 1280 px fixture recovered
+  1.00746 m. Both inputs were synthetic.
+- Proxy and evaluation fixtures checked missing scale, program changes, masked
+  endpoints, tiny baselines, wrong units, excessive independent spread and
+  unresolved simulated openings. Keep measured height explicit on spherical
+  scenes. ADR-069 sets no public acceptance gate.
+- 181 targeted tests passed. Synthetic inputs exercising two flat video configs
+  with supplied poses and three fetched-scene configs retained all 36 frame
+  hashes, camera files, metadata and normalized preflight outputs from 31840ad.
+  The isolated SimRoom CPU pipeline passed. No field upload or review decision.
+
+## 2026-12-20 — S6 Sprint 3 private capture boundary
+
+- Five failing rehearsal tests exposed the missing verified mount, private CPU
+  metadata and capture-only entry point. The local synthetic worker recovered
+  eight translated source panoramas with no registry, benchmark or other stage.
+  Bad input, decode errors and replacement before decoding have regression tests.
+- ADR-070 records the private manifest and scratch copy. A separate run of
+  `make check` on the preceding geometry tree passed 1,894 tests. Fresh SimRoom
+  CPU artifacts matched the existing 64 frames and all 209 object-frame
+  comparisons. S6-A8 is checked. The PLY and SimRoom reviews remain pending.
+
+## 2026-12-20 — S6 Sprint 3 synthetic evidence
+
+- [Private CPU rehearsal](../docs/results/s6-sprint3.md) v1 ran the 47-file
+  package from `90fcaadb3b47`. All 27 tests passed. The worker generated the
+  synthetic video, posed 96/96 views on 8/8 supported source panoramas and
+  stopped after capture. No real media, registry, accelerator or downstream job.
+- The fixed rig had 0.3380 px model reprojection error and 0.3660 px mean
+  per-view error at the wrap. COLMAP took 400.44 s. Maximum position error
+  was 0.105 mm after one global alignment. An independent fit corrected the
+  sign ambiguity of a planar path by requiring a proper rotation. It matched
+  the native calculation. The similarity was used only to assess pose accuracy.
+- A measured synthetic height of 1.40 m produced 0.997454 m on the withheld
+  metre. Independent OpenCV triangulation agreed to six decimals. Changing the
+  reference to 2 m left the estimate fixed and produced a miss. With 4 px
+  perturbations, 131/300 checks stayed pending and 16 estimates missed by
+  more than 20 mm. The synthetic result cannot qualify an opening in the field.
+- The downloaded script, source, receipt, outputs and test inventory matched.
+  All 30 altered receipts were rejected. Checks on the measured revision passed
+  1,900 tests, 1,650 in the fast suite in 84.75 s, and the isolated CPU pipeline.
+  Synthetic parity held for the five flat configurations and SimRoom.
+- Keep the six-hour estimate provisional. The six matching phone stages project
+  to 3.17 or 6.42 h at 1,440 views under the two stated assumptions. Q11, the
+  registered rehearsal and physical measurements remain open. No change to
+  the archived results, PLY review or SimRoom decision.
+
+## 2026-12-20 — S6 Sprint 3 review corrections
+
+- Reproduced all six review findings. A turn in a room with repeated wall
+  textures reached the independent fallback. It wrongly accepted 2/2 positions.
+  The revised preflight stopped the same video before mapping. The residual
+  fell from 5.53° to 0.019° (ADR-071).
+- Compared 96 stationary turns with 96 real steps in the synthetic room. The
+  old check credited 64 turns. Taking the best match separately for each
+  direction still credited nine. Comparing against one shift across the
+  ring credited zero and retained all 96 steps. A separate 96 pairs with
+  mixed pitch, roll and yaw also separated all turns from moving controls.
+- Preflight now uses the same full-frame blur cutoff as extraction. It
+  reports the attainable registration fraction and leaves gaps in the
+  motion sequence. Rejected spherical inputs leave a test registry intact.
+- Verify all three registered files, including the point cloud. A missing
+  measurement stays pending even for mounted inputs with no local scene
+  file. An explicit 1.5 m measurement is distinct from the S4 default.
+  Flat evaluation keeps its optional scale key and clears stale results.
+- The 16 focused checks passed locally. The v1 receipt still covers
+  `90fcaadb3b47`. Repeat the authorized synthetic capture on private CPU
+  with the revised code. Both owner reviews remain pending.
+
+## 2026-12-20 — Sprint 3 revised private CPU rehearsal
+
+- [v2 on Kaggle](../docs/results/s6-sprint3.md) used the 47-file archive from
+  `23def16f3b14`, byte-identical to the locally tested package. All 34 selected
+  tests passed. The downloaded script matched the private CPU submission.
+  Only synthetic capture ran. The verifier rejected 35 modified records.
+- One fixed rig recovered 8/8 source positions, 96/96 cut views and 91,631 points.
+  All seven neighbouring steps had translated support. The mean reprojection
+  error was 0.3380 px. The maximum position and orientation errors after one
+  global alignment were 0.104 mm and 0.0027°. COLMAP took 423.27 seconds.
+- The withheld metre measured 1.000064 m from the independent 1.40 m height.
+  The two Kaggle runs used identical cut views and masks. Their sparse solves
+  differed by 2.61 mm on the length check. This is variation across solves.
+  Attributing the difference to preflight would require a controlled study.
+- The same reference passed on 26/28 camera pairs. Two had a minimum ray angle
+  of 1.16° and stayed pending. A separate local run of the published example
+  gave 0.99990 m with the same pending pairs. Perturbing the marks by up to
+  4 px left 131 of 300 trials pending and 11 measured errors over 20 mm.
+- The revised source passed 1,915 CPU tests, 1,658 fast tests in 79.08 s
+  and the isolated end-to-end run. The five flat configurations and 64-frame
+  SimRoom comparison matched. The PLY and silhouette reviews stay pending.
+  The field walk, real openings and the installation still require Q11.
