@@ -320,3 +320,25 @@ def test_failed_replacement_cannot_supply_old_flat_frames(
     with pytest.raises(FileNotFoundError, match="capture"):
         ctx.input("capture")
     assert _stage(tmp_path, src)["n_frames"] == 4 and ctx.input("capture") == folder
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_rejected_sphere_keeps_registry_read_only(
+    tmp_path: Path, wide: Path, monkeypatch: pytest.MonkeyPatch, stale: bool
+) -> None:
+    from world2.capture import sli_sources as sli
+
+    root = tmp_path / "registry"
+    clip = root / "sources/sli-data/DCIM/Camera01/clip.mp4"
+    clip.parent.mkdir(parents=True)
+    clip.write_bytes(wide.read_bytes())
+    sli.scan(root)
+    monkeypatch.setenv("SLI_DATA_ROOT", str(root))
+    record = _record(clip, SPHERE)
+    if stale:
+        record["export_sha256"] = "a" * 64
+    before = {p: sha256_file(p) for p in root.rglob("*") if p.is_file()}
+    with pytest.raises(CaptureRejected):
+        _stage(tmp_path, dict(kind="video", capture="clip", projection="auto", provenance=record))
+    assert json.loads((tmp_path / "artifacts/capture/s/manifest.json").read_text())["status"] == "failed"
+    assert {p: sha256_file(p) for p in root.rglob("*") if p.is_file()} == before

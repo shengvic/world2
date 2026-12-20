@@ -2,7 +2,7 @@
 
 > **For agentic workers** — Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` on authorized implementation. Steps are checkboxes.
 
-**Status** — Sprints 1 and 2 verified on synthetic fixtures. [Sprint 2 T4 measurements](../../results/s6-sprint2.md) cover supplied poses. [Sprint 3](../../results/s6-sprint3.md) passed on synthetic inputs. Field rehearsal and Sprint 4 remain open. **Last updated** — 2026-12-20 (ADR-066 through ADR-070). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
+**Status** — Sprints 1 and 2 verified on synthetic fixtures. [Sprint 2 T4 measurements](../../results/s6-sprint2.md) cover supplied poses. [Sprint 3](../../results/s6-sprint3.md) passed on synthetic inputs. Field rehearsal and Sprint 4 remain open. **Last updated** — 2026-12-20 (ADR-066 through ADR-071). **Related** — [Sprint overview, compute and completion rules](2026-12-16-capture-sprints.md)
 
 **Goal** — Install one measured zone internally for the project owner, preserving flat outputs. Under [ADR-054](../../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16) the zone is the living room. The [complex-zone claim](../../05-prd.md#proposed-zone-definitions) is untested.
 

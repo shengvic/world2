@@ -331,6 +331,10 @@ known rotation and zero offset. Check centres and relative rotations again after
   Keep retained, posed and supported directions separate. Report each view’s mean
   reprojection residual and the unweighted mean of observed views by yaw. Missing
   observations are unknown. Coverage still needs separate inspection.
+- Bind the solved `views.json`, `cameras.json` and `points.npz` to the capture manifest
+  by SHA-256. Check all three before consuming solved spherical geometry. A different
+  sparse floor invalidates the solution even when the camera names agree. Keep failures
+  and diagnostic records local when reading a registered sphere (ADR-071).
 - Spread is the maximum distance between any two solved camera centres in a source.
   Record how many sources have at least two poses. Report the median of these diameters
   in reconstruction units, and in metres only with measured scale. The fallback diagnostic
@@ -417,13 +421,19 @@ This extends `world2 capture-check` from S4 §6.2. On equirectangular input:
 
 Use `preflight` and `preflight_thresholds` in `configs/capture.yaml`. The denominator
 for masking includes discarded directions. Sharpness and exposure use valid pixels in
-the level ring. Masked pixels do not contribute features. A failed motion, mask or
-resolution check still blocks capture in report mode.
+the level ring. Masked pixels do not contribute features. Apply the same full-resolution
+blur test as extraction first. Report sampled, retained and blurred panoramas in
+`retained_panoramas`. A dropped panorama breaks both adjacent links. Stop before mapping
+if fewer than two positions remain or if the retained fraction is already below
+`min_registered_frac`. These failures and failed motion, mask or resolution checks still
+block capture in report mode.
 
 For each neighbouring pair [fit one rotation](../../src/world2/capture/spherical_motion.py)
 to the calibrated bearings of matched features. Require 30 geometrically verified
-correspondences from at least two directions. A median residual of at least 1.5°
-suggests translation. Count unmatched pairs as lacking motion evidence. Warn when
+correspondences from at least two directions. Start with like or adjacent directions.
+Repeated surfaces can give convincing matches on different walls. Also test the cyclic
+shift of the whole level ring with the most verified matches. Use the lower median
+angular residual of the valid fits. At least 1.5° suggests translation (ADR-071). Count unmatched pairs as lacking motion evidence. Warn when
 more than 10% lack links or more than 50% lack translation. Fail when more than
 80% lack translation or none show it. Warn if the last position cannot see the
 first. These cutoffs are `[estimate]` (ADR-069). The mapper must still verify the
@@ -451,7 +461,10 @@ actual source count from 3D tracks.
   source and mask. Require positive depth, reprojection within 2 px, a baseline over
   2 cm and rays at least 1.5° from parallel or antiparallel `[estimate]`. Keep marks
   and groups in the private `scale_check.json`. Reject a different capture or program.
-  A default S4 camera height cannot establish scale for S6.
+  For a spherical capture, supply the measured `proxy.camera_height_m` in the scene or
+  by an explicit override. The flat default cannot establish scale, even for a mounted
+  capture without a scene file. Refit any proxy missing measurement provenance before
+  judging scale. A flat S4 evaluation cannot inherit a previous spherical result.
 - Check the narrowest usable width of each opening used for simulated clearance against
   independent tape. The length test alone allows 0.82 m × 10 % = 8.2 cm on the example door.
   Record absolute width error per opening. The proposed **≤ 2 cm `[estimate]`** limit has

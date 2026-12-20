@@ -49,7 +49,15 @@ def _room(width: int, textures: list[np.ndarray], eye: np.ndarray, yaw: float) -
 
 
 def walk_config(
-    path: Path, *, width: int = 1280, count: int = 8, size: int = 256, spin: bool = False
+    path: Path,
+    *,
+    width: int = 1280,
+    count: int = 8,
+    size: int = 256,
+    spin: bool = False,
+    repeated: bool = False,
+    turn_deg: float | None = None,
+    blurred: tuple[int, ...] = (),
 ) -> dict[str, Any]:
     """Make a seeded MP4, its provenance and a small overlapping layout using real codec and lens geometry."""
     rng = np.random.default_rng(1907)
@@ -61,7 +69,14 @@ def walk_config(
         ]
         grey = cv2.addWeighted(cv2.addWeighted(levels[0], 0.5, levels[1], 0.5, 0), 0.8, levels[2], 0.2, 0)
         textures.append(cv2.cvtColor(grey, cv2.COLOR_GRAY2BGR))
-    write_clip(path, [_room(width, textures, *pose(i, count, spin)) for i in range(count)], 4)
+    if repeated:
+        textures = [textures[0]] * 6
+    frames = []
+    for i in range(count):
+        eye, yaw = pose(i, count, spin)
+        frame = _room(width, textures, eye, yaw if turn_deg is None else turn_deg * i)
+        frames.append(cv2.GaussianBlur(frame, (0, 0), 5.0) if i in blurred else frame)
+    write_clip(path, frames, 4)
     return {
         "source": {
             "kind": "video",

@@ -3942,3 +3942,30 @@ local capture. Publish only aggregate synthetic results.
 **Consequences.** The copy costs one export's worth of scratch space and an extra
 digest pass. Synthetic results can verify plumbing and geometry. Q11, an inspected
 registered export for S6-A9 and field measurements still require owner action.
+
+
+## ADR-071 — Check rotation, retained panoramas and the source of metric scale (2026-12-20)
+
+**Context.** In a synthetic room with the same texture on all walls, a stationary
+90° turn produced a 5.53° residual. The fallback solver then credited both positions.
+Another fixture passed motion on five blurred panoramas that extraction discarded.
+The flat camera-height default and a replaced sparse cloud could each support an
+incorrect scale result.
+
+**Decision.** Match across the level ring and compare the local rotation fit with
+the best supported cyclic shift. A valid rotation on either assignment vetoes
+translation. Use the same full-resolution sharpness and mask decisions as the
+extractor. Preserve gaps between samples. Stop if the retained count cannot meet
+the configured registration fraction or supply two positions.
+
+Verify the view index, cameras and sparse cloud against the solved capture manifest
+before consuming that geometry. Require an explicit height for a spherical fit and
+record its provenance. Older proxies without this evidence need a fresh fit.
+Clear the previous scale result at evaluation start and write the private check
+only for a spherical capture. A rejected registered sphere leaves its evidence in
+the local workspace. Preserve S4 product ingest records under ADR-020.
+
+**Consequences.** The second fit checks additional view pairs and can reject small
+steps in ambiguous rooms. It recovered a 0.019° residual on the 90° turn. The added
+digest check reads the sparse file before use. Neither the synthetic tests nor the
+field estimates change the scope of the pending owner reviews.

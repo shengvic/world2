@@ -160,9 +160,6 @@ def check_capture_length(
     assert index is not None
     if manifest.get("status") != "done" or index.source.export_sha256 != registration.get("export_sha256"):
         raise ValueError("Missing matching capture and registration evidence.")
-    for name in ("cameras.json", "views.json"):
-        if sha256_file(capture / name) != diagnostics.get("spherical_files", {}).get(name):
-            raise ValueError("The solved capture has changed since registration.")
     cameras = {c.name + ".jpg": c for c in load_cameras(capture / "cameras.json")}
 
     def marks(key: str) -> tuple[Mark, ...]:
@@ -263,7 +260,8 @@ def scene_measurements(capture: Path, proxy: Path | None, config: dict[str, Any]
     if proxy is not None:
         manifest = load_json(proxy / "manifest.json")
         saved = manifest.get("diagnostics", {}).get("height_scale")
-        if saved and manifest.get("status") == "done":
+        # Earlier proxies could promote the flat prior to a measurement. They need a fresh calibration.
+        if saved and saved.get("source") == "measured" and manifest.get("status") == "done":
             if saved["capture_sha256"] != sha256_file(capture / "manifest.json"):
                 raise ValueError("Height evidence is from another capture.")
             program = proxy / "scene_program.json"

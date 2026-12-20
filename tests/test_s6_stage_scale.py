@@ -12,11 +12,11 @@ from world2.common.budget import TimeBudget
 from world2.common.camera import load_cameras
 from world2.common.io import load_json, save_json, save_npz, sha256_file
 from world2.common.paths import Workspace
-from world2.stages import run
+from world2.stages import load_stage_config, run
 
 
-@pytest.mark.slow
-def test_proxy_scale_reaches_private_eval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def solved_scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Workspace, dict, dict]:
     from world2.proxy import planes
 
     ws = Workspace(tmp_path)
@@ -50,8 +50,6 @@ def test_proxy_scale_reaches_private_eval(tmp_path: Path, monkeypatch: pytest.Mo
         "segmenter": "synthetic",
         "n_render_views": 1,
     }
-    proxy = ws.stage_dir("proxy", "s")
-    out = ws.stage_dir("eval", "s")
     cams = {cam.name + ".jpg": cam for cam in load_cameras(cap / "cameras.json")}
 
     def marks(x: float) -> list[dict]:
@@ -75,6 +73,17 @@ def test_proxy_scale_reaches_private_eval(tmp_path: Path, monkeypatch: pytest.Mo
         "scale_check": tape,
         "opening_checks": [opening, {**opening, "name": "east", "edges_visible": False}],
     }
+    return ws, proxy_cfg, eval_cfg
+
+
+@pytest.mark.slow
+def test_proxy_scale_reaches_private_eval(solved_scene: tuple[Workspace, dict, dict]) -> None:
+    ws, proxy_cfg, eval_cfg = solved_scene
+    budget = TimeBudget.unlimited()
+    tape = eval_cfg["scale_check"]
+    opening = eval_cfg["opening_checks"][0]
+    proxy = ws.stage_dir("proxy", "s")
+    out = ws.stage_dir("eval", "s")
     unscaled = run("proxy", "s", proxy_cfg, ws, budget)
     assert unscaled["metric_scale"] == pytest.approx(1.0)
     assert run("eval", "s", eval_cfg, ws, budget)["scale_status"] == "pending"
@@ -108,3 +117,69 @@ def test_proxy_scale_reaches_private_eval(tmp_path: Path, monkeypatch: pytest.Mo
     save_json(proxy / "scene_program.json", program)
     with pytest.raises(ValueError, match=r"transform|program"):
         run("eval", "s", eval_cfg, ws, budget)
+
+
+@pytest.mark.slow
+def test_mounted_sphere_needs_measured_height(
+    tmp_path: Path, solved_scene: tuple[Workspace, dict, dict], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No matching scene file. The only evidence of a spherical walk is the capture itself.
+    ws, proxy_cfg, eval_cfg = solved_scene
+    budget = TimeBudget.unlimited()
+    mount = tmp_path / "mounted"
+    (mount / "capture").mkdir(parents=True)
+    ws.stage_dir("capture", "s").rename(mount / "capture/s")
+    monkeypatch.setenv("WORLD2_INPUT_ROOTS", str(mount))
+    (tmp_path / "proxy.yaml").write_text("metric_scale: camera_height\ncamera_height_m: 1.5\n")
+    inherited = load_stage_config("proxy", "s", configs_root=tmp_path)
+    tape = dict(eval_cfg["scale_check"], metres=0.75)
+    proxy = ws.stage_dir("proxy", "s")
+    run("proxy", "s", {**proxy_cfg, **inherited}, ws, budget)
+    assert run("eval", "s", {"scale_check": tape}, ws, budget)["scale_status"] == "pending"
+    assert "height_scale" not in load_json(proxy / "manifest.json").get("diagnostics", {})
+    # An explicit measurement can equal the default.
+    measured = load_stage_config("proxy", "s", ["camera_height_m=1.5"], tmp_path)
+    run("proxy", "s", {**proxy_cfg, **measured}, ws, budget)
+    assert run("eval", "s", {"scale_check": tape}, ws, budget)["scale_status"] == "pass"
+
+
+@pytest.mark.slow
+def test_changed_sparse_floor_rejected_before_use(solved_scene: tuple[Workspace, dict, dict]) -> None:
+    ws, proxy_cfg, eval_cfg = solved_scene
+    budget = TimeBudget.unlimited()
+    run("proxy", "s", {**proxy_cfg, "camera_height_m": 2.0}, ws, budget)
+    assert run("eval", "s", eval_cfg, ws, budget)["scale_status"] == "pass"
+    cap = ws.stage_dir("capture", "s")
+    save_npz(cap / "points.npz", xyz=np.ones((160, 3)), rgb=np.ones((160, 3)))
+    with pytest.raises(ValueError, match="registration"):
+        run("eval", "s", eval_cfg, ws, budget)
+    assert not (ws.stage_dir("eval", "s") / "scale_check.json").exists()
+    with pytest.raises(ValueError, match="registration"):
+        run("proxy", "s", proxy_cfg, ws, budget)
+    with pytest.raises(ValueError, match="registration"):
+        run("recon", "s", {"max_steps": 1, "renderer": "cpu", "backend": "cpu"}, ws, budget)
+
+
+@pytest.mark.parametrize("cfg", [{}, {"scale_check": {}}, {"opening_checks": []}])
+def test_flat_eval_ignores_spherical_measurements_and_clears_stale_results(tmp_path: Path, cfg: dict) -> None:
+    ws = Workspace(tmp_path)
+    save_json(
+        ws.stage_dir("capture", "s") / "manifest.json", {"status": "done", "config": {"source": {"kind": "video"}}}
+    )
+    out = ws.stage_dir("eval", "s")
+    save_json(out / "scale_check.json", {"length": {"status": "pass"}})
+    metrics = run("eval", "s", cfg, ws, TimeBudget.unlimited())
+    assert "scale_status" not in metrics
+    assert not (out / "scale_check.json").exists()
+
+
+@pytest.mark.slow
+def test_scale_without_height_provenance_stays_pending(solved_scene: tuple[Workspace, dict, dict]) -> None:
+    ws, proxy_cfg, eval_cfg = solved_scene
+    budget = TimeBudget.unlimited()
+    run("proxy", "s", {**proxy_cfg, "camera_height_m": 2.0}, ws, budget)
+    proxy = ws.stage_dir("proxy", "s") / "manifest.json"
+    prior = load_json(proxy)
+    prior["diagnostics"]["height_scale"].pop("source", None)
+    save_json(proxy, prior)
+    assert run("eval", "s", eval_cfg, ws, budget)["scale_status"] == "pending"

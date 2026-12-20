@@ -322,7 +322,7 @@ def _capture_sphere(ctx: StageContext, settings: CaptureSettings) -> dict[str, A
     from world2.capture.registration import summarize_groups
     from world2.capture.settings import CaptureRejected
     from world2.capture.sparse_model import SparseModel
-    from world2.capture.views import export_views
+    from world2.capture.views import SOLVED_FILES, export_views
     from world2.common.io import sha256_file
 
     src = ctx.cfg["source"]
@@ -368,9 +368,7 @@ def _capture_sphere(ctx: StageContext, settings: CaptureSettings) -> dict[str, A
         save_json(work / "frames/meta.json", {"n_frames": len(names), "names": names, "projection": "equirectangular"})
         for name in ("cameras.json", "points.npz"):
             (work / name).write_bytes((mapper / name).read_bytes())
-        ctx.diagnostics["spherical_files"] = {
-            name: sha256_file(work / name) for name in ("views.json", "cameras.json", "points.npz")
-        }
+        ctx.diagnostics["spherical_files"] = {name: sha256_file(work / name) for name in SOLVED_FILES}
         for item in work.iterdir():
             target = ctx.out / item.name
             if target.exists() or target.is_symlink():
@@ -425,10 +423,17 @@ def _capture_preflight(
     write_preflight(report, ctx.out / "preflight.json")
     ctx.diagnostics["preflight"] = report
     failed = failed_checks(report)
+    declared = settings.provenance.projection if settings.provenance else None
+    if "equirectangular" in (report.get("projection"), settings.projection, declared):
+        # S6 reads registered originals, even on rejection. Its diagnostics stay with the local run.
+        sli_root = None
     log.info("capture %s: pre-flight %s%s", ctx.scene, report["status"], f" ({', '.join(failed)})" if failed else "")
     blocked = report.get("projection") == "unresolved" or (
         report.get("projection") == "equirectangular"
-        and (pose_source != "colmap" or bool({"parallax", "view_resolution", "masked_fraction"} & set(failed)))
+        and (
+            pose_source != "colmap"
+            or bool({"parallax", "view_resolution", "masked_fraction", "retained_panoramas"} & set(failed))
+        )
     )
     if blocked or (report["status"] == "fail" and settings.preflight == "enforce"):
         params = {
@@ -828,9 +833,13 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
                 from world2.eval.scale_check import HeightScale
 
                 height = ctx.cfg.get("camera_height_m")
-                if height is not None and cam_h > 1e-3:
+                if height is not None and ctx.cfg.get("camera_height_source") != "default" and cam_h > 1e-3:
                     scale = HeightScale(height, cam_h).metres_per_unit
-                    ctx.diagnostics["height_scale"] = {"camera_height_m": height, "reconstruction_height": cam_h}
+                    ctx.diagnostics["height_scale"] = {
+                        "camera_height_m": height,
+                        "reconstruction_height": cam_h,
+                        "source": "measured",
+                    }
             elif cam_h > 1e-3:
                 scale = float(ctx.cfg.get("camera_height_m", 1.5)) / cam_h
             if scale != 1.0:
@@ -2272,6 +2281,8 @@ def stage_blocked_motion(ctx: StageContext) -> dict[str, Any]:
 def stage_eval(ctx: StageContext) -> dict[str, Any]:
     from world2.eval.report import write_report
 
+    scale_path = ctx.out / "scale_check.json"
+    scale_path.unlink(missing_ok=True)
     versions = ctx.cfg.get("kernel_versions") or {}
     private = bool((ctx.cfg.get("scene_meta") or {}).get("private", False))
     rep = write_report(ctx.ws.artifacts, ctx.scene, ctx.out, versions=dict(versions), private=private)
@@ -2285,13 +2296,15 @@ def stage_eval(ctx: StageContext) -> dict[str, Any]:
         )
     metrics: dict[str, Any] = {"stages": list(rep["stages"].keys()), "n_stages": len(rep["stages"])}
     if "scale_check" in ctx.cfg or "opening_checks" in ctx.cfg:
+        from world2.capture.views import capture_views
         from world2.common.io import save_json_strict
         from world2.eval.scale_check import scene_measurements
 
-        cap = ctx.input("capture")
-        assert cap is not None
+        cap = ctx.input("capture", required=False)
+        if cap is None or capture_views(cap) is None:
+            return metrics  # S4 also has an optional scale_check key.
         checks = scene_measurements(cap, ctx.input("proxy", required=False), ctx.cfg)
-        save_json_strict(ctx.out / "scale_check.json", checks)
+        save_json_strict(scale_path, checks)
         metrics["scale_status"] = checks["length"]["status"]
         metrics["scale_error"] = checks["length"]["scale_error"]
         metrics["unresolved_openings"] = sum(o["status"] == "unresolved" for o in checks["openings"])
@@ -3335,6 +3348,9 @@ def load_stage_config(
     p = root / f"{stage_name}.yaml"
     if p.exists():
         cfg.update(load_yaml(p))
+    # Hold the generic S4 height aside until scene values and explicit overrides have been applied.
+    # A mounted capture or a CLI-selected source may be spherical even with no local scene file.
+    prior = cfg.pop("camera_height_m", None) if stage_name == "proxy" else None
     s = root / "scene" / f"{scene}.yaml"
     if s.exists():
         scene_cfg = load_yaml(s)
@@ -3342,14 +3358,15 @@ def load_stage_config(
             source = (scene_cfg.get("capture") or {}).get("source") or {}
             provenance = source.get("provenance") or {}
             if "equirectangular" in (source.get("projection"), provenance.get("projection")):
-                # The flat default is a prior. S6 needs a measurement on this walk, set here or by override.
-                if stage_name == "proxy":
-                    cfg.pop("camera_height_m", None)
-                else:
+                prior = None
+                if stage_name == "eval":
                     cfg.setdefault("scale_check", {})
         cfg.update(scene_cfg.get(stage_name, {}))
         cfg.setdefault("scene_meta", {k: v for k, v in scene_cfg.items() if k not in REGISTRY})
-    return apply_overrides(cfg, overrides)
+    cfg = apply_overrides(cfg, overrides)
+    if prior is not None and "camera_height_m" not in cfg:
+        cfg.update(camera_height_m=prior, camera_height_source="default")
+    return cfg
 
 
 __all__ = ["REGISTRY", "StageContext", "load_json", "load_stage_config", "rehearse_capture", "run"]

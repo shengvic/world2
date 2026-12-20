@@ -355,3 +355,119 @@ def test_masked_level_features_ignore_excluded_pixels() -> None:
     assert np.all(before.xy[:, 0] >= 53)
     np.testing.assert_array_equal(before.xy, after.xy)
     np.testing.assert_array_equal(before.descriptors, after.descriptors)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("count", [6, 8])
+def test_repeated_walls_do_not_turn_a_stationary_pan_into_translation(
+    tmp_path: Path, count: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from world2.capture.settings import CaptureRejected
+    from world2.common.budget import TimeBudget
+    from world2.common.paths import Workspace
+
+    # Like directions see similar but different walls. A 90° turn crosses two 45° sensors
+    # or lands between two 60° sensors. The latter needs a consistent rotation across the ring.
+    cfg = walk_config(tmp_path / "turn.mp4", width=2560, count=2, spin=True, repeated=True, turn_deg=90)
+    views = {"size": 224, "rings": [{"pitch_deg": 0, "count": count}, {"pitch_deg": -45, "count": 4}]}
+    cfg["source"].update(views=views, min_sharpness=20)
+    ws = Workspace(tmp_path)
+    monkeypatch.setattr(
+        "world2.capture.colmap.run_colmap", lambda *a, **kw: pytest.fail("stationary turn reached COLMAP")
+    )
+    with pytest.raises(CaptureRejected, match="walk"):
+        run("capture", "stationary", dict(cfg, preflight="report"), ws, TimeBudget.unlimited())
+    cap = ws.stage_dir("capture", "stationary")
+    assert not (cap / "frames").exists()
+    motion = _check(load_json(cap / "preflight.json"), "parallax")
+    assert motion["status"] == "fail" and motion["value"]["translated_pairs"] == 0
+    assert motion["value"]["residuals_deg"][0] < 0.5
+    walk = walk_config(tmp_path / "move.mp4", width=2560, count=5, repeated=True)
+    walk["source"].update(views=views, min_sharpness=20)
+    assert _check(_cli(tmp_path / "move", walk, 0), "parallax")["value"]["translated_pairs"] == 4
+
+
+@pytest.mark.slow
+def test_motion_cannot_use_panoramas_dropped_by_extraction(tmp_path: Path) -> None:
+    from world2.capture.settings import capture_settings
+    from world2.capture.views import export_views
+
+    path = tmp_path / "soft.mp4"
+    cfg = walk_config(path, width=2560, count=5, blurred=(0, 1, 2, 3, 4))
+    cfg["source"]["min_sharpness"] = 20
+    index = export_views(cfg, tmp_path / "exports")
+    assert not index.frames and all(p.status == "blurred" for p in index.panoramas)
+    report = preflight.run_preflight(path, "video", capture_settings(cfg))
+    assert _check(report, "parallax")["value"]["translated_pairs"] == 0
+    assert report["status"] == _check(report, "parallax")["status"] == "fail"
+    assert _check(report, "sharpness")["status"] == "fail"
+    assert not _check(report, "loop")["value"]
+    assert _check(report, "retained_panoramas")["value"] == {"sampled": 5, "retained": 0, "blurred": 5}
+
+
+@pytest.mark.slow
+def test_dropped_panorama_stays_in_denominator_and_breaks_neighbour_links(tmp_path: Path) -> None:
+    from world2.capture.settings import capture_settings
+
+    path = tmp_path / "gap.mp4"
+    cfg = walk_config(path, width=2560, count=5, blurred=(2,))
+    cfg["source"]["min_sharpness"] = 20
+    report = preflight.run_preflight(path, "video", capture_settings(cfg))
+    pairs = _check(report, "parallax")["value"]
+    assert pairs["translated_pairs"] == 2
+    assert pairs["residuals_deg"][1:3] == [None, None]
+    retention = _check(report, "retained_panoramas")
+    assert retention["value"] == {"sampled": 5, "retained": 4, "blurred": 1}
+    assert report["status"] == retention["status"] == "fail"
+    cfg["min_registered_frac"] = 0.8
+    boundary = preflight.run_preflight(path, "video", capture_settings(cfg))
+    assert _check(boundary, "retained_panoramas")["status"] == "pass"
+
+
+@pytest.mark.parametrize("changed", ["views.json", "cameras.json", "points.npz"])
+def test_registration_binds_solved_geometry(tmp_path: Path, changed: str) -> None:
+    from s6_inputs import posed_export
+
+    from world2.capture.views import capture_views
+    from world2.common.io import save_json, save_npz, sha256_file
+    from world2.eval.scale_check import check_capture_length
+
+    cap = tmp_path / "capture"
+    index = posed_export(cap)
+    manifest = load_json(cap / "manifest.json")
+    assert capture_views(cap) == index  # supplied poses have no solver record
+    files = {name: sha256_file(cap / name) for name in ("views.json", "cameras.json", "points.npz")}
+    manifest.update(
+        metrics={"projection": "equirectangular", "pose_source": "colmap"},
+        diagnostics={"registration": {"export_sha256": index.source.export_sha256}, "spherical_files": files},
+    )
+    save_json(cap / "manifest.json", manifest)
+    assert capture_views(cap) == index
+    target = cap / changed
+    before = target.read_bytes()
+    if changed == "points.npz":
+        save_npz(target, xyz=np.ones((156, 3)), rgb=np.zeros((156, 3)))
+    else:
+        target.write_bytes(before + b" ")
+    with pytest.raises(ValueError, match="registration"):
+        check_capture_length(cap, {}, np.eye(4), None)
+    with pytest.raises(ValueError, match="registration"):
+        capture_views(cap)
+    target.unlink()
+    with pytest.raises(ValueError):
+        capture_views(cap)
+    copy = tmp_path / changed
+    copy.write_bytes(before)
+    target.symlink_to(copy)
+    with pytest.raises(ValueError):
+        capture_views(cap)
+    target.unlink()
+    target.write_bytes(before)
+    files.pop(changed)
+    save_json(cap / "manifest.json", manifest)
+    with pytest.raises(ValueError, match="registration"):
+        capture_views(cap)
+    manifest.pop("diagnostics")
+    save_json(cap / "manifest.json", manifest)
+    with pytest.raises(ValueError, match="registration"):
+        capture_views(cap)

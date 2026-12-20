@@ -26,7 +26,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from world2.capture.ingest import IMAGE_EXTS, frame_stride, video_frame_count
+from world2.capture.ingest import IMAGE_EXTS, frame_sharpness, frame_stride, video_frame_count
 from world2.capture.projection import VideoFormatError, inspect_projection
 from world2.capture.settings import CaptureRejected, CaptureSettings
 
@@ -111,10 +111,6 @@ def _shrink(img: np.ndarray) -> np.ndarray:
     return cv2.resize(img, (int(round(w * s)), int(round(h * s))), interpolation=cv2.INTER_AREA)
 
 
-def _sharpness(frame: np.ndarray) -> float:
-    return float(cv2.Laplacian(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var())
-
-
 class _Sample:
     """What decoding produced: per sampled frame its sharpness, its 640 px grey copy and its source index."""
 
@@ -131,7 +127,7 @@ class _Sample:
     def add(self, frame: np.ndarray, index: int) -> None:
         if self.size is None:
             self.size = (int(frame.shape[1]), int(frame.shape[0]))
-        self.sharp.append(_sharpness(frame))
+        self.sharp.append(frame_sharpness(frame))
         self.grey.append(cv2.cvtColor(_shrink(frame), cv2.COLOR_BGR2GRAY))
         self.index.append(index)
 
@@ -719,13 +715,20 @@ def _spherical_checks(path: Path, width: int, settings: CaptureSettings, th: dic
             _entry("parallax", "fail", None, motion, "Cannot analyse motion. Check the export and walk."),
         ]
     checks = list(spherical_limits(width, settings.views.fov_deg, float(np.mean(walk.masked)), th))
+    possible = walk.retained >= 2 and walk.retained / walk.sampled >= settings.min_registered_frac
+    msg = f"Extraction keeps {walk.retained} of {walk.sampled} panoramas. {walk.blurred} are blurred."
+    if not possible:
+        msg += " Too few positions can register. Check the mask and retake a sharper walk."
+    counts = {"sampled": walk.sampled, "retained": walk.retained, "blurred": walk.blurred}
+    required = {"min_registered_frac": settings.min_registered_frac, "min_positions": 2}
+    checks.append(_entry("retained_panoramas", "pass" if possible else "fail", counts, required, msg))
     if walk.sharpness:
         blurry = float(np.mean(np.asarray(walk.sharpness) < settings.min_sharpness))
         clipped = float(np.mean(np.asarray(walk.clipped) > th["exposure"]["clipped_pixel_share"]))
         checks.append(_check_sharpness(blurry, settings.min_sharpness, th["sharpness"]))
         checks.append(_check_exposure(clipped, th["exposure"]))
     else:
-        reason = "No usable level views. Include a level ring and review the mask."
+        reason = "No usable level views. Check blur, the level ring and the mask."
         checks.append(_entry("sharpness", "fail", None, th["sharpness"], reason))
     matched = [r for r in walk.residuals if r is not None]
     unlinked = 1 - len(matched) / max(len(walk.residuals), 1)

@@ -3718,3 +3718,25 @@ and keep the new PLY review pending.
   to 3.17 or 6.42 h at 1,440 views under the two stated assumptions. Q11, the
   registered rehearsal and physical measurements remain open. No change to
   the archived results, PLY review or SimRoom decision.
+
+## 2026-12-20 — S6 Sprint 3 review corrections
+
+- Reproduced all six review findings. A turn in a room with repeated wall
+  textures reached the independent fallback. It wrongly accepted 2/2 positions.
+  The revised preflight stopped the same video before mapping. The residual
+  fell from 5.53° to 0.019° (ADR-071).
+- Compared 96 stationary turns with 96 real steps in the synthetic room. The
+  old check credited 64 turns. Taking the best match separately for each
+  direction still credited nine. Comparing against one shift across the
+  ring credited zero and retained all 96 steps. A separate 96 pairs with
+  mixed pitch, roll and yaw also separated all turns from moving controls.
+- Preflight now uses the same full-frame blur cutoff as extraction. It
+  reports the attainable registration fraction and leaves gaps in the
+  motion sequence. Rejected spherical inputs leave a test registry intact.
+- Verify all three registered files, including the point cloud. A missing
+  measurement stays pending even for mounted inputs with no local scene
+  file. An explicit 1.5 m measurement is distinct from the S4 default.
+  Flat evaluation keeps its optional scale key and clears stale results.
+- The 16 focused checks passed locally. The v1 receipt still covers
+  `90fcaadb3b47`. Repeat the authorized synthetic capture on private CPU
+  with the revised code. Both owner reviews remain pending.

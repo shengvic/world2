@@ -29,6 +29,12 @@ def _resize_max_side(img: np.ndarray, max_side: int) -> np.ndarray:
     return cv2.resize(img, (int(round(w * s)), int(round(h * s))), interpolation=cv2.INTER_AREA)
 
 
+def frame_sharpness(frame: np.ndarray) -> float:
+    """Full-resolution blur statistic shared by preflight and video extraction."""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+
 def frame_stride(n_frames: int, target_frames: int) -> int:
     """Every how many frames ingest keeps one: ``n_frames`` the clip's (or the clips' summed) frame count."""
     return max(1, n_frames // max(target_frames, 1))
@@ -56,14 +62,11 @@ def _sample_video(
         ok, frame = cap.read()
         if not ok:
             break
-        if idx % stride == 0:
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-            if sharp >= min_sharpness:
-                img = _resize_max_side(frame, max_side)
-                name = f"{start + len(written):05d}"
-                cv2.imwrite(str(images / f"{name}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
-                written.append(name)
+        if idx % stride == 0 and frame_sharpness(frame) >= min_sharpness:
+            img = _resize_max_side(frame, max_side)
+            name = f"{start + len(written):05d}"
+            cv2.imwrite(str(images / f"{name}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            written.append(name)
         idx += 1
     return written
 
