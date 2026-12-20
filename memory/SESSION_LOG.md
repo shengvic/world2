@@ -3621,3 +3621,25 @@ and keep the new PLY review pending.
 - Eight of ten targeted cases failed before the changes. The first T4 result
   covers the earlier source. Repeat the synthetic T4 verification with a
   mismatched warm start as a separate control. Leave both reviews pending.
+
+## 2026-12-20 — Verify revised S6 Sprint 2 source
+
+- [Private version 2](../docs/results/s6-sprint2.md) ran `5e9e7b29cd567e623ce0768a880ba74ca2889f8e`
+  on two Tesla T4s and passed all 55 cases. Version 2 used 131.04 seconds,
+  or 0.07280 allocated GPU-hours. Both versions together used
+  0.14628 allocated GPU-hours. Verified 89 packaged files against Git,
+  all expected test IDs and the submitted script. The log matched the receipt
+  and 23 altered receipts failed verification.
+- The CUDA split, held-out scores, masked changes and restart measurements
+  matched version 1. A different split also blocked a warm start from a
+  fitted model. Local checks covered 200 randomized assignments and both
+  960 px mask configurations, including a sector crossing the panorama seam.
+- `make check` passed 1,872 cases, `make check-fast` passed 1,631 in
+  75.00 seconds, and the isolated Python 3.11 package passed all 52 CPU cases.
+  The fresh SimRoom CPU pipeline passed. Both owner decisions remain pending.
+- An extra run with one CPU thread changed the last digits in five existing
+  S2 comparisons. On `b844c43`, `OMP_NUM_THREADS=1` reproduced all five
+  differences. With the normal six threads the same checks passed on the
+  revised source. The original reference values and tolerances stayed in place.
+- Next planned work is Sprint 3 on synthetic shared poses, translation and
+  independent scale. Real footage remains subject to Q11.

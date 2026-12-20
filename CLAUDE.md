@@ -19,9 +19,10 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **S6 Sprint 1.** [Synthetic extraction](docs/specs/S6-360-footage.md#63-cutting-views)
   passed. `world2 cut-views` writes private crops, masks and source identities. `--verify`
   replays them.
-- **S6 Sprint 2.** The [private T4 check](docs/results/s6-sprint2.md) passed all 46 cases
-  on `996af1034327`. The 105 training and 15 validation panoramas shared no source.
-  Masked perturbations changed no trained values or scores. Poses were supplied.
+- **S6 Sprint 2.** The [private T4 check](docs/results/s6-sprint2.md) passed all 55 cases
+  on `5e9e7b29cd56`. The 105 training and 15 validation panoramas shared no source.
+  Changing excluded pixels left fitted values and scores unchanged. A different split
+  blocked reuse of checkpoints and fitted weights. Poses were supplied.
   Sprint 3 starts with synthetic shared poses and independent checks of movement
   and scale. No real walk was rehearsed. Keep field work subject to Q11.
 
