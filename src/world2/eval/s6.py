@@ -11,7 +11,15 @@ from pathlib import Path
 from statistics import median
 from typing import TYPE_CHECKING, Any, TypeGuard
 
-from world2.common.io import load_json, save_json_strict, sha256_bytes, sha256_file, sha256_json
+from world2.common.io import (
+    NONFINITE_NULLS,
+    finite_report,
+    load_json,
+    save_json_strict,
+    sha256_bytes,
+    sha256_file,
+    sha256_json,
+)
 
 if TYPE_CHECKING:
     from world2.eval.scale_check import ScaleResult
@@ -29,6 +37,7 @@ UPSTREAM: dict[str, tuple[str, ...]] = {
 }
 UPSTREAM["eval"] = tuple(UPSTREAM)
 GPU = ("recon", "proxy", "rollouts", "jepa_features", "jepa_train", "jepa_plan_eval")
+_GOAL_COUNTS = ("n_requested_goals", "n_sampled_goals", "n_completed_goals")
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _PRIVATE = re.compile(r"[/\\]|!\[|\.(?:png|jpe?g|gif|webp|mov|mp4|insv|ply|pt)\b", re.I)
 
@@ -54,6 +63,13 @@ def _manifest_hash(obj: dict[str, Any]) -> str:
     return sha256_bytes(json.dumps(obj, sort_keys=True, indent=2).encode())
 
 
+def _undefined_scalars(manifest: dict) -> list[str] | None:
+    paths = manifest.get(NONFINITE_NULLS, [])
+    if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+        return None
+    return [path for path in paths if path.startswith("metrics.")]
+
+
 def _check_chain(manifests: dict[str, dict], pending: set[str]) -> dict[str, float]:
     hashes = {k: _manifest_hash(m) for k, m in manifests.items() if k in UPSTREAM}
     capture = _map(manifests.get("capture"))
@@ -72,10 +88,19 @@ def _check_chain(manifests: dict[str, dict], pending: set[str]) -> dict[str, flo
         if stage != "capture" and m.get("spherical_capture_sha256") != hashes.get("capture"):
             pending.add("capture")
         metrics = _map(m.get("metrics"))
-        if not _digest(m.get("metrics_sha256")) or metrics.get("complete") is False:
+        if not _digest(m.get("metrics_sha256")) or metrics.get("complete") is False or _undefined_scalars(m) is None:
             pending.add("metrics")
-        # A mounted input path is private operational metadata. No path or label is ever copied into the page.
-        if _PRIVATE.search(json.dumps(metrics, ensure_ascii=False)):
+        # CLIP records its configured namespace/model. Only that exact identifier can contain a slash.
+        review = metrics
+        scorer = metrics.get("scorer")
+        if (
+            stage == "name_objects"
+            and isinstance(scorer, str)
+            and re.fullmatch(r"clip:[A-Za-z0-9_-]+/[A-Za-z0-9_-]+", scorer)
+            and scorer[5:] == _map(m.get("config")).get("clip_model")
+        ):
+            review = {k: v for k, v in metrics.items() if k != "scorer"}
+        if _PRIVATE.search(json.dumps(review, ensure_ascii=False)):
             pending.add("privacy")
         duration = metrics.get("seconds")
         if _number(duration) and duration > 0:
@@ -256,6 +281,35 @@ def _geometry(
         misses.add("scale")
 
 
+def _planning(planner: dict, proof: dict, result: dict, pending: set[str]) -> None:
+    """A rate only describes completed episodes. Keep its denominator visible even on a short rehearsal."""
+    planning = _map(proof.get("planning"))
+    rate = _map(planner.get("metrics")).get("success_rate")
+    requested, sampled, completed = (planning.get(k) for k in _GOAL_COUNTS)
+    if (
+        proof.get("metrics_verified") is not True
+        or not _count(requested)
+        or type(sampled) is not int
+        or type(completed) is not int
+        or type(planning.get("n_goals")) is not int
+        or not 0 <= completed == planning["n_goals"] <= sampled <= requested
+    ):
+        pending.add("planning")
+        return
+    result.update({k: planning[k] for k in _GOAL_COUNTS})
+    if (
+        completed == 0
+        or not _number(rate)
+        or not 0 <= rate <= 1
+        or not _number(planning.get("success_rate"))
+        or rate != planning["success_rate"]
+        or not math.isclose(rate * completed, round(rate * completed), abs_tol=1e-8)
+    ):
+        pending.add("planning")
+        return
+    result["success_rate"] = rate
+
+
 def installation_summary(manifests: dict[str, dict], scale: ScaleResult) -> dict[str, Any]:
     """Qualify the evidence for review. Neither a synthetic run nor this summary can approve a site or M1–M4."""
     pending: set[str] = set()
@@ -268,8 +322,12 @@ def installation_summary(manifests: dict[str, dict], scale: ScaleResult) -> dict
         pending.add("privacy")
     if proof.get("metrics_verified") is not True:
         pending.add("metrics")
+    synthetic = meta.get("synthetic") is True
+    basis = "fixture_durations" if synthetic else "accelerator_stages"
     hours = None
-    if not pending.intersection({"duration", "chain", "dependencies", "commit", "capture"}):
+    if synthetic and meta.get("cpu_stages") is True:
+        basis = "cpu_fixture"
+    elif not pending.intersection({"duration", "chain", "dependencies", "commit", "capture"}):
         hours = math.fsum(seconds[s] for s in GPU) / 3600
         if hours > 6:
             misses.add("gpu_hours")
@@ -277,7 +335,8 @@ def installation_summary(manifests: dict[str, dict], scale: ScaleResult) -> dict
         "schema": "world2.installation-summary/1",
         "projection": "equirectangular",
         "unmasked_only": True,
-        "synthetic": meta.get("synthetic") is True,
+        "synthetic": synthetic,
+        "timing_basis": basis,
         "field_acceptance": "pending",
         "ply_review": "pending",
         "stage_seconds": seconds,
@@ -288,14 +347,16 @@ def installation_summary(manifests: dict[str, dict], scale: ScaleResult) -> dict
     _registration(_map(manifests.get("capture")), proof, result, pending, misses)
     if proof.get("metrics_verified") is True:
         _support(manifests, proof, result, pending)
+        result["undefined_scalars"] = sum(len(_undefined_scalars(_map(manifests.get(s))) or []) for s in UPSTREAM)
     _geometry(manifests, scale, proof, result, pending, misses)
+    _planning(_map(manifests.get("jepa_plan_eval")), proof, result, pending)
     # Fixed keys only. Gate scope, thresholds and decisions remain with the existing acceptance register.
     for stage, keys in (
         ("proxy", ("mask_agreement_median",)),
         ("name_objects", ("n_named",)),
         ("rollouts", ("n_rollouts",)),
         ("jepa_train", ("improvement_at_h4",)),
-        ("jepa_plan_eval", ("pose_err_m", "success_rate")),
+        ("jepa_plan_eval", ("pose_err_m",)),
     ):
         metrics = _map(_map(manifests.get(stage)).get("metrics"))
         for key in keys:
@@ -394,10 +455,18 @@ def inspect_inputs(paths: dict[str, Path], checks: dict, sources: dict | None = 
             continue
         values = load_json(metrics)
         scalars = {k: v for k, v in values.items() if isinstance(v, (int, float, str, bool))}
-        if sha256_json(scalars) != sha256_json(manifest["metrics"]):
+        mirror = finite_report({"metrics": scalars})
+        if sha256_json(mirror["metrics"]) != sha256_json(manifest["metrics"]) or _undefined_scalars(
+            mirror
+        ) != _undefined_scalars(manifest):
             verified = False
-        if stage == "recon" and values.get("per_view") != manifest.get("diagnostics", {}).get("scored_views"):
+        if stage == "recon" and finite_report(values).get("per_view") != manifest.get("diagnostics", {}).get(
+            "scored_views"
+        ):
             verified = False
+        if stage == "jepa_plan_eval":
+            planning = _map(values.get("planning"))
+            proof["planning"] = {k: planning.get(k) for k in (*_GOAL_COUNTS, "n_goals", "success_rate")}
     proof["metrics_verified"] = verified
     # A partial chain may have usable tape evidence. Do not invent split or pose evidence.
     with suppress(KeyError, IndexError, ValueError, TypeError, OSError):
@@ -415,14 +484,18 @@ def read_length(checks: dict) -> ScaleResult:
 
 def installation_markdown(summary: dict[str, Any]) -> str:
     """Render only the output of installation_summary, never the private eval index."""
+    scope = {
+        "cpu_fixture": "Synthetic CPU rehearsal. Capture uses supplied poses and a fixture duration. No GPU was used.",
+        "fixture_durations": "Synthetic fixture. Scores and durations are test inputs.",
+        "accelerator_stages": "Private installation diagnostics.",
+    }
     lines = [
         "# Managed 360° capture",
         "",
-        "Synthetic fixture. Scores and durations are test inputs."
-        if summary["synthetic"]
-        else "Private installation diagnostics.",
+        scope[summary["timing_basis"]],
         "Image metrics use unmasked pixels only. Whole panoramas are held out together.",
         "Field acceptance and PLY review remain pending. M1–M4 require separate acceptance evidence.",
+        "Planning rates use completed goals. M4.planning requires at least 20 completed goals (ADR-043).",
         "",
         f"Evidence is **{summary['status'].replace('_', ' ')}**.",
         "Provisional targets are 90% registration, at most 2 cm median spread for independent poses, "
@@ -455,7 +528,11 @@ def installation_markdown(summary: dict[str, Any]) -> str:
         ("n_rollouts", "Rollouts"),
         ("improvement_at_h4", "Latent gain at horizon 4"),
         ("pose_err_m", "Predictor position error (m)"),
+        ("n_requested_goals", "Requested planning goals"),
+        ("n_sampled_goals", "Sampled planning goals"),
+        ("n_completed_goals", "Completed planning goals"),
         ("success_rate", "Planning success rate"),
+        ("undefined_scalars", "Undefined stage scalars recorded as null"),
         ("pose_status", "Camera pose check"),
         ("supported_multi_view_groups", "Supported multi-view panoramas"),
         ("median_spread_m", "Median centre spread (m)"),
@@ -468,6 +545,8 @@ def installation_markdown(summary: dict[str, Any]) -> str:
     ):
         value = summary.get(name)
         display = f"{value:.8g}" if _number(value) else value or "pending"
+        if name == "gpu_hours" and summary["timing_basis"] == "cpu_fixture":
+            display = "not applicable"
         lines.append(f"| {label} | {display} |")
     lines.extend(["", "| Stage | Seconds |", "|---|---:|"])
     for stage in UPSTREAM:

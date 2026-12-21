@@ -7,6 +7,7 @@ Conventions: quaternions ``wxyz``; ``scales_log`` = log of per-axis std; ``opaci
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -279,6 +280,19 @@ class GaussianSet:
         """Standard 3DGS PLY (x y z nx ny nz f_dc_* f_rest_* opacity scale_* rot_*)."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        header, body = self._ply_parts()
+        with path.open("wb") as f:
+            f.write(header)
+            f.write(body)
+
+    def ply_sha256(self) -> str:
+        """Hash the same bytes as save_ply without writing a second file."""
+        header, body = self._ply_parts()
+        digest = hashlib.sha256(header)
+        digest.update(body)
+        return digest.hexdigest()
+
+    def _ply_parts(self) -> tuple[bytes, bytes]:
         n = len(self)
         k = int(self.shN.shape[1])
         names = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2"]
@@ -306,9 +320,7 @@ class GaussianSet:
         header = ["ply", "format binary_little_endian 1.0", f"element vertex {n}"]
         header += [f"property float {nm}" for nm in names]
         header += ["end_header"]
-        with open(path, "wb") as f:
-            f.write(("\n".join(header) + "\n").encode("ascii"))
-            f.write(arr.tobytes())
+        return ("\n".join(header) + "\n").encode("ascii"), arr.tobytes()
 
     @classmethod
     def load_ply(cls, path: Path | str) -> GaussianSet:

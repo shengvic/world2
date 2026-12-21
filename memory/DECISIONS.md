@@ -3990,6 +3990,13 @@ Keep the detailed evidence private. Generate the public candidate from a fixed
 set of numbers, statuses and protocol labels. Keep the original acceptance
 register, owner reviews and S4 reports separate.
 
+Apply ADR-043 to the new spherical manifests. An undefined auxiliary score
+can be present in the raw metrics. Retain the original file hash and write
+null with its path in the manifest. Show the requested, sampled and completed
+planning counts to distinguish a short rehearsal from a gate measurement.
+Leave GPU-hours unset on CPU rehearsals. Preserve the timing boundary test
+on explicitly planted fixture durations.
+
 **Consequences.** Older stage receipts without these identities need fresh
 evidence. Rechecking a score reads its image and mask again. The synthetic
 fixture uses supplied poses and test scores. It cannot confirm provisional
@@ -4009,11 +4016,15 @@ claim from the private measurement inputs. Bind the dated decision to the
 candidate digest, including rights, retention and retry costs. Verify the
 program's file digest and normalized identity, nine manifests, generated
 aggregates, labels, S5 inventory and viewer files. Rebuild each track from
-its rollout. Validate on read without changing any active reference.
+its rollout. Reproduce each geometry file from the pinned proxy splats with
+the same cap, colour bands and local frames as S5. Validate on read without
+changing any active reference.
 
 **Consequences.** Verification needs the retained capture, metrics, calibration,
-programs and replay sources. It reads the private masks and rollout files
-again. The record cannot establish a person's identity, permissions or the
+programs and replay sources. It reads the private masks, splats and rollout
+files again. Geometry must reproduce byte for byte. Investigate differences
+in the export environment if verification fails after a transfer. The
+record cannot establish a person's identity, permissions or the
 state of an unseen area by itself. Confirm them independently. A verified
 fixture is never a field approval. Preserve the S5 bundle format, program
 v1, PRD Q11, pending owner reviews and S6b's separate promotion protocol.

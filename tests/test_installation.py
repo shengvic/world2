@@ -63,6 +63,40 @@ def test_verified_fixture_preserves_omissions_and_effort(site: Path) -> None:
     assert not result.field_approved and not result.physical_clearance
 
 
+def test_valid_capped_replay(candidate: Path, dist: Path) -> None:
+    from world2.common.paths import Workspace
+    from world2.viewer.bundle import export_bundle
+
+    replay = candidate / "replay"
+    replay.rename(candidate / "full")
+    export_bundle(SCENE, Workspace(candidate), replay, viewer_dist=dist, max_gaussians=4000, media=False, rollouts=1)
+    bundle = load_json(replay / "bundle.json")
+    assert bundle["splat"]["count"] == 4000 < bundle["splat"]["source_count"]
+    record = load_json(candidate / "revision.json")
+    record["artifacts"]["bundle_sha256"] = sha256_file(replay / "bundle.json")
+    bind_review(record)
+    result = check(candidate, record)
+    assert result.ok and result.replays == 1
+
+
+@pytest.mark.slow
+def test_cpu_stages_feed_the_handoff(tmp_path: Path, dist: Path) -> None:
+    """Exercise the downstream contracts with actual stage output, including optional missing metrics."""
+    root = tmp_path / "cpu"
+    build_site(root, dist, cpu_stages=True)
+    result = check(root)
+    assert result.ok and result.status == "verified_fixture" and result.replays == 2
+    assert not result.field_approved and not result.physical_clearance
+    out = root / "artifacts" / "eval" / SCENE
+    summary = load_json(out / "installation.json")
+    assert summary["synthetic"] and summary["status"] == "ready_for_review"
+    assert summary["timing_basis"] == "cpu_fixture" and summary["gpu_hours"] is None
+    assert summary["scale_status"] == "pass" and summary["estimated_m"] == pytest.approx(0.5, abs=0.01)
+    assert summary["n_views"] == 3 and summary["n_rollouts"] == 4
+    assert summary["n_completed_goals"] == summary["n_requested_goals"] == 2
+    assert "CPU rehearsal" in (out / "installation.md").read_text()
+
+
 @pytest.mark.parametrize(
     "bad",
     [
@@ -79,6 +113,11 @@ def test_verified_fixture_preserves_omissions_and_effort(site: Path) -> None:
         "listed_private_media",
         "swapped_piece_ids",
         "wrong_display_name",
+        "wrong_mobility",
+        "viewer_media",
+        "rehashed_equal_size_pieces",
+        "wrong_source_splats",
+        "invalid_piece_count",
         "reassigned_piece",
         "foreign_manifest",
         "no_tracks",
@@ -124,6 +163,26 @@ def test_wrong_replay_rejected(candidate: Path, bad: str) -> None:
         a["id"], b["id"] = b["id"], a["id"]
     elif bad == "wrong_display_name":
         bundle["objects"][0]["name"] = "wrong"
+    elif bad == "wrong_mobility":
+        bundle["objects"][0]["mobility"] = "wrong"
+    elif bad == "viewer_media":
+        (base / "private.jpg").write_bytes(b"unrelated")
+        bundle["viewer"]["files"]["private.jpg"] = sha256_file(base / "private.jpg")
+    elif bad == "rehashed_equal_size_pieces":
+        a, b = bundle["pieces"][-2:]
+        left, right = base / a["file"], base / b["file"]
+        assert a["count"] == b["count"] and left.read_bytes() != right.read_bytes()
+        original = left.read_bytes()
+        left.write_bytes(right.read_bytes())
+        right.write_bytes(original)
+        for piece in (a, b):
+            bundle["files"][piece["file"]] = sha256_file(base / piece["file"])
+    elif bad == "wrong_source_splats":
+        (candidate / "artifacts" / "proxy" / SCENE / "splats.pt").write_bytes(b"stale")
+    elif bad == "invalid_piece_count":
+        bundle["pieces"][0]["count"] += 1
+        bundle["splat"]["count"] += 1
+        bundle["splat"]["source_count"] += 1
     elif bad == "reassigned_piece":
         a, b = bundle["pieces"][1:3]
         a["file"], b["file"] = b["file"], a["file"]

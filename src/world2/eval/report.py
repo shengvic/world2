@@ -316,6 +316,10 @@ def collect(
             continue
         report["stages"][stage] = load_json(p)
         m = read_manifest(p.parent) or {}
+        # A pulled subset can omit capture. Preserve the private route across save, reopen and merge.
+        if "spherical_capture_sha256" in m or "view_split" in m:
+            report["projection"] = "equirectangular"
+            private = True
         if stage == "jepa_plan_eval" and isinstance(m.get("config"), dict):
             # Earlier metrics predate the disclosure. Never infer a past run from today's scene YAML.
             controls = planner_settings(scene, m["config"])
@@ -375,6 +379,12 @@ class ReportMergeError(ValueError):
     """``add_artifacts`` refused a merge: a stage already in the base report, or a key naming no added stage."""
 
 
+def require_general_report(report: dict[str, Any]) -> None:
+    """S6's raw stage index stays private even when only part of the chain was downloaded."""
+    if "equirectangular" in (report.get("projection"), _as_dict(report.get("capture")).get("projection")):
+        raise ReportMergeError("Private 360° evidence. Use the checked installation.md and installation.json.")
+
+
 def add_artifacts(
     base: dict[str, Any],
     root: Path,
@@ -390,7 +400,9 @@ def add_artifacts(
     existing stage and source are kept as they are; each added source is marked ``added_by``. Raises
     :class:`ReportMergeError` (no stage under ``root``, a clash, a bad key) before returning anything."""
     root = Path(root)
+    require_general_report(base)
     added = collect(root, scene)
+    require_general_report(added)
     if not added["stages"]:
         raise ReportMergeError(f"no stage found under {root}")
     clash = sorted(s for s in added["stages"] if s in (base.get("stages") or {}) or s in (base.get("sources") or {}))

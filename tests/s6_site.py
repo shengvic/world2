@@ -33,11 +33,17 @@ def stage_files(ws: Workspace) -> dict[str, dict]:
 
 
 def seed_stages(
-    ws: Workspace, *, rig: str = "rig", spread: float = 0.0, solved: int = 5, gpu_seconds: float = 3600.0
+    ws: Workspace,
+    *,
+    rig: str = "rig",
+    spread: float = 0.0,
+    solved: int = 5,
+    gpu_seconds: float = 3600.0,
+    capture_only: bool = False,
 ) -> dict[str, Any]:
     """Build a five-position private scene. Preserve S5's workspace if a caller seeded it."""
     cap = ws.stage_dir("capture", SCENE)
-    index = posed_export(cap, full_layout=True)
+    index = posed_export(cap, full_layout=True, simroom=capture_only)
     source = load_json(cap / "manifest.json")["config"]["source"]
     source.pop("path")
     cams = {c.name + ".jpg": c for c in load_cameras(cap / "cameras.json")}
@@ -49,10 +55,10 @@ def seed_stages(
     ds = ColmapDataset(cap / "cameras.json", cap / "frames/images", "val", val_every=3)
     assert ds.split_record
     program = simroom_program()
-    proxy = ws.stage_dir("proxy", SCENE)
-    program.save(proxy / "scene_program.json")
-    named = ws.stage_dir("name_objects", SCENE)
-    program.save(named / "scene_program.json")
+    proxy = ws.stage_dir("proxy", SCENE, create=not capture_only)
+    if not capture_only:
+        program.save(proxy / "scene_program.json")
+        program.save(ws.stage_dir("name_objects", SCENE) / "scene_program.json")
     groups = [
         dict(
             frame_index=i,
@@ -96,6 +102,8 @@ def seed_stages(
         "jepa_plan_eval": dict(success_rate=0.65, pose_err_m=0.21),
     }
     for stage, parents in UPSTREAM.items():
+        if capture_only and stage != "capture":
+            continue
         out = ws.stage_dir(stage, SCENE)
         inputs = [
             dict(
@@ -122,6 +130,8 @@ def seed_stages(
         if stage in ("recon", "proxy", "name_objects"):
             extra["view_split"] = ds.split_record
         if stage == "proxy":
+            if (proxy / "splats.pt").is_file():
+                diagnostics["splats_sha256"] = sha256_file(proxy / "splats.pt")
             diagnostics["height_scale"] = dict(
                 source="measured",
                 camera_height_m=1.0,
@@ -130,6 +140,10 @@ def seed_stages(
                 program_sha256=sha256_file(proxy / "scene_program.json"),
             )
         row = {**metrics[stage], "seconds": 5.0 if stage in ("capture", "name_objects") else gpu_seconds}
+        if stage == "jepa_plan_eval":
+            row["planning"] = dict(
+                n_requested_goals=20, n_sampled_goals=20, n_completed_goals=20, n_goals=20, success_rate=0.65
+            )
         if stage == "recon":
             row["per_view"] = [
                 dict(view=c.name, psnr=25.1, ssim=0.81, n_valid_pixels=1024, n_ssim_pixels=1024) for c in ds.cameras[:2]
@@ -144,7 +158,7 @@ def seed_stages(
             "done",
             cfg,
             inputs,
-            {k: v for k, v in row.items() if k != "per_view"},
+            {k: v for k, v in row.items() if k not in {"per_view", "planning"}},
             diagnostics=diagnostics,
             extra=extra,
         )

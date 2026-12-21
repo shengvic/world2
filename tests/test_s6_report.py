@@ -49,6 +49,7 @@ def test_spherical_report_identity(site: Workspace) -> None:
     assert result["gpu_hours"] == 6.0 and len(result["stage_seconds"]) == 9
     assert result["psnr"] == 25.1 and result["ssim"] == 0.81
     assert result["mask_agreement_median"] == 0.51 and result["success_rate"] == 0.65
+    assert result["n_completed_goals"] == result["n_requested_goals"] == 20
     assert result["pose_status"] == result["scale_status"] == "pass"
     assert result["ply_review"] == "pending"
     assert {p["stage"] for p in manifests["eval"]["inputs"]} == set(UPSTREAM)
@@ -165,6 +166,49 @@ def test_ordinary_report_cannot_publish_the_private_index(site: Workspace, tmp_p
         assert not out.exists() and not out.with_suffix(".json").exists()
 
 
+@pytest.mark.parametrize("mode", ["stage", "merge", "merge_stage", "reopen"])
+def test_private_report_cannot_be_published_in_parts(site: Workspace, tmp_path: Path, mode: str) -> None:
+    partial = tmp_path / "partial"
+    shutil.copytree(site.artifacts / "recon", partial / "recon")
+    page, index = tmp_path / "output.md", tmp_path / "base.json"
+    save_json(index, {"scene": SCENE, "sources": {}, "stages": {}})
+    if mode == "stage":
+        args = ["--artifacts", str(partial)]
+    elif mode == "reopen":
+        save_json(index, report.collect(partial, SCENE))
+        args = ["--json", str(index)]
+    else:
+        args = ["--json", str(index), "--add-artifacts", str(site.artifacts if mode == "merge" else partial)]
+    result = CliRunner().invoke(app, ["report", "--scene", SCENE, "--out", str(page), *args])
+    assert result.exit_code == 2 and "installation" in result.output
+    assert not page.exists() and not page.with_suffix(".json").exists()
+
+
+@pytest.mark.parametrize("name", ["default", "/secure/private/source", "private/site.mp4", "../secret"])
+def test_naming_scorer_is_checked_without_publishing_it(site: Workspace, tmp_path: Path, name: str) -> None:
+    from world2.common.config import load_yaml
+    from world2.common.paths import configs_dir
+
+    ws = Workspace(tmp_path)
+    shutil.copytree(site.artifacts, ws.artifacts)
+    folder = ws.stage_dir("name_objects", SCENE)
+    manifest = load_json(folder / "manifest.json")
+    model = load_yaml(configs_dir() / "name_objects.yaml")["clip_model"] if name == "default" else name
+    manifest["config"]["clip_model"] = model
+    manifest["metrics"]["scorer"] = f"clip:{model}"
+    save_json(folder / "metrics.json", manifest["metrics"])
+    manifest["metrics_sha256"] = sha256_file(folder / "metrics.json")
+    save_json(folder / "manifest.json", manifest)
+    run("eval", SCENE, stage_files(ws)["eval"]["config"], ws, TimeBudget.unlimited())
+    out = ws.stage_dir("eval", SCENE)
+    result = load_json(out / "installation.json")
+    assert model not in json.dumps(result) + (out / "installation.md").read_text()
+    if name == "default":
+        assert result["status"] == "ready_for_review"
+    else:
+        assert "privacy" in result["pending"]
+
+
 def test_tape_miss_does_not_become_pending(tmp_path: Path) -> None:
     ws = Workspace(tmp_path)
     cfg = seed_stages(ws)
@@ -272,6 +316,22 @@ def test_no_raw_split_values_even_if_digest_is_replaced(site: Workspace) -> None
     assert "split" in result["pending"] and "/secure/private" not in json.dumps(result)
 
 
+def test_invalid_undefined_score_index_stays_pending(site: Workspace) -> None:
+    manifests, scale = evidence(site)
+    manifests["eval"]["nonfinite_nulls"] = 1
+    result = report.installation_summary(manifests, scale)
+    assert "metrics" in result["pending"] and result["status"] == "pending"
+
+
+def test_cpu_fixture_does_not_claim_gpu_hours(site: Workspace) -> None:
+    manifests, scale = evidence(site)
+    manifests["eval"]["config"]["scene_meta"]["cpu_stages"] = True
+    result = report.installation_summary(manifests, scale)
+    assert result["status"] == "ready_for_review"
+    assert result["gpu_hours"] is None and result["timing_basis"] == "cpu_fixture"
+    assert result["stage_seconds"]["recon"] == 3600.0
+
+
 def test_missing_reference_keeps_geometry_visible(tmp_path: Path) -> None:
     ws = Workspace(tmp_path)
     cfg = seed_stages(ws)
@@ -281,3 +341,46 @@ def test_missing_reference_keeps_geometry_visible(tmp_path: Path) -> None:
     assert result["status"] == result["scale_status"] == "pending"
     assert result["registered"] == 5 and result["pose_status"] == "pass"
     assert "scale_error" not in result
+
+
+@pytest.mark.parametrize("bad", ["inconsistent", "missing", "rate", "none", "auxiliary"])
+def test_goal_accounting_and_undefined_auxiliary_score(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    from world2 import stages
+
+    ws = Workspace(tmp_path)
+    cfg = seed_stages(ws)
+    stage = "jepa_plan_eval"
+
+    def short_run(ctx: stages.StageContext) -> dict:
+        for parent in UPSTREAM[stage]:
+            ctx.input(parent)
+        planning = dict(n_requested_goals=3, n_sampled_goals=2, n_completed_goals=2, n_goals=2, success_rate=0.5)
+        if bad == "inconsistent":
+            planning["n_completed_goals"] = 4
+        elif bad == "missing":
+            del planning["n_requested_goals"]
+        elif bad == "rate":
+            planning["success_rate"] = 1.0
+        elif bad == "none":
+            planning.update(n_goals=0, n_completed_goals=0)
+        return dict(pose_err_m=0.2, success_rate=0.5, blocked_auroc=float("nan"), planning=planning)
+
+    monkeypatch.setitem(stages.REGISTRY, stage, short_run)
+    run(stage, SCENE, {}, ws, TimeBudget.unlimited())
+    run("eval", SCENE, cfg, ws, TimeBudget.unlimited())
+    out = ws.stage_dir("eval", SCENE)
+    result = load_json(out / "installation.json")
+    if bad != "auxiliary":
+        assert "planning" in result["pending"] and "success_rate" not in result
+        return
+    manifest = stage_files(ws)[stage]
+    json.dumps(manifest, allow_nan=False)
+    assert manifest["metrics"]["blocked_auroc"] is None
+    assert "metrics.blocked_auroc" in manifest["nonfinite_nulls"]
+    assert result["status"] == "ready_for_review" and result["field_acceptance"] == "pending"
+    assert result["n_completed_goals"] == result["n_sampled_goals"] == 2
+    assert result["n_requested_goals"] == 3 and result["success_rate"] == 0.5
+    assert result["undefined_scalars"] == 1
+    assert "20 completed goals" in (out / "installation.md").read_text()

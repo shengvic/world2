@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import pickle
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -383,9 +384,12 @@ def _evidence(record: SiteRevision, root: Path) -> tuple[dict[str, Path], dict, 
 
 
 def _bundle(record: SiteRevision, root: Path, paths: dict[str, Path], manifests: dict) -> tuple[int, set[int]]:
+    import torch
+
     from world2.proxy.program import SceneProgram
+    from world2.recon.gaussians import GaussianSet
     from world2.sim.rollout import Rollout
-    from world2.viewer.bundle import Bundle
+    from world2.viewer.bundle import Bundle, geometry_matches
     from world2.viewer.programs import NAMING_FIELDS, labels_compatible, match_program
     from world2.viewer.tracks import ROLLOUT_FILES, rollout_to_track
 
@@ -406,6 +410,9 @@ def _bundle(record: SiteRevision, root: Path, paths: dict[str, Path], manifests:
     viewer = bundle.viewer
     if viewer is None or not {"index.html", "build-info.json"} <= viewer.files.keys():
         raise _InvalidEvidenceError("missing static viewer")
+    for name in viewer.files.keys() - {"index.html", "build-info.json"}:
+        asset = PurePosixPath(name)
+        _require(asset.parent == PurePosixPath("assets") and asset.suffix in {".js", ".css"}, "unexpected viewer file")
     _require(not bundle.files.keys() & viewer.files.keys(), "overlapping bundle files")
     declared = {**bundle.files, **viewer.files}
     actual = set()
@@ -432,18 +439,6 @@ def _bundle(record: SiteRevision, root: Path, paths: dict[str, Path], manifests:
         program.name == record.scene and program.version == 1 and bundle.program_sha == program.sha(), "wrong program"
     )
     ids = {o.id for o in program.objects}
-    _require([o.id for o in bundle.objects] == [o.id for o in program.objects], "object identities")
-    pieces = {p.id: p for p in bundle.pieces}
-    _require(
-        len(pieces) == len(bundle.pieces)
-        and set(pieces) == {-1, *(o.id for o in bundle.objects if o.count > 0)}
-        and pieces[-1].file == "pieces/background.ply"
-        and all(o.count >= 0 and o.drawn == (o.count > 0) and o.source_count >= o.count for o in bundle.objects)
-        and all(p.file == f"pieces/obj_{p.id}.ply" for p in bundle.pieces if p.id != -1)
-        and all(pieces[o.id].count == o.count for o in bundle.objects if o.drawn)
-        and sum(p.count for p in bundle.pieces) == bundle.splat.count > 0,
-        "piece inventory",
-    )
     if bundle.labels is None or bundle.labels_status != "applied":
         raise _InvalidEvidenceError("unverified labels")
     named = SceneProgram.model_validate_json(_checked_json(_member(paths["name_objects"], "scene_program.json")))
@@ -458,10 +453,13 @@ def _bundle(record: SiteRevision, root: Path, paths: dict[str, Path], manifests:
     )
     expected = {str(o.id): {k: getattr(o, k) for k in NAMING_FIELDS} for o in named.objects}
     _require(_json(folder / bundle.labels.file) == expected, "label mismatch")
-    _require(
-        all(expected[str(o.id)] == {k: getattr(o, k) for k in NAMING_FIELDS} for o in bundle.objects),
-        "display label mismatch",
-    )
+    path = _pin(paths["proxy"], "splats.pt", manifests["proxy"]["diagnostics"]["splats_sha256"])
+    try:
+        # A downloaded package must never invoke the trusted-workspace pickle loader.
+        tensors = torch.load(path, map_location="cpu", weights_only=True)["tensors"]
+        _require(geometry_matches(bundle, program, named, GaussianSet(**tensors)), "replay geometry")
+    except (pickle.UnpicklingError, EOFError, AssertionError, AttributeError, RuntimeError) as exc:
+        raise _InvalidEvidenceError("invalid source splats") from exc
     tracks = bundle.rollouts
     _require(tracks and len({t.name for t in tracks}) == len(tracks), "missing or duplicate replay")
     referenced = {bundle.program, bundle.labels.file, *(p.file for p in bundle.pieces)}

@@ -28,6 +28,21 @@ simulated rollouts to exercise the S5 export separately from image quality.
 The GPU-hour figures test arithmetic only. The scores cannot be used for
 M1–M4. This run used no accelerator, field data or new owner attestation.
 
+## CPU rehearsal
+
+The [second fixture](../../tests/s6_handoff.py) rendered SimRoom panoramas at
+five positions, supplied the camera poses, registration, initial splats and
+object masks, then ran all eight stages from reconstruction through eval on
+CPU. The half-metre reference came back as 0.5000 m. Three scored views
+contained 3,072 valid pixels. Four rollouts were generated and the handoff
+checked two of them. The report leaves GPU-hours blank.
+
+The short predictor run used 12 training steps. It completed two planning
+episodes and reached neither goal. Two blocked-motion AUROCs were undefined.
+The stage manifests record these as null and identify both paths privately.
+The diagnostic page reports the count. M4.planning requires at least 20
+completed goals (ADR-043). This rehearsal tests the data passed between stages.
+
 ## What the reviewer receives
 
 The [validator](../../src/world2/installation.py) checked the initial request,
@@ -50,8 +65,16 @@ Rejection leaves the active reference unchanged. Bundle checks cover the
 program, labels, object pieces, playback tracks and static viewer. The
 operator still has to judge visibility and omissions in a real capture.
 
-The local report and handoff selection passed 115 tests. Two headless Chrome
-checks on the exported fixture verified the program identity, visible scene,
+The ordinary reporting command refused single-stage downloads and
+attempts to merge them into another report. The configured CLIP scorer passed
+the privacy check and its identifier stayed off the aggregate page.
+
+Swapping the bytes of two 24-Gaussian object files failed verification even
+after recomputing the inventory. Every file in the ordinary 4,118-Gaussian
+export and a 4,000-Gaussian capped export matched the prior exporter byte
+for byte on the same synthetic inputs (17 and 15 files respectively).
+
+Two headless Chrome checks on the exported fixture verified the program identity, visible scene,
 object list, playback and rapid rollout changes. These smoke checks do not
 measure regular Chrome performance.
 

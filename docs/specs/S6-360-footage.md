@@ -449,6 +449,14 @@ files alongside the private evidence. Their diagnostic status is pending, miss
 or ready for review. All field criteria stay open until independently reviewed.
 An ordinary flat evaluation leaves no installation files.
 
+Show requested, sampled and completed planning goals with the rate over
+completed episodes. Keep M4.planning separate (ADR-043). The private raw
+metrics may have undefined auxiliary values when a rehearsal is short.
+Record those as null with the affected paths in each spherical manifest.
+Check the scalar values and those paths against the original metrics. Publish
+only the count of undefined scalars on the aggregate page. The synthetic
+CPU rehearsal records stage times without claiming accelerator hours.
+
 - Stages are the same as S4 §6.5: capture → recon → proxy → name_objects → rollouts →
   jepa_features → jepa_train → jepa_plan_eval → eval. No refiner.
 - Use `uv run world2 acceptance --scene <name>` for the existing M1–M4 gates. Record the
@@ -594,8 +602,12 @@ The operator and reviewer remain responsible for the visual observations.
 The [fixture](../../tests/s6_handoff.py) shows the private record format. Pin
 the nine source manifests, program file, measurement record, aggregate page and
 JSON, and S5 bundle. Check every data and viewer file, program and naming hashes,
-object IDs, and the replay tracks rebuilt from the recorded rollouts. A requested
-opening may remain unresolved with clearance withheld. A simulated route requires
+object IDs and the replay tracks rebuilt from the recorded rollouts. Verify the
+source splat digest from the proxy manifest. Reproduce S5's opacity cap, colour
+bands and object-local transforms in memory and compare every piece's bytes
+and display metadata. Keep the stock viewer scripts and styles separate from
+the replay data. An opening may remain unresolved with clearance withheld.
+A simulated route requires
 the independent width and route checks inside the approved area. Include every
 retake in the time and cost totals. Express money as integer minor units with the
 currency and basis stated.

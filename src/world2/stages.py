@@ -1103,6 +1103,10 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     save_json(ctx.out / "geometry.json", program.to_mundo_geometry())
     gs_w.object_ids = torch.as_tensor(remap, dtype=torch.int64)
     gs_w.save_pt(ctx.out / "splats.pt")
+    if photos.split_record is not None:
+        from world2.common.io import sha256_file
+
+        ctx.diagnostics["splats_sha256"] = sha256_file(ctx.out / "splats.pt")
     np.save(ctx.out / "object_ids.npy", remap)
     (ctx.out / "scene.xml").write_text(compile_mjcf(program, robot), encoding="utf-8")
     occupancy_from_program(program, 0.1).save(str(ctx.out / "occupancy.npz"))
@@ -3328,7 +3332,8 @@ def _execute_stage(ctx: StageContext, *, manifest_config: dict[str, Any] | None 
         status = "done" if metrics.get("complete", True) else "partial"
         metrics["seconds"] = time.time() - started
         save_json(ctx.out / "metrics.json", metrics)
-        if "spherical_capture_sha256" in ctx.manifest_extra or metrics.get("projection") == "equirectangular":
+        spherical = "spherical_capture_sha256" in ctx.manifest_extra or metrics.get("projection") == "equirectangular"
+        if spherical:
             from world2.common.io import sha256_file
 
             ctx.manifest_extra["metrics_sha256"] = sha256_file(ctx.out / "metrics.json")
@@ -3342,6 +3347,11 @@ def _execute_stage(ctx: StageContext, *, manifest_config: dict[str, Any] | None 
             extra=ctx.manifest_extra,
             diagnostics=ctx.diagnostics,
         )
+        if spherical:
+            from world2.common.io import finite_report
+
+            # Raw metrics can contain an undefined AUROC (ADR-043). Preserve its path in the strict receipt.
+            manifest = finite_report(manifest)
         if stage_name == "eval" and "installation" in ctx.diagnostics:
             from world2.eval.s6 import write_installation
 

@@ -103,8 +103,9 @@ If the run uses C3 B, show the 0.005 setting and ADR-054 D2. This exception
 applies only to the living room for v1.0.
 
 Keep `report.json`, `report.md`, `scale_check.json`, manifests and raw metrics
-private. The general `world2 report` command refuses spherical evidence. Only the
-checked installation aggregates are candidates for a separate privacy review.
+private. The general `world2 report` command refuses spherical evidence, including
+partial downloads and merges. Only the checked installation aggregates are
+candidates for a separate privacy review.
 Do not copy site records, images, paths or identifiers into Git. Eligibility for
 review grants no field approval, gate exception or new PLY decision.
 
@@ -125,14 +126,26 @@ Check both rollouts, object names, identities, overlays and any blocked frames.
 Keep the sibling files private. The [synthetic check](../results/s6-sprint4.md)
 describes the expected values. The first command refuses to replace a folder.
 
+To exercise the actual downstream stage writers, start with a fresh synthetic
+capture and use the CPU stand-ins. This option supplies known poses and masks
+and uses a short training run. Inspect the counts in the private eval page.
+The six-hour accelerator comparison does not apply.
+
+```sh
+uv run python tests/s6_handoff.py --cpu-stages --out out/s6-example-cpu
+uv run world2 check-installation --root out/s6-example-cpu
+```
+
 1. Keep the intended zone and all annotated cells in `survey.json`. Check
    the source views for each observed cell and the location, reason and next
    action for every omission. Bind the survey digest to eval as in
    [S6 §6.11](../specs/S6-360-footage.md#611-private-installation-record).
 2. Preserve `artifacts/<stage>/<scene>/` with its manifests and metrics, solved
-   capture and masks, proxy and named programs, source rollouts, private scale
-   record and generated installation files. Keep the unedited S5 bundle in
-   `replay/`. A data-only export lacks the viewer.
+   capture and masks, proxy program and `splats.pt`, named program, source
+   rollouts, private scale record and generated installation files. Keep the
+   unedited S5 bundle in `replay/`. A data-only export lacks the viewer.
+   Use the stock viewer build. The validator checks its index, build record,
+   scripts and styles and rejects unrelated media in the viewer files.
 3. In `revision.json`, compare original and export digests with the independent
    permission record. Inspect the hold-out and opening evidence, survey gaps,
    allowed reviewers, expiry, operator time, all failed attempts, return visits

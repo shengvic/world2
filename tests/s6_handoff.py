@@ -8,8 +8,9 @@ from pathlib import Path
 from s6_site import SCENE, UPSTREAM, seed_stages
 
 from world2.common.budget import TimeBudget
-from world2.common.io import load_json, save_json, sha256_file, sha256_json
-from world2.stages import run
+from world2.common.io import load_json, save_json, save_npz, sha256_file, sha256_json
+from world2.common.paths import Workspace
+from world2.stages import load_stage_config, run
 from world2.viewer.bundle import export_bundle
 from world2.viewer.workspace import make_simroom_workspace
 
@@ -44,10 +45,47 @@ def bind_review(record: dict) -> None:
     record["review"]["candidate_sha256"] = sha256_json({k: v for k, v in record.items() if k != "review"})
 
 
-def build_site(root: Path, viewer_dist: Path, *, tape_m: float = 0.5, opening_m: float = 1.01) -> dict:
+def _cpu_stages(ws: Workspace) -> None:
+    """Use actual stage writers with supplied poses, known splats and per-camera object masks."""
+    from world2.capture.synthetic import SimRoomSpec, make_simroom, render_views
+    from world2.common.camera import load_cameras
+    from world2.render.backend import CpuSplatRenderer
+
+    cap = ws.stage_dir("capture", SCENE)
+    room = make_simroom(SimRoomSpec(spacing=0.2, n_ring=2, n_corner=0))
+    cams = load_cameras(cap / "cameras.json")
+    gt = cap / "gt"
+    room.gaussians.save_pt(gt / "splats.pt")
+    room.program.save(gt / "scene_program.json")
+    _, _, masks = render_views(room.gaussians, cams, CpuSplatRenderer(), room.id_list)
+    assert masks is not None
+    save_npz(gt / "masks.npz", **{c.name: m for c, m in zip(cams, masks, strict=True)})
+    for stage in UPSTREAM:
+        if stage == "capture":
+            continue
+        cfg = load_stage_config(stage, SCENE, None)
+        cfg["device"] = "cpu"
+        if stage == "recon":
+            cfg.update(max_steps=1, renderer="cpu", max_val_views=3, val_every=3, lpips=False)
+        elif stage == "proxy":
+            cfg.update(align="floor", camera_height_m=1.0, camera_height_source="measured", n_render_views=1)
+        elif stage == "name_objects":
+            cfg["scorer"] = "colour"
+        elif stage == "jepa_train":
+            cfg["train"].update(steps=12, log_every=6, checkpoint_every=6)
+        result = run(stage, SCENE, cfg, ws, TimeBudget.unlimited())
+        assert result.get("complete", True), stage
+
+
+def build_site(
+    root: Path, viewer_dist: Path, *, tape_m: float = 0.5, opening_m: float = 1.01, cpu_stages: bool = False
+) -> dict:
     root.mkdir(parents=True, exist_ok=False)
-    ws = make_simroom_workspace(root)
-    cfg = seed_stages(ws)
+    ws = Workspace(root) if cpu_stages else make_simroom_workspace(root)
+    cfg = seed_stages(ws, capture_only=cpu_stages)
+    if cpu_stages:
+        cfg["scene_meta"]["cpu_stages"] = True
+        _cpu_stages(ws)
     cfg["scale_check"]["metres"] = tape_m
     cfg["opening_checks"][0]["estimated_m"] = opening_m
     cap = ws.stage_dir("capture", SCENE)
@@ -122,8 +160,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--viewer-dist", type=Path, default=Path("viewer/dist"))
+    parser.add_argument("--cpu-stages", action="store_true", help="Run the CPU stages after a posed SimRoom capture")
     args = parser.parse_args()
-    build_site(args.out, args.viewer_dist)
+    build_site(args.out, args.viewer_dist, cpu_stages=args.cpu_stages)
     check = validate_revision(SiteRevision.read(args.out / "revision.json"), args.out)
     print(check)
     raise SystemExit(0 if check.ok else 1)

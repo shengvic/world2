@@ -3788,10 +3788,21 @@ Work started from the merged Sprint 3 revision `fbfe7aaf4e78`.
   2 m² fixture decision and four omitted cells. Recomputed the reference,
   opening errors, 27 operator minutes, one retake, one return visit and the
   illustrative total. Checked two S5 rollouts against their original tracks.
-- The report and handoff selection passed 115 tests. A changed mask, hidden
-  gap, expired permission, unreviewed page, reassigned object piece, changed
+- A changed mask, hidden gap, expired permission, unreviewed page,
+  reassigned object piece, changed
   display name and rehashed track swap all prevented verification. The active
   pointer stayed unchanged.
+- Single-stage downloads and merges could expose a private stage index.
+  The projection now follows those inputs. Check the configured CLIP
+  identifier separately from private paths. Two objects had the same number
+  of Gaussians, so a rehashed byte swap needed a source comparison. The full
+  and capped S5 exports remained identical to the previous exporter.
+- The CPU rehearsal ran eight downstream stage writers with supplied poses
+  and masks. It found an undefined blocked-motion AUROC in training and
+  planning that prevented replay verification. Preserve the original
+  metrics and use strict manifest JSON with the replaced paths per ADR-043.
+  The short run reached 0 of 2 completed goals. Neither M4 nor GPU time
+  can be assessed from it.
 - Headless Chrome passed both S5 checks on the synthetic export, including
   loading, drawing, object identities, playback and quick rollout changes.
   The stock viewer source and lockfile match the existing local build.
