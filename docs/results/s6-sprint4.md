@@ -65,9 +65,17 @@ Rejection leaves the active reference unchanged. Bundle checks cover the
 program, labels, object pieces, playback tracks and static viewer. The
 operator still has to judge visibility and omissions in a real capture.
 
-The ordinary reporting command refused single-stage downloads and
-attempts to merge them into another report. The configured CLIP scorer passed
-the privacy check and its identifier stayed off the aggregate page.
+The ordinary reporting command refused a raw manifest, isolated stage metrics
+and attempts to merge them into another report before writing either file.
+The configured CLIP scorer passed the privacy check and its identifier stayed
+off the aggregate page. An invalid opening name gave a rejection without
+printing private paths. A mismatched operator role blocked the handoff.
+
+Reclassifying a fixture in eval alone left hours blank. Changing the eval
+stage list, length result or opening count failed even with new file hashes.
+The validator also caught a replaced source rollout after a fresh export
+and refused a missing or replaced viewer script. It compared the export
+with the stock build recorded before eval.
 
 Swapping the bytes of two 24-Gaussian object files failed verification even
 after recomputing the inventory. Every file in the ordinary 4,118-Gaussian

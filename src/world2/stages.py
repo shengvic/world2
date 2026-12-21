@@ -3331,12 +3331,19 @@ def _execute_stage(ctx: StageContext, *, manifest_config: dict[str, Any] | None 
         metrics = fn(ctx)
         status = "done" if metrics.get("complete", True) else "partial"
         metrics["seconds"] = time.time() - started
-        save_json(ctx.out / "metrics.json", metrics)
         spherical = "spherical_capture_sha256" in ctx.manifest_extra or metrics.get("projection") == "equirectangular"
+        if spherical:
+            # A metrics-only download must retain the same privacy route as its parent capture.
+            metrics["projection"] = "equirectangular"
+        save_json(ctx.out / "metrics.json", metrics)
         if spherical:
             from world2.common.io import sha256_file
 
             ctx.manifest_extra["metrics_sha256"] = sha256_file(ctx.out / "metrics.json")
+            if stage_name == "rollouts" and status == "done":
+                from world2.eval.s6 import rollout_sources
+
+                ctx.diagnostics["replay_sources"] = rollout_sources(ctx.out)
         manifest = build_manifest(
             stage_name,
             scene,

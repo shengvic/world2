@@ -7,6 +7,7 @@ import math
 import pickle
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 from zipfile import BadZipFile
@@ -14,7 +15,14 @@ from zipfile import BadZipFile
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt, PositiveFloat
 
 from world2.common.io import sha256_file, sha256_json
-from world2.eval.s6 import UPSTREAM, inspect_inputs, installation_markdown, installation_summary, read_length
+from world2.eval.s6 import (
+    UPSTREAM,
+    inspect_inputs,
+    installation_markdown,
+    installation_summary,
+    metrics_match,
+    read_length,
+)
 
 _ID = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")]
 _Hash = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -46,6 +54,7 @@ class Capture(_Record):
 
 class Permission(_Record):
     scope: tuple[Literal["record", "store", "process", "private_review"], ...]
+    operator_role: Literal["fixture", "trained_operator"]
     reviewers: tuple[_ID, ...]
     valid_from: AwareDatetime
     retain_until: AwareDatetime
@@ -225,6 +234,53 @@ def _pin(root: Path, relative: str, digest: str) -> Path:
     return path
 
 
+class _ViewerEntry(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.scripts: set[str] = set()
+        self.styles: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "script":
+            self.scripts.add((values.get("src") or "").removeprefix("./"))
+        elif tag == "link" and values.get("rel") == "stylesheet":
+            self.styles.add((values.get("href") or "").removeprefix("./"))
+
+
+def _viewer_digest(root: Path, files: dict[str, str]) -> str:
+    core = {"index.html", "build-info.json"}
+    _require(core <= files.keys(), "missing static viewer")
+    assets = files.keys() - core
+    for name in assets:
+        asset = PurePosixPath(name)
+        _require(asset.parent == PurePosixPath("assets") and asset.suffix in {".js", ".css"}, "unexpected viewer file")
+    entry = _ViewerEntry()
+    entry.feed(_member(root, "index.html").read_text(encoding="utf-8"))
+    entry.close()
+    _require(
+        entry.scripts
+        and entry.scripts <= assets
+        and entry.styles <= assets
+        and all(name.endswith(".js") for name in entry.scripts)
+        and all(name.endswith(".css") for name in entry.styles)
+        and all(_member(root, name).stat().st_size > 0 for name in entry.scripts | entry.styles),
+        "missing viewer entry asset",
+    )
+    return sha256_json(files)
+
+
+def viewer_inventory_sha256(dist: Path) -> str:
+    """Take the expected file inventory from an independently built stock viewer before eval and export."""
+    _require(dist.is_dir() and not dist.is_symlink(), "missing trusted viewer")
+    files = {}
+    for path in dist.rglob("*"):
+        _require(not path.is_symlink(), "linked viewer file")
+        if path.is_file():
+            files[path.relative_to(dist).as_posix()] = sha256_file(path)
+    return _viewer_digest(dist, files)
+
+
 def _rights(record: SiteRevision) -> None:
     permission, review = record.permission, record.review
     if not permission or not review:
@@ -232,6 +288,9 @@ def _rights(record: SiteRevision) -> None:
     now = datetime.now(UTC)
     _require(
         not permission.withdrawn
+        and record.capture.operator_role
+        == permission.operator_role
+        == ("fixture" if record.synthetic else "trained_operator")
         and review.reviewer in permission.reviewers
         and set(permission.scope) == {"record", "store", "process", "private_review"}
         and permission.valid_from <= record.capture.captured_at <= review.at <= now < permission.retain_until,
@@ -339,7 +398,8 @@ def _evidence(record: SiteRevision, root: Path) -> tuple[dict[str, Path], dict, 
     evaluation = manifests["eval"]
     binding = evaluation["config"]["installation"]
     _require(
-        binding == {k: getattr(record, k) for k in ("site_id", "zone_id", "revision_id", "survey_sha256")},
+        {k: v for k, v in binding.items() if k != "viewer_inventory_sha256"}
+        == {k: getattr(record, k) for k in ("site_id", "zone_id", "revision_id", "survey_sha256")},
         "revision identity",
     )
     cap, proxy, out = paths["capture"], paths["proxy"], paths["eval"]
@@ -364,6 +424,18 @@ def _evidence(record: SiteRevision, root: Path) -> tuple[dict[str, Path], dict, 
     checks = _json(_pin(out, "scale_check.json", files.measurements_sha256))
     recalculated = scene_measurements(cap, proxy, evaluation["config"])
     _require(sha256_json(checks) == sha256_json(recalculated), "changed measurements")
+    metrics = _json(out / "metrics.json")
+    reported = [stage for stage in UPSTREAM["eval"] if stage != "capture"]
+    _require(
+        metrics_match(metrics, evaluation)
+        and metrics["projection"] == "equirectangular"
+        and metrics["stages"] == reported
+        and metrics["n_stages"] == len(reported)
+        and metrics["scale_status"] == checks["length"]["status"]
+        and metrics["scale_error"] == checks["length"]["scale_error"]
+        and metrics["unresolved_openings"] == sum(o["status"] == "unresolved" for o in checks["openings"]),
+        "inconsistent evaluation metrics",
+    )
     verified = inspect_inputs({k: v for k, v in paths.items() if k != "eval"}, checks)
     _require(verified == evaluation["diagnostics"]["installation"], "changed eval inputs")
     summary = installation_summary(manifests, read_length(checks))
@@ -408,11 +480,8 @@ def _bundle(record: SiteRevision, root: Path, paths: dict[str, Path], manifests:
         "wrong replay source",
     )
     viewer = bundle.viewer
-    if viewer is None or not {"index.html", "build-info.json"} <= viewer.files.keys():
+    if viewer is None:
         raise _InvalidEvidenceError("missing static viewer")
-    for name in viewer.files.keys() - {"index.html", "build-info.json"}:
-        asset = PurePosixPath(name)
-        _require(asset.parent == PurePosixPath("assets") and asset.suffix in {".js", ".css"}, "unexpected viewer file")
     _require(not bundle.files.keys() & viewer.files.keys(), "overlapping bundle files")
     declared = {**bundle.files, **viewer.files}
     actual = set()
@@ -423,6 +492,8 @@ def _bundle(record: SiteRevision, root: Path, paths: dict[str, Path], manifests:
     _require(actual == {*declared, "bundle.json"} and "bundle.json" not in declared, "unlisted replay content")
     for rel, digest in declared.items():
         _pin(folder, rel, digest)
+    trusted = manifests["eval"]["config"]["installation"]["viewer_inventory_sha256"]
+    _require(_viewer_digest(folder, viewer.files) == trusted, "unexpected viewer build")
     info = _json(folder / "build-info.json")
     _require(
         info["commit"] == viewer.build_commit
@@ -462,6 +533,11 @@ def _bundle(record: SiteRevision, root: Path, paths: dict[str, Path], manifests:
         raise _InvalidEvidenceError("invalid source splats") from exc
     tracks = bundle.rollouts
     _require(tracks and len({t.name for t in tracks}) == len(tracks), "missing or duplicate replay")
+    inventory = manifests["rollouts"]["diagnostics"]["replay_sources"]
+    _require(
+        isinstance(inventory, dict) and len(inventory) == manifests["rollouts"]["metrics"]["n_rollouts"],
+        "incomplete rollout inventory",
+    )
     referenced = {bundle.program, bundle.labels.file, *(p.file for p in bundle.pieces)}
     referenced.update(t.file for t in tracks)
     referenced.update(t.media for t in tracks if t.media is not None)
@@ -478,20 +554,25 @@ def _bundle(record: SiteRevision, root: Path, paths: dict[str, Path], manifests:
         )
         stage = paths["rollouts"]
         prefix = f"rollouts/{track.name}"
+        original = inventory[track.name]
         for name in ROLLOUT_FILES:
-            _member(stage, f"{prefix}/{name}")
+            _pin(stage, f"{prefix}/{name}", original[name])
         ro = Rollout.load(stage / prefix)
+        index = ro.meta["index"]
         _require(
-            ro.meta["program_sha"] == track.program_sha_recorded
+            type(index) is int
+            and 0 <= index < len(inventory)
+            and track.name == f"r{index:05d}"
+            and ro.meta["program_sha"] == track.program_sha_recorded
             and track.frames == ro.n_frames > 0
             and track.blocked_steps == int(ro.blocked_flags().sum())
             and sha256_json(_json(folder / track.file)) == sha256_json(rollout_to_track(ro)),
             "changed replay",
         )
         if track.media is not None:
+            _pin(stage, f"{prefix}/rgb.mp4", original["rgb.mp4"])
             _require(
-                track.media == f"media/{track.name}.mp4"
-                and bundle.files.get(track.media) == sha256_file(_member(stage, f"{prefix}/rgb.mp4")),
+                track.media == f"media/{track.name}.mp4" and bundle.files.get(track.media) == original["rgb.mp4"],
                 "replay media",
             )
     return len(tracks), ids
@@ -519,5 +600,5 @@ def validate_revision(record: SiteRevision, root: Path) -> RevisionCheck:
         )
     except _InvalidEvidenceError as exc:
         return RevisionCheck("rejected", (str(exc),))
-    except (OSError, ValueError, TypeError, KeyError, IndexError, ArithmeticError, BadZipFile):
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError, ArithmeticError, BadZipFile):
         return RevisionCheck("rejected", ("invalid or incomplete private evidence",))

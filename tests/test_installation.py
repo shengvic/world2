@@ -18,7 +18,9 @@ from world2.common.io import load_json, save_json, sha256_file
 def dist(tmp_path_factory: pytest.TempPathFactory) -> Path:
     # The unit suite needs no Node build. Browser rehearsal uses the real viewer/dist.
     root = tmp_path_factory.mktemp("static")
-    (root / "index.html").write_text("<!doctype html><title>Fixture</title>")
+    (root / "index.html").write_text('<!doctype html><script type="module" src="./assets/viewer.js"></script>')
+    (root / "assets").mkdir()
+    (root / "assets/viewer.js").write_text('document.title = "Fixture";')
     save_json(root / "build-info.json", {"commit": "a" * 40, "dirty": False, "lock_sha256": "c" * 64})
     return root
 
@@ -109,6 +111,8 @@ def test_cpu_stages_feed_the_handoff(tmp_path: Path, dist: Path) -> None:
         "changed_piece",
         "changed_viewer",
         "missing_viewer",
+        "missing_script",
+        "replaced_script",
         "extra_media",
         "listed_private_media",
         "swapped_piece_ids",
@@ -153,6 +157,13 @@ def test_wrong_replay_rejected(candidate: Path, bad: str) -> None:
         (base / "index.html").write_text("changed")
     elif bad == "missing_viewer":
         bundle["viewer"] = None
+    elif bad == "missing_script":
+        (base / "assets/viewer.js").unlink()
+        del bundle["viewer"]["files"]["assets/viewer.js"]
+    elif bad == "replaced_script":
+        script = base / "assets/viewer.js"
+        script.write_text("// Missing viewer")
+        bundle["viewer"]["files"]["assets/viewer.js"] = sha256_file(script)
     elif bad == "extra_media":
         (base / "private.jpg").write_bytes(b"unlisted")
     elif bad == "listed_private_media":
@@ -207,6 +218,80 @@ def test_wrong_replay_rejected(candidate: Path, bad: str) -> None:
     bind_review(record)
     result = check(candidate, record)
     assert not result.ok and result.issues
+
+
+@pytest.mark.parametrize("change", ["arrays", "folder"])
+def test_source_swap_before_stock_reexport_is_rejected(candidate: Path, dist: Path, change: str) -> None:
+    from world2.common.paths import Workspace
+    from world2.viewer.bundle import export_bundle
+
+    root = candidate / "artifacts" / "rollouts" / SCENE / "rollouts"
+    first, second = root / "r00000", root / "r00001"
+    if change == "arrays":
+        before = (first / "rollout.npz").read_bytes()
+        shutil.copyfile(second / "rollout.npz", first / "rollout.npz")
+        (second / "rollout.npz").write_bytes(before)
+    else:
+        shutil.copytree(second, first, dirs_exist_ok=True)
+    replay = candidate / "replay"
+    replay.rename(candidate / "original")
+    export_bundle(SCENE, Workspace(candidate), replay, viewer_dist=dist, media=False, rollouts=2)
+    record = load_json(candidate / "revision.json")
+    record["artifacts"]["bundle_sha256"] = sha256_file(replay / "bundle.json")
+    bind_review(record)
+    assert not check(candidate, record).ok
+
+
+def test_viewer_build_must_contain_its_entry_script(tmp_path: Path, dist: Path) -> None:
+    incomplete = shutil.copytree(dist, tmp_path / "incomplete")
+    (incomplete / "assets/viewer.js").unlink()
+    with pytest.raises(ValueError, match="viewer"):
+        build_site(tmp_path / "site", incomplete)
+
+
+@pytest.mark.parametrize("change", ["mirror", "stages", "scale_status", "unresolved_openings"])
+def test_rehashed_eval_metrics_need_independent_support(candidate: Path, change: str) -> None:
+    folder = candidate / "artifacts" / "eval" / SCENE
+    manifest, metrics = load_json(folder / "manifest.json"), load_json(folder / "metrics.json")
+    if change == "mirror":
+        metrics.update(seconds=0.0, n_stages=0, scale_status="miss")
+    elif change == "stages":
+        metrics["stages"][0] = "another_stage"
+    else:
+        manifest["metrics"][change] = metrics[change] = "miss" if change == "scale_status" else 9
+    save_json(folder / "metrics.json", metrics)
+    manifest["metrics_sha256"] = sha256_file(folder / "metrics.json")
+    save_json(folder / "manifest.json", manifest)
+    record = load_json(candidate / "revision.json")
+    record["artifacts"]["manifests"]["eval"] = sha256_file(folder / "manifest.json")
+    bind_review(record)
+    assert not check(candidate, record).ok
+
+
+@pytest.mark.parametrize("role", ["unauthorized visitor", "trained_operator"])
+def test_declared_operator_must_be_authorized_for_this_capture(site: Path, role: str) -> None:
+    record = load_json(site / "revision.json")
+    record["capture"]["operator_role"] = role
+    bind_review(record)
+    assert not check(site, record).ok
+
+
+def test_invalid_private_opening_is_a_sanitized_cli_rejection(candidate: Path) -> None:
+    from typer.testing import CliRunner
+
+    from world2.cli import app
+
+    path = candidate / "artifacts" / "eval" / SCENE / "manifest.json"
+    manifest = load_json(path)
+    manifest["config"]["opening_checks"][0]["name"] = None
+    save_json(path, manifest)
+    record = load_json(candidate / "revision.json")
+    record["artifacts"]["manifests"]["eval"] = sha256_file(path)
+    bind_review(record)
+    save_json(candidate / "revision.json", record)
+    result = CliRunner().invoke(app, ["check-installation", "--root", str(candidate)])
+    assert result.exit_code == 2 and json.loads(result.output)["status"] == "rejected"
+    assert str(candidate) not in result.output and "Traceback" not in result.output
 
 
 @pytest.mark.parametrize(

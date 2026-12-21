@@ -3806,6 +3806,12 @@ Work started from the merged Sprint 3 revision `fbfe7aaf4e78`.
 - Headless Chrome passed both S5 checks on the synthetic export, including
   loading, drawing, object identities, playback and quick rollout changes.
   The stock viewer source and lockfile match the existing local build.
+- Review exposed missing checks on a raw manifest, isolated metrics,
+  changed simulation inputs before re-export and a replaced viewer script.
+  Record the rollout hashes at production and the trusted stock viewer
+  inventory before eval. Check all nine scene declarations, independently
+  verify the eval metrics, compare the permission and capture roles and
+  reject invalid opening names without printing private paths.
 - Keep the site package under ignored storage. No field submission, deployment
   or real owner review was performed. A9–A12 and A14 still require Q11 and
   separate evidence. Leave the new PLY and shared silhouette reviews pending.

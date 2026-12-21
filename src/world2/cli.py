@@ -430,7 +430,7 @@ def report(
         scene_file = configs_dir() / "scene" / f"{scene}.yaml"
         private = bool(load_yaml(scene_file).get("private", False)) if scene_file.exists() else False
         try:
-            rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene, private=private)
+            rep = load_json(from_json) if from_json else collect(artifacts, scene, private=private)
             require_general_report(rep)
         except ValueError as exc:
             typer.echo(f"report: {exc}", err=True)

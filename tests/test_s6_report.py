@@ -166,6 +166,38 @@ def test_ordinary_report_cannot_publish_the_private_index(site: Workspace, tmp_p
         assert not out.exists() and not out.with_suffix(".json").exists()
 
 
+@pytest.mark.parametrize("stage", [*UPSTREAM, "eval"])
+def test_report_rejects_a_private_manifest_before_writing(site: Workspace, tmp_path: Path, stage: str) -> None:
+    path = site.artifacts / stage / SCENE / "manifest.json"
+    out = tmp_path / "published.md"
+    result = CliRunner().invoke(app, ["report", "--scene", SCENE, "--json", str(path), "--out", str(out)])
+    assert not out.exists() and not out.with_suffix(".json").exists()
+    assert result.exit_code == 2 and "private-reference" not in result.output
+
+
+@pytest.mark.parametrize("stage", [*UPSTREAM, "legacy_recon"])
+def test_report_refuses_private_metrics_without_a_manifest(site: Workspace, tmp_path: Path, stage: str) -> None:
+    key = "recon" if stage == "legacy_recon" else stage
+    metrics = load_json(site.artifacts / key / SCENE / "metrics.json")
+    if stage == "legacy_recon":
+        metrics.pop("projection", None)
+    root = tmp_path / "isolated"
+    save_json(root / key / SCENE / "metrics.json", metrics)
+    out = tmp_path / "published.md"
+    prior = tmp_path / "prior.json"
+    save_json(prior, {"scene": SCENE, "stages": {}})
+    embedded = tmp_path / "mixed.json"
+    save_json(embedded, {"scene": SCENE, "stages": {key: metrics}})
+    for args in (
+        ["--artifacts", str(root)],
+        ["--json", str(prior), "--add-artifacts", str(root)],
+        ["--json", str(embedded)],
+    ):
+        result = CliRunner().invoke(app, ["report", "--scene", SCENE, "--out", str(out), *args])
+        assert not out.exists() and not out.with_suffix(".json").exists()
+        assert result.exit_code == 2 and "installation" in result.output
+
+
 @pytest.mark.parametrize("mode", ["stage", "merge", "merge_stage", "reopen"])
 def test_private_report_cannot_be_published_in_parts(site: Workspace, tmp_path: Path, mode: str) -> None:
     partial = tmp_path / "partial"
@@ -325,11 +357,35 @@ def test_invalid_undefined_score_index_stays_pending(site: Workspace) -> None:
 
 def test_cpu_fixture_does_not_claim_gpu_hours(site: Workspace) -> None:
     manifests, scale = evidence(site)
+    # A CPU label on eval alone cannot silently reclassify the original producers.
     manifests["eval"]["config"]["scene_meta"]["cpu_stages"] = True
     result = report.installation_summary(manifests, scale)
-    assert result["status"] == "ready_for_review"
-    assert result["gpu_hours"] is None and result["timing_basis"] == "cpu_fixture"
+    assert result["status"] == "pending" and "provenance" in result["pending"]
+    assert result["gpu_hours"] is None and result["timing_basis"] == "unverified"
     assert result["stage_seconds"]["recon"] == 3600.0
+
+
+@pytest.mark.parametrize("change", ["missing", "field", "cpu", "missing_source"])
+def test_no_reclassifying_a_fixture_at_eval(site: Workspace, tmp_path: Path, change: str) -> None:
+    ws = Workspace(tmp_path)
+    shutil.copytree(site.artifacts, ws.artifacts)
+    cfg = stage_files(ws)["eval"]["config"]
+    meta = cfg["scene_meta"]
+    if change == "missing":
+        del meta["synthetic"]
+    elif change == "field":
+        meta["synthetic"] = False
+    elif change == "cpu":
+        meta["cpu_stages"] = True
+    else:
+        path = ws.stage_dir("name_objects", SCENE) / "manifest.json"
+        raw = load_json(path)
+        raw["config"].pop("scene_meta", None)
+        save_json(path, raw)
+    run("eval", SCENE, cfg, ws, TimeBudget.unlimited())
+    result = load_json(ws.stage_dir("eval", SCENE) / "installation.json")
+    assert result["status"] == "pending" and "provenance" in result["pending"]
+    assert result["timing_basis"] == "unverified" and result["gpu_hours"] is None
 
 
 def test_missing_reference_keeps_geometry_visible(tmp_path: Path) -> None:
@@ -368,7 +424,7 @@ def test_goal_accounting_and_undefined_auxiliary_score(
         return dict(pose_err_m=0.2, success_rate=0.5, blocked_auroc=float("nan"), planning=planning)
 
     monkeypatch.setitem(stages.REGISTRY, stage, short_run)
-    run(stage, SCENE, {}, ws, TimeBudget.unlimited())
+    run(stage, SCENE, {"scene_meta": cfg["scene_meta"]}, ws, TimeBudget.unlimited())
     run("eval", SCENE, cfg, ws, TimeBudget.unlimited())
     out = ws.stage_dir("eval", SCENE)
     result = load_json(out / "installation.json")

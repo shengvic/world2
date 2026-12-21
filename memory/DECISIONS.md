@@ -3997,6 +3997,13 @@ planning counts to distinguish a short rehearsal from a gate measurement.
 Leave GPU-hours unset on CPU rehearsals. Preserve the timing boundary test
 on explicitly planted fixture durations.
 
+Require consistent private scene declarations on all nine stages. Missing
+or conflicting synthetic and CPU flags leave timing unverified. Tag every
+spherical metrics file with its projection. Refuse raw manifests and
+partial spherical inputs in the general report writer before it writes
+either file. Check the eval metrics against the original measurements
+and the stage list during handoff.
+
 **Consequences.** Older stage receipts without these identities need fresh
 evidence. Rechecking a score reads its image and mask again. The synthetic
 fixture uses supplied poses and test scores. It cannot confirm provisional
@@ -4019,6 +4026,12 @@ aggregates, labels, S5 inventory and viewer files. Rebuild each track from
 its rollout. Reproduce each geometry file from the pinned proxy splats with
 the same cap, colour bands and local frames as S5. Validate on read without
 changing any active reference.
+
+Hash the rollout files at production and the trusted viewer build before
+eval. A new export inventory alone cannot detect a changed simulation or
+replaced entry script. Check the capture role against the declared permission
+and the type of capture. Reject malformed private evidence with a short
+diagnostic that omits raw values and paths.
 
 **Consequences.** Verification needs the retained capture, metrics, calibration,
 programs and replay sources. It reads the private masks, splats and rollout

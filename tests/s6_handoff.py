@@ -10,6 +10,7 @@ from s6_site import SCENE, UPSTREAM, seed_stages
 from world2.common.budget import TimeBudget
 from world2.common.io import load_json, save_json, save_npz, sha256_file, sha256_json
 from world2.common.paths import Workspace
+from world2.installation import viewer_inventory_sha256
 from world2.stages import load_stage_config, run
 from world2.viewer.bundle import export_bundle
 from world2.viewer.workspace import make_simroom_workspace
@@ -45,7 +46,7 @@ def bind_review(record: dict) -> None:
     record["review"]["candidate_sha256"] = sha256_json({k: v for k, v in record.items() if k != "review"})
 
 
-def _cpu_stages(ws: Workspace) -> None:
+def _cpu_stages(ws: Workspace, origin: dict[str, bool]) -> None:
     """Use actual stage writers with supplied poses, known splats and per-camera object masks."""
     from world2.capture.synthetic import SimRoomSpec, make_simroom, render_views
     from world2.common.camera import load_cameras
@@ -64,6 +65,7 @@ def _cpu_stages(ws: Workspace) -> None:
         if stage == "capture":
             continue
         cfg = load_stage_config(stage, SCENE, None)
+        cfg["scene_meta"] = origin
         cfg["device"] = "cpu"
         if stage == "recon":
             cfg.update(max_steps=1, renderer="cpu", max_val_views=3, val_every=3, lpips=False)
@@ -80,12 +82,12 @@ def _cpu_stages(ws: Workspace) -> None:
 def build_site(
     root: Path, viewer_dist: Path, *, tape_m: float = 0.5, opening_m: float = 1.01, cpu_stages: bool = False
 ) -> dict:
+    viewer_sha = viewer_inventory_sha256(viewer_dist)
     root.mkdir(parents=True, exist_ok=False)
     ws = Workspace(root) if cpu_stages else make_simroom_workspace(root)
     cfg = seed_stages(ws, capture_only=cpu_stages)
     if cpu_stages:
-        cfg["scene_meta"]["cpu_stages"] = True
-        _cpu_stages(ws)
+        _cpu_stages(ws, cfg["scene_meta"])
     cfg["scale_check"]["metres"] = tape_m
     cfg["opening_checks"][0]["estimated_m"] = opening_m
     cap = ws.stage_dir("capture", SCENE)
@@ -93,7 +95,7 @@ def build_site(
     source = manifest["config"]["source"]["provenance"]
     save_json(root / "survey.json", survey())
     binding = {**IDENTITY, "survey_sha256": sha256_file(root / "survey.json")}
-    cfg["installation"] = binding
+    cfg["installation"] = {**binding, "viewer_inventory_sha256": viewer_sha}
     run("eval", SCENE, cfg, ws, TimeBudget.unlimited())
     out = ws.stage_dir("eval", SCENE)
     bundle = export_bundle(SCENE, ws, root / "replay", viewer_dist=viewer_dist, media=False, rollouts=2)
@@ -116,6 +118,7 @@ def build_site(
         },
         "permission": {
             "scope": ["record", "store", "process", "private_review"],
+            "operator_role": "fixture",
             "reviewers": ["reviewer-a"],
             "valid_from": "2025-01-01T00:00:00Z",
             "retain_until": "2099-01-01T00:00:00Z",

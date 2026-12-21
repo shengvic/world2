@@ -12,6 +12,7 @@ from world2.capture.synthetic import simroom_program
 from world2.common.camera import load_cameras, save_cameras
 from world2.common.io import load_json, save_json, sha256_file
 from world2.common.paths import Workspace
+from world2.eval.s6 import rollout_sources
 from world2.kaggle.artifacts import write_manifest
 from world2.recon.dataset import ColmapDataset
 
@@ -101,6 +102,7 @@ def seed_stages(
         "jepa_train": dict(improvement_at_h4=0.32),
         "jepa_plan_eval": dict(success_rate=0.65, pose_err_m=0.21),
     }
+    origin = {"private": True, "synthetic": True, "cpu_stages": capture_only}
     for stage, parents in UPSTREAM.items():
         if capture_only and stage != "capture":
             continue
@@ -116,7 +118,7 @@ def seed_stages(
             for p in parents
         ]
         diagnostics: dict[str, Any] = {}
-        cfg: dict[str, Any] = {}
+        cfg: dict[str, Any] = {"scene_meta": origin}
         extra: dict[str, Any] = {}
         if stage == "capture":
             cfg["source"] = source
@@ -129,6 +131,8 @@ def seed_stages(
             extra["spherical_capture_sha256"] = sha256_file(cap / "manifest.json")
         if stage in ("recon", "proxy", "name_objects"):
             extra["view_split"] = ds.split_record
+        if stage == "rollouts":
+            diagnostics["replay_sources"] = rollout_sources(out)
         if stage == "proxy":
             if (proxy / "splats.pt").is_file():
                 diagnostics["splats_sha256"] = sha256_file(proxy / "splats.pt")
@@ -139,7 +143,11 @@ def seed_stages(
                 capture_sha256=sha256_file(cap / "manifest.json"),
                 program_sha256=sha256_file(proxy / "scene_program.json"),
             )
-        row = {**metrics[stage], "seconds": 5.0 if stage in ("capture", "name_objects") else gpu_seconds}
+        row = {
+            **metrics[stage],
+            "projection": "equirectangular",
+            "seconds": 5.0 if stage in ("capture", "name_objects") else gpu_seconds,
+        }
         if stage == "jepa_plan_eval":
             row["planning"] = dict(
                 n_requested_goals=20, n_sampled_goals=20, n_completed_goals=20, n_goals=20, success_rate=0.65
@@ -170,7 +178,7 @@ def seed_stages(
         ]
 
     return {
-        "scene_meta": {"private": True, "synthetic": True},
+        "scene_meta": origin,
         "scale_check": {"name": "private-reference", "metres": 0.5, "a": marks(0.0), "b": marks(0.5)},
         "opening_checks": [
             dict(

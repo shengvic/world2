@@ -145,6 +145,8 @@ the measured height and a separate, independent taped length for the actual scen
 ```yaml
 # configs/scene/<name>.yaml
 private: true
+synthetic: false                         # authorized field inputs only
+cpu_stages: false                        # field chain with the planned accelerator stages
 capture:
   source:
     kind: video
@@ -449,6 +451,14 @@ files alongside the private evidence. Their diagnostic status is pending, miss
 or ready for review. All field criteria stay open until independently reviewed.
 An ordinary flat evaluation leaves no installation files.
 
+Record the same explicit `private`, `synthetic` and `cpu_stages` flags in the
+scene metadata on all nine manifests. Both fixtures are private and synthetic.
+Use `cpu_stages: true` for the CPU rehearsal and `false` for the fixture with
+invented durations. Missing or inconsistent origin flags leave timing unverified
+and hours blank. Accelerator allocation still needs independent confirmation.
+Mark each spherical metrics file with its projection so an isolated download
+stays on the private reporting path.
+
 Show requested, sampled and completed planning goals with the rate over
 completed episodes. Keep M4.planning separate (ADR-043). The private raw
 metrics may have undefined auxiliary values when a rehearsal is short.
@@ -591,7 +601,12 @@ Only aggregate, numbers-only findings belong in the repository.
 **Synthetic handoff (ADR-073).** The [revision validator](../../src/world2/installation.py)
 reads a private folder. The operator freezes the requested metric grid, observations
 and gap notes in `survey.json` before eval. In `eval.installation`, set
-`site_id`, `zone_id`, `revision_id` and `survey_sha256`. Each grid cell occupies
+`site_id`, `zone_id`, `revision_id`, `survey_sha256` and `viewer_inventory_sha256`.
+Compute the viewer inventory on a trusted stock build before export. The
+permission and capture must declare the same `operator_role`, either `fixture`
+for synthetic tests or `trained_operator` for an authorized field capture.
+
+Each grid cell occupies
 `cell_m` squared metres. Integer indices start at `origin_xy_m` in the program's
 z-up frame. A requested cell must appear once, even outside the approved area.
 Only observed cells with identified posed views from supported sources can enter
@@ -602,13 +617,16 @@ The operator and reviewer remain responsible for the visual observations.
 The [fixture](../../tests/s6_handoff.py) shows the private record format. Pin
 the nine source manifests, program file, measurement record, aggregate page and
 JSON, and S5 bundle. Check every data and viewer file, program and naming hashes,
-object IDs and the replay tracks rebuilt from the recorded rollouts. Verify the
+object IDs and the replay tracks rebuilt from the recorded rollouts. Check the
+rollout index and compare its source files, including any exported video,
+with the digests recorded by the simulation stage. Verify the
 source splat digest from the proxy manifest. Reproduce S5's opacity cap, colour
 bands and object-local transforms in memory and compare every piece's bytes
 and display metadata. Keep the stock viewer scripts and styles separate from
-the replay data. An opening may remain unresolved with clearance withheld.
-A simulated route requires
-the independent width and route checks inside the approved area. Include every
+the replay data. Reconcile the eval stage list, length result and count of
+unresolved openings with the retained evidence. An opening may remain
+unresolved with clearance withheld. A simulated route requires independent
+width and route checks inside the approved area. Include every
 retake in the time and cost totals. Express money as integer minor units with the
 currency and basis stated.
 

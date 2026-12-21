@@ -70,6 +70,17 @@ def _undefined_scalars(manifest: dict) -> list[str] | None:
     return [path for path in paths if path.startswith("metrics.")]
 
 
+def rollout_sources(out: Path) -> dict[str, dict[str, str]]:
+    """Bind each finished simulation before it can be used to export a replay."""
+    from world2.viewer.tracks import ROLLOUT_FILES, rollout_dirs
+
+    result = {}
+    for folder in rollout_dirs(out):
+        names = (*ROLLOUT_FILES, "rgb.mp4") if (folder / "rgb.mp4").is_file() else ROLLOUT_FILES
+        result[folder.name] = {name: sha256_file(folder / name) for name in names}
+    return result
+
+
 def _check_chain(manifests: dict[str, dict], pending: set[str]) -> dict[str, float]:
     hashes = {k: _manifest_hash(m) for k, m in manifests.items() if k in UPSTREAM}
     capture = _map(manifests.get("capture"))
@@ -310,24 +321,38 @@ def _planning(planner: dict, proof: dict, result: dict, pending: set[str]) -> No
     result["success_rate"] = rate
 
 
+def _timing_basis(manifests: dict[str, dict], pending: set[str]) -> str:
+    """Use the recorded scene declarations from every producer, including capture and eval."""
+    modes = set()
+    for stage in UPSTREAM:
+        meta = _map(_map(_map(manifests.get(stage)).get("config")).get("scene_meta"))
+        if meta.get("private") is not True:
+            pending.add("privacy")
+        synthetic, cpu = meta.get("synthetic"), meta.get("cpu_stages")
+        if type(synthetic) is not bool or type(cpu) is not bool or (cpu and not synthetic):
+            pending.add("provenance")
+            continue
+        modes.add("cpu_fixture" if cpu else "fixture_durations" if synthetic else "accelerator_stages")
+    if len(modes) != 1 or "provenance" in pending:
+        pending.add("provenance")
+        return "unverified"
+    return modes.pop()
+
+
 def installation_summary(manifests: dict[str, dict], scale: ScaleResult) -> dict[str, Any]:
     """Qualify the evidence for review. Neither a synthetic run nor this summary can approve a site or M1–M4."""
     pending: set[str] = set()
     misses: set[str] = set()
     seconds = _check_chain(manifests, pending)
     evaluation = _map(manifests.get("eval"))
-    meta = _map(_map(evaluation.get("config")).get("scene_meta"))
     proof = _map(_map(evaluation.get("diagnostics")).get("installation"))
-    if meta.get("private") is not True:
-        pending.add("privacy")
     if proof.get("metrics_verified") is not True:
         pending.add("metrics")
-    synthetic = meta.get("synthetic") is True
-    basis = "fixture_durations" if synthetic else "accelerator_stages"
+    basis = _timing_basis(manifests, pending)
     hours = None
-    if synthetic and meta.get("cpu_stages") is True:
-        basis = "cpu_fixture"
-    elif not pending.intersection({"duration", "chain", "dependencies", "commit", "capture"}):
+    if basis in ("fixture_durations", "accelerator_stages") and not pending.intersection(
+        {"duration", "chain", "dependencies", "commit", "capture"}
+    ):
         hours = math.fsum(seconds[s] for s in GPU) / 3600
         if hours > 6:
             misses.add("gpu_hours")
@@ -335,7 +360,7 @@ def installation_summary(manifests: dict[str, dict], scale: ScaleResult) -> dict
         "schema": "world2.installation-summary/1",
         "projection": "equirectangular",
         "unmasked_only": True,
-        "synthetic": synthetic,
+        "synthetic": None if basis == "unverified" else basis != "accelerator_stages",
         "timing_basis": basis,
         "field_acceptance": "pending",
         "ply_review": "pending",
@@ -439,6 +464,15 @@ def _verify_views(cap: Path, recon: dict, proof: dict) -> None:
     proof["split_sha256"] = sha256_json(split)
 
 
+def metrics_match(values: dict, manifest: dict) -> bool:
+    """Compare the finite scalar mirror and the identities of any undefined values (ADR-043)."""
+    scalars = {k: v for k, v in values.items() if isinstance(v, (int, float, str, bool))}
+    mirror = finite_report({"metrics": scalars})
+    return sha256_json(mirror["metrics"]) == sha256_json(manifest["metrics"]) and _undefined_scalars(
+        mirror
+    ) == _undefined_scalars(manifest)
+
+
 def inspect_inputs(paths: dict[str, Path], checks: dict, sources: dict | None = None) -> dict[str, Any]:
     """Check the mounted stage selection during eval or replay the same checks on a relocated private package."""
     proof: dict[str, Any] = {"length_sha256": sha256_json(checks["length"]), "checks_sha256": sha256_json(checks)}
@@ -454,11 +488,7 @@ def inspect_inputs(paths: dict[str, Path], checks: dict, sources: dict | None = 
             verified = False
             continue
         values = load_json(metrics)
-        scalars = {k: v for k, v in values.items() if isinstance(v, (int, float, str, bool))}
-        mirror = finite_report({"metrics": scalars})
-        if sha256_json(mirror["metrics"]) != sha256_json(manifest["metrics"]) or _undefined_scalars(
-            mirror
-        ) != _undefined_scalars(manifest):
+        if not metrics_match(values, manifest):
             verified = False
         if stage == "recon" and finite_report(values).get("per_view") != manifest.get("diagnostics", {}).get(
             "scored_views"
@@ -485,6 +515,7 @@ def read_length(checks: dict) -> ScaleResult:
 def installation_markdown(summary: dict[str, Any]) -> str:
     """Render only the output of installation_summary, never the private eval index."""
     scope = {
+        "unverified": "Capture or execution provenance is incomplete or inconsistent. Accelerator time is withheld.",
         "cpu_fixture": "Synthetic CPU rehearsal. Capture uses supplied poses and a fixture duration. No GPU was used.",
         "fixture_durations": "Synthetic fixture. Scores and durations are test inputs.",
         "accelerator_stages": "Private installation diagnostics.",

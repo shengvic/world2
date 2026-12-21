@@ -93,6 +93,11 @@ Use a new private scene, a single full source commit and the
 Use an empty workspace. Mount all eight predecessors for eval, including capture,
 and exclude refiners. Use the same verified split for reconstruction, proxy and
 naming. Preserve the exact bytes of the manifests, metrics and checked files.
+Check that all nine manifests carry the same scene flags from
+[§6.1](../specs/S6-360-footage.md#61-scene-file). Keep `private: true`.
+For the synthetic CPU rehearsal, both `synthetic` and `cpu_stages` are true.
+Only the fixture with invented timings uses `synthetic: true` and
+`cpu_stages: false`. Missing or contradictory origin flags leave timing pending.
 
 In the private eval folder inspect `installation.json` and `installation.md`.
 Check the stage times, registered fraction, camera spread, valid pixel counts,
@@ -103,8 +108,9 @@ If the run uses C3 B, show the 0.005 setting and ADR-054 D2. This exception
 applies only to the living room for v1.0.
 
 Keep `report.json`, `report.md`, `scale_check.json`, manifests and raw metrics
-private. The general `world2 report` command refuses spherical evidence, including
-partial downloads and merges. Only the checked installation aggregates are
+private. The general `world2 report` command rejects raw manifests and
+spherical reports, including partial downloads and merges, before writing
+either output file. Only the checked installation aggregates are
 candidates for a separate privacy review.
 Do not copy site records, images, paths or identifiers into Git. Eligibility for
 review grants no field approval, gate exception or new PLY decision.
@@ -136,18 +142,30 @@ uv run python tests/s6_handoff.py --cpu-stages --out out/s6-example-cpu
 uv run world2 check-installation --root out/s6-example-cpu
 ```
 
+To prepare a handoff, record the expected viewer inventory **before eval**
+from the trusted stock build. Keep this value independent of the replay
+directory. The fixtures perform this step automatically.
+
+```sh
+uv run python -c 'from pathlib import Path; from world2.installation import viewer_inventory_sha256; print(viewer_inventory_sha256(Path("viewer/dist")))'
+```
+
 1. Keep the intended zone and all annotated cells in `survey.json`. Check
    the source views for each observed cell and the location, reason and next
-   action for every omission. Bind the survey digest to eval as in
+   action for every omission. Set `eval.installation.viewer_inventory_sha256`
+   to the value above and bind the survey digest and IDs as in
    [S6 §6.11](../specs/S6-360-footage.md#611-private-installation-record).
 2. Preserve `artifacts/<stage>/<scene>/` with its manifests and metrics, solved
    capture and masks, proxy program and `splats.pt`, named program, source
    rollouts, private scale record and generated installation files. Keep the
    unedited S5 bundle in `replay/`. A data-only export lacks the viewer.
-   Use the stock viewer build. The validator checks its index, build record,
-   scripts and styles and rejects unrelated media in the viewer files.
+   Compare source arrays, cameras, metadata and any exported video with
+   `diagnostics.replay_sources` in the rollouts manifest. The validator
+   checks the stock viewer index, entry script, styles and file inventory.
 3. In `revision.json`, compare original and export digests with the independent
-   permission record. Inspect the hold-out and opening evidence, survey gaps,
+   permission record. Check the operator's actual authorization and match
+   `capture.operator_role` to `permission.operator_role`. Inspect the hold-out
+   and opening evidence, survey gaps,
    allowed reviewers, expiry, operator time, all failed attempts, return visits
    and cost basis. Examine the aggregate page for private data. Compare the
    reviewed candidate hash with `SiteRevision.candidate_sha256()` and keep an
