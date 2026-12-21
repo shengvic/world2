@@ -3815,3 +3815,19 @@ Work started from the merged Sprint 3 revision `fbfe7aaf4e78`.
 - Keep the site package under ignored storage. No field submission, deployment
   or real owner review was performed. A9–A12 and A14 still require Q11 and
   separate evidence. Leave the new PLY and shared silhouette reviews pending.
+
+### Sprint 4 CPU checks and timing
+
+At `c24c5c2` the review fixes had passed the 171 report and handoff cases
+on Python 3.11 and the full CPU run on Darwin arm64, Python 3.13.7
+(2,086 passed, six GPU cases excluded). The first fast runs passed
+1,828 tests in 237.71, 138.29 and 295.03 seconds under load.
+
+Two profiles timed each new fixture and test call separately. The shared
+installation fixture took 1.42 and 1.43 seconds. The independent bad-opening
+test took 1.11 and 1.31 seconds. Applied ADR-040 to that test and all users
+of that fixture. The 86 cases still run in the full suite and CI. Only
+the markers changed. The first two runs of the revised fast tier passed
+1,742 tests in 136.78 and 167.26 seconds. The one-minute load averages
+went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
+120-second limit.

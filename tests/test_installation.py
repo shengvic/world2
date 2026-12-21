@@ -53,6 +53,7 @@ def check(root: Path, record: dict | None = None):
     return result
 
 
+@pytest.mark.slow
 def test_verified_fixture_preserves_omissions_and_effort(site: Path) -> None:
     result = check(site)
     assert result.ok and result.status == "verified_fixture" and not result.issues
@@ -65,6 +66,7 @@ def test_verified_fixture_preserves_omissions_and_effort(site: Path) -> None:
     assert not result.field_approved and not result.physical_clearance
 
 
+@pytest.mark.slow
 def test_valid_capped_replay(candidate: Path, dist: Path) -> None:
     from world2.common.paths import Workspace
     from world2.viewer.bundle import export_bundle
@@ -99,6 +101,7 @@ def test_cpu_stages_feed_the_handoff(tmp_path: Path, dist: Path) -> None:
     assert "CPU rehearsal" in (out / "installation.md").read_text()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "bad",
     [
@@ -220,6 +223,7 @@ def test_wrong_replay_rejected(candidate: Path, bad: str) -> None:
     assert not result.ok and result.issues
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("change", ["arrays", "folder"])
 def test_source_swap_before_stock_reexport_is_rejected(candidate: Path, dist: Path, change: str) -> None:
     from world2.common.paths import Workspace
@@ -249,6 +253,7 @@ def test_viewer_build_must_contain_its_entry_script(tmp_path: Path, dist: Path) 
         build_site(tmp_path / "site", incomplete)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("change", ["mirror", "stages", "scale_status", "unresolved_openings"])
 def test_rehashed_eval_metrics_need_independent_support(candidate: Path, change: str) -> None:
     folder = candidate / "artifacts" / "eval" / SCENE
@@ -268,6 +273,7 @@ def test_rehashed_eval_metrics_need_independent_support(candidate: Path, change:
     assert not check(candidate, record).ok
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("role", ["unauthorized visitor", "trained_operator"])
 def test_declared_operator_must_be_authorized_for_this_capture(site: Path, role: str) -> None:
     record = load_json(site / "revision.json")
@@ -276,6 +282,7 @@ def test_declared_operator_must_be_authorized_for_this_capture(site: Path, role:
     assert not check(site, record).ok
 
 
+@pytest.mark.slow
 def test_invalid_private_opening_is_a_sanitized_cli_rejection(candidate: Path) -> None:
     from typer.testing import CliRunner
 
@@ -294,6 +301,7 @@ def test_invalid_private_opening_is_a_sanitized_cli_rejection(candidate: Path) -
     assert str(candidate) not in result.output and "Traceback" not in result.output
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "bad",
     [
@@ -358,6 +366,7 @@ def test_coverage_cannot_shrink_silently(candidate: Path, bad: str) -> None:
     assert not check(root, record).ok
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "bad",
     [
@@ -446,6 +455,7 @@ def test_review_limits(site: Path, bad: str) -> None:
     assert not check(site, record).ok
 
 
+@pytest.mark.slow
 def test_scale_pass_cannot_authorize_bad_opening(tmp_path: Path, dist: Path) -> None:
     root = tmp_path / "gap"
     record = build_site(root, dist, opening_m=1.05)
@@ -467,6 +477,7 @@ def test_missed_scale_blocks_even_with_clearance_withheld(tmp_path: Path, dist: 
     assert not check(root, record).ok
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("bad", ["support", "page", "measurement", "summary", "views", "manifest", "symlink", "digest"])
 def test_rehashed_private_evidence_is_checked(candidate: Path, bad: str) -> None:
     record = load_json(candidate / "revision.json")
@@ -509,6 +520,7 @@ def test_rehashed_private_evidence_is_checked(candidate: Path, bad: str) -> None
     assert not check(candidate, record).ok
 
 
+@pytest.mark.slow
 def test_strict_revision_input(site: Path, tmp_path: Path) -> None:
     from world2.installation import SiteRevision
 
@@ -528,6 +540,7 @@ def test_strict_revision_input(site: Path, tmp_path: Path) -> None:
         SiteRevision.read(path)
 
 
+@pytest.mark.slow
 def test_private_review_cli_exposes_only_aggregates(candidate: Path) -> None:
     from typer.testing import CliRunner
 
