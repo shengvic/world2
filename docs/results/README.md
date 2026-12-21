@@ -20,15 +20,17 @@ the page (named as added in the status line and in Sources).
 
 [Panorama hold-out and masks](s6-sprint2.md) passed on a private T4 job.
 The [measurements](s6-sprint2.json) include support counts, CUDA controls and source hashes.
-Shared-pose registration and field acceptance remain open.
+The [Sprint 3 CPU rehearsal](s6-sprint3.md) recovered eight shared centres for
+96 synthetic views and verified an independent length. [Nine criteria](../specs/S6-360-footage.md#7-acceptance-criteria)
+are checked. A9–A12 and A14 require field evidence.
 
-## Benchmark verification on 2026-12-19
+## Benchmark verification on 2026-12-20
 
 The [Room](mipnerf360_room.md), [Garden](mipnerf360_garden.md) and [SimRoom](simroom.md)
-reports use the same clean commit `03414bbc591b`. Local checks and [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556)
+reports use the same clean commit `fbfe7aaf4e78`. Local checks and [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068)
 passed. The three reports have zero binding failures and share one pending decision on
 the 64 SimRoom frames. The first phone report and subsequent runs retain their recorded
-evidence. The new PLY remains pending.
+evidence. The later phone reconstructions still await PLY approval.
 
 ## Garden on 19 December 2026
 
