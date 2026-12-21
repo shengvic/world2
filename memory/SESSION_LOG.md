@@ -3764,6 +3764,48 @@ and keep the new PLY review pending.
   SimRoom comparison matched. The PLY and silhouette reviews stay pending.
   The field walk, real openings and the installation still require Q11.
 
+## 2026-12-20 UTC — Merge the S6 stack and refresh the benchmark reports
+
+- Reviewed and merged [#24](https://github.com/shengvic/world2/pull/24) (`9ebac2f94667`,
+  [CI 50530294713](https://github.com/shengvic/world2/actions/runs/50530294713)) as `c0c1546d0ab8`,
+  [#25](https://github.com/shengvic/world2/pull/25) (`31840ad5b1d9`,
+  [CI 50605067664](https://github.com/shengvic/world2/actions/runs/50605067664)) as `fc03820b4bae`
+  and [#26](https://github.com/shengvic/world2/pull/26) (`5910430ee49e`,
+  [CI 50629450100](https://github.com/shengvic/world2/actions/runs/50629450100)) as `fbfe7aaf4e78`.
+  The three main runs [50637871340](https://github.com/shengvic/world2/actions/runs/50637871340),
+  [50638118629](https://github.com/shengvic/world2/actions/runs/50638118629) and
+  [50638252068](https://github.com/shengvic/world2/actions/runs/50638252068)
+  passed on Python 3.11, Python 3.13 and the viewer. The final tree matched the reviewed Sprint 3 head.
+- On clean `fbfe7aaf4e78`, `make check-record` passed 1,915 CPU tests with six GPU
+  cases deselected. Local and CI revisions matched. `make e2e-cpu` passed. The synthetic
+  program and all 20 files across four rollouts matched the direct comparison by hash.
+  Three missing numeric inputs were recovered and checked against their recorded hashes.
+  The three benchmark generations returned 2 for the outstanding review. Each
+  `--verify` returned 0. Only the M0 evidence digest changed in the Room and Garden
+  gate rows. SimRoom excludes M0. The [reports](../docs/results/README.md) refer to the
+  tested source before the documentation commit.
+- Room has 24 binding passes, Garden 22 and SimRoom three. Each has zero binding failures
+  and awaits the same [direct silhouette review](../docs/results/simroom.md#direct-silhouette-review).
+  In a disposable gate-only test, the matching SimRoom entry resolved that row for all
+  four scenes. A mismatched digest, mismatched source or entries only on real scenes
+  left it pending. The 64 frames had 209 object comparisons and 731 differing mask
+  pixels, all at edges. The original PLY approvals stand. The editor displayed 800,000
+  splats for the original Garden reconstruction, 6,022 for SimRoom and 600,000 for
+  each of five later phone files. No new approval was entered.
+- [S6 §7](../docs/specs/S6-360-footage.md#7-acceptance-criteria) has nine of fourteen
+  checked on synthetic data (A1–A8 and A13). Local synthetic capture repeated with
+  72/72 and 96/96 registered views at eight positions. The fixed worker evidence
+  covers the dedicated capture suite. General worker qualification remains open.
+  A9–A12 and A14 still require Q11, registered capture, independent measurements,
+  the full run, a report and private handoff. Across the two phone baselines the
+  six-stage estimate for 96 panoramas spans 3.01–5.46 GPU-hours. No budget changed.
+- [PRD §8](../docs/05-prd.md#8-definition-of-done) items 1, 2 and 6 remain open.
+  The corrected [guided planning repeat](../docs/results/living_room.t1218.md#repeating-the-corrected-stages)
+  reused earlier inputs. Keep the stored phone failure. A new unchanged flat control
+  needs permission and must disclose C3 B under ADR-054 D2 if used. No GPU submission,
+  real-data transfer, field work, phone scoring, gate change or spec acceptance occurred.
+  The eight historical worktrees were clean. Of 64 distinct commits, one change was
+  present on main and 63 were missing, including six merges. Retain the local histories.
 
 ## 2026-12-21 — S6 Sprint 4 synthetic installation report (ADR-072)
 
@@ -3831,3 +3873,17 @@ the markers changed. The first two runs of the revised fast tier passed
 1,742 tests in 136.78 and 167.26 seconds. The one-minute load averages
 went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
 120-second limit.
+
+## 2026-12-21 — Reconcile Sprint 4 with the benchmark reports
+
+- [PR #27](https://github.com/shengvic/world2/pull/27) merged as `ec93f0fd8db3`.
+  Its [main checks](https://github.com/shengvic/world2/actions/runs/50762916914)
+  and local run passed. All three benchmark reports verified against their
+  original evidence at `fbfe7aaf4e78`.
+- Resolved the four documentation conflicts in [PR #28](https://github.com/shengvic/world2/pull/28).
+  The [synthetic report and replay checks](../docs/results/s6-sprint4.md)
+  retain their own results. No thresholds or pipeline code changed during
+  conflict resolution.
+- S6 remains at nine of fourteen criteria. A9 requires Q11 permission and a
+  registered capture rehearsal. The measured installation, private handoff
+  and both owner reviews remain open.

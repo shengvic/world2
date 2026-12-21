@@ -24,7 +24,7 @@ photos ─► COLMAP ─► gsplat ─► SAM2 masks ─► object Gaussians + b
 
 ## Capture roadmap
 
-**Last updated** — 2026-12-19 · [Accepted allocation](memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)
+**Last updated** — 2026-12-20 · [Accepted allocation](memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)
 
 The [product roadmap](docs/04-roadmap-and-risks.md#product-roadmap) and [PRD](docs/05-prd.md)
 define three releases. The [current phone guide](docs/runbooks/phone-capture.md) covers the
@@ -53,15 +53,16 @@ as 1.000064 m in the revised run. The two synthetic runs differed by 2.61 mm.
 
 [Sprint 4](docs/results/s6-sprint4.md) checks a synthetic installation report
 and two S5 replays. The reviewer can narrow the approved area while keeping the
-original boundary and every gap visible. A registered field rehearsal and the
-installation remain open.
+original boundary and every gap visible.
+[Nine of fourteen criteria](docs/specs/S6-360-footage.md#7-acceptance-criteria) are checked.
+A registered field rehearsal and the installation remain open.
 
 The [scoreboard](#scoreboard-acceptance-gates) comes from the [stored reports](docs/results/).
 The [Room](docs/results/mipnerf360_room.acceptance.json),
 [Garden](docs/results/mipnerf360_garden.acceptance.json) and
 [SimRoom](docs/results/simroom.acceptance.json) reports share one open decision on whether the
 simulated object outlines match the saved labels. They have zero binding failures. The local
-checks and [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556) cover commit `03414bbc591b`.
+checks and [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068) cover commit `fbfe7aaf4e78`.
 Room retains its shared-checkpoint exception (ADR-023). All three retain the dense depth
 exception (ADR-024).
 

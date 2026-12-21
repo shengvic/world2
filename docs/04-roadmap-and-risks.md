@@ -1,7 +1,7 @@
 # 04 — Roadmap, milestones and risks
 
 - **Status:** M0–M6 is the accepted historical plan. The owner set the capture priority on 2026-12-16. The release mapping below comes from [ADR-052](../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16). [ADR-053](../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16) sets the exit rules below, and the owner accepted both on 2026-12-16 ([ADR-054](../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)). No release has passed.
-- **Last updated:** 2026-12-20 (S6 synthetic registration and scale), 2026-12-19 (Garden verification and new SimRoom review evidence), 2026-12-18 (S4 rerun), 2026-12-17 (CI installs from `uv.lock`, phone repairs and paired edit report), 2026-12-16 (closure plan, ADR-054 rulings)
+- **Last updated:** 2026-12-20 (main CI and field prerequisites, S6 synthetic registration and scale), 2026-12-19 (Garden verification and new SimRoom review evidence), 2026-12-18 (S4 rerun), 2026-12-17 (CI installs from `uv.lock`, phone repairs and paired edit report), 2026-12-16 (closure plan, ADR-054 rulings)
 
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `docs/05-prd.md`, `docs/specs/`, `memory/DECISIONS.md`, `memory/SESSION_LOG.md`
 
@@ -31,7 +31,7 @@ Logged rows need a disposition but do not decide a scene verdict. A separate P0 
 can still block release. ADR-054 rules on S4, FR-E3 and FR-C5. The other actions and stop rules below are proposed.
 All remain subject to existing permissions.
 
-Room and Garden now have matching CI evidence on `03414bbc591b` in [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556).
+Room and Garden now have matching CI evidence on `fbfe7aaf4e78` in [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068).
 All three benchmark reports share one open binding check, the direct SimRoom owner review.
 The archived phone comparison retains its original evidence.
 
@@ -47,6 +47,9 @@ to spare. The evidence covers C3 B (0.005, ADR-054 D2) in simulation.
 The default cut supplied no routes. The new PLY review remains pending
 by owner choice. The shared silhouette review also remains open. Preserve
 both reviews and the existing depth exception when comparing runs.
+Its source was a working snapshot before the S6 merges. For [exit item 1](05-prd.md#v10-exit--one-measured-zone),
+freeze the release source before the flat control and carry it unchanged from
+capture through report. Keep the historical comparisons as diagnostics.
 
 The [r1218 comparison](results/living_room.r1218.md) passed restart quality,
 mask agreement, naming and planning. All 20 drives completed and 17 reached
@@ -77,12 +80,15 @@ the owner releases the hold. The simulation edit on object 64 is separate.
 [S6 Sprint 1](specs/S6-360-footage.md#63-cutting-views) covers projection and repeatable
 extraction on synthetic fixtures. [Sprint 2](results/s6-sprint2.md) verified separate
 source panoramas and masked training and scoring on T4. [Sprint 3](results/s6-sprint3.md)
-verified shared poses, translation and independent scale on synthetic video. The next
-field step is capture alone on an authorized registered export. After rehearsal and
+recovered all 96 views at eight positions and measured a separate 1 m length as
+1.000064 m on synthetic video. [S6 §7](specs/S6-360-footage.md#7-acceptance-criteria)
+has **9 of 14 checked** (A1–A8 and A13). For A9, resolve Q11 and inspect capture
+alone on a registered export. The full chain (A10), tape and opening checks (A11),
+report (A12) and private handoff (A14) remain open. After rehearsal and
 before the full S6 run, an **optional** small comparison needs separate authorization.
 Compare 360° and phone coverage of the same openings, width errors and effort. Reconsider the 360°-first assumption if the
 advantage is unclear. This cannot replace the full v1.1 comparison. A new living-room walk needs
-permission, measured camera height and an independent length ([Q11](05-prd.md#11-open-questions)).
+permission, measured camera height, a withheld length and opening references with tolerances ([Q11](05-prd.md#11-open-questions)).
 Review S6 independently of S4. A result relying on C3 B is credited under
 the ADR-054 exception and must name it. The [CPU doorway study](results/door-width.md) preceded
 the [FR-E8 report](results/mipnerf360_room.edit-comparison.md). The planner is unchanged.
