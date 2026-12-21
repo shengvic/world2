@@ -3763,3 +3763,21 @@ and keep the new PLY review pending.
   and the isolated end-to-end run. The five flat configurations and 64-frame
   SimRoom comparison matched. The PLY and silhouette reviews stay pending.
   The field walk, real openings and the installation still require Q11.
+
+
+## 2026-12-21 — S6 Sprint 4 synthetic installation report (ADR-072)
+
+The owner requested synthetic fixtures and left the new PLY review pending.
+Work started from the merged Sprint 3 revision `fbfe7aaf4e78`.
+
+- [Eval](../docs/runbooks/kaggle-run.md#s6-installation-report) checked eight
+  upstream manifests and its own record. Five synthetic panoramas produced
+  60 cut views. Three groups went to training and two to validation. The
+  fixture scored two views from one validation panorama.
+- The independent half-metre check passed. Changing only the reference to
+  one metre exposed a 50% miss. Removing tape kept the geometry visible.
+  The timing fixtures tested six GPU-hours exactly and a small excess.
+  These are test inputs. No accelerator, field footage or real scores were used.
+- The combined report, scale, stage, acceptance and rehearsal selection passed
+  201 tests. The private index, synthetic outputs and owner decisions stay
+  outside the repository. Q11, field evidence and both owner reviews remain open.

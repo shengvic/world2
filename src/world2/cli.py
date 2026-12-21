@@ -408,6 +408,10 @@ def report(
         private = bool(load_yaml(scene_file).get("private", False)) if scene_file.exists() else False
         try:
             rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene, private=private)
+            if (rep.get("capture") or {}).get("projection") == "equirectangular":
+                raise ValueError(
+                    "Private 360° evidence. Use the checked installation.md and installation.json from eval."
+                )
         except ValueError as exc:
             typer.echo(f"report: {exc}", err=True)
             raise typer.Exit(2) from None

@@ -3969,3 +3969,28 @@ the local workspace. Preserve S4 product ingest records under ADR-020.
 steps in ambiguous rooms. It recovered a 0.019° residual on the 90° turn. The added
 digest check reads the sparse file before use. Neither the synthetic tests nor the
 field estimates change the scope of the pending owner reviews.
+
+
+## ADR-072 — Trace a 360° installation report to its inputs (2026-12-21)
+
+**Context.** A path and code revision can identify two runs that consumed different
+inputs. A copied score can disagree with a correctly hashed file. Counting all
+validation panoramas as scored also overstates support when reconstruction renders
+only the first few held-out views.
+
+**Decision.** For the [S6 chain](../docs/specs/S6-360-footage.md#68-the-run-and-its-gates),
+record upstream manifest hashes, the capture manifest identity and the digest of
+each stage's metrics. Compare the recorded scalars and per-view scores with their
+files. Rebuild the source split and verify the actual pixel and SSIM support for
+each scored view. Check the measured height, reference, source groups and camera
+spread independently. A missing input leaves the relevant result pending. Preserve
+measured misses. Write the final completion manifest after the two aggregate files.
+
+Keep the detailed evidence private. Generate the public candidate from a fixed
+set of numbers, statuses and protocol labels. Keep the original acceptance
+register, owner reviews and S4 reports separate.
+
+**Consequences.** Older stage receipts without these identities need fresh
+evidence. Rechecking a score reads its image and mask again. The synthetic
+fixture uses supplied poses and test scores. It cannot confirm provisional
+limits, real openings, actual device use or site acceptance.

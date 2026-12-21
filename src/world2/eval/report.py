@@ -19,6 +19,7 @@ from typing import Any, TypeGuard
 
 from world2.common.config import load_yaml
 from world2.common.io import NONFINITE_NULLS, finite_report, load_json, save_json_strict
+from world2.eval.s6 import installation_summary as installation_summary
 
 STAGES = (
     "recon",
@@ -126,6 +127,13 @@ def collect_capture(artifacts: Path, scene: str) -> dict[str, Any] | None:
         raise ValueError(f"capture for {scene} is {manifest['status']}. Complete it before reporting.")
     src = _as_dict(_as_dict(manifest.get("config")).get("source"))
     m = _as_dict(manifest.get("metrics"))
+    if m.get("projection") == "equirectangular":
+        return {
+            "source": "Stitched 360° video",
+            "kind": "video",
+            "projection": "equirectangular",
+            "registered_frac": m.get("registered_frac"),
+        }
     paths = src.get("paths")
     n_clips = m.get("n_clips")
     if not isinstance(n_clips, int) or isinstance(n_clips, bool):
@@ -331,6 +339,8 @@ def collect(
     capture = collect_capture(Path(artifacts), scene)
     if capture is not None:
         report["capture"] = capture
+        if capture.get("projection") == "equirectangular":
+            private = True
     real_reloc = collect_real_reloc(Path(artifacts), scene)
     if real_reloc is not None:
         report["real_reloc"] = real_reloc

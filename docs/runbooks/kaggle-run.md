@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-20 (private S6 CPU rehearsal), 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-21 (S6 synthetic report), 2026-12-20 (private S6 CPU rehearsal), 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## Review a completed run on a busy Mac
@@ -78,6 +78,35 @@ preparation route. A synthetic rehearsal grants no field permissions.
    Retain receipts, manifests and logs privately under `out/`. Publish only
    aggregate synthetic measurements. Remove temporary frames on worker exit.
    Do not promote the capture or submit any dependent stages.
+
+## S6 installation report
+
+Exercise the handoff locally with `uv run pytest tests/test_s6_report.py`.
+The fixture cuts five synthetic panoramas, supplies poses, projects a reference
+and runs eval on eight upstream records with invented scores and timings. Keep
+the fixture clearly marked. It supplies no T4 throughput or model-quality result.
+
+Before a field run, resolve Q11 and inspect the capture rehearsal. Confirm rights,
+camera height, withheld length, opening checks, quota and allocation separately.
+Use a new private scene, a single full source commit and the
+[nine-stage chain](../superpowers/plans/2026-12-16-capture-sprints.md#where-each-job-runs).
+Use an empty workspace. Mount all eight predecessors for eval, including capture,
+and exclude refiners. Use the same verified split for reconstruction, proxy and
+naming. Preserve the exact bytes of the manifests, metrics and checked files.
+
+In the private eval folder inspect `installation.json` and `installation.md`.
+Check the stage times, registered fraction, camera spread, valid pixel counts,
+held-out support and length error. The scene sum uses unrounded seconds for the
+six accelerator stages. Separately log actual devices, allocated hours, failed
+attempts, wall time and costs. Investigate any pending item or measured miss.
+If the run uses C3 B, show the 0.005 setting and ADR-054 D2. This exception
+applies only to the living room for v1.0.
+
+Keep `report.json`, `report.md`, `scale_check.json`, manifests and raw metrics
+private. The general `world2 report` command refuses spherical evidence. Only the
+checked installation aggregates are candidates for a separate privacy review.
+Do not copy site records, images, paths or identifiers into Git. Eligibility for
+review grants no field approval, gate exception or new PLY decision.
 
 ## 0. Prerequisites
 

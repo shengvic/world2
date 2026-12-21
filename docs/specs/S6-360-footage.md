@@ -1,7 +1,7 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
 - **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and extraction have synthetic CPU evidence. [Source-level hold-out and pixel masking](../results/s6-sprint2.md) also passed on T4 with supplied poses. [Sprint 3](../results/s6-sprint3.md) recovered shared poses and scale on a synthetic walk. Field installation remains open. Thresholds tagged `[estimate]` await confirmation.
-- **Last updated:** 2026-12-20 (private synthetic rehearsal, motion checks, independent scale, fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
+- **Last updated:** 2026-12-21 (S6 synthetic report), 2026-12-20 (private synthetic rehearsal, motion checks, independent scale, fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
 ## 1. Intent
@@ -440,6 +440,14 @@ first. These cutoffs are `[estimate]` (ADR-069). The mapper must still verify th
 actual source count from 3D tracks.
 
 ### 6.8 The run and its gates
+
+The [installation report](../runbooks/kaggle-run.md#s6-installation-report)
+is implemented for synthetic fixtures (ADR-072). The private eval stage checks
+the inputs against the exact upstream manifests, reconstructs the held-out
+assignment and verifies score support against the masks. It writes two aggregate
+files alongside the private evidence. Their diagnostic status is pending, miss
+or ready for review. All field criteria stay open until independently reviewed.
+An ordinary flat evaluation leaves no installation files.
 
 - Stages are the same as S4 §6.5: capture → recon → proxy → name_objects → rollouts →
   jepa_features → jepa_train → jepa_plan_eval → eval. No refiner.

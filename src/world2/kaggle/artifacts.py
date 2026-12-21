@@ -82,6 +82,23 @@ def write_manifest(
 
     ``diagnostics`` holds lists and nested values ``metrics`` cannot; the key is written only when non-empty, and
     it is reserved either way: ``extra`` may not name it."""
+    m = build_manifest(stage, scene, status, config, inputs, metrics, started, extra, diagnostics)
+    save_json(stage_dir / "manifest.json", m)
+    return m
+
+
+def build_manifest(
+    stage: str,
+    scene: str,
+    status: str,
+    config: dict[str, Any],
+    inputs: list[dict[str, Any]],
+    metrics: dict[str, Any] | None = None,
+    started: str | None = None,
+    extra: Mapping[str, Any] | None = None,
+    diagnostics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Prepare the exact record before publishing completion to downstream readers."""
     now = datetime.now(UTC).isoformat()
     m = {
         "stage": stage,
@@ -100,7 +117,6 @@ def write_manifest(
     if clash:
         raise ValueError(f"manifest extra keys {clash} would replace standard keys")
     m.update(extra or {})
-    save_json(stage_dir / "manifest.json", m)
     return m
 
 
