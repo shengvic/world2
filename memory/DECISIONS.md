@@ -3969,3 +3969,75 @@ the local workspace. Preserve S4 product ingest records under ADR-020.
 steps in ambiguous rooms. It recovered a 0.019° residual on the 90° turn. The added
 digest check reads the sparse file before use. Neither the synthetic tests nor the
 field estimates change the scope of the pending owner reviews.
+
+
+## ADR-072 — Trace a 360° installation report to its inputs (2026-12-21)
+
+**Context.** A path and code revision can identify two runs that consumed different
+inputs. A copied score can disagree with a correctly hashed file. Counting all
+validation panoramas as scored also overstates support when reconstruction renders
+only the first few held-out views.
+
+**Decision.** For the [S6 chain](../docs/specs/S6-360-footage.md#68-the-run-and-its-gates),
+record upstream manifest hashes, the capture manifest identity and the digest of
+each stage's metrics. Compare the recorded scalars and per-view scores with their
+files. Rebuild the source split and verify the actual pixel and SSIM support for
+each scored view. Check the measured height, reference, source groups and camera
+spread independently. A missing input leaves the relevant result pending. Preserve
+measured misses. Write the final completion manifest after the two aggregate files.
+
+Keep the detailed evidence private. Generate the public candidate from a fixed
+set of numbers, statuses and protocol labels. Keep the original acceptance
+register, owner reviews and S4 reports separate.
+
+Apply ADR-043 to the new spherical manifests. An undefined auxiliary score
+can be present in the raw metrics. Retain the original file hash and write
+null with its path in the manifest. Show the requested, sampled and completed
+planning counts to distinguish a short rehearsal from a gate measurement.
+Leave GPU-hours unset on CPU rehearsals. Preserve the timing boundary test
+on explicitly planted fixture durations.
+
+Require consistent private scene declarations on all nine stages. Missing
+or conflicting synthetic and CPU flags leave timing unverified. Tag every
+spherical metrics file with its projection. Refuse raw manifests and
+partial spherical inputs in the general report writer before it writes
+either file. Check the eval metrics against the original measurements
+and the stage list during handoff.
+
+**Consequences.** Older stage receipts without these identities need fresh
+evidence. Rechecking a score reads its image and mask again. The synthetic
+fixture uses supplied poses and test scores. It cannot confirm provisional
+limits, real openings, actual device use or site acceptance.
+
+## ADR-073 — Check a private installation without activating it (2026-12-21)
+
+**Context.** A smaller review boundary can conceal a missing sector. An S5
+inventory with fresh hashes can still point to another rollout, change object
+names or assign the wrong object piece. A length check cannot establish a
+route through an unmeasured opening.
+
+**Decision.** Keep the requested metric cells and survey annotations in a
+separate private file pinned by eval. Review a subset of supported observed
+cells, explicitly retain all omissions and recheck each simulated clearance
+claim from the private measurement inputs. Bind the dated decision to the
+candidate digest, including rights, retention and retry costs. Verify the
+program's file digest and normalized identity, nine manifests, generated
+aggregates, labels, S5 inventory and viewer files. Rebuild each track from
+its rollout. Reproduce each geometry file from the pinned proxy splats with
+the same cap, colour bands and local frames as S5. Validate on read without
+changing any active reference.
+
+Hash the rollout files at production and the trusted viewer build before
+eval. A new export inventory alone cannot detect a changed simulation or
+replaced entry script. Check the capture role against the declared permission
+and the type of capture. Reject malformed private evidence with a short
+diagnostic that omits raw values and paths.
+
+**Consequences.** Verification needs the retained capture, metrics, calibration,
+programs and replay sources. It reads the private masks, splats and rollout
+files again. Geometry must reproduce byte for byte. Investigate differences
+in the export environment if verification fails after a transfer. The
+record cannot establish a person's identity, permissions or the
+state of an unseen area by itself. Confirm them independently. A verified
+fixture is never a field approval. Preserve the S5 bundle format, program
+v1, PRD Q11, pending owner reviews and S6b's separate promotion protocol.

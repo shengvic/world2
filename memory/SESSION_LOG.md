@@ -3806,3 +3806,84 @@ and keep the new PLY review pending.
   real-data transfer, field work, phone scoring, gate change or spec acceptance occurred.
   The eight historical worktrees were clean. Of 64 distinct commits, one change was
   present on main and 63 were missing, including six merges. Retain the local histories.
+
+## 2026-12-21 — S6 Sprint 4 synthetic installation report (ADR-072)
+
+The owner requested synthetic fixtures and left the new PLY review pending.
+Work started from the merged Sprint 3 revision `fbfe7aaf4e78`.
+
+- [Eval](../docs/runbooks/kaggle-run.md#s6-installation-report) checked eight
+  upstream manifests and its own record. Five synthetic panoramas produced
+  60 cut views. Three groups went to training and two to validation. The
+  fixture scored two views from one validation panorama.
+- The independent half-metre check passed. Changing only the reference to
+  one metre exposed a 50% miss. Removing tape kept the geometry visible.
+  The timing fixtures tested six GPU-hours exactly and a small excess.
+  These are test inputs. No accelerator, field footage or real scores were used.
+- The combined report, scale, stage, acceptance and rehearsal selection passed
+  201 tests. The private index, synthetic outputs and owner decisions stay
+  outside the repository. Q11, field evidence and both owner reviews remain open.
+
+## 2026-12-21 — S6 Sprint 4 synthetic site handoff (ADR-073)
+
+- The [handoff](../docs/results/s6-sprint4.md) keeps the 6 m² request,
+  2 m² fixture decision and four omitted cells. Recomputed the reference,
+  opening errors, 27 operator minutes, one retake, one return visit and the
+  illustrative total. Checked two S5 rollouts against their original tracks.
+- A changed mask, hidden gap, expired permission, unreviewed page,
+  reassigned object piece, changed
+  display name and rehashed track swap all prevented verification. The active
+  pointer stayed unchanged.
+- Single-stage downloads and merges could expose a private stage index.
+  The projection now follows those inputs. Check the configured CLIP
+  identifier separately from private paths. Two objects had the same number
+  of Gaussians, so a rehashed byte swap needed a source comparison. The full
+  and capped S5 exports remained identical to the previous exporter.
+- The CPU rehearsal ran eight downstream stage writers with supplied poses
+  and masks. It found an undefined blocked-motion AUROC in training and
+  planning that prevented replay verification. Preserve the original
+  metrics and use strict manifest JSON with the replaced paths per ADR-043.
+  The short run reached 0 of 2 completed goals. Neither M4 nor GPU time
+  can be assessed from it.
+- Headless Chrome passed both S5 checks on the synthetic export, including
+  loading, drawing, object identities, playback and quick rollout changes.
+  The stock viewer source and lockfile match the existing local build.
+- Review exposed missing checks on a raw manifest, isolated metrics,
+  changed simulation inputs before re-export and a replaced viewer script.
+  Record the rollout hashes at production and the trusted stock viewer
+  inventory before eval. Check all nine scene declarations, independently
+  verify the eval metrics, compare the permission and capture roles and
+  reject invalid opening names without printing private paths.
+- Keep the site package under ignored storage. No field submission, deployment
+  or real owner review was performed. A9–A12 and A14 still require Q11 and
+  separate evidence. Leave the new PLY and shared silhouette reviews pending.
+
+### Sprint 4 CPU checks and timing
+
+At `c24c5c2` the review fixes had passed the 171 report and handoff cases
+on Python 3.11 and the full CPU run on Darwin arm64, Python 3.13.7
+(2,086 passed, six GPU cases excluded). The first fast runs passed
+1,828 tests in 237.71, 138.29 and 295.03 seconds under load.
+
+Two profiles timed each new fixture and test call separately. The shared
+installation fixture took 1.42 and 1.43 seconds. The independent bad-opening
+test took 1.11 and 1.31 seconds. Applied ADR-040 to that test and all users
+of that fixture. The 86 cases still run in the full suite and CI. Only
+the markers changed. The first two runs of the revised fast tier passed
+1,742 tests in 136.78 and 167.26 seconds. The one-minute load averages
+went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
+120-second limit.
+
+## 2026-12-21 — Reconcile Sprint 4 with the benchmark reports
+
+- [PR #27](https://github.com/shengvic/world2/pull/27) merged as `ec93f0fd8db3`.
+  Its [main checks](https://github.com/shengvic/world2/actions/runs/50762916914)
+  and local run passed. All three benchmark reports verified against their
+  original evidence at `fbfe7aaf4e78`.
+- Resolved the four documentation conflicts in [PR #28](https://github.com/shengvic/world2/pull/28).
+  The [synthetic report and replay checks](../docs/results/s6-sprint4.md)
+  retain their own results. No thresholds or pipeline code changed during
+  conflict resolution.
+- S6 remains at nine of fourteen criteria. A9 requires Q11 permission and a
+  registered capture rehearsal. The measured installation, private handoff
+  and both owner reviews remain open.

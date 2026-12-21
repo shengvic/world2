@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-20 (private S6 CPU rehearsal), 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-21 (synthetic S6 report and handoff), 2026-12-20 (private S6 CPU rehearsal), 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## Review a completed run on a busy Mac
@@ -78,6 +78,103 @@ preparation route. A synthetic rehearsal grants no field permissions.
    Retain receipts, manifests and logs privately under `out/`. Publish only
    aggregate synthetic measurements. Remove temporary frames on worker exit.
    Do not promote the capture or submit any dependent stages.
+
+## S6 installation report
+
+Exercise the handoff locally with `uv run pytest tests/test_s6_report.py`.
+The fixture cuts five synthetic panoramas, supplies poses, projects a reference
+and runs eval on eight upstream records with invented scores and timings. Keep
+the fixture clearly marked. It supplies no T4 throughput or model-quality result.
+
+Before a field run, resolve Q11 and inspect the capture rehearsal. Confirm rights,
+camera height, withheld length, opening checks, quota and allocation separately.
+Use a new private scene, a single full source commit and the
+[nine-stage chain](../superpowers/plans/2026-12-16-capture-sprints.md#where-each-job-runs).
+Use an empty workspace. Mount all eight predecessors for eval, including capture,
+and exclude refiners. Use the same verified split for reconstruction, proxy and
+naming. Preserve the exact bytes of the manifests, metrics and checked files.
+Check that all nine manifests carry the same scene flags from
+[§6.1](../specs/S6-360-footage.md#61-scene-file). Keep `private: true`.
+For the synthetic CPU rehearsal, both `synthetic` and `cpu_stages` are true.
+Only the fixture with invented timings uses `synthetic: true` and
+`cpu_stages: false`. Missing or contradictory origin flags leave timing pending.
+
+In the private eval folder inspect `installation.json` and `installation.md`.
+Check the stage times, registered fraction, camera spread, valid pixel counts,
+held-out support and length error. The scene sum uses unrounded seconds for the
+six accelerator stages. Separately log actual devices, allocated hours, failed
+attempts, wall time and costs. Investigate any pending item or measured miss.
+If the run uses C3 B, show the 0.005 setting and ADR-054 D2. This exception
+applies only to the living room for v1.0.
+
+Keep `report.json`, `report.md`, `scale_check.json`, manifests and raw metrics
+private. The general `world2 report` command rejects raw manifests and
+spherical reports, including partial downloads and merges, before writing
+either output file. Only the checked installation aggregates are
+candidates for a separate privacy review.
+Do not copy site records, images, paths or identifiers into Git. Eligibility for
+review grants no field approval, gate exception or new PLY decision.
+
+## S6 private handoff
+
+Run these commands in the repository root with the S5 viewer built (`make viewer-build`). Use a fresh
+ignored destination. The example uses synthetic footage, test scores and times,
+two short SimRoom rollouts and a fictional permission and cost record.
+
+```sh
+uv run python tests/s6_handoff.py --out out/s6-example
+uv run world2 check-installation --root out/s6-example
+uv run world2 viewer serve --dir out/s6-example/replay --port 8080
+```
+
+Open the loopback address printed by the viewer. Serve only `replay/`.
+Check both rollouts, object names, identities, overlays and any blocked frames.
+Keep the sibling files private. The [synthetic check](../results/s6-sprint4.md)
+describes the expected values. The first command refuses to replace a folder.
+
+To exercise the actual downstream stage writers, start with a fresh synthetic
+capture and use the CPU stand-ins. This option supplies known poses and masks
+and uses a short training run. Inspect the counts in the private eval page.
+The six-hour accelerator comparison does not apply.
+
+```sh
+uv run python tests/s6_handoff.py --cpu-stages --out out/s6-example-cpu
+uv run world2 check-installation --root out/s6-example-cpu
+```
+
+To prepare a handoff, record the expected viewer inventory **before eval**
+from the trusted stock build. Keep this value independent of the replay
+directory. The fixtures perform this step automatically.
+
+```sh
+uv run python -c 'from pathlib import Path; from world2.installation import viewer_inventory_sha256; print(viewer_inventory_sha256(Path("viewer/dist")))'
+```
+
+1. Keep the intended zone and all annotated cells in `survey.json`. Check
+   the source views for each observed cell and the location, reason and next
+   action for every omission. Set `eval.installation.viewer_inventory_sha256`
+   to the value above and bind the survey digest and IDs as in
+   [S6 §6.11](../specs/S6-360-footage.md#611-private-installation-record).
+2. Preserve `artifacts/<stage>/<scene>/` with its manifests and metrics, solved
+   capture and masks, proxy program and `splats.pt`, named program, source
+   rollouts, private scale record and generated installation files. Keep the
+   unedited S5 bundle in `replay/`. A data-only export lacks the viewer.
+   Compare source arrays, cameras, metadata and any exported video with
+   `diagnostics.replay_sources` in the rollouts manifest. The validator
+   checks the stock viewer index, entry script, styles and file inventory.
+3. In `revision.json`, compare original and export digests with the independent
+   permission record. Check the operator's actual authorization and match
+   `capture.operator_role` to `permission.operator_role`. Inspect the hold-out
+   and opening evidence, survey gaps,
+   allowed reviewers, expiry, operator time, all failed attempts, return visits
+   and cost basis. Examine the aggregate page for private data. Compare the
+   reviewed candidate hash with `SiteRevision.candidate_sha256()` and keep an
+   independent protected copy of the dated decision. A changed candidate needs
+   a new review. Never copy fixture permissions or a test decision to a site.
+4. Run `world2 check-installation` again after transfer. Exit 2 rejects the
+   candidate. Exit 0 reports a verified fixture or a package ready for separate
+   acceptance. Neither outcome writes an active pointer, makes a PLY decision
+   or certifies physical passage.
 
 ## 0. Prerequisites
 

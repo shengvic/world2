@@ -2,7 +2,7 @@
 
 > **For agentic workers** — Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` when implementation is requested. Track each step with its checkbox.
 
-**Status** — S6 has 9/14 checked on synthetic data. Field work remains gated. **Last updated** — 2026-12-20. **Related** — [Roadmap](../../04-roadmap-and-risks.md#what-happens-next) · [ADR-052](../../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16)
+**Status** — S6 has 9/14 checked on synthetic data. Field work remains gated. **Last updated** — 2026-12-21. **Related** — [Roadmap](../../04-roadmap-and-risks.md#what-happens-next) · [ADR-052](../../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16)
 
 **Goal** — Under [ADR-054](../../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16), install one measured zone internally for the project owner. Then test phone-only setup and maintenance at [small sites](../../05-prd.md#proposed-zone-definitions).
 
@@ -34,9 +34,10 @@ synthetic camera positions, rejected a turn in place and checked scale against a
 held-out length. Field acceptance, the guided phone pilot and qualification of the
 general validation worker below remain open.
 
-**Next work package** — Exercise the Sprint 4 evidence and replay checks on synthetic
-fixtures. Field work starts with owner approval under Q11 and a registered
-capture-only rehearsal.
+**Sprint 4 update, 21 December.** The [synthetic report and replay checks](../../results/s6-sprint4.md)
+preserve the requested area and all exclusions. Field work starts with owner
+approval under Q11 and a registered capture-only rehearsal. A9–A12 and A14
+remain open.
 
 ## Global constraints
 

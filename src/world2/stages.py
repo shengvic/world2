@@ -65,6 +65,14 @@ class StageContext:
             raise FileNotFoundError(f"stage {self.stage} needs artifacts of {stage}/{self.scene}; run that stage first")
         if d is not None:
             m = read_manifest(d) or {}
+            identity: dict[str, str] = {}
+            if m.get("spherical_capture_sha256") or (m.get("metrics") or {}).get("projection") == "equirectangular":
+                from world2.common.io import sha256_file
+
+                identity["manifest_sha256"] = sha256_file(d / "manifest.json")
+                self.manifest_extra.setdefault(
+                    "spherical_capture_sha256", m.get("spherical_capture_sha256") or identity["manifest_sha256"]
+                )
             self.inputs.append(
                 {
                     "stage": stage,
@@ -72,6 +80,7 @@ class StageContext:
                     "path": str(d),
                     "commit": m.get("commit"),
                     "status": m.get("status"),
+                    **identity,
                 }
             )
         return d
@@ -681,6 +690,8 @@ def stage_recon(ctx: StageContext) -> dict[str, Any]:
         use_lpips=bool(ctx.cfg.get("lpips", False)),
         max_views=int(ctx.cfg.get("max_val_views", 8)),
     )
+    if ds.split_record is not None:
+        ctx.diagnostics["scored_views"] = metrics["per_view"]
     metrics.update(
         {
             "n_gaussians": len(gs),
@@ -1092,6 +1103,10 @@ def stage_proxy(ctx: StageContext) -> dict[str, Any]:
     save_json(ctx.out / "geometry.json", program.to_mundo_geometry())
     gs_w.object_ids = torch.as_tensor(remap, dtype=torch.int64)
     gs_w.save_pt(ctx.out / "splats.pt")
+    if photos.split_record is not None:
+        from world2.common.io import sha256_file
+
+        ctx.diagnostics["splats_sha256"] = sha256_file(ctx.out / "splats.pt")
     np.save(ctx.out / "object_ids.npy", remap)
     (ctx.out / "scene.xml").write_text(compile_mjcf(program, robot), encoding="utf-8")
     occupancy_from_program(program, 0.1).save(str(ctx.out / "occupancy.npz"))
@@ -2283,6 +2298,8 @@ def stage_eval(ctx: StageContext) -> dict[str, Any]:
 
     scale_path = ctx.out / "scale_check.json"
     scale_path.unlink(missing_ok=True)
+    for name in ("installation.md", "installation.json"):
+        (ctx.out / name).unlink(missing_ok=True)
     versions = ctx.cfg.get("kernel_versions") or {}
     private = bool((ctx.cfg.get("scene_meta") or {}).get("private", False))
     rep = write_report(ctx.ws.artifacts, ctx.scene, ctx.out, versions=dict(versions), private=private)
@@ -2295,16 +2312,23 @@ def stage_eval(ctx: StageContext) -> dict[str, Any]:
             src.get("commit"),
         )
     metrics: dict[str, Any] = {"stages": list(rep["stages"].keys()), "n_stages": len(rep["stages"])}
-    if "scale_check" in ctx.cfg or "opening_checks" in ctx.cfg:
+    spherical = rep.get("capture", {}).get("projection") == "equirectangular"
+    if spherical or "scale_check" in ctx.cfg or "opening_checks" in ctx.cfg:
         from world2.capture.views import capture_views
         from world2.common.io import save_json_strict
+        from world2.eval.s6 import UPSTREAM, inspect_inputs
         from world2.eval.scale_check import scene_measurements
 
         cap = ctx.input("capture", required=False)
         if cap is None or capture_views(cap) is None:
             return metrics  # S4 also has an optional scale_check key.
-        checks = scene_measurements(cap, ctx.input("proxy", required=False), ctx.cfg)
+        paths = {"capture": cap}
+        for stage in UPSTREAM["eval"]:
+            if stage != "capture" and (path := ctx.input(stage, required=False)) is not None:
+                paths[stage] = path
+        checks = scene_measurements(cap, paths.get("proxy"), ctx.cfg)
         save_json_strict(scale_path, checks)
+        ctx.diagnostics["installation"] = inspect_inputs(paths, checks, rep["sources"])
         metrics["scale_status"] = checks["length"]["status"]
         metrics["scale_error"] = checks["length"]["scale_error"]
         metrics["unresolved_openings"] = sum(o["status"] == "unresolved" for o in checks["openings"])
@@ -3296,7 +3320,7 @@ def run(stage_name: str, scene: str, cfg: dict[str, Any], ws: Workspace, budget:
 
 
 def _execute_stage(ctx: StageContext, *, manifest_config: dict[str, Any] | None = None) -> dict[str, Any]:
-    from world2.kaggle.artifacts import write_manifest
+    from world2.kaggle.artifacts import build_manifest, write_manifest
 
     stage_name, scene = ctx.stage, ctx.scene
     fn = REGISTRY[stage_name]
@@ -3305,7 +3329,45 @@ def _execute_stage(ctx: StageContext, *, manifest_config: dict[str, Any] | None 
     write_manifest(ctx.out, stage_name, scene, "running", cfg, [])
     try:
         metrics = fn(ctx)
+        status = "done" if metrics.get("complete", True) else "partial"
+        metrics["seconds"] = time.time() - started
+        spherical = "spherical_capture_sha256" in ctx.manifest_extra or metrics.get("projection") == "equirectangular"
+        if spherical:
+            # A metrics-only download must retain the same privacy route as its parent capture.
+            metrics["projection"] = "equirectangular"
+        save_json(ctx.out / "metrics.json", metrics)
+        if spherical:
+            from world2.common.io import sha256_file
+
+            ctx.manifest_extra["metrics_sha256"] = sha256_file(ctx.out / "metrics.json")
+            if stage_name == "rollouts" and status == "done":
+                from world2.eval.s6 import rollout_sources
+
+                ctx.diagnostics["replay_sources"] = rollout_sources(ctx.out)
+        manifest = build_manifest(
+            stage_name,
+            scene,
+            status,
+            cfg,
+            ctx.inputs,
+            {k: v for k, v in metrics.items() if isinstance(v, (int, float, str, bool))},
+            extra=ctx.manifest_extra,
+            diagnostics=ctx.diagnostics,
+        )
+        if spherical:
+            from world2.common.io import finite_report
+
+            # Raw metrics can contain an undefined AUROC (ADR-043). Preserve its path in the strict receipt.
+            manifest = finite_report(manifest)
+        if stage_name == "eval" and "installation" in ctx.diagnostics:
+            from world2.eval.s6 import write_installation
+
+            write_installation(ctx.out, ctx.inputs, manifest)
+        save_json(ctx.out / "manifest.json", manifest)
     except Exception as e:
+        if stage_name == "eval":
+            for name in ("installation.md", "installation.json"):
+                (ctx.out / name).unlink(missing_ok=True)
         write_manifest(
             ctx.out,
             stage_name,
@@ -3318,20 +3380,6 @@ def _execute_stage(ctx: StageContext, *, manifest_config: dict[str, Any] | None 
             diagnostics=ctx.diagnostics,
         )
         raise
-    status = "done" if metrics.get("complete", True) else "partial"
-    metrics["seconds"] = time.time() - started
-    save_json(ctx.out / "metrics.json", metrics)
-    write_manifest(
-        ctx.out,
-        stage_name,
-        scene,
-        status,
-        cfg,
-        ctx.inputs,
-        {k: v for k, v in metrics.items() if isinstance(v, (int, float, str, bool))},
-        extra=ctx.manifest_extra,
-        diagnostics=ctx.diagnostics,
-    )
     log.info("stage %s/%s %s in %.1fs", stage_name, scene, status, metrics["seconds"])
     return metrics
 

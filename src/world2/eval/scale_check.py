@@ -275,7 +275,9 @@ def scene_measurements(capture: Path, proxy: Path | None, config: dict[str, Any]
     spread = registration.get("median_spread")
     metric = None if scale is None or spread is None else scale.metres_per_unit * spread
     openings = [Opening(**entry) for entry in config.get("opening_checks", [])]
-    if len({o.name for o in openings if o.name.strip()}) != len(openings):
+    if not all(isinstance(o.name, str) and o.name.strip() for o in openings) or len({o.name for o in openings}) != len(
+        openings
+    ):
         raise ValueError("Give each opening a distinct name.")
     spread = spread_result(metric, registration["supported_multi_view_groups"])
     supported = capture_record["metrics"]["rig"] == "rig" or spread == "pass"

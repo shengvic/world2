@@ -50,6 +50,10 @@ left training and scores unchanged.
 positions from the video alone. A stationary turn failed the translation check.
 Using only camera height to set scale, the solver measured a separate 1 m length
 as 1.000064 m in the revised run. The two synthetic runs differed by 2.61 mm.
+
+[Sprint 4](docs/results/s6-sprint4.md) checks a synthetic installation report
+and two S5 replays. The reviewer can narrow the approved area while keeping the
+original boundary and every gap visible.
 [Nine of fourteen criteria](docs/specs/S6-360-footage.md#7-acceptance-criteria) are checked.
 A registered field rehearsal and the installation remain open.
 

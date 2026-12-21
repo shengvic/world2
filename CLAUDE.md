@@ -10,7 +10,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 
 ## Current phase
 
-**Last updated** — 2026-12-20 (merged benchmarks and S6 checks through ADR-071)
+**Last updated** — 2026-12-21 (S6 synthetic report and handoff, ADR-072 and ADR-073)
 
 - **Integration.** Local `make check-record` (1,915 passed, 6 deselected) and [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068)
   cover `fbfe7aaf4e78`, including Python 3.11, 3.13 and the viewer. Room has 24 binding
@@ -32,6 +32,11 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   permission, measured height, a withheld length and opening references with
   tolerances (Q11). A10–A12 and A14 need the full run, measurements, report
   and reviewed private handoff.
+- **S6 Sprint 4.** The [synthetic handoff](docs/results/s6-sprint4.md)
+  links nine manifests, the independently checked scale, requested coverage and
+  two S5 replays. Use `world2 check-installation` on the private folder before
+  review. Only aggregate diagnostics can be considered for publication.
+  Field acceptance and both owner reviews stay open.
   The [runbook](docs/runbooks/kaggle-run.md#s6-capture-rehearsal) covers isolation.
 
 - **Garden.** The [private T4 checks](docs/results/mipnerf360_garden.verification.md) passed

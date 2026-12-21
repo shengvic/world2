@@ -23,6 +23,7 @@ from __future__ import annotations
 import filecmp
 import os
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -59,6 +60,7 @@ __all__ = [
     "WorldsBlock",
     "cap_indices",
     "export_bundle",
+    "geometry_matches",
     "write_bundle",
 ]
 
@@ -257,21 +259,20 @@ def _object_entries(
     return entries
 
 
-def _write_pieces(tmp: Path, kept: GaussianSet, program: SceneProgram, prefix: str = "") -> list[PieceEntry]:
+def _piece_exports(
+    kept: GaussianSet, program: SceneProgram, prefix: str = ""
+) -> Iterator[tuple[PieceEntry, GaussianSet]]:
     obj_ids = [o.id for o in program.objects]
     bg_mask = ~torch.isin(kept.object_ids, torch.as_tensor(obj_ids, dtype=kept.object_ids.dtype))
     bg = kept.subset(bg_mask)
-    bg.save_ply(tmp / f"{prefix}pieces" / "background.ply")
-    pieces = [PieceEntry(id=-1, file=f"{prefix}pieces/background.ply", count=len(bg))]
+    yield PieceEntry(id=-1, file=f"{prefix}pieces/background.ply", count=len(bg)), bg
     for o in program.objects:
         sub = kept.by_object(o.id)
         if len(sub) == 0:
             continue
         inv = np.linalg.inv(o.pose.matrix().astype(np.float64))
         rel = f"{prefix}pieces/obj_{o.id}.ply"
-        sub.transformed(inv).save_ply(tmp / rel)
-        pieces.append(PieceEntry(id=o.id, file=rel, count=len(sub)))
-    return pieces
+        yield PieceEntry(id=o.id, file=rel, count=len(sub)), sub.transformed(inv)
 
 
 def _install(tmp: Path, out: Path) -> None:
@@ -341,6 +342,34 @@ def check_sh_degree(splat: GaussianSet, sh_degree: int) -> None:
         raise BundleError(f"--sh-degree {sh_degree} is outside the source splat's sh degree 0..{splat.sh_degree}")
 
 
+def _export_splat(splat: GaussianSet, max_gaussians: int | None, sh_degree: int) -> GaussianSet:
+    kept = splat
+    if max_gaussians is not None and max_gaussians < len(splat):
+        kept = splat.subset(torch.as_tensor(cap_indices(splat.opacities_logit, max_gaussians)))
+    k = (sh_degree + 1) ** 2 - 1
+    return GaussianSet(**{**kept.tensors(), "shN": kept.shN[:, :k, :].contiguous()}, meta=dict(kept.meta))
+
+
+def geometry_matches(bundle: Bundle, program: SceneProgram, names: SceneProgram, splat: GaussianSet) -> bool:
+    """Reproduce one unedited export in memory, including object-local geometry and display metadata."""
+    info = bundle.splat
+    check_export_options(len(bundle.rollouts), info.max_gaussians)
+    check_sh_degree(splat, info.sh_degree)
+    kept = _export_splat(splat, info.max_gaussians, info.sh_degree)
+    if (
+        info.source_count != len(splat)
+        or info.sh_degree_source != splat.sh_degree
+        or info.count != len(kept)
+        or not len(kept)
+        or bundle.objects != _object_entries(program, names, splat.object_ids, kept.object_ids)
+    ):
+        return False
+    for i, (entry, piece) in enumerate(_piece_exports(kept, program)):
+        if i >= len(bundle.pieces) or bundle.pieces[i] != entry or bundle.files.get(entry.file) != piece.ply_sha256():
+            return False
+    return len(bundle.pieces) == 1 + sum(obj.drawn for obj in bundle.objects)
+
+
 def _write_world(
     tmp: Path, prefix: str, world: World, named: SceneProgram | None, max_gaussians: int | None, sh_degree: int
 ) -> WorldBlock:
@@ -357,17 +386,16 @@ def _write_world(
         else:
             labels_status = f"refused: {check.reason}"
 
-    kept = splat
-    if max_gaussians is not None and max_gaussians < len(splat):
-        kept = splat.subset(torch.as_tensor(cap_indices(splat.opacities_logit, max_gaussians)))
-    k = (sh_degree + 1) ** 2 - 1
-    kept = GaussianSet(**{**kept.tensors(), "shN": kept.shN[:, :k, :].contiguous()}, meta=dict(kept.meta))
+    kept = _export_splat(splat, max_gaussians, sh_degree)
 
     (tmp / prefix).mkdir(parents=True, exist_ok=True)
     shutil.copyfile(world.program_file, tmp / f"{prefix}program.json")
     if labels_doc is not None:
         save_json(tmp / f"{prefix}labels.json", labels_doc)
-    pieces = _write_pieces(tmp, kept, program, prefix)
+    pieces = []
+    for entry, piece in _piece_exports(kept, program, prefix):
+        piece.save_ply(tmp / entry.file)
+        pieces.append(entry)
     entries = []
     for tr in world.tracks:
         ro = Rollout.load(tr.folder)

@@ -285,6 +285,29 @@ def acceptance(
     raise typer.Exit(code)
 
 
+@app.command("check-installation")
+def check_installation(root: Annotated[Path, typer.Option("--root", help="Private S6 revision folder")]) -> None:
+    """Check a private S6 handoff without activating it. Print only aggregate results."""
+    import json
+    from dataclasses import asdict
+
+    from world2.installation import RevisionCheck, SiteRevision, validate_revision
+
+    try:
+        record = SiteRevision.read(root / "revision.json")
+    except (OSError, ValueError):
+        result = RevisionCheck("rejected", ("missing or malformed revision",))
+    else:
+        result = validate_revision(record, root)
+    public = asdict(result)
+    errors = public.pop("opening_errors_m")
+    public["openings"] = len(errors)
+    public["max_opening_error_m"] = max((v for v in errors.values() if v is not None), default=None)
+    typer.echo(json.dumps(public, allow_nan=False, sort_keys=True))
+    if not result.ok:
+        raise typer.Exit(2)
+
+
 @app.command("check-record")
 def check_record(
     out: Annotated[Path, typer.Option("--out", help="where the record goes")] = Path(
@@ -386,7 +409,7 @@ def report(
     from world2.common.config import load_yaml
     from world2.common.io import finite_report, load_json, recording_reads, save_json_strict
     from world2.common.paths import configs_dir
-    from world2.eval.report import ReportMergeError, collect, to_markdown
+    from world2.eval.report import ReportMergeError, collect, require_general_report, to_markdown
     from world2.eval.report import add_artifacts as merge_artifacts
 
     if add_artifacts is None and (add_kernel or add_version):
@@ -407,7 +430,8 @@ def report(
         scene_file = configs_dir() / "scene" / f"{scene}.yaml"
         private = bool(load_yaml(scene_file).get("private", False)) if scene_file.exists() else False
         try:
-            rep = dict(load_json(from_json)) if from_json else collect(artifacts, scene, private=private)
+            rep = load_json(from_json) if from_json else collect(artifacts, scene, private=private)
+            require_general_report(rep)
         except ValueError as exc:
             typer.echo(f"report: {exc}", err=True)
             raise typer.Exit(2) from None

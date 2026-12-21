@@ -19,6 +19,7 @@ from typing import Any, TypeGuard
 
 from world2.common.config import load_yaml
 from world2.common.io import NONFINITE_NULLS, finite_report, load_json, save_json_strict
+from world2.eval.s6 import installation_summary as installation_summary
 
 STAGES = (
     "recon",
@@ -100,6 +101,14 @@ def _as_dict(v: Any) -> dict[str, Any]:
     return v if isinstance(v, dict) else {}
 
 
+def _spherical_metrics(stage: str, metrics: Any) -> bool:
+    values = _as_dict(metrics)
+    # Earlier masked recon downloads predate the explicit projection marker.
+    return values.get("projection") == "equirectangular" or (
+        stage == "recon" and "n_ssim_pixels" in values and "n_valid_pixels" in values
+    )
+
+
 def _capture_source(src: dict[str, Any], n_clips: int) -> str:
     """What the page says the capture came from; never a file path (ruling 29)."""
     if src.get("capture") is not None:
@@ -126,6 +135,13 @@ def collect_capture(artifacts: Path, scene: str) -> dict[str, Any] | None:
         raise ValueError(f"capture for {scene} is {manifest['status']}. Complete it before reporting.")
     src = _as_dict(_as_dict(manifest.get("config")).get("source"))
     m = _as_dict(manifest.get("metrics"))
+    if m.get("projection") == "equirectangular":
+        return {
+            "source": "Stitched 360° video",
+            "kind": "video",
+            "projection": "equirectangular",
+            "registered_frac": m.get("registered_frac"),
+        }
     paths = src.get("paths")
     n_clips = m.get("n_clips")
     if not isinstance(n_clips, int) or isinstance(n_clips, bool):
@@ -308,6 +324,10 @@ def collect(
             continue
         report["stages"][stage] = load_json(p)
         m = read_manifest(p.parent) or {}
+        # A pulled subset can omit capture. Preserve the private route across save, reopen and merge.
+        if "spherical_capture_sha256" in m or "view_split" in m or _spherical_metrics(stage, report["stages"][stage]):
+            report["projection"] = "equirectangular"
+            private = True
         if stage == "jepa_plan_eval" and isinstance(m.get("config"), dict):
             # Earlier metrics predate the disclosure. Never infer a past run from today's scene YAML.
             controls = planner_settings(scene, m["config"])
@@ -331,6 +351,13 @@ def collect(
     capture = collect_capture(Path(artifacts), scene)
     if capture is not None:
         report["capture"] = capture
+        if capture.get("projection") == "equirectangular":
+            private = True
+    elif (metrics_path := find_metrics(Path(artifacts), "capture", scene)) is not None and _spherical_metrics(
+        "capture", load_json(metrics_path)
+    ):
+        report["projection"] = "equirectangular"
+        private = True
     real_reloc = collect_real_reloc(Path(artifacts), scene)
     if real_reloc is not None:
         report["real_reloc"] = real_reloc
@@ -365,6 +392,18 @@ class ReportMergeError(ValueError):
     """``add_artifacts`` refused a merge: a stage already in the base report, or a key naming no added stage."""
 
 
+def require_general_report(report: dict[str, Any]) -> None:
+    """S6's raw stage index stays private even when only part of the chain was downloaded."""
+    if not isinstance(report, dict) or not isinstance(report.get("stages"), dict) or "stage" in report:
+        raise ReportMergeError("Expected a report with a stages mapping. Use the installation report for 360° input.")
+    if (
+        report.get("projection") == "equirectangular"
+        or _spherical_metrics("capture", report.get("capture"))
+        or any(_spherical_metrics(stage, values) for stage, values in report["stages"].items())
+    ):
+        raise ReportMergeError("Private 360° evidence. Use the checked installation.md and installation.json.")
+
+
 def add_artifacts(
     base: dict[str, Any],
     root: Path,
@@ -380,7 +419,9 @@ def add_artifacts(
     existing stage and source are kept as they are; each added source is marked ``added_by``. Raises
     :class:`ReportMergeError` (no stage under ``root``, a clash, a bad key) before returning anything."""
     root = Path(root)
+    require_general_report(base)
     added = collect(root, scene)
+    require_general_report(added)
     if not added["stages"]:
         raise ReportMergeError(f"no stage found under {root}")
     clash = sorted(s for s in added["stages"] if s in (base.get("stages") or {}) or s in (base.get("sources") or {}))

@@ -1,7 +1,7 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
 - **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and extraction have synthetic CPU evidence. [Source-level hold-out and pixel masking](../results/s6-sprint2.md) also passed on T4 with supplied poses. [Sprint 3](../results/s6-sprint3.md) recovered shared poses and scale on a synthetic walk. Field installation remains open. Thresholds tagged `[estimate]` await confirmation.
-- **Last updated:** 2026-12-20 (private synthetic rehearsal, motion checks, independent scale, fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
+- **Last updated:** 2026-12-21 (synthetic report and handoff), 2026-12-20 (private synthetic rehearsal, motion checks, independent scale, fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
 ## 1. Intent
@@ -145,6 +145,8 @@ the measured height and a separate, independent taped length for the actual scen
 ```yaml
 # configs/scene/<name>.yaml
 private: true
+synthetic: false                         # authorized field inputs only
+cpu_stages: false                        # field chain with the planned accelerator stages
 capture:
   source:
     kind: video
@@ -441,6 +443,30 @@ actual source count from 3D tracks.
 
 ### 6.8 The run and its gates
 
+The [installation report](../runbooks/kaggle-run.md#s6-installation-report)
+is implemented for synthetic fixtures (ADR-072). The private eval stage checks
+the inputs against the exact upstream manifests, reconstructs the held-out
+assignment and verifies score support against the masks. It writes two aggregate
+files alongside the private evidence. Their diagnostic status is pending, miss
+or ready for review. All field criteria stay open until independently reviewed.
+An ordinary flat evaluation leaves no installation files.
+
+Record the same explicit `private`, `synthetic` and `cpu_stages` flags in the
+scene metadata on all nine manifests. Both fixtures are private and synthetic.
+Use `cpu_stages: true` for the CPU rehearsal and `false` for the fixture with
+invented durations. Missing or inconsistent origin flags leave timing unverified
+and hours blank. Accelerator allocation still needs independent confirmation.
+Mark each spherical metrics file with its projection so an isolated download
+stays on the private reporting path.
+
+Show requested, sampled and completed planning goals with the rate over
+completed episodes. Keep M4.planning separate (ADR-043). The private raw
+metrics may have undefined auxiliary values when a rehearsal is short.
+Record those as null with the affected paths in each spherical manifest.
+Check the scalar values and those paths against the original metrics. Publish
+only the count of undefined scalars on the aggregate page. The synthetic
+CPU rehearsal records stage times without claiming accelerator hours.
+
 - Stages are the same as S4 §6.5: capture → recon → proxy → name_objects → rollouts →
   jepa_features → jepa_train → jepa_plan_eval → eval. No refiner.
 - Use `uv run world2 acceptance --scene <name>` for the existing M1–M4 gates. Record the
@@ -572,6 +598,45 @@ refer to its ID and hash from [S6b](S6b-phone-at-scale.md). A future phone-only 
 uses the same record with its own calibration and source evidence. Keep this material private.
 Only aggregate, numbers-only findings belong in the repository.
 
+**Synthetic handoff (ADR-073).** The [revision validator](../../src/world2/installation.py)
+reads a private folder. The operator freezes the requested metric grid, observations
+and gap notes in `survey.json` before eval. In `eval.installation`, set
+`site_id`, `zone_id`, `revision_id`, `survey_sha256` and `viewer_inventory_sha256`.
+Compute the viewer inventory on a trusted stock build before export. The
+permission and capture must declare the same `operator_role`, either `fixture`
+for synthetic tests or `trained_operator` for an authorized field capture.
+
+Each grid cell occupies
+`cell_m` squared metres. Integer indices start at `origin_xy_m` in the program's
+z-up frame. A requested cell must appear once, even outside the approved area.
+Only observed cells with identified posed views from supported sources can enter
+that area. Keep the reason and next action for every omission, including an
+observed cell removed by the reviewer. The check reconciles area and identities.
+The operator and reviewer remain responsible for the visual observations.
+
+The [fixture](../../tests/s6_handoff.py) shows the private record format. Pin
+the nine source manifests, program file, measurement record, aggregate page and
+JSON, and S5 bundle. Check every data and viewer file, program and naming hashes,
+object IDs and the replay tracks rebuilt from the recorded rollouts. Check the
+rollout index and compare its source files, including any exported video,
+with the digests recorded by the simulation stage. Verify the
+source splat digest from the proxy manifest. Reproduce S5's opacity cap, colour
+bands and object-local transforms in memory and compare every piece's bytes
+and display metadata. Keep the stock viewer scripts and styles separate from
+the replay data. Reconcile the eval stage list, length result and count of
+unresolved openings with the retained evidence. An opening may remain
+unresolved with clearance withheld. A simulated route requires independent
+width and route checks inside the approved area. Include every
+retake in the time and cost totals. Express money as integer minor units with the
+currency and basis stated.
+
+The review binds the candidate digest, reviewer, date and simulation-only decision.
+This detects changed evidence. It cannot authenticate the person who supplied it.
+The [read-only command](../runbooks/kaggle-run.md#s6-private-handoff) rechecks
+rights, retention, observations and artifact identities. It never promotes a
+revision. The first installation has no parent. A future update and rollback
+remain separate operations under S6b.
+
 ## 7. Acceptance criteria
 
 - [x] **S6-A1** CPU fixtures route a confirmed stitched sphere and an ordinary flat clip
@@ -632,7 +697,7 @@ Only aggregate, numbers-only findings belong in the repository.
 7. Inspect the private handoff, generate the numbers-only results page and document the
    outcome by ADR (S6-A12, S6-A14). Leave optional R13/R14 for v1.1.
 
-Slices 1–4 can use synthetic inputs while S4 acceptance is open. Real work needs the owner's
+Slices 1–4 and the report and handoff fixtures can use synthetic inputs while S4 acceptance is open. Real work needs the owner's
 selection under PRD Q11 and any required permissions. Installation and flat control each
 need their own evidence to close v1.0.
 
