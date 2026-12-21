@@ -1,7 +1,7 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
 - **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and extraction have synthetic CPU evidence. [Source-level hold-out and pixel masking](../results/s6-sprint2.md) also passed on T4 with supplied poses. [Sprint 3](../results/s6-sprint3.md) recovered shared poses and scale on a synthetic walk. Field installation remains open. Thresholds tagged `[estimate]` await confirmation.
-- **Last updated:** 2026-12-21 (S6 synthetic report), 2026-12-20 (private synthetic rehearsal, motion checks, independent scale, fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
+- **Last updated:** 2026-12-21 (synthetic report and handoff), 2026-12-20 (private synthetic rehearsal, motion checks, independent scale, fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
 ## 1. Intent
@@ -580,6 +580,33 @@ refer to its ID and hash from [S6b](S6b-phone-at-scale.md). A future phone-only 
 uses the same record with its own calibration and source evidence. Keep this material private.
 Only aggregate, numbers-only findings belong in the repository.
 
+**Synthetic handoff (ADR-073).** The [revision validator](../../src/world2/installation.py)
+reads a private folder. The operator freezes the requested metric grid, observations
+and gap notes in `survey.json` before eval. In `eval.installation`, set
+`site_id`, `zone_id`, `revision_id` and `survey_sha256`. Each grid cell occupies
+`cell_m` squared metres. Integer indices start at `origin_xy_m` in the program's
+z-up frame. A requested cell must appear once, even outside the approved area.
+Only observed cells with identified posed views from supported sources can enter
+that area. Keep the reason and next action for every omission, including an
+observed cell removed by the reviewer. The check reconciles area and identities.
+The operator and reviewer remain responsible for the visual observations.
+
+The [fixture](../../tests/s6_handoff.py) shows the private record format. Pin
+the nine source manifests, program file, measurement record, aggregate page and
+JSON, and S5 bundle. Check every data and viewer file, program and naming hashes,
+object IDs, and the replay tracks rebuilt from the recorded rollouts. A requested
+opening may remain unresolved with clearance withheld. A simulated route requires
+the independent width and route checks inside the approved area. Include every
+retake in the time and cost totals. Express money as integer minor units with the
+currency and basis stated.
+
+The review binds the candidate digest, reviewer, date and simulation-only decision.
+This detects changed evidence. It cannot authenticate the person who supplied it.
+The [read-only command](../runbooks/kaggle-run.md#s6-private-handoff) rechecks
+rights, retention, observations and artifact identities. It never promotes a
+revision. The first installation has no parent. A future update and rollback
+remain separate operations under S6b.
+
 ## 7. Acceptance criteria
 
 - [x] **S6-A1** CPU fixtures route a confirmed stitched sphere and an ordinary flat clip
@@ -640,7 +667,7 @@ Only aggregate, numbers-only findings belong in the repository.
 7. Inspect the private handoff, generate the numbers-only results page and document the
    outcome by ADR (S6-A12, S6-A14). Leave optional R13/R14 for v1.1.
 
-Slices 1–4 can use synthetic inputs while S4 acceptance is open. Real work needs the owner's
+Slices 1–4 and the report and handoff fixtures can use synthetic inputs while S4 acceptance is open. Real work needs the owner's
 selection under PRD Q11 and any required permissions. Installation and flat control each
 need their own evidence to close v1.0.
 

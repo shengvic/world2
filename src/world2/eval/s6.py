@@ -378,14 +378,16 @@ def _verify_views(cap: Path, recon: dict, proof: dict) -> None:
     proof["split_sha256"] = sha256_json(split)
 
 
-def inspect_inputs(paths: dict[str, Path], checks: dict, sources: dict) -> dict[str, Any]:
-    """Attach private verification to eval while the mounted files are available."""
+def inspect_inputs(paths: dict[str, Path], checks: dict, sources: dict | None = None) -> dict[str, Any]:
+    """Check the mounted stage selection during eval or replay the same checks on a relocated private package."""
     proof: dict[str, Any] = {"length_sha256": sha256_json(checks["length"]), "checks_sha256": sha256_json(checks)}
-    verified = set(paths) == set(UPSTREAM["eval"]) and set(sources) == set(paths) - {"capture"}
+    verified = set(paths) == set(UPSTREAM["eval"])
+    if sources is not None:
+        verified = verified and set(sources) == set(paths) - {"capture"}
     for stage, path in paths.items():
         metrics = path / "metrics.json"
         manifest = load_json(path / "manifest.json")
-        if stage != "capture" and _map(sources.get(stage)).get("path") != str(metrics):
+        if sources is not None and stage != "capture" and _map(sources.get(stage)).get("path") != str(metrics):
             verified = False
         if not metrics.is_file() or sha256_file(metrics) != manifest.get("metrics_sha256"):
             verified = False

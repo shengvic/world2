@@ -3994,3 +3994,26 @@ register, owner reviews and S4 reports separate.
 evidence. Rechecking a score reads its image and mask again. The synthetic
 fixture uses supplied poses and test scores. It cannot confirm provisional
 limits, real openings, actual device use or site acceptance.
+
+## ADR-073 — Check a private installation without activating it (2026-12-21)
+
+**Context.** A smaller review boundary can conceal a missing sector. An S5
+inventory with fresh hashes can still point to another rollout, change object
+names or assign the wrong object piece. A length check cannot establish a
+route through an unmeasured opening.
+
+**Decision.** Keep the requested metric cells and survey annotations in a
+separate private file pinned by eval. Review a subset of supported observed
+cells, explicitly retain all omissions and recheck each simulated clearance
+claim from the private measurement inputs. Bind the dated decision to the
+candidate digest, including rights, retention and retry costs. Verify the
+program's file digest and normalized identity, nine manifests, generated
+aggregates, labels, S5 inventory and viewer files. Rebuild each track from
+its rollout. Validate on read without changing any active reference.
+
+**Consequences.** Verification needs the retained capture, metrics, calibration,
+programs and replay sources. It reads the private masks and rollout files
+again. The record cannot establish a person's identity, permissions or the
+state of an unseen area by itself. Confirm them independently. A verified
+fixture is never a field approval. Preserve the S5 bundle format, program
+v1, PRD Q11, pending owner reviews and S6b's separate promotion protocol.

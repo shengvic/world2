@@ -10,7 +10,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 
 ## Current phase
 
-**Last updated** — 2026-12-20 (S6 synthetic pose and scale checks, ADR-068 through ADR-070)
+**Last updated** — 2026-12-21 (S6 synthetic report and handoff, ADR-072 and ADR-073)
 
 - **Integration.** Local `make check-record` (1821 passed, 3 deselected) and [CI run 50514894556](https://github.com/shengvic/world2/actions/runs/50514894556)
   cover `03414bbc591b`, including Python 3.11, 3.13 and the viewer. Room has 24 binding
@@ -28,6 +28,11 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   Each set of 12 views shared a centre. The withheld metre measured 1.000064 m.
   Two of 28 observation pairs had too little parallax to judge scale (ADR-071).
   No field clip was submitted. A9 and the real scale test still require Q11.
+- **S6 Sprint 4.** The [synthetic handoff](docs/results/s6-sprint4.md)
+  links nine manifests, the independently checked scale, requested coverage and
+  two S5 replays. Use `world2 check-installation` on the private folder before
+  review. Only aggregate diagnostics can be considered for publication.
+  Field acceptance and both owner reviews stay open.
   The [runbook](docs/runbooks/kaggle-run.md#s6-capture-rehearsal) covers isolation.
 
 - **Garden.** The [private T4 checks](docs/results/mipnerf360_garden.verification.md) passed

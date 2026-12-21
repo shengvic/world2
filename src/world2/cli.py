@@ -285,6 +285,29 @@ def acceptance(
     raise typer.Exit(code)
 
 
+@app.command("check-installation")
+def check_installation(root: Annotated[Path, typer.Option("--root", help="Private S6 revision folder")]) -> None:
+    """Check a private S6 handoff without activating it. Print only aggregate results."""
+    import json
+    from dataclasses import asdict
+
+    from world2.installation import RevisionCheck, SiteRevision, validate_revision
+
+    try:
+        record = SiteRevision.read(root / "revision.json")
+    except (OSError, ValueError):
+        result = RevisionCheck("rejected", ("missing or malformed revision",))
+    else:
+        result = validate_revision(record, root)
+    public = asdict(result)
+    errors = public.pop("opening_errors_m")
+    public["openings"] = len(errors)
+    public["max_opening_error_m"] = max((v for v in errors.values() if v is not None), default=None)
+    typer.echo(json.dumps(public, allow_nan=False, sort_keys=True))
+    if not result.ok:
+        raise typer.Exit(2)
+
+
 @app.command("check-record")
 def check_record(
     out: Annotated[Path, typer.Option("--out", help="where the record goes")] = Path(

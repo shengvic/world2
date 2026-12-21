@@ -3781,3 +3781,20 @@ Work started from the merged Sprint 3 revision `fbfe7aaf4e78`.
 - The combined report, scale, stage, acceptance and rehearsal selection passed
   201 tests. The private index, synthetic outputs and owner decisions stay
   outside the repository. Q11, field evidence and both owner reviews remain open.
+
+## 2026-12-21 — S6 Sprint 4 synthetic site handoff (ADR-073)
+
+- The [handoff](../docs/results/s6-sprint4.md) keeps the 6 m² request,
+  2 m² fixture decision and four omitted cells. Recomputed the reference,
+  opening errors, 27 operator minutes, one retake, one return visit and the
+  illustrative total. Checked two S5 rollouts against their original tracks.
+- The report and handoff selection passed 115 tests. A changed mask, hidden
+  gap, expired permission, unreviewed page, reassigned object piece, changed
+  display name and rehashed track swap all prevented verification. The active
+  pointer stayed unchanged.
+- Headless Chrome passed both S5 checks on the synthetic export, including
+  loading, drawing, object identities, playback and quick rollout changes.
+  The stock viewer source and lockfile match the existing local build.
+- Keep the site package under ignored storage. No field submission, deployment
+  or real owner review was performed. A9–A12 and A14 still require Q11 and
+  separate evidence. Leave the new PLY and shared silhouette reviews pending.
