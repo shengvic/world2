@@ -267,7 +267,8 @@ def capture_views(capture: Path, *, projection: str = "auto") -> ViewIndex | Non
     diagnostics = record.get("diagnostics") or {}
     metrics = record.get("metrics") or {}
     config = record.get("config") or {}
-    if (config.get("experiment") or {}).get("mode") == "export_only":
+    experiment = config.get("experiment")
+    if isinstance(experiment, dict) and experiment.get("mode") == "export_only":
         raise ValueError("An experimental export-only capture is private to its local rehearsal.")
     source = config.get("source") or {}
     provenance = source.get("provenance") or {}

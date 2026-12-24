@@ -578,8 +578,6 @@ def rehearse_export_only(
     panoramas: Annotated[int, typer.Option("--panoramas", min=2, help="source panoramas to sample")] = 30,
 ) -> None:
     """Test capture and CPU registration locally without a camera original. Ineligible for field acceptance."""
-    import cv2
-
     from world2 import stages
     from world2.capture.settings import CaptureRejected
 
@@ -588,7 +586,8 @@ def rehearse_export_only(
     except CaptureRejected as exc:
         typer.echo(f"Export-only rehearsal rejected. {exc}", err=True)
         raise typer.Exit(1) from None
-    except (OSError, RuntimeError, ValueError, cv2.error) as exc:
+    except Exception as exc:
+        # Any other failure may quote private paths or values. Name its type alone, as the failed manifest does.
         typer.echo(f"Export-only rehearsal failed ({type(exc).__name__}). Check the private workspace.", err=True)
         raise typer.Exit(2) from None
     typer.echo(

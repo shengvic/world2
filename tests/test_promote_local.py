@@ -80,6 +80,24 @@ def test_local_experiment_never_staged_for_upload(
     assert uploads == [] and not (tmp_path / "out").exists()
 
 
+@pytest.mark.parametrize("damaged", ["text", ["mode", "export_only"], 7])
+def test_local_experiment_check_reads_past_a_manifest_part_of_the_wrong_type(
+    uploads: list[dict[str, Any]], tmp_path: Path, damaged: Any
+) -> None:
+    marker = {"mode": "export_only", "acceptance_eligible": False}
+    # A damaged part never hides the marker kept in the other part.
+    for record in ({"config": damaged, "metrics": marker}, {"metrics": damaged, "config": {"experiment": marker}}):
+        src = _stage_folder(tmp_path / "cap", scene="export_only", **record)
+        with pytest.raises(ValueError, match="local"):
+            kcli.promote("capture", "export_only", "tester", from_dir=src)
+    assert uploads == [] and not (tmp_path / "out").exists()
+    # The check judges only a well-formed marker, so an ordinary capture is published as it was before.
+    for n, record in enumerate(({"config": damaged}, {"metrics": damaged}, {"config": {"experiment": damaged}}), 1):
+        src = _stage_folder(tmp_path / "cap", **record)
+        kcli.promote("capture", "living_room", "tester", dataset="world2-capture-living-room", from_dir=src)
+        assert len(uploads) == n
+
+
 @pytest.mark.parametrize(
     ("field", "manifest"),
     [

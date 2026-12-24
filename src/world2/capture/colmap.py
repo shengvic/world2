@@ -55,7 +55,9 @@ def _feature_inputs(
     import cv2
     import numpy as np
 
-    with TemporaryDirectory(prefix="world2-colmap-") as tmp:
+    # A local experiment keeps its masked crops and match database inside its own private export folder.
+    scratch = frames.parent if experimental_export_sha256 is not None else None
+    with TemporaryDirectory(prefix="world2-colmap-", dir=scratch) as tmp:
         clean, masks = Path(tmp) / "images", Path(tmp) / "masks"
         clean.mkdir()
         masks.mkdir()

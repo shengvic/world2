@@ -38,9 +38,13 @@ def input_roots(ws: Workspace, kaggle_input: Path = KAGGLE_INPUT) -> list[Path]:
 
 
 def is_export_only(manifest: Mapping[str, Any]) -> bool:
-    """Identify a private experiment even if only the config or scalar metrics were retained."""
-    experiment = (manifest.get("config") or {}).get("experiment") or {}
-    return experiment.get("mode") == "export_only" or (manifest.get("metrics") or {}).get("mode") == "export_only"
+    """Identify a private experiment even if only the config or scalar metrics were retained.
+
+    Each part is judged on its own: one of the wrong type neither raises nor hides the marker in the other.
+    """
+    config, metrics = manifest.get("config"), manifest.get("metrics")
+    experiment = config.get("experiment") if isinstance(config, Mapping) else None
+    return any(isinstance(part, Mapping) and part.get("mode") == "export_only" for part in (experiment, metrics))
 
 
 def find_input(

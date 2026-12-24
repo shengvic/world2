@@ -3903,3 +3903,30 @@ went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
   field measurements. The second-site hold remains in place.
 - Python 3.11 passed 173 focused tests. Python 3.13 `make check` passed 2,095
   CPU tests, with six deselected. The isolated SimRoom `make e2e-cpu` run passed.
+
+## 2026-12-24 — Export-only rehearsal review fixes
+
+- Reviewed the [local export-only experiment](../docs/runbooks/kaggle-run.md#local-export-only-experiment)
+  against ADR-074, S6 §6.9 and the PRD definition of done. Six defects were
+  reproduced by failing tests and fixed. A start that records no manifest now
+  leaves the workspace path free for a retry. The neutral copy, masked feature
+  inputs and match database stay inside the private workspace. Input discovery
+  and promotion read the marker from the configuration and the metrics
+  separately, so a part of the wrong type neither raises nor hides it. An
+  unexpected failure prints only its error type and exits with status 2. A
+  quality rejection points to the report inside the workspace.
+- The reviewed two-digest rehearsal and ordinary capture keep their staging
+  and messages. The runbook, S6 §6.9 and `CLAUDE.md` describe the staging, the
+  retry rule, the exit statuses and the cleanup after a killed run. Native
+  decoder and solver messages reach the console unfiltered and can name the
+  workspace path, so console output stays private. No threshold, protocol or
+  contract changed.
+- Python 3.13.7 and 3.11.14 each passed `make check` with 2,111 CPU tests,
+  with six deselected, and the isolated SimRoom `make e2e-cpu` run. One-off
+  runs on both versions solved a rehearsal from a relative workspace path. An
+  interrupt through the entry point on Python 3.13 exited with status 130 and
+  left the manifest at `running`. Viewer inputs are unchanged since `d2b3a92`.
+- Next: the pull request's CI jobs did not start. Run 51549911014 ended in
+  seconds with an account-level notice, not a test failure. The M0 record for
+  the new HEAD stays open until CI runs. S6 stays at 9/14. A9 and Q11 are
+  unchanged.

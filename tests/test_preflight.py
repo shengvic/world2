@@ -515,6 +515,18 @@ def test_stage_enforce_stops_before_ingest(clips: dict[str, Path], tmp_path: Pat
     assert m["status"] == "failed" and m["diagnostics"]["preflight"]["status"] == "fail"
 
 
+def test_stage_enforce_points_to_the_report_and_the_report_setting(tmp_path: Path) -> None:
+    clip = _noise_clip(tmp_path / "short.mp4", 12, 192, 160)
+    cfg = {"source": {"kind": "video", "path": str(clip), "min_sharpness": 0.0}, "preflight": "enforce"}
+    with pytest.raises(CaptureRejected) as rejected:
+        _run_stage(tmp_path, "s", cfg)
+    report = tmp_path / "artifacts" / "capture" / "s" / "preflight.json"
+    # An ordinary capture has a report-only mode, so its rejection names the file and that setting.
+    assert str(rejected.value).startswith("pre-flight failed on ")
+    assert str(rejected.value).endswith(f"; see {report}, or set capture.preflight: report to continue anyway")
+    assert json.loads(report.read_text())["status"] == "fail"
+
+
 @pytest.mark.slow
 def test_stage_report_continues(clips: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_colmap(monkeypatch)

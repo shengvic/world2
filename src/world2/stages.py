@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
@@ -144,7 +144,16 @@ def rehearse_export_only(
         raise CaptureRejected("Choose a new private workspace for each export-only rehearsal.")
     approved = verify_export_file(mp4, export_sha256)
     ws.root.mkdir(mode=0o700, parents=True)
-    return _rehearse_clip(approved, export_sha256, ws, target_frames, views, None, None)
+    try:
+        return _rehearse_clip(approved, export_sha256, ws, target_frames, views, None, None)
+    finally:
+        # A start that recorded nothing leaves the path free for a retry, even if the empty stage folders
+        # were already made. The first folder that holds a record, or any other file, stops the removal.
+        stage = ws.stage_dir("capture", "export_only", create=False)
+        with suppress(OSError):
+            for folder in (stage, stage.parent, ws.artifacts, ws.root):
+                if folder.exists():
+                    folder.rmdir()
 
 
 def _rehearse_clip(
@@ -185,7 +194,8 @@ def _rehearse_clip(
     else:
         source["provenance"] = provenance
     # A verified, neutrally named snapshot keeps the original name out of native decoder errors.
-    with tempfile.TemporaryDirectory() as tmp:
+    # The local experiment stages it in its own private workspace, so an interrupted run leaves no copy elsewhere.
+    with tempfile.TemporaryDirectory(dir=ws.root if provenance is None else None) as tmp:
         try:
             shutil.copyfile(approved, Path(tmp) / "export.mp4")
         except OSError:
@@ -523,13 +533,17 @@ def _capture_preflight(
             params["n_frames"] = 0
             issue = next(c for c in report["checks"] if c["status"] == report["status"])
             _reject_capture(ctx, sli_root, capture_id, params, issue["sentence"])
+        if ctx.experimental_export_sha256 is not None:
+            # The local experiment has no report-only mode, and its reason names no private location.
+            where = f"see {ctx.out.relative_to(ctx.ws.root) / 'preflight.json'} in the private workspace"
+        else:
+            where = f"see {ctx.out / 'preflight.json'}, or set capture.preflight: report to continue anyway"
         _reject_capture(
             ctx,
             sli_root,
             capture_id,
             params,
-            f"pre-flight failed on {', '.join(failed)} ({sentences}); see {ctx.out / 'preflight.json'}, "
-            "or set capture.preflight: report to continue anyway",
+            f"pre-flight failed on {', '.join(failed)} ({sentences}); {where}",
         )
     return str(report["status"])
 

@@ -10,7 +10,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 
 ## Current phase
 
-**Last updated** — 2026-12-23 (S6 local export-only experiment, ADR-074)
+**Last updated** — 2026-12-24 (S6 export-only staging and failure reporting, ADR-074)
 
 - **Integration.** Local `make check-record` (1,915 passed, 6 deselected) and [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068)
   cover `fbfe7aaf4e78`, including Python 3.11, 3.13 and the viewer. Room has 24 binding
@@ -40,6 +40,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   The [runbook](docs/runbooks/kaggle-run.md#s6-capture-rehearsal) covers isolation.
   `world2 rehearse-export-only` tests a tagged MP4 with a known export digest
   and unavailable original. Keep the resulting experiment local and outside A9.
+  Its working copies stay inside the private workspace. Delete that workspace
+  after a killed run.
 
 - **Garden.** The [private T4 checks](docs/results/mipnerf360_garden.verification.md) passed
   on the normal Garden settings. The independent interruption gap was 0.05946 dB and

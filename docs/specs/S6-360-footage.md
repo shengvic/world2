@@ -1,7 +1,7 @@
 # S6 — Managed 360° installation (roadmap step 6)
 
 - **Status:** proposed v1.0 installation under [ADR-052](../../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16), with the changes of [ADR-053](../../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16). The owner accepted the release scope on 2026-12-16 ([ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)), not this spec. Projection routing and extraction have synthetic CPU evidence. [Source-level hold-out and pixel masking](../results/s6-sprint2.md) also passed on T4 with supplied poses. [Sprint 3](../results/s6-sprint3.md) recovered shared poses and scale on a synthetic walk. Field installation remains open. Thresholds tagged `[estimate]` await confirmation.
-- **Last updated:** 2026-12-23 (local export-only experiment), 2026-12-21 (synthetic report and handoff), 2026-12-20 (private synthetic rehearsal, motion checks, independent scale, fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
+- **Last updated:** 2026-12-24 (export-only staging, marker check and failure reporting), 2026-12-23 (local export-only experiment), 2026-12-21 (synthetic report and handoff), 2026-12-20 (private synthetic rehearsal, motion checks, independent scale, fixed poses, source-level split and valid pixels), 2026-12-19 (projection routing and calibrated views), 2026-12-17 (door-width sensitivity), 2026-12-16 (internal zone accepted by ADR-054, opening accuracy, compute and handoff)
 - **Related:** [PRD](../05-prd.md) FR-H1–H9, NFR-1/3/4/5 · [S4](S4-phone-capture.md) flat control and scale method · [S5](S5-browser-viewer.md) replay · [S6b](S6b-phone-at-scale.md) phone expansion · [Evaluation plan](../03-eval-plan.md) · ADR-020, ADR-025, ADR-027
 
 ## 1. Intent
@@ -547,11 +547,21 @@ equirectangular metadata. The worker samples up to 30 panoramas by default, enfo
 positions. It runs through CPU registration only. Rejected solves keep diagnostics
 and discard temporary cuts and models.
 
+The worker stages its neutral copy, the cuts and the masked feature inputs inside the
+private workspace, not in shared temporary storage. A start that records no manifest
+leaves no workspace folder. An unexpected failure reports only its error type, on the
+console and in the manifest. Native decoder and solver messages reach the console
+unfiltered, so console output stays private with the workspace.
+
 The manifest records `config.experiment.mode = export_only`, `acceptance_eligible = false`
 and an explicit null original SHA-256. The `world2.experimental-views/1` index keeps
 the export digest and stores `source.original_sha256` as null. The ordinary
 `world2.views/1` index still requires both hashes. Pipeline inputs, train/validation
-splits and local dataset promotion exclude experimental captures. Even a successful
+splits and local dataset promotion exclude experimental captures. Input discovery and
+promotion read the marker from the configuration and from the metrics separately.
+There, a part of the wrong type carries no marker and never hides the marker in the
+other part. Reading a capture's views refuses the configuration marker, and the
+experimental index opens only with the reviewed export digest. Even a successful
 solve leaves S6-A9, Q11 and all measurement requirements open.
 
 After CPU fixtures pass, rehearse capture only on an authorized registered equirectangular
