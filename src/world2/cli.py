@@ -570,6 +570,33 @@ def cut_views(
         raise typer.Exit(1)
 
 
+@app.command("rehearse-export-only")
+def rehearse_export_only(
+    mp4: Annotated[Path, typer.Option("--mp4", help="one locally approved, tagged equirectangular MP4")],
+    export_sha256: Annotated[str, typer.Option("--export-sha256", help="previously verified MP4 SHA-256")],
+    out: Annotated[Path, typer.Option("--out", help="new private workspace for this experiment")],
+    panoramas: Annotated[int, typer.Option("--panoramas", min=2, help="source panoramas to sample")] = 30,
+) -> None:
+    """Test capture and CPU registration locally without a camera original. Ineligible for field acceptance."""
+    import cv2
+
+    from world2 import stages
+    from world2.capture.settings import CaptureRejected
+
+    try:
+        result = stages.rehearse_export_only(mp4, export_sha256, Workspace(out), target_frames=panoramas)
+    except CaptureRejected as exc:
+        typer.echo(f"Export-only rehearsal rejected. {exc}", err=True)
+        raise typer.Exit(1) from None
+    except (OSError, RuntimeError, ValueError, cv2.error) as exc:
+        typer.echo(f"Export-only rehearsal failed ({type(exc).__name__}). Check the private workspace.", err=True)
+        raise typer.Exit(2) from None
+    typer.echo(
+        f"Experimental export-only rehearsal registered {result['registered_panoramas']}/"
+        f"{result['sampled_panoramas']} panoramas from {result['n_frames']} views. Ineligible for field acceptance."
+    )
+
+
 @app.command("capture-check")
 def capture_check(
     scene: Annotated[str, typer.Option("--scene", help="scene whose capture.source is checked")],

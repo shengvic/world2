@@ -32,12 +32,11 @@ class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, allow_inf_nan=False)
 
 
-class ViewSource(_Record):
+class _Source(_Record):
     width: int = Field(gt=0)
     height: int = Field(gt=0)
     frame_count: int = Field(gt=0)
     decoder: str = Field(min_length=1)
-    original_sha256: Digest
     export_sha256: Digest
     note: str = Field(min_length=1)
     target_frames: int = Field(gt=0)
@@ -47,6 +46,16 @@ class ViewSource(_Record):
     def sampled(self) -> tuple[int, ...]:
         """The first frame in each equal interval. Freeze at most target_frames unique parents."""
         return sampled_indices(self.frame_count, self.target_frames)
+
+
+class ViewSource(_Source):
+    original_sha256: Digest
+
+
+class ExportOnlySource(_Source):
+    """The original is explicitly unavailable. Never substitute the export digest."""
+
+    original_sha256: None
 
 
 def sampled_indices(frame_count: int, target_frames: int) -> tuple[int, ...]:
@@ -99,9 +108,9 @@ def _name(sample: int, direction: int) -> str:
 
 
 class ViewIndex(_Record):
-    schema_version: Literal["world2.views/1"] = Field(alias="schema")
+    schema_version: Literal["world2.views/1", "world2.experimental-views/1"] = Field(alias="schema")
     projection: Literal["equirectangular"]
-    source: ViewSource
+    source: ViewSource | ExportOnlySource
     layout: ViewLayout
     mask: MaskSettings
     intrinsics: Intrinsics
@@ -123,6 +132,8 @@ class ViewIndex(_Record):
     @model_validator(mode="after")
     def _validate(self) -> Self:
         src = self.source
+        if (self.schema_version == "world2.experimental-views/1") != isinstance(src, ExportOnlySource):
+            raise ValueError("View schema disagrees with original recording provenance")
         if abs(src.width - 2 * src.height) * 25 > src.height or len(self.panoramas) != min(
             src.frame_count, src.target_frames
         ):
@@ -213,6 +224,8 @@ def validate_split(
 
 def split_views(index: ViewIndex, val_every: int = 8, *, registered: Iterable[str] | None = None) -> ViewSplit:
     """Hold out every Nth sampled source, starting at zero, *before* quality/registration filtering."""
+    if isinstance(index.source, ExportOnlySource):
+        raise ValueError("Cannot use experimental views for reconstruction or validation.")
     if type(val_every) is not int or val_every < 2:
         raise ValueError("val_every must be an integer of at least two")
     # Frozen records still contain mutable lists and dictionaries. Recheck all parent assignments.
@@ -254,6 +267,8 @@ def capture_views(capture: Path, *, projection: str = "auto") -> ViewIndex | Non
     diagnostics = record.get("diagnostics") or {}
     metrics = record.get("metrics") or {}
     config = record.get("config") or {}
+    if (config.get("experiment") or {}).get("mode") == "export_only":
+        raise ValueError("An experimental export-only capture is private to its local rehearsal.")
     source = config.get("source") or {}
     provenance = source.get("provenance") or {}
     declarations = {
@@ -315,10 +330,17 @@ def _unique(items: list[tuple[str, Any]]) -> dict[str, Any]:
     return obj
 
 
-def read_views(path: Path, *, export: Path | None = None) -> ViewIndex:
+def read_views(path: Path, *, export: Path | None = None, experimental_export_sha256: str | None = None) -> ViewIndex:
     """Validate the complete index and on-disk images and masks. Optionally rehash the source MP4."""
     raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
     index = ViewIndex.model_validate(raw)
+    if isinstance(index.source, ExportOnlySource):
+        if experimental_export_sha256 is None:
+            raise ValueError("Reading experimental views requires the reviewed export SHA-256.")
+        if experimental_export_sha256 != index.source.export_sha256:
+            raise ValueError("Experimental export SHA-256 mismatch.")
+    elif experimental_export_sha256 is not None:
+        raise ValueError("Expected an experimental export-only index.")
     if raw != index.model_dump(mode="json", by_alias=True):
         raise ValueError("Missing settings in views.json")
     if export is not None and sha256_file(export) != index.source.export_sha256:
@@ -359,7 +381,9 @@ def read_masked_frame(frames: Path, index: ViewIndex, name: str) -> tuple[np.nda
 
 
 @contextmanager
-def _video(cfg: dict[str, Any]) -> Iterator[tuple[Path, cv2.VideoCapture, ViewSource, ViewLayout, MaskSettings]]:
+def _video(
+    cfg: dict[str, Any], *, experimental_export_sha256: str | None = None
+) -> Iterator[tuple[Path, cv2.VideoCapture, ViewSource | ExportOnlySource, ViewLayout, MaskSettings]]:
     src = cfg.get("source") or {}
     if not isinstance(src, dict) or src.get("kind") != "video":
         raise CaptureRejected("cut-views requires a single stitched equirectangular video.")
@@ -371,24 +395,32 @@ def _video(cfg: dict[str, Any]) -> Iterator[tuple[Path, cv2.VideoCapture, ViewSo
     projection, proof = inspect_projection(path, settings)
     if projection != "equirectangular":
         raise CaptureRejected("Expected a confirmed equirectangular MP4. Use flat capture for pinhole video.")
-    if proof.provenance is None:
+    if experimental_export_sha256 is not None:
+        if proof.provenance is not None or proof.metadata != "equirectangular":
+            raise CaptureRejected("Export-only rehearsal requires embedded equirectangular projection metadata.")
+        if proof.export_sha256 != experimental_export_sha256:
+            raise CaptureRejected("Experimental export SHA-256 mismatch.")
+    elif proof.provenance is None:
         raise CaptureRejected("For an export record, add source.provenance with original and export SHA-256 digests.")
     layout, mask = settings.views, settings.mask
     cap = cv2.VideoCapture(str(path))
     try:
         if not cap.isOpened():
             raise CaptureRejected("Could not open the stitched export.")
-        source = ViewSource(
+        fields: dict[str, Any] = dict(
             width=proof.width,
             height=proof.height,
             frame_count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT)),
             decoder=f"OpenCV {cv2.__version__} / {cap.getBackendName()}",
-            original_sha256=proof.provenance.original_sha256,
             export_sha256=proof.export_sha256,
-            note=proof.provenance.note,
             target_frames=src.get("target_frames", settings.target_frames),
             min_sharpness=src.get("min_sharpness", settings.min_sharpness),
         )
+        source: ViewSource | ExportOnlySource
+        if proof.provenance is None:
+            source = ExportOnlySource(original_sha256=None, note="Experimental stitched export", **fields)
+        else:
+            source = ViewSource(original_sha256=proof.provenance.original_sha256, note=proof.provenance.note, **fields)
         yield path, cap, source, layout, mask
     finally:
         cap.release()
@@ -429,7 +461,11 @@ def _frame(root: Path | None, name: str, view: CutView, sample: int, i: int) -> 
 
 
 def _extract(
-    cap: cv2.VideoCapture, source: ViewSource, layout: ViewLayout, mask: MaskSettings, root: Path | None
+    cap: cv2.VideoCapture,
+    source: ViewSource | ExportOnlySource,
+    layout: ViewLayout,
+    mask: MaskSettings,
+    root: Path | None,
 ) -> ViewIndex:
     if root is not None:
         (root / "images").mkdir(parents=True)
@@ -463,7 +499,7 @@ def _extract(
     if cap.grab():
         raise CaptureRejected("More frames decoded than declared. Check the export frame count.")
     return ViewIndex(
-        schema="world2.views/1",
+        schema="world2.experimental-views/1" if isinstance(source, ExportOnlySource) else "world2.views/1",
         projection="equirectangular",
         source=source,
         mask=mask,
@@ -475,11 +511,11 @@ def _extract(
     )
 
 
-def export_views(cfg: dict[str, Any], out: Path) -> ViewIndex:
+def export_views(cfg: dict[str, Any], out: Path, *, experimental_export_sha256: str | None = None) -> ViewIndex:
     """Publish a complete private directory in one rename. Never mix source frames from different runs."""
     if out.is_symlink() or (out.exists() and (not out.is_dir() or any(out.iterdir()))):
         raise ValueError("Choose a new or empty output directory, or use --verify.")
-    with _video(cfg) as (path, cap, source, layout, mask):
+    with _video(cfg, experimental_export_sha256=experimental_export_sha256) as (path, cap, source, layout, mask):
         out.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=out.parent, prefix=".views-") as tmp:
             work = Path(tmp)

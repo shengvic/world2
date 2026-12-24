@@ -54,6 +54,8 @@ class StageContext:
         self.budget = budget
         self.out = ws.stage_dir(stage, scene)
         self.inputs: list[dict[str, Any]] = []
+        # Only the dedicated local worker sets this. A scene config cannot opt out of provenance.
+        self.experimental_export_sha256: str | None = None
         self.manifest_extra: dict[str, Any] = {}  # top-level manifest blocks beside ``config`` (write_manifest)
         # Lists and nested values for the manifest's ``diagnostics`` key, kept on success and on failure.
         self.diagnostics: dict[str, Any] = {}
@@ -105,10 +107,6 @@ def rehearse_capture(
     mask: MaskSettings | None = None,
 ) -> dict[str, Any]:
     """Run capture alone in a private workspace. The reviewed digests come from outside the mount."""
-    import shutil
-    import tempfile
-
-    from world2.capture.panorama import MaskSettings, ViewLayout
     from world2.capture.projection import ProjectionProvenance
     from world2.capture.settings import CaptureRejected
     from world2.capture.source import resolve_reviewed_export
@@ -120,11 +118,55 @@ def rehearse_capture(
     if proof.projection != "equirectangular":
         raise CaptureRejected("Rehearsal requires stitched equirectangular provenance.")
     approved = resolve_reviewed_export(mount, proof.export_sha256)
-    source = {
+    return _rehearse_clip(
+        approved, proof.export_sha256, ws, 120, views, mask, {**proof.model_dump(), "note": "Reviewed stitched export"}
+    )
+
+
+def rehearse_export_only(
+    mp4: Path,
+    export_sha256: str,
+    ws: Workspace,
+    *,
+    target_frames: int = 30,
+    views: ViewLayout | None = None,
+) -> dict[str, Any]:
+    """Local CPU geometry experiment for a tagged export whose camera original is unavailable."""
+    from world2.capture.settings import CaptureRejected
+    from world2.capture.source import verify_export_file
+    from world2.common.paths import is_kaggle
+
+    if is_kaggle() or "KAGGLE_KERNEL_RUN_TYPE" in os.environ:
+        raise CaptureRejected("Export-only rehearsal is local only.")
+    if type(target_frames) is not int or target_frames < 2:
+        raise CaptureRejected("Select at least two panoramas.")
+    if ws.root.exists() or ws.root.is_symlink():
+        raise CaptureRejected("Choose a new private workspace for each export-only rehearsal.")
+    approved = verify_export_file(mp4, export_sha256)
+    ws.root.mkdir(mode=0o700, parents=True)
+    return _rehearse_clip(approved, export_sha256, ws, target_frames, views, None, None)
+
+
+def _rehearse_clip(
+    approved: Path,
+    export_sha256: str,
+    ws: Workspace,
+    target_frames: int,
+    views: ViewLayout | None,
+    mask: MaskSettings | None,
+    provenance: dict[str, Any] | None,
+) -> dict[str, Any]:
+    import shutil
+    import tempfile
+
+    from world2.capture.panorama import MaskSettings, ViewLayout
+    from world2.capture.settings import CaptureRejected
+    from world2.capture.source import resolve_reviewed_export
+
+    source: dict[str, Any] = {
         "kind": "video",
-        "projection": proof.projection,
-        "provenance": {**proof.model_dump(), "note": "Reviewed stitched export"},
-        "target_frames": 120,
+        "projection": "equirectangular",
+        "target_frames": target_frames,
         "min_sharpness": 20.0,
         "camera_model": "PINHOLE",
         "undistort": False,
@@ -132,16 +174,28 @@ def rehearse_capture(
         "views": (views or ViewLayout()).model_dump(mode="json"),
         "mask": (mask or MaskSettings()).model_dump(mode="json"),
     }
-    cfg = {"source": source, "preflight": "enforce", "min_registered_frac": 0.9}
+    cfg: dict[str, Any] = {"source": source, "preflight": "enforce", "min_registered_frac": 0.9}
+    if provenance is None:
+        cfg["experiment"] = {
+            "mode": "export_only",
+            "acceptance_eligible": False,
+            "original_sha256": None,
+            "export_sha256": export_sha256,
+        }
+    else:
+        source["provenance"] = provenance
     # A verified, neutrally named snapshot keeps the original name out of native decoder errors.
     with tempfile.TemporaryDirectory() as tmp:
         try:
             shutil.copyfile(approved, Path(tmp) / "export.mp4")
         except OSError:
             raise CaptureRejected("Cannot stage the reviewed export in private temporary storage.") from None
-        snapshot = resolve_reviewed_export(Path(tmp), proof.export_sha256)
+        snapshot = resolve_reviewed_export(Path(tmp), export_sha256)
         runtime = {**cfg, "source": {**source, "path": str(snapshot)}}
-        ctx = StageContext("capture", "rehearsal", runtime, ws, TimeBudget.unlimited())
+        scene = "export_only" if provenance is None else "rehearsal"
+        ctx = StageContext("capture", scene, runtime, ws, TimeBudget.unlimited())
+        if provenance is None:
+            ctx.experimental_export_sha256 = export_sha256
         return _execute_stage(ctx, manifest_config=cfg)
 
 
@@ -342,9 +396,17 @@ def _capture_sphere(ctx: StageContext, settings: CaptureSettings) -> dict[str, A
     preflight = ctx.diagnostics["preflight"]
     with tempfile.TemporaryDirectory(dir=ctx.out, prefix=".sphere-") as tmp:
         work = Path(tmp) / "capture"
-        index = export_views(ctx.cfg, work)
+        experiment = ctx.experimental_export_sha256
+        index = export_views(ctx.cfg, work, experimental_export_sha256=experiment)
         if index.source.export_sha256 != preflight["export_sha256"]:
             raise CaptureRejected("The export changed after preflight. Verify the source again.")
+        if experiment is not None:
+            ctx.diagnostics["extraction"] = {
+                "sampled_panoramas": len(index.panoramas),
+                "views": len(index.frames),
+                "skipped": len(index.skipped),
+                "views_sha256": sha256_file(work / "views.json"),
+            }
         mapper = work / "colmap"
         started = time.perf_counter()
         try:
@@ -355,6 +417,7 @@ def _capture_sphere(ctx: StageContext, settings: CaptureSettings) -> dict[str, A
                 projection="equirectangular",
                 rig=settings.rig,
                 min_registered_frac=settings.min_registered_frac,
+                experimental_export_sha256=experiment,
             )
         except colmap.ColmapNoModel as exc:
             empty = SparseModel([], np.empty((0, 3)), np.empty((0, 3)), 0, len(index.frames))
@@ -384,6 +447,7 @@ def _capture_sphere(ctx: StageContext, settings: CaptureSettings) -> dict[str, A
                 target.rename(Path(tmp) / item.name)
             item.rename(target)
     return {
+        **({"mode": "export_only", "acceptance_eligible": False} if experiment is not None else {}),
         "kind": "video",
         "projection": "equirectangular",
         "pose_source": "colmap",

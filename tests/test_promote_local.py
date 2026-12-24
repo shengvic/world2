@@ -65,6 +65,22 @@ def test_exclusion_list() -> None:
 
 
 @pytest.mark.parametrize(
+    "record",
+    [
+        {"config": {"experiment": {"mode": "export_only", "acceptance_eligible": False}}},
+        {"metrics": {"mode": "export_only", "acceptance_eligible": False}},
+    ],
+)
+def test_local_experiment_never_staged_for_upload(
+    uploads: list[dict[str, Any]], tmp_path: Path, record: dict[str, Any]
+) -> None:
+    src = _stage_folder(tmp_path / "cap", scene="export_only", **record)
+    with pytest.raises(ValueError, match="local"):
+        kcli.promote("capture", "export_only", "tester", from_dir=src)
+    assert uploads == [] and not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
     ("field", "manifest"),
     [
         ("scene", {"scene": "garden"}),

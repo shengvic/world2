@@ -68,8 +68,8 @@ def resolve_capture_source(src: dict[str, Any]) -> tuple[Path, Path | None]:
     return sli_sources.check(sli_root, str(capture_id), full=True), sli_root
 
 
-def resolve_reviewed_export(mount: Path, expected_sha256: str) -> Path:
-    """Match a private, single-file mount to a digest from the separate local export record."""
+def verify_export_file(path: Path, expected_sha256: str) -> Path:
+    """Check the single selected file against the separately recorded export digest before decoding."""
     import re
 
     from world2.capture.projection import SHA256
@@ -79,11 +79,23 @@ def resolve_reviewed_export(mount: Path, expected_sha256: str) -> Path:
     if not isinstance(expected_sha256, str) or not re.fullmatch(SHA256, expected_sha256):
         raise CaptureRejected("Invalid reviewed export SHA-256.")
     try:
-        files = list(mount.iterdir()) if not mount.is_symlink() and mount.is_dir() else []
-        if len(files) != 1 or files[0].suffix.lower() != ".mp4" or files[0].is_symlink() or not files[0].is_file():
-            raise CaptureRejected("Mount exactly one regular stitched MP4 in a dedicated directory.")
-        if sha256_file(files[0]) != expected_sha256:
+        if path.suffix.lower() != ".mp4" or path.is_symlink() or not path.is_file():
+            raise CaptureRejected("Select one regular stitched MP4 file.")
+        if sha256_file(path) != expected_sha256:
             raise CaptureRejected("Reviewed export SHA-256 mismatch. Check the approved version before decoding.")
-        return files[0]
+        return path
+    except OSError:
+        raise CaptureRejected("Cannot read the selected MP4.") from None
+
+
+def resolve_reviewed_export(mount: Path, expected_sha256: str) -> Path:
+    """Match a private, single-file mount to a digest from the separate local export record."""
+    from world2.capture.settings import CaptureRejected
+
+    try:
+        files = list(mount.iterdir()) if not mount.is_symlink() and mount.is_dir() else []
     except OSError:
         raise CaptureRejected("Cannot read the reviewed export mount.") from None
+    if len(files) != 1:
+        raise CaptureRejected("Mount exactly one regular stitched MP4 in a dedicated directory.")
+    return verify_export_file(files[0], expected_sha256)
