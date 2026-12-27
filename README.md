@@ -55,7 +55,10 @@ as 1.000064 m in the revised run. The two synthetic runs differed by 2.61 mm.
 and two S5 replays. The reviewer can narrow the approved area while keeping the
 original boundary and every gap visible.
 [Nine of fourteen criteria](docs/specs/S6-360-footage.md#7-acceptance-criteria) are checked.
-A registered field rehearsal and the installation remain open.
+A registered field rehearsal and the installation remain open. The
+[local export-only experiment](docs/runbooks/kaggle-run.md#local-export-only-experiment)
+can test camera registration from a tagged MP4 without the original recording.
+Its outputs are ineligible for field acceptance.
 
 The [scoreboard](#scoreboard-acceptance-gates) comes from the [stored reports](docs/results/).
 The [Room](docs/results/mipnerf360_room.acceptance.json),

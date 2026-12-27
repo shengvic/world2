@@ -19,7 +19,7 @@ from jinja2 import Environment, FileSystemLoader
 from world2.common.config import load_yaml
 from world2.common.io import save_json
 from world2.common.paths import repo_root
-from world2.kaggle.artifacts import git_commit
+from world2.kaggle.artifacts import git_commit, is_export_only
 
 GPU_STAGES = {
     "smoke",
@@ -400,6 +400,8 @@ def _check_local_manifest(from_dir: Path, stage: str, scene: str) -> None:
         raise ValueError(f"{path}: not a stage manifest (not valid JSON: {e})") from e
     if not isinstance(manifest, dict):
         raise ValueError(f"{path}: not a stage manifest (a JSON {type(manifest).__name__}, not an object)")
+    if stage == "capture" and is_export_only(manifest):
+        raise ValueError("Export-only rehearsals are local experiments and cannot be promoted.")
     want = {"stage": stage, "scene": scene, "status": "done"}
     differs = [f"{k} {manifest.get(k)!r} (expected {v!r})" for k, v in want.items() if manifest.get(k) != v]
     if differs:

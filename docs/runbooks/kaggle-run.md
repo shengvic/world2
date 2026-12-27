@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-21 (synthetic S6 report and handoff), 2026-12-20 (private S6 CPU rehearsal), 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-24 (export-only staging, failure reporting and console output), 2026-12-23 (local export-only experiment), 2026-12-21 (synthetic S6 report and handoff), 2026-12-20 (private S6 CPU rehearsal), 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## Review a completed run on a busy Mac
@@ -78,6 +78,55 @@ preparation route. A synthetic rehearsal grants no field permissions.
    Retain receipts, manifests and logs privately under `out/`. Publish only
    aggregate synthetic measurements. Remove temporary frames on worker exit.
    Do not promote the capture or submit any dependent stages.
+
+### Local export-only experiment
+
+Use this local CPU command only for a specific MP4 approved for processing when the
+original recording is unavailable. Set `APPROVED_MP4` to that file and
+`EXPORT_SHA256` to its 64-character lowercase digest from the prior review record.
+The worker checks the selected file and a neutral temporary copy before decoding.
+An untagged 2:1 file fails. Choose a new private workspace each time.
+
+The worker stages that copy, the cuts and the masked feature inputs inside the
+workspace, not in the shared temporary folder. Keep free space on that volume for a
+second copy of the MP4, the cuts, the masked feature inputs and the match database.
+
+```sh
+uv run world2 rehearse-export-only --mp4 "$APPROVED_MP4" \
+  --export-sha256 "$EXPORT_SHA256" --panoramas 30 --out out/private/experiment-30
+```
+
+A rejected run prints its reason and exits with status 1. After a failed preflight
+check, the full report is in `artifacts/capture/export_only/preflight.json` under the
+workspace. Any other failure prints only its error type and exits with status 2. The
+manifest's `metrics.error` holds the same type.
+
+A start that records no manifest leaves no workspace folder, so the same path can be
+used again. This covers a copy that cannot be staged, a copy that no longer matches
+the digest and a first record that cannot be written. Once a manifest exists, choose
+a new path.
+
+The copy and the feature inputs are removed when the run ends, and a failed solve
+removes its cuts as well. An interrupted run (Ctrl-C) prints no failure line, exits
+with status 130 and leaves the manifest at `running`. If the process is killed or the
+machine stops mid-run, delete the whole workspace. Its `tmp*`, `.sphere-*` and
+`world2-colmap-*` folders can still hold the copy, unredacted cuts and masked crops.
+
+Inspect `artifacts/capture/export_only/manifest.json` under that workspace.
+Check `config.experiment` for the expected export digest, null original digest and
+`acceptance_eligible: false`. Review preflight, retained views, translated support,
+per-yaw errors, centre spread and solver time. For 30 sampled positions the usual
+90% gate requires 27 in one model. Report spread in reconstruction units without
+measured scale. A failed registration keeps diagnostics without publishing the cuts.
+On success, verify all three solved file hashes and use
+`read_views(path, export=clip, experimental_export_sha256=digest)` on `views.json`.
+
+Keep the entire workspace private. Masks guide processing and leave the JPEGs
+unredacted. Treat console output as private too. Native decoder and solver messages
+pass through unfiltered, and a decoder error can name the workspace path. Stop at
+capture. The experiment cannot supply S6-A9, reconstruction, an installation report
+or a Kaggle dataset. For a formal rehearsal, obtain the original digest and complete
+the reviewed procedure above in a new workspace.
 
 ## S6 installation report
 

@@ -37,6 +37,16 @@ def input_roots(ws: Workspace, kaggle_input: Path = KAGGLE_INPUT) -> list[Path]:
     return roots
 
 
+def is_export_only(manifest: Mapping[str, Any]) -> bool:
+    """Identify a private experiment even if only the config or scalar metrics were retained.
+
+    Each part is judged on its own: one of the wrong type neither raises nor hides the marker in the other.
+    """
+    config, metrics = manifest.get("config"), manifest.get("metrics")
+    experiment = config.get("experiment") if isinstance(config, Mapping) else None
+    return any(isinstance(part, Mapping) and part.get("mode") == "export_only" for part in (experiment, metrics))
+
+
 def find_input(
     stage: str,
     scene: str,
@@ -51,7 +61,13 @@ def find_input(
         d = root / stage / scene
         m = d / "manifest.json"
         if m.exists():
-            status = load_json(m).get("status", "")
+            record = load_json(m)
+            if stage == "capture" and is_export_only(record):
+                # A finished local geometry experiment cannot supply a downstream pipeline stage.
+                if root == ws.artifacts:
+                    return None
+                continue
+            status = record.get("status", "")
             if require_done and stage == "capture" and root == ws.artifacts and status != "done":
                 # A local replacement is authoritative, even when an older completed capture is mounted.
                 return None

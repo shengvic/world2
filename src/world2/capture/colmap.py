@@ -28,15 +28,24 @@ class ColmapNoModel(RuntimeError):  # noqa: N818 - name fixed by the S4 plan
 
 
 @contextmanager
-def _feature_inputs(images: Path, projection: str) -> Iterator[tuple[Path, Path | None, ViewIndex | None]]:
+def _feature_inputs(
+    images: Path, projection: str, experimental_export_sha256: str | None = None
+) -> Iterator[tuple[Path, Path | None, ViewIndex | None]]:
     """Keep excluded texture out of SIFT neighbourhoods and point colours, including during mapping."""
-    from world2.capture.views import capture_views, read_masked_frame
+    from world2.capture.views import capture_views, read_masked_frame, read_views
 
     frames = images.parent
-    if frames.name != "frames" and projection == "auto" and not (frames / "masks").exists():
+    index: ViewIndex | None
+    if experimental_export_sha256 is not None:
+        path = frames.parent / "views.json"
+        if projection != "equirectangular" or frames.name != "frames" or path.is_symlink():
+            raise ValueError("Expected a local experimental spherical export.")
+        index = read_views(path, experimental_export_sha256=experimental_export_sha256)
+    elif frames.name != "frames" and projection == "auto" and not (frames / "masks").exists():
         yield images, None, None
         return
-    index = capture_views(frames.parent, projection=projection)
+    else:
+        index = capture_views(frames.parent, projection=projection)
     if index is None:
         yield images, None, None
         return
@@ -46,7 +55,9 @@ def _feature_inputs(images: Path, projection: str) -> Iterator[tuple[Path, Path 
     import cv2
     import numpy as np
 
-    with TemporaryDirectory(prefix="world2-colmap-") as tmp:
+    # A local experiment keeps its masked crops and match database inside its own private export folder.
+    scratch = frames.parent if experimental_export_sha256 is not None else None
+    with TemporaryDirectory(prefix="world2-colmap-", dir=scratch) as tmp:
         clean, masks = Path(tmp) / "images", Path(tmp) / "masks"
         clean.mkdir()
         masks.mkdir()
@@ -138,6 +149,7 @@ def run_colmap(
     projection: str = "auto",
     rig: str = "auto",
     min_registered_frac: float = 0.9,
+    experimental_export_sha256: str | None = None,
 ) -> SparseModel:
     """Runs pycolmap (CPU SIFT) and writes ``sparse/0`` + ``cameras.json`` + ``points.npz`` [verify API on 4.x].
 
@@ -164,7 +176,7 @@ def run_colmap(
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = camera_model
     sphere: dict[str, Any] = {}
-    with _feature_inputs(images_dir, projection) as (prepared, masks, index):
+    with _feature_inputs(images_dir, projection, experimental_export_sha256) as (prepared, masks, index):
         if index is not None and masks is not None:
             if rig not in ("auto", "rig", "independent"):
                 raise ValueError("Choose rig, auto or independent for spherical capture")
@@ -181,10 +193,13 @@ def run_colmap(
             camera_mode=pycolmap.CameraMode.SINGLE if single_camera else pycolmap.CameraMode.AUTO,
             reader_options=reader,
             extraction_options=extraction,
+            device=pycolmap.Device.cpu if experimental_export_sha256 is not None else pycolmap.Device.auto,
         )
         sparse = out_dir / "sparse"
         sparse.mkdir()
         mapper = pycolmap.IncrementalPipelineOptions()
+        if experimental_export_sha256 is not None:
+            mapper.ba_use_gpu = False
         mapper.max_model_overlap = max_model_overlap
         mapper.max_num_models = max_num_models
         if index is not None:

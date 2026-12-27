@@ -4041,3 +4041,22 @@ record cannot establish a person's identity, permissions or the
 state of an unseen area by itself. Confirm them independently. A verified
 fixture is never a field approval. Preserve the S5 bundle format, program
 v1, PRD Q11, pending owner reviews and S6b's separate promotion protocol.
+
+
+## ADR-074 — Isolate local experiments on stitched exports (2026-12-23)
+
+**Context.** A reviewed stitched MP4 can have a trustworthy file identity
+and embedded spherical projection even when its camera recording is unavailable.
+The export digest alone cannot establish the original recording's identity.
+
+**Decision.** Add a dedicated local CPU command for a single approved export.
+Use ADR-070's verified neutral copy and the existing preflight, masks and
+translated-support gate. Record the missing original as null in a separate
+experimental schema and mark the result ineligible for field acceptance.
+Count the sampled panoramas before filtering. Keep both original and export
+digests mandatory in standard capture, `cut-views` and the reviewed rehearsal.
+
+**Consequences.** The experiment can diagnose sampling, pose recovery and
+stitching issues. Pipeline discovery and local dataset promotion exclude its
+artifacts. Keep the media, measurements, private paths and hashes out of Git.
+S6-A9 and Q11 stay open. A formal run needs its own reviewed inputs.
