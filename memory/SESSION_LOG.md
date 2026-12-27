@@ -3951,3 +3951,33 @@ went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
   needs its own record before a new report. A new flat chain still needs
   authorization and a record for the revision it runs from. S6 stays at 9/14.
   A9 and Q11 are unchanged. The shared silhouette review stays open.
+
+## 2026-12-28 — Child-process test results travel in a file
+
+- [CI run 52142299782](https://github.com/shengvic/world2/actions/runs/52142299782)
+  for `9449bc29ea83`, which changed two Markdown files, failed on Python 3.13.
+  One test failed: `tests/test_s6_rig.py::test_real_mapper_spin` raised
+  `JSONDecodeError`. The other 2,104 passed. Python 3.11 and the viewer
+  passed on the same commit.
+- Cause: `tests/child_process.py` took the last line of the child's standard
+  output as the JSON result. Here the last line was OpenBLAS's notice
+  `BLAS : Bad memory unallocation!`. C stdio holds such a line until the
+  process exits, after Python has flushed the result.
+- Fix: the result travels in a file, in a folder the calling process makes
+  and removes. The exit code check, the torch check and the time limit are
+  unchanged. A clean exit that leaves no result fails with a reason.
+- `tests/test_child_process.py` adds three tests. Each failed against the old
+  helper: one with the error CI showed, one by returning the stray line's
+  value as the result, one with an `IndexError`.
+- Before the commit, on Python 3.13.7: the three new tests and the ten files
+  that call the helper passed together (167 tests, slow ones included), and
+  `make check-fast` passed 1,768 tests with 352 deselected. The three new
+  tests also passed on Python 3.11.14.
+- Not covered: the notice itself. It no longer fails a test, and a passing
+  run does not show it. Which bundled OpenBLAS printed it, and why on this
+  run, is not established. The helper is test-only; product code is
+  unchanged. No threshold, protocol or contract changed.
+- Next: the full check and the CI run for the commit that carries this entry
+  are reported on [PR #30](https://github.com/shengvic/world2/pull/30). The
+  commit that pull request adds to `main` needs its own record before a new
+  report. S6 stays at 9/14.
