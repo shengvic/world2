@@ -3930,3 +3930,24 @@ went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
   seconds with an account-level notice, not a test failure. The M0 record for
   the new HEAD stays open until CI runs. S6 stays at 9/14. A9 and Q11 are
   unchanged.
+
+## 2026-12-27 — Merge the export-only rehearsal
+
+- [CI run 51593710934](https://github.com/shengvic/world2/actions/runs/51593710934)
+  for `6cefcf0794af` passed on its second attempt on 2026-12-25. Python 3.11
+  and 3.13 each passed 2,105 CPU tests, with six skipped and six deselected,
+  and the CPU end-to-end run. The viewer job passed.
+- On the owner's word, [PR #29](https://github.com/shengvic/world2/pull/29)
+  merged as `e10492e07677` with a merge commit. Its tree is identical to that
+  of the reviewed head.
+- On clean `e10492e07677`, `make check` passed 2,111 CPU tests with six
+  deselected on Python 3.13.7. Its [main checks](https://github.com/shengvic/world2/actions/runs/52136736592)
+  passed on Python 3.11, Python 3.13 and the viewer, with the same counts as
+  the pull request run. The check record for this commit reads all green.
+  Local and CI revisions matched.
+- The stored benchmark reports still refer to `fbfe7aaf4e78`. No threshold,
+  protocol or contract changed.
+- Next: this entry and the `CLAUDE.md` line arrive in a later commit, which
+  needs its own record before a new report. A new flat chain still needs
+  authorization and a record for the revision it runs from. S6 stays at 9/14.
+  A9 and Q11 are unchanged. The shared silhouette review stays open.
