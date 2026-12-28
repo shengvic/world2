@@ -1960,7 +1960,10 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
     # (`protocol_ablations`: name → overrides, written as planning_<name>; the ground-truth-pose
     # protocol isolates the localisation error and may still be listed as `localization_ablations`)
     # `blocked_correction` (S2 plan D6) applies to the headline and every ablation alike; an ablation's
-    # overrides merge into `protocol` only, as before, so the key is not one an ablation can change
+    # overrides merge into `protocol` only, as before, so the key is not one an ablation can change.
+    # The stage's budget is asked before every episode of the headline and of each ablation: once it says stop,
+    # no further goal starts (the one under way, its executed A* baseline included, runs to its end) and the
+    # goals left are counted `n_budget_unexecuted_goals` (ADR-043)
     plan_kw: dict[str, Any] = dict(
         seed=int(ctx.cfg.get("seed", 0)),
         n_goals=int(ctx.cfg.get("n_goals", 5)),
@@ -1968,6 +1971,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         blocked=blocked,
         correction=stage_policy(ctx.cfg)["blocked_correction"],
         posterior_margin=stage_policy(ctx.cfg)["posterior_margin"],
+        should_stop=ctx.budget.should_stop,
     )
     if ctx.cfg.get("fill_missing_goals", False):
         from world2.eval.planning_eval import planning_grid, sample_goal_panel
