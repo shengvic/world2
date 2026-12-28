@@ -10,12 +10,15 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 
 ## Current phase
 
-**Last updated** — 2026-12-24 (S6 export-only staging and failure reporting, ADR-074)
+**Last updated** — 2026-12-27 (export-only rehearsal merged, check record for the merge commit)
 
 - **Integration.** Local `make check-record` (1,915 passed, 6 deselected) and [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068)
   cover `fbfe7aaf4e78`, including Python 3.11, 3.13 and the viewer. Room has 24 binding
   passes, Garden 22 and SimRoom three. All three await the shared owner silhouette decision.
   The later report commit records the tested revision. Always refresh M0 for a new HEAD.
+  The export-only rehearsal merged as `e10492e07677` ([PR #29](https://github.com/shengvic/world2/pull/29), 2026-12-27).
+  Local `make check` (2,111 passed, 6 deselected), [CI run 52136736592](https://github.com/shengvic/world2/actions/runs/52136736592)
+  and the check record cover that commit. The stored reports still refer to `fbfe7aaf4e78`.
 - **S6 Sprint 1.** [Synthetic extraction](docs/specs/S6-360-footage.md#63-cutting-views)
   passed. `world2 cut-views` writes private crops, masks and source identities. `--verify`
   replays them.
