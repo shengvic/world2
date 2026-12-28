@@ -10,7 +10,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 
 ## Current phase
 
-**Last updated** — 2026-12-27 (export-only rehearsal merged, check record for the merge commit)
+**Last updated** — 2026-12-28 (review fixes merged, ADR-075 proposed)
 
 - **Integration.** Local `make check-record` (1,915 passed, 6 deselected) and [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068)
   cover `fbfe7aaf4e78`, including Python 3.11, 3.13 and the viewer. Room has 24 binding
@@ -19,6 +19,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   The export-only rehearsal merged as `e10492e07677` ([PR #29](https://github.com/shengvic/world2/pull/29), 2026-12-27).
   Local `make check` (2,111 passed, 6 deselected), [CI run 52136736592](https://github.com/shengvic/world2/actions/runs/52136736592)
   and the check record cover that commit. The stored reports still refer to `fbfe7aaf4e78`.
+  The review fixes of PR #31 to #37 merged as `17b59bffa0f9` (2026-12-28). Its files are the ones CI passed
+  in [PR #37](https://github.com/shengvic/world2/pull/37). It has no check record yet, so make one before a new report.
 - **S6 Sprint 1.** [Synthetic extraction](docs/specs/S6-360-footage.md#63-cutting-views)
   passed. `world2 cut-views` writes private crops, masks and source identities. `--verify`
   replays them.
@@ -299,7 +301,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   2026-12-11, accepted by ADR-048: check the report's `gpu_hours.chain` against the evidence map), ADR-047 (proposed
   2026-12-11: ADR-044 part C written up for the owner's ruling), ADR-048 (accepted 2026-12-11: the owner's rulings
   on ADR-046 and ADR-047) and ADR-049 (accepted 2026-12-12: the owner accepts ADR-033), ADR-050, ADR-051, ADR-052, ADR-053, ADR-054 (accepted 2026-12-16: the owner's rulings on ADR-053) and ADR-055 (accepted 2026-12-17:
-  the repository may be public on GitHub, which is not a release). ADR-056 records the repairs and the demo-specific D6 finding. ADR-034 is unused.
+  the repository may be public on GitHub, which is not a release). ADR-056 records the repairs and the demo-specific D6 finding.
+  ADR-075 (proposed 2026-12-28) awaits the owner's ruling on what kernels, rollouts, latents and run records
+  vouch for. The code is on `main` since PR #31 to #37. ADR-034 is unused.
 
 ## Doc map
 | Doc | What it decides |
