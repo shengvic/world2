@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-12-28 (§6.5, `jepa_plan_eval` asks its time budget before every episode of the headline and of each ablation, ADR-043), 2026-12-20 (S6 synthetic rig, motion, scale and private rehearsal), 2026-12-19 (projection decisions, SimRoom surface boxes, ownership and render caches), 2026-12-18 (sparse floor check, goal sampling and depth localization), 2026-12-17 (ordered reconstruction, mask-guided fitting and edit comparison), 2026-12-14 (ADR-050 directional colour and the saved proxy frame), 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-12-28 (§6.4, how `write_mp4` puts a video or its PNG frames in place), 2026-12-28 (§6.5, `jepa_plan_eval` asks its time budget before every episode of the headline and of each ablation, ADR-043), 2026-12-20 (S6 synthetic rig, motion, scale and private rehearsal), 2026-12-19 (projection decisions, SimRoom surface boxes, ownership and render caches), 2026-12-18 (sparse floor check, goal sampling and depth localization), 2026-12-17 (ordered reconstruction, mask-guided fitting and edit comparison), 2026-12-14 (ADR-050 directional colour and the saved proxy frame), 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-027, ADR-028 for the own-place capture and the T4; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -555,7 +555,41 @@ still apply. Real scenes keep their existing resume behaviour.
   read as all false), `cam_K[T,3,3]`, `cam_T[T,4,4]` (world→cam), `events` (json string);
   `actions.json`; `meta.json {dt, fps, seed, program_sha, n_blocked_steps}`.
 - Rendered: `rgb.mp4`, `proxy.mp4` (flat palette colours), `depth.npz` (fp16 `[T,H,W]`),
-  `seg.npz` (uint8 `[T,H,W]` object ids), `cameras.json` (per frame).
+  `seg.npz` (uint8 `[T,H,W]` object ids), `cameras.json` (per frame). Either video becomes a folder of
+  numbered PNG frames of the same name when the encoder fails or leaves no finished file.
+- Still-image and video reads and writes, along with atomic file writes, resolve parent steps before
+  calling `imageio` or `tempfile`. When a symbolic link precedes `..`, the filesystem follows the link
+  before stepping up to the parent. `write_image` resolves the parent directory so the destination file
+  can be new. `read_image` resolves the existing path.
+- `write_mp4` stages each call's video or frames in a private temporary directory beside the destination.
+  It publishes only a nonempty video. For `.mp4`, `.m4v` and `.mov` it also requires whole top-level boxes with
+  `ftyp`, `mdat` and `moov` among them, the last box ending at the file's last byte (ffmpeg writes the `moov`
+  index last; a box of size 0, one that was never closed, is not whole, and bytes after the last whole box, the
+  start of a header that was cut, are refused). Otherwise it writes the entire PNG sequence before replacing
+  the folder of the same stem, then removes the previous video so readers see the frames. The fallback accepts
+  an empty folder or one holding only regular numbered PNG files (at least five digits). A link or an unrelated
+  entry stops the swap. Files under old staging names such as `.rgb.part.mp4`, `.rgb.part` or `.rgb.old`
+  are left untouched.
+  During a swap the previous folder goes into a fresh `.world2-frames-*` directory with an `owner.json`
+  naming its destination, device and inode. Both recovery and marker cleanup check the identity of
+  the saved directory. When names differ only by case or Unicode normalization, the writer tests the
+  spellings in a private sibling directory. This works even while the target is missing. On a volume
+  that distinguishes `RGB` and `rgb`, each keeps its own backups. The backup stays available until
+  the previous video is gone.
+  If removing the video fails, the writer withdraws the new frames and restores the previous folder if
+  there was one. Success retires the marker before cleanup. Before moving an existing sequence aside,
+  the writer also retires any matching markers left by an earlier interrupted cleanup. If rollback fails
+  or the process stops between moves, the next PNG fallback restores a single matching backup to a
+  missing destination. With several matches it leaves them all in place for manual recovery.
+  The rollout, edit and refiner stages all write into their own output folder, where a second run replaces
+  the first run's clip.
+  Not covered: the check reads box headers, not frames, and imageio-ffmpeg does not report the encoder's exit
+  status, so a video with its index and damaged frames passes. A fragmented file that has the three names
+  passes the check as well (`ftyp`, `moov`, then `moof` and `mdat` pairs: its `moov` is written first and says
+  nothing of the fragments after it), so the check does not show that such a file is complete. A file whose
+  last box has the size 0 the format allows is taken as unfinished and goes to PNG. The encoder here writes
+  neither form (measured 2026-12-15 on the ffmpeg that imageio-ffmpeg bundles on macOS: `ftyp`, `free` or
+  `wide`, `mdat`, `moov`; Kaggle's ffmpeg `[verify]`).
 
 ### 6.5 jepa / eval
 - `latents/<rollout_id>.npz {z[T',N_tok,D] fp16, action[T',A], pose[T',3], blocked[T']}`,
