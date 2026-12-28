@@ -261,14 +261,17 @@ def upstream(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def _run_plan_eval(
     root: Path, monkeypatch: pytest.MonkeyPatch, budget: Any = None, ablations: dict[str, Any] | None = None, **kw: Any
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """`jepa_plan_eval` on a copy of `upstream`, every `plan_protocol` call given `kw`; (metrics, manifest)."""
+    """`jepa_plan_eval` on a copy of `upstream`, every `plan_protocol` call given `kw`; (metrics, manifest).
+
+    With no `kw` nothing is patched: the stage runs as built, `budget` is its own `ctx.budget`."""
     from world2 import stages
     from world2.common.budget import TimeBudget
     from world2.common.paths import Workspace
     from world2.kaggle.artifacts import read_manifest
 
-    orig = stages.plan_protocol
-    monkeypatch.setattr(stages, "plan_protocol", lambda *a, **k: orig(*a, **{**k, **kw}))
+    if kw:
+        orig = stages.plan_protocol
+        monkeypatch.setattr(stages, "plan_protocol", lambda *a, **k: orig(*a, **{**k, **kw}))
     cfg = stages.load_stage_config("jepa_plan_eval", SCENE, PLAN_OVERRIDES)
     cfg["protocol_ablations"] = ablations or {}
     ws = Workspace(root)
@@ -382,10 +385,165 @@ def test_stage_with_a_skipped_ablation_is_partial(
     from world2.common.budget import TimeBudget
 
     root = Path(shutil.copytree(upstream, tmp_path / "ws"))
-    spent = TimeBudget(deadline=0.0)  # should_stop() from the start: the headline runs, the ablation is skipped
+    # should_stop() from the start: the headline runs no episode (its goals are sampled and left unexecuted), and
+    # the ablation is skipped
+    spent = TimeBudget(deadline=0.0)
     metrics, manifest = _run_plan_eval(root, monkeypatch, budget=spent, ablations={"gt": {"localization": "gt"}})
     assert metrics["skipped_gt"] is True and "planning_gt" not in metrics
-    assert metrics["planning_status"] in ("complete", "not_measurable")
+    assert metrics["planning_status"] == "not_measurable"
+    assert metrics["planning"]["n_budget_unexecuted_goals"] == metrics["planning"]["n_sampled_goals"] > 0
+    assert metrics["complete"] is False and manifest["status"] == "partial"
+
+
+def _expire_during_episode(monkeypatch: pytest.MonkeyPatch, budget: Any, k: int) -> None:
+    """Let `budget`'s deadline pass while the `k`-th executed episode of the stage runs (counted over the headline
+    and then each ablation): its executed A* baseline is the first thing an episode does, so the episode is under
+    way when the deadline passes. Nothing is injected into the stage; it reads `budget` as its own `ctx.budget`."""
+    import time
+
+    from world2.eval import planning_eval
+
+    real = planning_eval.execute_astar
+    started = [0]
+
+    def deadline_passes_in_episode_k(*a: Any, **kw: Any) -> Any:
+        started[0] += 1
+        if started[0] == k:
+            budget.deadline = time.time()
+        return real(*a, **kw)
+
+    monkeypatch.setattr(planning_eval, "execute_astar", deadline_passes_in_episode_k)
+
+
+@pytest.fixture(scope="module")
+def unlimited(upstream: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """The stage's metrics under an unlimited budget, the headline and the `gt` ablation: what an episode that ran
+    to its end records."""
+    root = Path(shutil.copytree(upstream, tmp_path_factory.mktemp("plan_unlimited") / "ws"))
+    with pytest.MonkeyPatch.context() as mp:
+        metrics, manifest = _run_plan_eval(root, mp, ablations={"gt": {"localization": "gt"}})
+    assert manifest["status"] == "done"
+    return metrics
+
+
+def _assert_ran_whole(rec: dict[str, Any], ref: dict[str, Any]) -> None:
+    """`rec` is the episode `ref` recorded under an unlimited budget, its executed A* baseline included; only the
+    wall time may differ."""
+    assert rec["astar_execution"] == ref["astar_execution"]
+    assert {k: v for k, v in rec.items() if k != "seconds"} == {k: v for k, v in ref.items() if k != "seconds"}
+
+
+@pytest.mark.slow
+def test_stage_with_a_complete_headline_and_a_budget_skipped_ablation_is_partial(
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The headline completes every goal and is not cut; the deadline passes during its last episode, so the
+    ablation is skipped, and that skip alone makes the stage partial."""
+    import time
+
+    from world2.common.budget import TimeBudget
+
+    root = Path(shutil.copytree(upstream, tmp_path / "ws"))
+    budget = TimeBudget(deadline=time.time() + 3600.0)
+    _expire_during_episode(monkeypatch, budget, 2)  # the headline's second and last episode
+    metrics, manifest = _run_plan_eval(root, monkeypatch, budget=budget, ablations={"gt": {"localization": "gt"}})
+    head = metrics["planning"]
+    assert (head["n_sampled_goals"], head["n_completed_goals"], head["n_budget_unexecuted_goals"]) == (2, 2, 0)
+    assert "stopped_early" not in head and metrics["planning_status"] == "complete"
+    assert metrics["skipped_gt"] is True and "planning_gt" not in metrics
+    assert metrics["complete"] is False and manifest["status"] == "partial"
+
+
+@pytest.mark.slow
+def test_stage_with_a_spent_budget_runs_no_episode_and_is_partial(
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review finding of 2026-12-13 (§5): with the stage's own budget spent before planning, both goals still ran,
+    none was counted unexecuted and the manifest said done."""
+    from world2.common.budget import TimeBudget
+
+    root = Path(shutil.copytree(upstream, tmp_path / "ws"))
+    metrics, manifest = _run_plan_eval(root, monkeypatch, budget=TimeBudget(deadline=0.0))
+    p = metrics["planning"]
+    assert (p["n_requested_goals"], p["n_sampled_goals"]) == (2, 2), "SimRoom samples both goals"
+    assert p["per_goal"] == [] and p["stopped_early"] is True
+    assert (p["n_completed_goals"], p["n_sampling_skipped_goals"], p["n_budget_unexecuted_goals"]) == (0, 0, 2)
+    _assert_not_measurable(p)
+    assert metrics["success_rate"] is None and metrics["planning_status"] == "not_measurable"
+    # the budget, not sampling, is named as the cause, and the reason differs from a sampling-only one
+    reason = metrics["planning_not_measurable_reason"]
+    assert reason == p["not_measurable_reason"]
+    assert "2 sampled (0 had no start" in reason and reason.endswith("2 left unexecuted by the time budget")
+    assert metrics["complete"] is False and manifest["status"] == "partial"
+
+
+@pytest.mark.slow
+def test_stage_budget_spent_during_an_episode_stops_before_the_next(
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unlimited: dict[str, Any]
+) -> None:
+    """The episode under way when the deadline passes runs to its end and counts; the next goal is not started."""
+    import time
+
+    from world2.common.budget import TimeBudget
+
+    root = Path(shutil.copytree(upstream, tmp_path / "ws"))
+    budget = TimeBudget(deadline=time.time() + 3600.0)
+    _expire_during_episode(monkeypatch, budget, 1)
+    metrics, manifest = _run_plan_eval(root, monkeypatch, budget=budget)
+    p = metrics["planning"]
+    assert p["n_sampled_goals"] == 2, "SimRoom samples both goals"
+    assert (p["n_completed_goals"], p["n_budget_unexecuted_goals"]) == (1, 1) and len(p["per_goal"]) == 1
+    assert p["stopped_early"] is True and p["evaluation_status"] == "incomplete" and p["measurable"] is True
+    assert metrics["planning_status"] == "incomplete" and metrics["success_rate"] in (0.0, 1.0)
+    _check_invariants(p)
+    _assert_ran_whole(p["per_goal"][0], unlimited["planning"]["per_goal"][0])
+    assert metrics["complete"] is False and manifest["status"] == "partial"
+
+
+@pytest.mark.slow
+def test_stage_budget_spent_during_an_ablation_cuts_the_ablation(
+    upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unlimited: dict[str, Any]
+) -> None:
+    """An ablation that has started obeys the budget between its goals too, not only at its start."""
+    import time
+
+    from world2.common.budget import TimeBudget
+
+    root = Path(shutil.copytree(upstream, tmp_path / "ws"))
+    budget = TimeBudget(deadline=time.time() + 3600.0)
+    _expire_during_episode(monkeypatch, budget, 3)  # the headline's two episodes, then the ablation's first
+    metrics, manifest = _run_plan_eval(root, monkeypatch, budget=budget, ablations={"gt": {"localization": "gt"}})
+    head, gt = metrics["planning"], metrics["planning_gt"]
+    assert (head["n_sampled_goals"], head["n_completed_goals"]) == (2, 2) and "stopped_early" not in head
+    assert metrics["planning_status"] == "complete" and "skipped_gt" not in metrics
+    assert (gt["n_completed_goals"], gt["n_budget_unexecuted_goals"]) == (1, 1) and gt["stopped_early"] is True
+    assert gt["evaluation_status"] == "incomplete"
+    _check_invariants(gt)
+    _assert_ran_whole(gt["per_goal"][0], unlimited["planning_gt"]["per_goal"][0])
+    assert metrics["complete"] is False and manifest["status"] == "partial"
+
+
+@pytest.mark.slow
+def test_stage_budget_cuts_a_filled_goal_panel(upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With `fill_missing_goals` the stage draws its panel before planning. The budget is asked before each goal of
+    that panel too, and the filled goal it leaves counts as unexecuted, not as skipped at sampling."""
+    import time
+
+    from world2.common.budget import TimeBudget
+    from world2.eval import planning_eval
+
+    root = Path(shutil.copytree(upstream, tmp_path / "ws"))
+    monkeypatch.setattr(f"{__name__}.PLAN_OVERRIDES", [*PLAN_OVERRIDES, "fill_missing_goals=true"])
+    monkeypatch.setattr(planning_eval, "random_free_point", lambda grid, rng: grid.cell_to_world(grid.free_cells()[0]))
+    budget = TimeBudget(deadline=time.time() + 3600.0)
+    _expire_during_episode(monkeypatch, budget, 1)
+    metrics, manifest = _run_plan_eval(root, monkeypatch, budget=budget, ablations={"gt": {"localization": "gt"}})
+    assert metrics["goal_sampling"]["filled"] == [0, 1], "both goals come from the filled panel"
+    p = metrics["planning"]
+    assert (p["n_requested_goals"], p["n_sampled_goals"], p["n_sampling_skipped_goals"]) == (2, 2, 0)
+    assert (p["n_completed_goals"], p["n_budget_unexecuted_goals"]) == (1, 1) and p["stopped_early"] is True
+    assert metrics["planning_status"] == "incomplete" and metrics["skipped_gt"] is True
+    _check_invariants(p)
     assert metrics["complete"] is False and manifest["status"] == "partial"
 
 
