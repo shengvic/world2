@@ -501,6 +501,14 @@ def test_recovered_planning_settings_name_only_the_actual_exception(
             assert "0.005" in text
 
 
+def test_a_null_coverage_cut_is_disclosed_as_the_default() -> None:
+    """The stages read ``coverage_min_frac: null`` as the default cut, so alone it is no control to disclose and
+    beside another control it reads 0.1."""
+    assert rp.planner_settings(SCENE, {"coverage_min_frac": None}) is None
+    guided = rp.planner_settings(SCENE, {"coverage_min_frac": None, "route_guidance": True})
+    assert guided is not None and guided["coverage_min_frac"] == 0.1 and "coverage_exception" not in guided
+
+
 @pytest.mark.parametrize("config", [{}, {"coverage_min_frac": 0.1}, {"route_guidance": False}])
 def test_report_rejects_settings_that_disagree_with_the_planning_manifest(
     tmp_path: Path, config: dict[str, Any]

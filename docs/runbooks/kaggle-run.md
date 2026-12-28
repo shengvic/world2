@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-28 (§4a: reading the critic result after an edit rerun), 2026-12-24 (export-only staging, failure reporting and console output), 2026-12-23 (local export-only experiment), 2026-12-21 (synthetic S6 report and handoff), 2026-12-20 (private S6 CPU rehearsal), 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-28 (§3: what `rollouts` may resume from, and what to do when it stops), 2026-12-28 (§4a: reading the critic result after an edit rerun), 2026-12-24 (export-only staging, failure reporting and console output), 2026-12-23 (local export-only experiment), 2026-12-21 (synthetic S6 report and handoff), 2026-12-20 (private S6 CPU rehearsal), 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## Review a completed run on a busy Mac
@@ -327,12 +327,33 @@ The push alternates between the `…-a` and `…-b` kernel ids and mounts the pr
 input, so the stage resumes from its last checkpoint. For anything you want to keep across
 re-runs, promote it first:
 
-`rollouts` resumes by **seeding**: finished `rollouts/rNNNNN` folders found under any input root
+`rollouts` resumes by **seeding**: finished `rollouts/rNNNNN` folders found under an input root
 (a mounted kernel output, a promoted `world2-artifacts-rollouts` dataset, or `WORLD2_INPUT_ROOTS`
-locally) are copied into the new run and skipped. To resume on Kaggle: `make kaggle-promote
+locally) are copied into the new run and skipped. One root is used, the first that holds a rollout this run
+wants. Its `generation.json` must equal this run's (same proxy, renderer and rollout settings; `n_rollouts` may
+differ). To resume on Kaggle: `make kaggle-promote
 STAGE=rollouts SCENE=<scene>`, add `world2-artifacts-rollouts` to `dataset_sources` in
 `configs/kaggle/rollouts.yaml`, push again. On the dual-T4 kernel the stage runs one child process
 per GPU (`n_gpus: auto` → `shard`/`n_shards`), both writing into the same `rollouts/` folder.
+
+When a stage stops on its rollouts (2026-12-28), it has deleted nothing and overwritten no rollout or latent. The message
+names the folder:
+
+| Message | What to do |
+|---|---|
+| the input root has **no generation record** | The rollouts were made before records existed. Later stages still read them, but they cannot seed a run. Take that root out of `dataset_sources` or `WORLD2_INPUT_ROOTS` and make the rollouts again. |
+| the rollouts were **made from other inputs** | The proxy, renderer or a setting differs; the message names the fields. Use the recorded settings, take the root out, or, for the run's own folder, start a fresh one. |
+| the folder holds rollouts its `generation.json` **does not describe** | Usually two kernel outputs pulled into one folder, or a file added by hand (`.DS_Store` counts). Pull each run into its own folder, as below. |
+| the rollouts input is **the output of a failed run** | Run `rollouts` again until it finishes, or read what is there with `-o accept_failed_rollouts=true`. |
+| the latents were **made from other rollouts or settings**, or have **no source record** | Run `jepa_features` into a fresh folder. |
+
+```bash
+uv run world2 kaggle output --stage rollouts --scene <scene> --suffix=-v2 --dest out/kaggle/rollouts-v2/<scene>
+```
+
+After a pull, read `latents_verified` in the metrics of `jepa_train`, `jepa_plan_eval` or `blocked_motion`, and
+`rollouts_proxy_verified` in the last two. False comes with a reason: for runs made before these records it means
+"not checked", not "wrong".
 
 ```bash
 make kaggle-promote STAGE=recon SCENE=mipnerf360_room   # → <user>/world2-artifacts-recon (new version)
@@ -478,7 +499,8 @@ uv run world2 edit-plan --program $OUT/s5/room-inputs/proxy-v2/artifacts/proxy/m
 Exit 1 (a part fails; the JSON says which) or 2 (bad input) means the push does not go. With the critic on, the
 dry plan must pass `--rollouts-manifest` with the `manifest.json` pulled from the rollouts kernel the push will
 mount (the `--upstream-suffix rollouts=…` below), and the record's `critic.rollouts_config_source` must read
-`manifest`; a plan made from the local config (`local`, with a warning) does not clear the push.
+`manifest`; a plan made from the local config (`local`, with a warning) does not clear the push. When the pulled
+`rollouts/generation.json` stands beside that manifest, the two must agree, or the plan exits 2.
 
 R2, the demo edit with the critic (commit `demo.json` and its `demo.ranked.json` sidecar first so
 `world2-src` carries them):

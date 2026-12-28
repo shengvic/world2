@@ -125,6 +125,16 @@ def test_no_override_gives_the_trivial_split() -> None:
     assert block["added_floor"]["success_rate"] is None
 
 
+def test_a_recorded_null_cut_is_the_default_cut() -> None:
+    """``coverage_min_frac: null`` in a run's config is the default cut, as in the stages that made the run."""
+    run = {**RUN, "coverage_min_frac": None}
+    out = breakdown(
+        {"planning": _block(_episode(0, (-2.0, 0.0), (-1.0, 0.0)))}, run, PROGRAM, MEANS, default_cfg=DEFAULT
+    )
+    assert out["split"] == "trivial" and out["coverage_min_frac"] == {"run": 0.1, "default": 0.1}
+    assert not Bands(PROGRAM, MEANS, RUN, {"coverage_mask": True, "coverage_min_frac": None}).trivial
+
+
 @pytest.mark.parametrize(
     "block",
     [

@@ -28,6 +28,7 @@ from world2.common.io import load_npz, read_mp4, save_npz
 from world2.common.log import get_logger
 from world2.refiner.backends import RefinerBackend
 from world2.refiner.conditioning import build_condition
+from world2.sim.generation import finished_rollouts
 
 log = get_logger(__name__)
 
@@ -57,9 +58,9 @@ def to_u8(video: torch.Tensor) -> np.ndarray:
 
 def list_rollouts(rollouts_dir: Path) -> list[Path]:
     root = rollouts_dir / "rollouts" if (rollouts_dir / "rollouts").is_dir() else rollouts_dir
-    dirs = sorted(d for d in root.iterdir() if d.is_dir() and (d / "proxy.mp4").exists() and (d / "rgb.mp4").exists())
+    dirs = [d for d in finished_rollouts(root) if (d / "proxy.mp4").exists() and (d / "rgb.mp4").exists()]
     if not dirs:
-        raise FileNotFoundError(f"no rollouts with proxy.mp4 + rgb.mp4 under {root}")
+        raise FileNotFoundError(f"no finished rollouts with proxy.mp4 + rgb.mp4 under {root}")
     return dirs
 
 
