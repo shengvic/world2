@@ -1,7 +1,7 @@
 # 01 — Architecture and data contracts
 
 - **Status:** accepted (v1 contracts; change them only with a schema version bump)
-- **Last updated:** 2026-12-28 (§6.6: which saved critic pairs a rerun reuses, where the others go, and what the recompute reads), 2026-12-20 (S6 synthetic rig, motion, scale and private rehearsal), 2026-12-19 (projection decisions, SimRoom surface boxes, ownership and render caches), 2026-12-18 (sparse floor check, goal sampling and depth localization), 2026-12-17 (ordered reconstruction, mask-guided fitting and edit comparison), 2026-12-14 (ADR-050 directional colour and the saved proxy frame), 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
+- **Last updated:** 2026-12-28 (§6.6: which saved critic pairs a rerun reuses, where the others go, and what the recompute reads), 2026-12-28 (§6: a finished manifest's `metrics_sha256`, the `_history/<NNNN>` record of the run before a rerun, one run per folder, `read_run_record` and `latest_metrics`, and the readers that do not go through them yet; §6.5: the drive breakdown reads one finished record), 2026-12-28 (§6.4, how `write_mp4` puts a video or its PNG frames in place), 2026-12-28 (§6.5, `jepa_plan_eval` asks its time budget before every episode of the headline and of each ablation, ADR-043), 2026-12-20 (S6 synthetic rig, motion, scale and private rehearsal), 2026-12-19 (projection decisions, SimRoom surface boxes, ownership and render caches), 2026-12-18 (sparse floor check, goal sampling and depth localization), 2026-12-17 (ordered reconstruction, mask-guided fitting and edit comparison), 2026-12-14 (ADR-050 directional colour and the saved proxy frame), 2026-12-12 (§6.5, `jepa_plan_eval`'s top-level `replay_inputs`, `world2.replay-inputs/1`: the fps, tubelet and proxy hashes the drive breakdown replays a run with, ADR-048 C3 B); 2026-12-11 (ADR-048: §6.5.2, the register field `control_key` and the rendered control on `S4.real_reloc_position`, C2 B; §6.5, the register field `chain_key` and the declared-chain check on `S4.gpu_hours`, ADR-046; `M4.planning`: a value read under a gate exception is held to the same count, as for `missing_key`); 2026-12-10 (§6.6: the critic's `bootstrap_auroc` is called with `paired=True`; pairing is stated, never inferred from equal length); 2026-12-09 (ADR-045: §6.5, the register field `missing_key` and the gate `S4.gpu_hours`, judged only when the report's `gpu_hours.missing` is empty); 2026-12-07 (ADR-043: §6.5, the planning block's goal counts, `evaluation_status` and null rates, and strict report JSON; §6.5.2, the `reloc_real` progress file `world2.real-reloc-progress/2`, bound to its inputs; the report's `gpu_hours` chain split, the settle-move rows and the re-localisation text from the record); 2026-12-05 (S4 fix wave: §6.1, `run_colmap` clears its earlier result first and keeps every model once, `colmap_info.json` keys `best_model_index` and `sparse_folders`; §6.1, `capture-check` exits 2 on an unknown id or a missing clip; §6.5.2, the time budget, `real-reloc.progress.json`, resume and the partial record; the lens calibration range, `max_views`, the clip order and the carried-over camera height worded as measured); 2026-12-04 (S4; latest: §6, the overlap rule of `settle_mobility` holds whatever the sizes; before it, the same day: §6.3, the floor fit's thin-floor path and `diagnostics.floor_fit`; before it, 2026-12-03: `living_room` leaves `proxy.camera_height_clip` unset; before it, 2026-12-02: `run_colmap`'s mapper options `MAPPER_MAX_MODEL_OVERLAP` and `MAPPER_MAX_NUM_MODELS`, `colmap_info.json` key `mapper`, §6.1; before it, the pre-flight check `orientation` warns on a portrait clip, §6.1; before that, the lens step refuses a fit with unequal focal lengths, `focal_aspect`, §6.1; before that, the pre-flight check `soft_run` and the report key `soft_runs`, §6.1; before that, the stage `reloc_real` and `real-reloc.json`, §6.5.2; proxy metric scale from one clip, `camera_height_clip`, `diagnostics.clip_heights`)
 - **Related:** `docs/00-mundo-analysis.md`, `docs/02-kaggle-orchestration.md`, `memory/DECISIONS.md` (ADR-001..015; ADR-023, ADR-024 for gate exceptions; ADR-025, ADR-026; ADR-027, ADR-028 for the own-place capture and the T4; ADR-029 for edits, ADR-030 for the critic threshold, ADR-031 for the `set` op; ADR-032, ADR-033 for the viewer; ADR-035 for the S2 blocked-motion decision), `docs/specs/S1-audited-baseline.md` (gate register and acceptance report), `CLAUDE.md`
 
 ## 1. One-paragraph summary
@@ -89,6 +89,40 @@ All stage outputs live under `artifacts/<stage>/<scene>/…` (locally under `out
 and nested values that `metrics` cannot hold, such as the capture stage's registration report. It is
 written on success and on failure (a failed manifest's `metrics` is only `{"error": …}`), and the key
 is present only when the stage filled it, so other manifests keep their shape.
+Since 2026-12-28 every `done` or `partial` manifest carries `metrics_sha256`, the `common.io.sha256_file` of
+the `metrics.json` written just before it (runs on a spherical capture carried it before that), and `metrics`
+copies that file's top-level scalars (`manifest_scalars`); a `failed` or `running` manifest has no hash. A `metrics.json` can still stand beside
+one: a run killed between saving `metrics.json` and its final manifest leaves its `running` manifest beside
+that run's file, and some stages write `metrics.json` themselves while they run (`jepa_train`,
+`refiner_train`, `refiner_eval` and `synthetic_dense_alignment` among them). Readers that go through
+`read_run_record` refuse that state.
+Before a run writes `running`, `Stage.run` moves the folder's earlier `manifest.json` and `metrics.json`,
+then the shard summaries `shard<i>_metrics.json`, together into `_history/<NNNN>/` (from `0001`, oldest
+first), through `_history/.incoming`. Nothing is overwritten or deleted. A kill during the move can leave the
+folder with no manifest and the record in `_history/.incoming`; the next run makes that entry whole before it
+starts. The stage's other files stay in place. One run writes a folder at a time: `Stage.run` holds an
+exclusive `flock` on it, and a second run stops before it moves or writes anything. The lock belongs to the
+open folder, which the run passes to each shard child, so it holds as long as the parent or any shard child
+runs. On a filesystem without locks the run logs a warning and runs, children included, and one run at a time
+is then the operator's to keep. A shard child is the run `_launch_shards` starts for one GPU of `rollouts` or
+`jepa_features`; it alone sets `shard_child: true` in the child's config. A shard child is part of its
+parent's run: it writes its part and no record, and takes no lock of its own. A run with `n_shards` > 1 and
+no `shard_child` is an ordinary run, recorded and locked. `read_run_record` (`kaggle/artifacts.py`) reads one
+finished record. It refuses a manifest that is not a JSON object or not `done` or `partial`, a `metrics` key
+that is there and not a JSON object, a missing `metrics.json`, a `metrics_sha256` that is not 64 lowercase
+hex digits, a file whose hash differs from `metrics_sha256`, a copied value that differs from the file's, a
+status that contradicts the file's `complete` (a run writes `partial` exactly when `complete` is false), and a
+manifest with neither the hash nor a copied scalar. A record from before the hash is tied by the scalars its
+manifest copied; that does not prove the file's nested records, or the manifest's `config`, belong to the same
+run. Not every reader goes through it yet (open, reviews of 2026-12-13): the results page's
+`eval.report.collect` and `report --add-artifacts` (`eval.report.add_artifacts`), the capture and GPU-hour
+collection in `eval/report.py`, the `eval` stage's report, the blocked-motion replay's run config and seed,
+the viewer's edited-world export, and the acceptance evidence map (`configs/evidence/<scene>.yaml`), which
+names a stage's `metrics.json` and reads it without the manifest beside it.
+`latest_metrics` gives the newest `metrics.json` of a folder or its history, whatever its manifest reads; the
+edit stage carries its index on from it only when every edit the index names still holds the `complete`,
+`source_unchanged` and `gates` its entry copied, and stops otherwise, naming the index and the edit to run
+again. The index records no identity of an edit's run, so an edit run again to the same values passes.
 
 ### 6.1 frames / colmap
 - `frames/images/000123.jpg`, `frames/meta.json` (`source`, `fps`, `downscale`, `count`; several clips add
@@ -555,7 +589,41 @@ still apply. Real scenes keep their existing resume behaviour.
   read as all false), `cam_K[T,3,3]`, `cam_T[T,4,4]` (world→cam), `events` (json string);
   `actions.json`; `meta.json {dt, fps, seed, program_sha, n_blocked_steps}`.
 - Rendered: `rgb.mp4`, `proxy.mp4` (flat palette colours), `depth.npz` (fp16 `[T,H,W]`),
-  `seg.npz` (uint8 `[T,H,W]` object ids), `cameras.json` (per frame).
+  `seg.npz` (uint8 `[T,H,W]` object ids), `cameras.json` (per frame). Either video becomes a folder of
+  numbered PNG frames of the same name when the encoder fails or leaves no finished file.
+- Still-image and video reads and writes, along with atomic file writes, resolve parent steps before
+  calling `imageio` or `tempfile`. When a symbolic link precedes `..`, the filesystem follows the link
+  before stepping up to the parent. `write_image` resolves the parent directory so the destination file
+  can be new. `read_image` resolves the existing path.
+- `write_mp4` stages each call's video or frames in a private temporary directory beside the destination.
+  It publishes only a nonempty video. For `.mp4`, `.m4v` and `.mov` it also requires whole top-level boxes with
+  `ftyp`, `mdat` and `moov` among them, the last box ending at the file's last byte (ffmpeg writes the `moov`
+  index last; a box of size 0, one that was never closed, is not whole, and bytes after the last whole box, the
+  start of a header that was cut, are refused). Otherwise it writes the entire PNG sequence before replacing
+  the folder of the same stem, then removes the previous video so readers see the frames. The fallback accepts
+  an empty folder or one holding only regular numbered PNG files (at least five digits). A link or an unrelated
+  entry stops the swap. Files under old staging names such as `.rgb.part.mp4`, `.rgb.part` or `.rgb.old`
+  are left untouched.
+  During a swap the previous folder goes into a fresh `.world2-frames-*` directory with an `owner.json`
+  naming its destination, device and inode. Both recovery and marker cleanup check the identity of
+  the saved directory. When names differ only by case or Unicode normalization, the writer tests the
+  spellings in a private sibling directory. This works even while the target is missing. On a volume
+  that distinguishes `RGB` and `rgb`, each keeps its own backups. The backup stays available until
+  the previous video is gone.
+  If removing the video fails, the writer withdraws the new frames and restores the previous folder if
+  there was one. Success retires the marker before cleanup. Before moving an existing sequence aside,
+  the writer also retires any matching markers left by an earlier interrupted cleanup. If rollback fails
+  or the process stops between moves, the next PNG fallback restores a single matching backup to a
+  missing destination. With several matches it leaves them all in place for manual recovery.
+  The rollout, edit and refiner stages all write into their own output folder, where a second run replaces
+  the first run's clip.
+  Not covered: the check reads box headers, not frames, and imageio-ffmpeg does not report the encoder's exit
+  status, so a video with its index and damaged frames passes. A fragmented file that has the three names
+  passes the check as well (`ftyp`, `moov`, then `moof` and `mdat` pairs: its `moov` is written first and says
+  nothing of the fragments after it), so the check does not show that such a file is complete. A file whose
+  last box has the size 0 the format allows is taken as unfinished and goes to PNG. The encoder here writes
+  neither form (measured 2026-12-15 on the ffmpeg that imageio-ffmpeg bundles on macOS: `ftyp`, `free` or
+  `wide`, `mdat`, `moov`; Kaggle's ffmpeg `[verify]`).
 
 ### 6.5 jepa / eval
 - `latents/<rollout_id>.npz {z[T',N_tok,D] fp16, action[T',A], pose[T',3], blocked[T']}`,
@@ -577,7 +645,11 @@ still apply. Real scenes keep their existing resume behaviour.
   also carries `not_measurable_reason` and writes every rate and mean as `null`, never 0.0 or NaN. The stage
   copies the headline block's status to `planning_status` (and `planning_not_measurable_reason`), and sets
   `complete: false` (manifest `partial`) when the budget left a sampled goal unexecuted in any block or skipped
-  an ablation (`skipped_<name>`). A run whose goals were all skipped at sampling ran to its end and is `done`;
+  an ablation (`skipped_<name>`). The stage asks its budget before every episode of the headline and of each
+  ablation (since 2026-12-28; before, only before each ablation): once it says stop no goal starts, the episode under
+  way runs to its end with its executed A* baseline, and the goals left count as `n_budget_unexecuted_goals`, so a
+  budget spent before the first episode leaves the headline `not_measurable` and the manifest `partial`.
+  A run whose goals were all skipped at sampling ran to its end and is `done`;
   what it measured is in `planning_status`, which the results page prints beside the stage's status and the gate
   `M4.planning` reads through its count (`planning.n_goals` ≥ 20, else `pending` with the reason; a value read
   under a gate exception is held to the same count, on the exception's own evidence file).
@@ -596,7 +668,8 @@ still apply. Real scenes keep their existing resume behaviour.
   "world2.replay-inputs/1", "fps", "tubelet", "proxy": {"scene_program_sha256", "splats_sha256"}}`. `fps` is
   `planning_success`'s default, since `plan_protocol` passes none, `tubelet` the encoder's, and the hashes are
   `common.io.sha256_file` of the proxy's `scene_program.json` and `splats.pt` the run read; no ablation changes
-  them. A run from before the key has none, and the breakdown then says what it assumed.
+  them. A run from before the key has none, and the breakdown then says what it assumed. The breakdown reads the
+  run's `metrics.json` and `config` from one finished record (`read_run_record`, §6).
 - `eval/report.json`, `eval/report.md` (with `capture`, `gpu_hours` and `private` since S4: "Capture, GPU-hours
   and private scenes" below; `real_reloc` when the `reloc_real` stage's file is found, §6.5.2).
   The report JSON is strict (2026-12-07): `write_report`, `world2 report` and `world2 acceptance` (both of its

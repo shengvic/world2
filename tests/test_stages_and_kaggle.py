@@ -1,5 +1,8 @@
 import json
+import os
+import re
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -8,7 +11,15 @@ from world2 import stages
 from world2.common.budget import TimeBudget
 from world2.common.io import load_json, load_npz
 from world2.common.paths import Workspace
-from world2.kaggle.artifacts import find_input, write_manifest
+from world2.kaggle.artifacts import (
+    RecordError,
+    find_input,
+    latest_metrics,
+    preserve_record,
+    read_manifest,
+    read_run_record,
+    write_manifest,
+)
 from world2.kaggle.cli import kernel_slug, render_kernel, stage_kaggle_config
 from world2.recon.dataset import ColmapDataset
 from world2.recon.gaussians import GaussianSet
@@ -118,6 +129,359 @@ def test_find_input_under_nested_kaggle_mounts(tmp_path: Path) -> None:
     assert kaggle_mount("world2-wheels", kin) is None
     assert ds in kaggle_mounts(kin) and kern in kaggle_mounts(kin)
     assert kaggle_mounts(tmp_path / "missing") == []
+
+
+def test_a_rerun_keeps_the_record_before_it_in_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``stages.run`` on a toy stage: a done run, a rerun that fails, then a done rerun. The
+    failed rerun leaves its own manifest and no metrics.json; each run's record moves whole to ``_history/<n>``
+    before the next writes; a finished manifest records its metrics.json's sha256."""
+    from world2.common.io import sha256_file
+
+    def toy(ctx: stages.StageContext) -> dict[str, object]:
+        if ctx.cfg.get("boom"):
+            raise RuntimeError("boom")
+        (ctx.out / "data.txt").write_text(str(ctx.cfg["x"]))  # a stage's data file stays where it is
+        return {"x": ctx.cfg["x"], "per_goal": [1, 2]}
+
+    monkeypatch.setitem(stages.REGISTRY, "toy", toy)
+    ws = Workspace(tmp_path)
+    d = ws.stage_dir("toy", "s", create=False)
+
+    def run(**cfg: object) -> None:
+        stages.run("toy", "s", dict(cfg), ws, TimeBudget.unlimited())
+
+    run(x=1)
+    first = {n: (d / n).read_bytes() for n in ("manifest.json", "metrics.json")}
+    rec = read_run_record(d)
+    assert rec.status == "done" and rec.metrics["x"] == 1 and rec.sha256_bound and rec.n_scalars == 2
+    assert rec.manifest["metrics_sha256"] == sha256_file(d / "metrics.json") and not (d / "_history").exists()
+    with pytest.raises(RuntimeError):
+        run(x=2, boom=True)
+    failed = read_manifest(d)
+    assert failed is not None and failed["status"] == "failed" and failed["config"]["x"] == 2
+    assert not (d / "metrics.json").exists() and (d / "data.txt").read_text() == "1"
+    with pytest.raises(RecordError, match="status 'failed' \\(RuntimeError\\('boom'\\)\\)"):
+        read_run_record(d)
+    assert {p.name: p.read_bytes() for p in (d / "_history" / "0001").iterdir()} == first
+    assert latest_metrics(d) == d / "_history" / "0001" / "metrics.json"  # what an edit index carries on from
+    run(x=3)
+    assert sorted(p.name for p in (d / "_history").iterdir()) == ["0001", "0002"]
+    assert (read_manifest(d / "_history" / "0002") or {})["status"] == "failed"
+    assert read_run_record(d).metrics["x"] == 3 and latest_metrics(d) == d / "metrics.json"
+    # a stage that does not shard reads no n_shards: the run keeps the record before it like any rerun
+    third = {n: (d / n).read_bytes() for n in ("manifest.json", "metrics.json")}
+    run(x=4, shard=1, n_shards=2)
+    assert sorted(p.name for p in (d / "_history").iterdir()) == ["0001", "0002", "0003"]
+    assert {p.name: p.read_bytes() for p in (d / "_history" / "0003").iterdir()} == third
+    assert read_run_record(d).metrics["x"] == 4
+
+
+def _files(d: Path) -> dict[str, bytes]:
+    return {p.relative_to(d).as_posix(): p.read_bytes() for p in sorted(d.rglob("*")) if p.is_file()}
+
+
+@pytest.mark.parametrize("stage", ["rollouts", "jepa_features"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_shard_child_leaves_the_stage_record_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str, fails: bool
+) -> None:
+    """A shard child (``_launch_shards`` sets ``shard_child``) is one part of its parent's run: whether it finishes
+    or fails, it writes no manifest.json or metrics.json and moves nothing, so the folder's record stays the
+    parent's alone. It takes no lock of its own: it runs while the folder is held, as its parent holds it."""
+    import fcntl
+
+    def part(ctx: stages.StageContext) -> dict[str, object]:
+        if ctx.cfg.get("boom"):
+            raise RuntimeError("boom")
+        (ctx.out / f"part{ctx.cfg.get('shard', 0)}.txt").write_text("part")
+        return {"x": ctx.cfg["x"]}
+
+    monkeypatch.setitem(stages.REGISTRY, stage, part)
+    ws = Workspace(tmp_path)
+    d = ws.stage_dir(stage, "s", create=False)
+    stages.run(stage, "s", {"x": 1}, ws, TimeBudget.unlimited())
+    before = _files(d)
+    child = {"x": 2, "shard": 1, "n_shards": 2, "n_gpus": 1, "shard_child": True, "boom": fails}
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the parent's lock, held while its children run
+        if fails:
+            with pytest.raises(RuntimeError, match="boom"):
+                stages.run(stage, "s", child, ws, TimeBudget.unlimited())
+            assert _files(d) == before
+        else:
+            assert stages.run(stage, "s", child, ws, TimeBudget.unlimited())["x"] == 2
+            assert _files(d) == {**before, "part1.txt": b"part"}
+    finally:
+        os.close(fd)
+    assert read_run_record(d).metrics["x"] == 1
+
+
+@pytest.mark.parametrize("stage", ["rollouts", "jepa_features"])
+def test_n_shards_without_the_launchers_key_is_an_ordinary_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    """Only ``shard_child``, which ``_launch_shards`` sets, makes a run a child. A run given
+    ``n_shards > 1`` by hand (an override, a copied shard config) is recorded and locked like any run."""
+    monkeypatch.setitem(stages.REGISTRY, stage, lambda ctx: {"x": ctx.cfg["x"]})
+    ws = Workspace(tmp_path)
+    d = ws.stage_dir(stage, "s", create=False)
+    stages.run(stage, "s", {"x": 1}, ws, TimeBudget.unlimited())
+    first = _files(d)
+    stages.run(stage, "s", {"x": 2, "shard": 1, "n_shards": 2, "n_gpus": 1}, ws, TimeBudget.unlimited())
+    assert read_run_record(d).metrics["x"] == 2 and read_run_record(d).manifest["config"]["n_shards"] == 2
+    assert {p.name: p.read_bytes() for p in (d / "_history" / "0001").iterdir()} == first
+
+
+def _features_parent(tmp_path: Path) -> tuple[Workspace, Path]:
+    """A workspace where ``jepa_features`` runs as the parent of two shard children over a finished rollouts stage
+    with no rollout yet (the parent's own encoding has nothing to do)."""
+    ws = Workspace(tmp_path)
+    ro = ws.stage_dir("rollouts", "s")
+    (ro / "rollouts").mkdir()
+    write_manifest(ro, "rollouts", "s", "done", {}, [])
+    return ws, ws.stage_dir("jepa_features", "s", create=False)
+
+
+def test_a_rerun_reads_no_shard_summary_of_the_run_before(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shard summaries a parent reads (``shard<i>_metrics.json``) move to ``_history/<n>`` with
+    the record they belong to, so a rerun whose children write none reports none of the run before's numbers."""
+    ws, d = _features_parent(tmp_path)
+    summaries = iter([{0: {"n_encoded": 111}, 1: {"n_encoded": 222}}, {}])
+
+    def launch(ctx: stages.StageContext, n_gpus: int) -> list[int]:
+        for i, summary in next(summaries).items():
+            (ctx.out / f"shard{i}_metrics.json").write_text(json.dumps(summary))
+        return [0] * n_gpus
+
+    monkeypatch.setattr(stages, "_launch_shards", launch)
+    first = stages.run("jepa_features", "s", {"n_gpus": 2}, ws, TimeBudget.unlimited())
+    assert first["shard0"] == {"n_encoded": 111} and first["shard1"] == {"n_encoded": 222}
+    second = stages.run("jepa_features", "s", {"n_gpus": 2}, ws, TimeBudget.unlimited())
+    assert "shard0" not in second and "shard1" not in second and not list(d.glob("shard*_metrics.json"))
+    entry = d / "_history" / "0001"
+    assert load_json(entry / "shard0_metrics.json") == {"n_encoded": 111}
+    assert load_json(entry / "shard1_metrics.json") == {"n_encoded": 222}
+    assert read_run_record(entry).metrics["shard0"] == {"n_encoded": 111}
+
+
+def test_shard_children_hold_the_parents_lock_until_they_exit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``_launch_shards`` passes the parent's locked descriptor to each child (``pass_fds``), so the
+    folder stays held while any child runs, even once the parent's own descriptor is closed (a parent killed with
+    its children running). Real children: small Python processes in place of the stage, which wait for a file."""
+    import subprocess
+    import sys
+
+    ws, d = _features_parent(tmp_path)
+    release = tmp_path / "release"
+    wait = "import pathlib, sys, time\nwhile not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)"
+    real = subprocess.Popen
+    children: list[subprocess.Popen[bytes]] = []
+    configs: list[dict[str, object]] = []
+
+    class Detached:
+        """The parent goes on as if killed: it does not wait, and its children keep running."""
+
+        def wait(self) -> int:
+            return 0
+
+    def popen(cmd: list[str], *args: object, **kw: object) -> object:
+        if "world2.kaggle.stage" not in cmd:
+            return real(cmd, *args, **kw)  # type: ignore[call-overload]
+        configs.append(load_json(cmd[cmd.index("--config-file") + 1]))
+        children.append(real([sys.executable, "-c", wait, str(release)], *args, **kw))  # type: ignore[call-overload]
+        return Detached()
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    try:
+        stages.run("jepa_features", "s", {"n_gpus": 2}, ws, TimeBudget.unlimited())
+        assert len(children) == 2 and all(c.poll() is None for c in children)
+        assert [c["shard_child"] for c in configs] == [True, True] and [c["shard"] for c in configs] == [0, 1]
+        before = _files(d)
+        with pytest.raises(RuntimeError, match="another run of jepa_features/s holds"):
+            stages.run("jepa_features", "s", {"n_gpus": 2}, ws, TimeBudget.unlimited())
+        assert _files(d) == before
+    finally:
+        release.touch()
+        for c in children:
+            c.wait(timeout=30)
+    with stages._sole_run(d, "jepa_features/s"):  # every holder has exited: the folder is free
+        pass
+
+
+@pytest.mark.parametrize("how", ["flock", "open"])
+def test_a_folder_that_takes_no_lock_launches_its_children_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, how: str
+) -> None:
+    """No lock (``flock`` refused, or the folder cannot be opened to lock it): the run goes on with the warning, and
+    its children launch with no descriptor passed."""
+    import errno
+    import fcntl
+    import subprocess
+
+    ws, d = _features_parent(tmp_path)
+    if how == "flock":
+
+        def no_locks(fd: int, op: int) -> None:
+            raise OSError(errno.ENOLCK, "no locks available")
+
+        monkeypatch.setattr(fcntl, "flock", no_locks)
+    else:
+        real_open = os.open
+
+        def no_open(path: object, flags: int, *args: object, **kw: object) -> int:
+            if Path(str(path)) == d:
+                raise PermissionError(errno.EACCES, "permission denied")
+            return real_open(path, flags, *args, **kw)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(os, "open", no_open)
+    real = subprocess.Popen
+    launched: list[dict[str, object]] = []
+
+    class Done:
+        def wait(self) -> int:
+            return 0
+
+    def popen(cmd: list[str], *args: object, **kw: object) -> object:
+        if "world2.kaggle.stage" not in cmd:
+            return real(cmd, *args, **kw)  # type: ignore[call-overload]
+        launched.append(kw)
+        return Done()
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    with caplog.at_level("WARNING", logger="world2.stages"):
+        stages.run("jepa_features", "s", {"n_gpus": 2}, ws, TimeBudget.unlimited())
+    assert len(launched) == 2 and all(not kw.get("pass_fds") for kw in launched)
+    assert read_run_record(d).metrics["shard_exit_codes"] == [0, 0]
+    assert any("takes no lock" in r.getMessage() and "run one at a time" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("status", ["done", "failed"])
+@pytest.mark.parametrize("copied", [None, [], False, 0, "", ["error"]], ids=["null", "[]", "false", "0", "''", "list"])
+def test_a_manifest_whose_metrics_is_not_an_object_is_refused(tmp_path: Path, status: str, copied: object) -> None:
+    """The manifest's ``metrics``, when present, is an object; anything else is refused for what it
+    is, on a finished record and in a failed one's diagnostic (where ``["error"]`` raised AttributeError)."""
+    from world2.common.io import sha256_file
+
+    (tmp_path / "metrics.json").write_text(json.dumps({"x": 1}))
+    digest = sha256_file(tmp_path / "metrics.json")
+    manifest = {"stage": "s", "scene": "x", "status": status, "metrics_sha256": digest, "metrics": copied}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(RecordError, match=re.escape(f"the manifest's metrics {copied!r} is not a JSON object")):
+        read_run_record(tmp_path)
+
+
+def test_a_manifest_with_no_metrics_reads_by_its_hash(tmp_path: Path) -> None:
+    from world2.common.io import sha256_file
+
+    (tmp_path / "metrics.json").write_text(json.dumps({"x": 1}))
+    manifest = {"stage": "s", "scene": "x", "status": "done", "metrics_sha256": sha256_file(tmp_path / "metrics.json")}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    rec = read_run_record(tmp_path)
+    assert rec.sha256_bound and rec.n_scalars == 0 and rec.metrics == {"x": 1}
+    (tmp_path / "manifest.json").write_text(json.dumps({**manifest, "status": "failed"}))
+    with pytest.raises(RecordError, match=r"status 'failed', not done or partial"):
+        read_run_record(tmp_path)
+
+
+def test_a_strict_receipts_null_ties_only_to_the_non_finite_value_it_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run on a spherical capture writes a strict manifest (``finite_report``): a NaN metric is null there and its
+    path is listed. That null agrees with the file's NaN. A null the manifest does not list, or one that stands
+    beside a finite value, does not."""
+
+    def toy(ctx: stages.StageContext) -> dict[str, Any]:
+        return {"auroc": float("nan"), "x": 1, "projection": "equirectangular"}
+
+    monkeypatch.setitem(stages.REGISTRY, "toy", toy)
+    ws = Workspace(tmp_path)
+    stages.run("toy", "s", {}, ws, TimeBudget.unlimited())
+    d = ws.stage_dir("toy", "s", create=False)
+    manifest = json.loads((d / "manifest.json").read_text())
+    assert manifest["metrics"]["auroc"] is None and manifest["nonfinite_nulls"] == ["metrics.auroc"]
+    rec = read_run_record(d)
+    assert rec.sha256_bound and rec.metrics["auroc"] != rec.metrics["auroc"]
+    unlisted = {**manifest, "nonfinite_nulls": ["metrics.other"]}
+    finite = {
+        **manifest,
+        "metrics": {**manifest["metrics"], "x": None},
+        "nonfinite_nulls": ["metrics.auroc", "metrics.x"],
+    }
+    for changed, key in ((unlisted, "auroc"), (finite, "x")):
+        (d / "manifest.json").write_text(json.dumps(changed))
+        with pytest.raises(RecordError, match=re.escape(f"disagrees with the manifest's copy of ['{key}']")):
+            read_run_record(d)
+
+
+def test_a_second_run_on_a_held_folder_stops_before_it_moves_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two runs of one stage and scene at once (two shells, or a CLI run beside a kernel) would each move the other's
+    record: the second finds the folder held, stops with a message, and moves and writes nothing."""
+    import fcntl
+
+    monkeypatch.setitem(stages.REGISTRY, "toy", lambda ctx: {"x": ctx.cfg["x"]})
+    ws = Workspace(tmp_path)
+    d = ws.stage_dir("toy", "s", create=False)
+    stages.run("toy", "s", {"x": 1}, ws, TimeBudget.unlimited())
+    before = _files(d)
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # what the first run holds while it runs
+        with pytest.raises(RuntimeError, match=r"another run of toy/s holds .*; this run moved and wrote nothing"):
+            stages.run("toy", "s", {"x": 2}, ws, TimeBudget.unlimited())
+        assert _files(d) == before
+    finally:
+        os.close(fd)
+    stages.run("toy", "s", {"x": 2}, ws, TimeBudget.unlimited())  # released: the next run goes ahead
+    assert read_run_record(d).metrics["x"] == 2
+    assert {p.name: p.read_bytes() for p in (d / "_history" / "0001").iterdir()} == before
+
+
+def test_a_folder_that_takes_no_lock_runs_with_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import errno
+    import fcntl
+
+    def no_locks(fd: int, op: int) -> None:
+        raise OSError(errno.ENOLCK, "no locks available")
+
+    monkeypatch.setitem(stages.REGISTRY, "toy", lambda ctx: {"x": ctx.cfg["x"]})
+    monkeypatch.setattr(fcntl, "flock", no_locks)
+    ws = Workspace(tmp_path)
+    with caplog.at_level("WARNING", logger="world2.stages"):
+        stages.run("toy", "s", {"x": 1}, ws, TimeBudget.unlimited())
+    assert read_run_record(ws.stage_dir("toy", "s", create=False)).metrics["x"] == 1
+    assert any("takes no lock" in r.getMessage() and "run one at a time" in r.getMessage() for r in caplog.records)
+
+
+def test_preserve_record_finishes_a_cut_short_move_and_overwrites_nothing(tmp_path: Path) -> None:
+    def entry(folder: Path) -> dict[str, str]:
+        return {p.name: p.read_text() for p in folder.iterdir()}
+
+    d = tmp_path / "stage"
+    assert preserve_record(d) is None
+    d.mkdir()
+    (d / "frames.bin").write_bytes(b"data")
+    assert preserve_record(d) is None and not (d / "_history").exists()  # no record, nothing to keep
+    incoming = d / "_history" / ".incoming"
+    # cut short after the manifest moved: the next call moves metrics.json after it, into one entry
+    incoming.mkdir(parents=True)
+    (incoming / "manifest.json").write_text("A")
+    (d / "metrics.json").write_text("a")
+    assert preserve_record(d) == d / "_history" / "0001" and not incoming.exists()
+    assert entry(d / "_history" / "0001") == {"manifest.json": "A", "metrics.json": "a"}
+    # cut short, and a newer record of the same names was written since: the two stay apart
+    incoming.mkdir()
+    (incoming / "manifest.json").write_text("B")
+    (d / "manifest.json").write_text("C")
+    (d / "metrics.json").write_text("c")
+    assert preserve_record(d) == d / "_history" / "0003"
+    assert (d / "_history" / "0002" / "manifest.json").read_text() == "B"
+    assert entry(d / "_history" / "0003") == {"manifest.json": "C", "metrics.json": "c"}
+    assert (d / "frames.bin").read_bytes() == b"data" and not (d / "manifest.json").exists()
 
 
 def test_jit_cache_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

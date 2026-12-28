@@ -19,7 +19,7 @@ from jinja2 import Environment, FileSystemLoader
 from world2.common.config import load_yaml
 from world2.common.io import save_json
 from world2.common.paths import repo_root
-from world2.kaggle.artifacts import git_commit, is_export_only
+from world2.kaggle.artifacts import HISTORY, git_commit, is_export_only
 
 GPU_STAGES = {
     "smoke",
@@ -52,7 +52,8 @@ def kaggle_user(explicit: str | None = None) -> str:
 def stage_kaggle_config(stage: str) -> dict[str, Any]:
     """``configs/kaggle/<stage>.yaml`` over the defaults. ``dataset_versions`` (slug → version number,
     or ``current`` to resolve the dataset's current version at render time) comes from
-    ``configs/kaggle/kaggle.yaml`` first and the stage file second; ``world2 kaggle push --pin`` overrides both."""
+    ``configs/kaggle/kaggle.yaml`` first and the stage file second; ``world2 kaggle push --pin`` overrides both.
+    ``git_url`` comes from the account file, and a stage file overrides it."""
     base = repo_root() / "configs" / "kaggle"
     cfg: dict[str, Any] = {
         "accelerator": "NvidiaTeslaT4" if stage in GPU_STAGES else None,
@@ -64,7 +65,10 @@ def stage_kaggle_config(stage: str) -> dict[str, Any]:
     }
     account = base / "kaggle.yaml"
     if account.exists():
-        cfg["dataset_versions"] = dict(load_yaml(account).get("dataset_versions", {}) or {})
+        account_cfg = load_yaml(account)
+        cfg["dataset_versions"] = dict(account_cfg.get("dataset_versions", {}) or {})
+        if account_cfg.get("git_url"):
+            cfg["git_url"] = account_cfg["git_url"]
     p = base / f"{stage}.yaml"
     if p.exists():
         stage_cfg = load_yaml(p)
@@ -305,16 +309,20 @@ def wait_dataset_ready(
 
 
 def src_dataset(user: str | None = None, build: Path | None = None) -> Path:
-    """git archive HEAD → build/src/world2-src.tgz → dataset <user>/world2-src."""
+    """git archive HEAD → build/src/world2-src.tgz → dataset <user>/world2-src, with a COMMIT file naming the commit
+    archived. A kernel records that commit as the source it ran (`kaggle/templates/run.py.j2`), so it is the SHA
+    of HEAD itself, never ``WORLD2_COMMIT``."""
     root = repo_root()
     build = build or (root / "kaggle" / "build" / "src")
     if build.exists():
         shutil.rmtree(build)
     build.mkdir(parents=True)
-    commit = git_commit()
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], check=True, cwd=root, capture_output=True, text=True
+    ).stdout.strip()
     tgz = build / "world2-src.tgz"
     subprocess.run(
-        ["git", "archive", "--format=tar", "--prefix=world2/", "HEAD", "-o", str(build / "world2-src.tar")],
+        ["git", "archive", "--format=tar", "--prefix=world2/", commit, "-o", str(build / "world2-src.tar")],
         check=True,
         cwd=root,
     )
@@ -422,7 +430,8 @@ def _promote_folder(
 ) -> Path:
     """Stage ``src`` (a pulled kernel output or a local stage folder) as dataset ``name``; return the folder.
 
-    ``exclude`` lists paths left out, relative to the folder that is copied (see ``PROMOTE_EXCLUDE``).
+    ``exclude`` lists paths left out, relative to the folder that is copied (see ``PROMOTE_EXCLUDE``). A record
+    history folder (``HISTORY``, at any depth) is always left out: it holds earlier runs, not this output.
     """
     folder = Path("out") / "kaggle" / "promote" / name
     if folder.exists():
@@ -448,7 +457,12 @@ def _promote_folder(
         copy = src / "artifacts" / stage / scene
     else:
         copy = src
-    ignore = _promote_ignore(copy, exclude) if exclude else None
+    excluded = _promote_ignore(copy, exclude)
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        history = {n for n in names if n == HISTORY and (Path(directory) / n).is_dir()}
+        return excluded(directory, names) | history
+
     target = folder if (flat or subdir) else folder / "artifacts" / stage / scene
     if target == folder:
         # flat: overlay the new output on the merged current version (never delete the folder)
