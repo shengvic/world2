@@ -15,10 +15,15 @@ from typing import Any
 import numpy as np
 
 
+def _resolve_parent_steps(path: Path) -> Path:
+    """Let the filesystem traverse '..' before tempfile or imageio can collapse it with a preceding link."""
+    return path.resolve(strict=True) if ".." in path.parts else path
+
+
 def _atomic_write(path: Path, write: Any) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=_resolve_parent_steps(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     os.close(fd)
     try:
         write(Path(tmp))

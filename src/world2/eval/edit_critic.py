@@ -11,15 +11,30 @@ the first measurement.
 Layout under ``out_dir``: ``<index:02d>/{possible,impossible}/{rollout.npz,cameras.json,rgb.mp4,latents.npz}``,
 ``<index:02d>/pair.json`` (written last, atomically), ``energies.json`` (one row per try, rewritten after
 each pair) and ``objects.json`` (the pair objects and their source: ``ranked_file``, ``scan`` or
-``fallback``). A ``pair.json`` is reused on a rerun only when its four binding values match the current run
-(``pair_id``, ``clip_sha256``, ``predictor_sha256``, ``encoder_config_sha256``); latents without a valid
-``pair.json`` are re-encoded.
+``fallback``). A ``pair.json`` is reused only when its index and five binding values match the current try
+(``pair_id``, ``clip_sha256``, ``predictor_sha256``, ``encoder_config_sha256`` and ``pair_config_sha256``: the
+pair clips' rollout config, the settle time and gate, the clip length and the unedited program). A valid pair
+also needs finite energies and two readable, finite clips that fit the predictor and scoring window.
+A ``pair.json`` with no ``pair_config_sha256`` (written before 2026-12-15)
+says nothing about the config it was made with and is made again. A finished pair that is made again is first
+moved, whole, to ``_superseded/<n>/<index:02d>`` (the first free ``n``): nothing of record is deleted, and the
+owner clears that folder by hand. ``energies.json`` is the run's list of its pairs: ``recompute`` reads the
+pairs it names and no other. A run writes the list empty before its ``objects.json``, and names a pair in it
+(a row marked ``pending``) before it makes or reuses the pair, so a run that stops before its first try lists no
+pair, and a run that stops on a pair leaves a row that ``recompute`` reports. ``_superseded`` and its numbered
+folders are not runs: ``recompute`` refuses them. The splat content and the renderer are not bound: a rerun on
+another splat set of the same program wants a fresh output folder.
 """
 
 from __future__ import annotations
 
 import json
+import math
+import os
 import shutil
+import stat
+import zipfile
+import zlib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -31,6 +46,7 @@ from world2.common.budget import TimeBudget
 from world2.common.io import load_json, load_npz, save_json, save_npz, sha256_file, sha256_json
 from world2.jepa.critic import bootstrap_auroc, energy
 from world2.jepa.data import normalize_latents
+from world2.jepa.predictor import ActionConditionedPredictor, PredictorConfig
 from world2.proxy.edit import placement_report
 from world2.proxy.program import Pose, SceneProgram
 
@@ -63,6 +79,12 @@ PAIR_FIELDS = (
     "predictor_sha256",
     "encoder_config_sha256",
 )
+# what ties a record to the run that listed it: a record that differs from its ``energies.json`` row in one of
+# these was written by another run
+BINDING = ("pair_config_sha256", "predictor_sha256", "encoder_config_sha256", "clip_sha256")
+SUPERSEDED = "_superseded"  # finished pairs that a later run made again, kept whole
+SET_ASIDE = "SET_ASIDE"  # a file in _superseded and in each numbered folder of it: its mark, which goes with it
+PENDING = "pending"  # a row of ``energies.json`` for a pair the run has named and not finished
 
 
 @dataclass(frozen=True)
@@ -424,8 +446,61 @@ def _clip_shas(d: Path) -> dict[str, dict[str, str]]:
     return {side: {f: sha256_file(d / side / f) for f in CLIP_FILES} for side in SIDES}
 
 
-def _reusable(d: Path, spec: PairSpec, pred_sha: str, enc_sha: str) -> dict[str, Any] | None:
-    """The saved record of ``spec`` when every binding value matches the current run, else ``None``."""
+def pair_config_sha(program: SceneProgram, rcfg: Any, gate_m: float, clip_len: int) -> str:
+    """What a pair's clips are made from besides its ``PairSpec``, the predictor and the encoder: the pair clips'
+    rollout config (fps, size, duration, seed and the settle time), the settle gate, the clip length and the
+    unedited program."""
+    from dataclasses import asdict
+
+    conf = {"rollout": asdict(rcfg), "settle_gate_m": float(gate_m), "clip_len": int(clip_len)}
+    return sha256_json({**conf, "program_sha": program.sha()})
+
+
+def _load_latents(path: Path, cfg: PredictorConfig, s: int, window: int) -> tuple[np.ndarray, np.ndarray]:
+    """Read both scoring inputs and check the entire clip, including steps outside the selected window."""
+    if not path.is_file():
+        raise ValueError(f"critic: missing latent file {path}")
+    try:
+        arrays = load_npz(path)
+        z, action = arrays["z"], arrays["action"]
+    except (OSError, EOFError, KeyError, TypeError, ValueError, zipfile.BadZipFile, zlib.error) as e:
+        raise ValueError(f"critic: cannot read z and action from {path} ({type(e).__name__})") from e
+    if (
+        not isinstance(z, np.ndarray)
+        or not isinstance(action, np.ndarray)
+        or z.ndim != 3
+        or z.shape[1:] != (cfg.n_tokens, cfg.latent_dim)
+        or action.shape != (z.shape[0], cfg.action_dim)
+    ):
+        raise ValueError(f"critic: incompatible z or action shape in {path}")
+    if type(s) is not int or s < 0 or s + window > z.shape[0]:
+        raise ValueError(f"critic: {path} does not cover the scoring window at step {s}")
+    if z.dtype.kind not in "fiu" or action.dtype.kind not in "fiu":
+        raise ValueError(f"critic: z and action in {path} must contain real numbers")
+    # Check the values the predictor sees. A wider dtype can overflow during conversion.
+    with np.errstate(over="ignore"):
+        z, action = z.astype(np.float32, copy=False), action.astype(np.float32, copy=False)
+    if not np.isfinite(z).all() or not np.isfinite(action).all():
+        raise ValueError(f"critic: z and action in {path} must be finite in float32")
+    return z, action
+
+
+def _finite_energy(value: Any, path: Path) -> float:
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError(f"critic: expected a finite energy for {path}")
+    return float(value)
+
+
+def _score_saved_clip(
+    path: Path, model: ActionConditionedPredictor, s: int, context: int, horizon: int, norm: dict[str, Any] | None
+) -> float:
+    z, action = _load_latents(path, model.cfg, s, context + horizon)
+    return _finite_energy(score_clip(model, z, action, s, context, horizon, norm), path)
+
+
+def _reusable(d: Path, spec: PairSpec, run: _Run) -> dict[str, Any] | None:
+    """The saved record of ``spec`` when every binding value matches the current run, else ``None``. A record
+    with no ``pair_config_sha256`` (written before pairs recorded it) matches no run."""
     p = d / "pair.json"
     if not p.is_file():
         return None
@@ -435,12 +510,21 @@ def _reusable(d: Path, spec: PairSpec, pred_sha: str, enc_sha: str) -> dict[str,
         return None
     if not isinstance(rec, dict) or any(f not in rec for f in PAIR_FIELDS):
         return None
-    if rec["pair_id"] != spec.pair_id or rec["predictor_sha256"] != pred_sha or rec["encoder_config_sha256"] != enc_sha:
+    if type(rec["index"]) is not int or rec["index"] != spec.index or rec["pair_id"] != spec.pair_id:
+        return None
+    if rec["predictor_sha256"] != run.pred_sha or rec["encoder_config_sha256"] != run.enc_sha:
+        return None
+    if rec.get("pair_config_sha256") != run.cfg_sha:  # ``recompute`` still reads an older record
         return None
     shas = rec["clip_sha256"]
     if shas is None:
         return None if rec["valid"] else rec
     for side in SIDES:
+        try:
+            _finite_energy(rec[f"e_{side}"], p)
+            _load_latents(d / side / "latents.npz", run.model.cfg, rec["s"], run.context + run.horizon)
+        except ValueError:
+            return None
         for f in CLIP_FILES:
             path = d / side / f
             if not path.is_file() or shas.get(side, {}).get(f) != sha256_file(path):
@@ -465,6 +549,7 @@ class _Run:
     norm: dict[str, Any] | None
     pred_sha: str
     enc_sha: str
+    cfg_sha: str
 
 
 def _render_splats(run: _Run, prog: SceneProgram) -> Any:
@@ -531,12 +616,55 @@ def plan_pair(
     return plan
 
 
+def _archive_dir_exists(path: Path) -> bool:
+    """Whether an ordinary archive directory exists. Refuse links before placing any SET_ASIDE marker."""
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(mode):
+        raise ValueError(f"critic: refusing a linked archive directory {path}")
+    if not stat.S_ISDIR(mode):
+        raise ValueError(f"critic: expected an archive directory at {path}")
+    return True
+
+
+def _set_aside(d: Path) -> None:
+    """Clear ``d`` for a new try. A folder with a ``pair.json`` is a finished pair that this run does not reuse:
+    it is moved, whole, to ``_superseded/<n>/<name>`` beside it (the first free ``n``) and never deleted, so a
+    replacement that fails costs nothing of record. ``_superseded`` and the numbered folder get the file
+    ``SET_ASIDE`` before the pair goes in, so they are known for what they are wherever they are later kept. A
+    folder without a ``pair.json`` is an unfinished try and is removed."""
+    if not d.exists():
+        return
+    if not (d / "pair.json").is_file():
+        shutil.rmtree(d)
+        return
+    root, n = d.parent / SUPERSEDED, 1
+    if not _archive_dir_exists(root):
+        root.mkdir()
+    while True:
+        dest = root / f"{n:04d}" / d.name
+        if not _archive_dir_exists(dest.parent):
+            dest.parent.mkdir()
+            break
+        if not os.path.lexists(dest):
+            break
+        n += 1
+    for folder in (root, dest.parent):
+        try:  # a mark that is there is left as it is: it may not be writable, and it says what this one would
+            with open(folder / SET_ASIDE, "x", encoding="utf-8") as f:
+                f.write("finished pairs that a later run of the edit critic made again; not a run\n")
+        except FileExistsError:
+            pass
+    os.replace(d, dest)
+
+
 def _run_pair(run: _Run, spec: PairSpec, d: Path) -> dict[str, Any]:
     from world2.jepa.features import encode_rollout
     from world2.render.compositor import SceneAssets, render_rollout
 
-    if d.exists():
-        shutil.rmtree(d)  # stale clips or latents of an earlier try are never reused
+    _set_aside(d)  # the clips or latents of an earlier try are never reused
     d.mkdir(parents=True)
     rec: dict[str, Any] = {
         "pair_id": spec.pair_id,
@@ -557,6 +685,7 @@ def _run_pair(run: _Run, spec: PairSpec, d: Path) -> dict[str, Any]:
         "clip_sha256": None,
         "predictor_sha256": run.pred_sha,
         "encoder_config_sha256": run.enc_sha,
+        "pair_config_sha256": run.cfg_sha,
     }
     plan = plan_pair(run.program, spec, run.rcfg, run.settle_s, run.gate_m)
     pp = plan.pp
@@ -597,12 +726,33 @@ def _run_pair(run: _Run, spec: PairSpec, d: Path) -> dict[str, Any]:
         lat = encode_rollout(run.encoder, cd, run.clip_len, run.device)
         save_npz(cd / "latents.npz", z=lat["z"], action=lat["action"])
     for side in SIDES:
-        lat = load_npz(d / side / "latents.npz")
-        rec[f"e_{side}"] = score_clip(run.model, lat["z"], lat["action"], s, run.context, run.horizon, run.norm)
+        rec[f"e_{side}"] = _score_saved_clip(d / side / "latents.npz", run.model, s, run.context, run.horizon, run.norm)
     rec["clip_sha256"] = _clip_shas(d)
     rec["valid"] = True
     save_json(d / "pair.json", rec)  # last: a pair without it is recomputed
     return rec
+
+
+def reset_run(out_dir: Path) -> None:
+    """Start with no listed tries or object selection. Keep the pair folders for a possible resume.
+
+    An absent list would make older runs readable by directory scan. Write an explicit empty list even if
+    the edit will run out of time or have no site before the critic starts. Check the archive before clearing
+    the earlier listing so a linked archive leaves both runs intact.
+    """
+    if out_dir.is_symlink():
+        raise ValueError(f"critic: refusing to reset a linked run folder {out_dir}")
+    if _is_set_aside(out_dir):
+        raise ValueError(f"{out_dir}: pairs that were set aside ({SUPERSEDED}), not a folder for a run")
+    # Refuse a linked archive before clearing the listing or replacing any edit output.
+    archive = out_dir / SUPERSEDED
+    if _archive_dir_exists(archive):
+        for child in archive.iterdir():
+            if child.name.isdigit():
+                _archive_dir_exists(child)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    save_json(out_dir / "energies.json", [])
+    (out_dir / "objects.json").unlink(missing_ok=True)
 
 
 def run_pairs(
@@ -617,7 +767,12 @@ def run_pairs(
     cfg: dict[str, Any],
     budget: TimeBudget,
 ) -> dict[str, Any]:
-    """Every slot's tries until its first valid pair; ``{**summarise(rows), "stopped": bool}``."""
+    """Every slot's tries until its first valid pair; ``{**summarise(rows), "stopped": bool}``.
+
+    ``energies.json`` is this run's from its first write: empty before ``objects.json`` is written, then one row
+    per try. A try is named in it (``pending``) before its pair is made or reused, and the row becomes the pair's
+    record when the pair is done, so what a stopped run leaves is either a list of finished pairs or a list that
+    says which pair it stopped on."""
     rcfg = pair_rollout_config(rollout_cfg, cfg)
     context, horizon = train_window(ck)
     counts: dict[int, int] = {}
@@ -630,6 +785,7 @@ def run_pairs(
         raise ValueError("critic: no object is eligible for a pair")
     n_slots = int(cfg.get("critic_pairs", 24))
     slots = pair_specs(n_slots, int(cfg.get("critic_max_tries", 3 * n_slots)), objects)
+    gate_m, clip_len = float(cfg.get("settle_gate_m", SETTLE_GATE_M)), int(cfg.get("clip_len", 16))
     run = _Run(
         program=program,
         splats=splats,
@@ -638,18 +794,20 @@ def run_pairs(
         encoder=encoder,
         rcfg=rcfg,
         settle_s=float(cfg.get("settle_s", 2.0)),
-        gate_m=float(cfg.get("settle_gate_m", SETTLE_GATE_M)),
-        clip_len=int(cfg.get("clip_len", 16)),
+        gate_m=gate_m,
+        clip_len=clip_len,
         device=str(cfg.get("device", "cpu")),
         context=context,
         horizon=horizon,
         norm=ck.get("norm"),
         pred_sha=sha256_file(cfg["predictor_path"]),
         enc_sha=encoder_config_sha(encoder, dict(cfg.get("encoder_config") or {})),
+        cfg_sha=pair_config_sha(program, rcfg, gate_m, clip_len),
     )
-    out_dir.mkdir(parents=True, exist_ok=True)
-    save_json(out_dir / "objects.json", chosen)  # read back by ``recompute``
+    reset_run(out_dir)
+    listing = out_dir / "energies.json"
     rows: list[dict[str, Any]] = []
+    save_json(out_dir / "objects.json", chosen)  # read back by ``recompute``
     stopped = False
     for tries in slots:
         for spec in tries:
@@ -657,9 +815,10 @@ def run_pairs(
                 stopped = True
                 break
             d = out_dir / f"{spec.index:02d}"
-            rec = _reusable(d, spec, run.pred_sha, run.enc_sha) or _run_pair(run, spec, d)
+            save_json(listing, [*rows, {"pair_id": spec.pair_id, "index": spec.index, PENDING: True}])
+            rec = _reusable(d, spec, run) or _run_pair(run, spec, d)
             rows.append(rec)
-            save_json(out_dir / "energies.json", rows)
+            save_json(listing, rows)
             if rec["valid"]:
                 break
         if stopped:
@@ -670,34 +829,139 @@ def run_pairs(
 # ---- local recompute (S3-A11) ----------------------------------------------------------------------------------
 
 
-def _pair_records(critic_dir: Path) -> list[Path]:
-    """The ``pair.json`` files in the run's order: ascending record ``index`` (the folder name when absent)."""
+def _pair_index(record: dict[str, Any], path: Path) -> int:
+    index = record.get("index")
+    return int(index) if index is not None else int(path.parent.name)
 
-    def key(p: Path) -> int:
-        idx = load_json(p).get("index")
-        return int(idx) if idx is not None else int(p.parent.name)
+
+def _pair_records(critic_dir: Path) -> list[Path]:
+    """Ascending record index, falling back to the folder name. Prefer the original folder over a copy."""
+
+    def key(p: Path) -> tuple[int, bool, str]:
+        index = _pair_index(load_json(p), p)
+        return index, p.parent.name != f"{index:02d}", p.parent.name
 
     return sorted(critic_dir.glob("*/pair.json"), key=key)
 
 
+def _run_records(critic_dir: Path) -> tuple[list[tuple[Path, dict[str, Any]]], list[str]]:
+    """The records of the run's own pairs, in its order, and what is wrong with the rest. ``energies.json`` is the
+    run's list (one row per try): a pair folder it does not name belongs to an earlier run and is not read; a row
+    whose record is missing, or differs from the row in a binding value, is named instead of read, and so is a
+    duplicate index or pair ID, or a ``pending`` row (the run stopped on that pair). A folder with no ``energies.json``
+    is scanned in index order with the same uniqueness checks."""
+    listing = critic_dir / "energies.json"
+    records: list[tuple[Path, dict[str, Any]]] = []
+    bad: list[str] = []
+    indices: set[int] = set()
+    pair_ids: set[str] = set()
+
+    def duplicate(index: int, pair_id: str | None, source: str) -> bool:
+        if index in indices or pair_id in pair_ids:
+            repeated = "index" if index in indices else "pair_id"
+            bad.append(f"{pair_id}: duplicate {repeated} in {source} (index {index})")
+            return True
+        indices.add(index)
+        if pair_id is not None:
+            pair_ids.add(pair_id)
+        return False
+
+    if not listing.is_file():
+        for p in _pair_records(critic_dir):
+            rec = load_json(p)
+            if not duplicate(_pair_index(rec, p), rec.get("pair_id"), f"{p.parent.name}/pair.json"):
+                records.append((p, rec))
+        return records, bad
+    for row in load_json(listing):
+        index = int(row["index"])
+        if duplicate(index, row["pair_id"], listing.name):
+            continue
+        if row.get(PENDING):
+            bad.append(f"{row['pair_id']}: the run stopped while it made this pair; run the critic again to finish")
+            continue
+        p = critic_dir / f"{index:02d}" / "pair.json"
+        if not p.is_file():
+            bad.append(f"{row['pair_id']}: the run lists this pair and it has no record ({p.parent.name}/pair.json)")
+            continue
+        rec = load_json(p)
+        diff = [k for k in ("index", "pair_id", *BINDING) if rec.get(k) != row.get(k)]
+        if diff:
+            bad.append(f"{row['pair_id']}: the record is not the one the run listed ({', '.join(diff)} differ)")
+            continue
+        if row.get("valid"):
+            for side in SIDES:
+                _finite_energy(row.get(f"e_{side}"), listing)
+        records.append((p, rec))
+    return records, bad
+
+
+def _is_set_aside(critic_dir: Path) -> bool:
+    """Whether ``critic_dir`` holds pairs that were set aside. Two signs, either is enough. The file ``SET_ASIDE``
+    in it: ``_set_aside`` leaves one in ``_superseded`` and in each numbered folder, and it goes with the folder
+    when that is moved, copied or reached through a link. Or its place: it is ``_superseded`` or a numbered folder
+    of one. Ask the filesystem about the actual parent, including when a link precedes a ``..`` step.
+    For a new output folder the reserved names must be checked before creation."""
+
+    def there(p: Path) -> bool:
+        try:
+            os.lstat(p)  # the name itself (a link that leads nowhere is a mark); raises all but "not there"
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        return True
+
+    def same(a: Path, b: Path) -> bool:
+        try:
+            return a.samefile(b)
+        except FileNotFoundError:
+            return False
+
+    if there(critic_dir / SET_ASIDE):
+        return True
+    d = critic_dir
+    try:
+        mode = os.lstat(d).st_mode
+    except FileNotFoundError:
+        # mkdir(parents=True) would turn a missing/../name into an existing folder we never checked.
+        for p in (d, *d.parents):
+            if p.name == ".." and not p.is_dir():
+                raise ValueError(f"{d}: cannot traverse {p} before creating the critic folder") from None
+        return d.name.casefold() == SUPERSEDED or (
+            d.name.isdigit()
+            and (d.parent.name.casefold() == SUPERSEDED or same(d.parent, d.parent / ".." / SUPERSEDED))
+        )
+    # Only a final link, '.' or '..' hides the final name. Resolve those strictly. In all other cases keep
+    # the spelling the reader opens and let the OS follow intermediate links when it evaluates '..'.
+    if stat.S_ISLNK(mode) or d.name in ("", ".."):
+        d = d.resolve(strict=True)
+    return same(d, d.parent / SUPERSEDED) or (d.name.isdigit() and same(d.parent, d.parent / ".." / SUPERSEDED))
+
+
 def recompute(critic_dir: Path, predictor_path: Path, tol: float = 1e-4) -> tuple[dict[str, Any], list[str]]:
-    """Re-score every valid pair's saved latents on CPU; ``(summary, mismatches)``. The summary is
-    ``summarise(rows)`` plus the run's ``objects.json`` (object source and IDs), carried through unchanged."""
+    """Re-score every valid pair's saved latents on CPU; ``(summary, mismatches)``. The pairs are the ones the
+    run's ``energies.json`` names (``_run_records``). The summary is ``summarise(rows)`` plus the run's
+    ``objects.json`` (object source and IDs), carried through unchanged. A path that names no folder is a
+    ``ValueError``, not a summary of no tries. ``_superseded`` and a numbered folder under it hold pairs set aside
+    one at a time, not a run: ``ValueError`` (``_is_set_aside``: by the mark the critic left in them, wherever they
+    are kept, or by their place). A folder of another name under a ``_superseded`` (a copied run) is read.
+    Unusable latents and non-finite energies raise ``ValueError`` before any AUROC is computed."""
     from world2.jepa.train import load_predictor
 
+    if not critic_dir.is_dir():
+        raise ValueError(f"{critic_dir}: no such folder")
+    if _is_set_aside(critic_dir):
+        raise ValueError(f"{critic_dir}: pairs that were set aside ({SUPERSEDED}), not a run; give the run's folder")
     model, ck = load_predictor(predictor_path, "cpu")
     context, horizon = train_window(ck)
     norm = ck.get("norm")
     rows: list[dict[str, Any]] = []
-    bad: list[str] = []
-    for p in _pair_records(critic_dir):
-        rec = load_json(p)
+    records, bad = _run_records(critic_dir)
+    for p, rec in records:
         if rec.get("valid"):
             for side in SIDES:
-                lat = load_npz(p.parent / side / "latents.npz")
-                e = score_clip(model, lat["z"], lat["action"], int(rec["s"]), context, horizon, norm)
-                if abs(e - float(rec[f"e_{side}"])) > tol:
-                    bad.append(f"{rec['pair_id']} {side}: remote {rec[f'e_{side}']:.6f} local {e:.6f}")
+                remote = _finite_energy(rec[f"e_{side}"], p)
+                e = _score_saved_clip(p.parent / side / "latents.npz", model, rec["s"], context, horizon, norm)
+                if abs(e - remote) > tol:
+                    bad.append(f"{rec['pair_id']} {side}: remote {remote:.6f} local {e:.6f}")
                 rec[f"e_{side}"] = e
         rows.append(rec)
     obj = critic_dir / "objects.json"
