@@ -276,13 +276,16 @@ def kernel_of(path: Path | str) -> str | None:
 
 
 def planner_settings(scene: str, cfg: dict[str, Any]) -> dict[str, Any] | None:
-    """Disclose non-default planning controls from the actual run. Preserve legacy flat reports."""
+    """Disclose non-default planning controls from the actual run. Preserve legacy flat reports. A null
+    ``coverage_min_frac`` is the default cut, as in the stages (``occupancy.coverage_cut``)."""
+    from world2.sim.occupancy import coverage_cut
+
     guided = bool(cfg.get("route_guidance", False))
     fill = bool(cfg.get("fill_missing_goals", False))
     masked = bool(cfg.get("coverage_mask", True))
-    if not guided and not fill and masked and "coverage_min_frac" not in cfg:
+    if not guided and not fill and masked and cfg.get("coverage_min_frac") is None:
         return None
-    fraction = float(cfg.get("coverage_min_frac", 0.1)) if masked else None
+    fraction = coverage_cut(cfg) if masked else None
     controls: dict[str, Any] = {
         "route_guidance": guided,
         "fill_missing_goals": fill,

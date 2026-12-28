@@ -1,7 +1,7 @@
 # Runbook — running world2 stages on Kaggle T4
 
 - **Status:** exercised end to end with Kaggle CLI 2.2.5 (every stage of M0–M6 on two scenes, 2026-11-03 → 11-09; the commands below are the ones that ran, checked against the CLI on 2026-11-09)
-- **Last updated:** 2026-12-24 (export-only staging, failure reporting and console output), 2026-12-23 (local export-only experiment), 2026-12-21 (synthetic S6 report and handoff), 2026-12-20 (private S6 CPU rehearsal), 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
+- **Last updated:** 2026-12-28 (§3: what `rollouts` may resume from, and what to do when it stops), 2026-12-28 (§4a: reading the critic result after an edit rerun), 2026-12-28 (§5: the kernel's source messages: no valid `COMMIT`, a tarball that does not name the `COMMIT` commit, mounted sources that name different commits, the commit `WARNING`, a failed or other git checkout, a git URL that is not https with a token), 2026-12-24 (export-only staging, failure reporting and console output), 2026-12-23 (local export-only experiment), 2026-12-21 (synthetic S6 report and handoff), 2026-12-20 (private S6 CPU rehearsal), 2026-12-15 (selective download of rendered clips), 2026-12-11 (§4: after the `.json` beside a page changes, `make acceptance` then `make docs-sync`; the copy route's dating corrected); 2026-12-11 (§4: the page's own `.json` in "Gate evidence outside this page" is the `.json` written beside the page, or else `--json`, so the copy route lists no gate of the page itself); 2026-12-10 (§4: `world2 report` refuses to write over one of its inputs or any file it reads, compared with `os.path.samefile` too); 2026-12-07 (§3: `reloc_real` resumes only from a progress file made from the same inputs, ADR-043); 2026-12-05 (§2 and §3: `reloc_real` run on `living_room`, its budget, partial record and resume; §3: what `promote --from-dir` refuses, leaves out and searches for); 2026-11-26 (§2 and §3: the S4 stage `reloc_real`, not run yet; §3: an own capture promoted from a local folder with `promote --from-dir`, S4); 2026-11-17 (§4: `report --eval-kernel/--eval-version/--evidence-map` name the page's sources; §4a: the S3 edit scan and demo commands; R2 passes `critic_ranked`; the CPU dry plan is required before any edit push)
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `Makefile`
 
 ## Review a completed run on a busy Mac
@@ -327,12 +327,33 @@ The push alternates between the `…-a` and `…-b` kernel ids and mounts the pr
 input, so the stage resumes from its last checkpoint. For anything you want to keep across
 re-runs, promote it first:
 
-`rollouts` resumes by **seeding**: finished `rollouts/rNNNNN` folders found under any input root
+`rollouts` resumes by **seeding**: finished `rollouts/rNNNNN` folders found under an input root
 (a mounted kernel output, a promoted `world2-artifacts-rollouts` dataset, or `WORLD2_INPUT_ROOTS`
-locally) are copied into the new run and skipped. To resume on Kaggle: `make kaggle-promote
+locally) are copied into the new run and skipped. One root is used, the first that holds a rollout this run
+wants. Its `generation.json` must equal this run's (same proxy, renderer and rollout settings; `n_rollouts` may
+differ). To resume on Kaggle: `make kaggle-promote
 STAGE=rollouts SCENE=<scene>`, add `world2-artifacts-rollouts` to `dataset_sources` in
 `configs/kaggle/rollouts.yaml`, push again. On the dual-T4 kernel the stage runs one child process
 per GPU (`n_gpus: auto` → `shard`/`n_shards`), both writing into the same `rollouts/` folder.
+
+When a stage stops on its rollouts (2026-12-28), it has deleted nothing and overwritten no rollout or latent. The message
+names the folder:
+
+| Message | What to do |
+|---|---|
+| the input root has **no generation record** | The rollouts were made before records existed. Later stages still read them, but they cannot seed a run. Take that root out of `dataset_sources` or `WORLD2_INPUT_ROOTS` and make the rollouts again. |
+| the rollouts were **made from other inputs** | The proxy, renderer or a setting differs; the message names the fields. Use the recorded settings, take the root out, or, for the run's own folder, start a fresh one. |
+| the folder holds rollouts its `generation.json` **does not describe** | Usually two kernel outputs pulled into one folder, or a file added by hand (`.DS_Store` counts). Pull each run into its own folder, as below. |
+| the rollouts input is **the output of a failed run** | Run `rollouts` again until it finishes, or read what is there with `-o accept_failed_rollouts=true`. |
+| the latents were **made from other rollouts or settings**, or have **no source record** | Run `jepa_features` into a fresh folder. |
+
+```bash
+uv run world2 kaggle output --stage rollouts --scene <scene> --suffix=-v2 --dest out/kaggle/rollouts-v2/<scene>
+```
+
+After a pull, read `latents_verified` in the metrics of `jepa_train`, `jepa_plan_eval` or `blocked_motion`, and
+`rollouts_proxy_verified` in the last two. False comes with a reason: for runs made before these records it means
+"not checked", not "wrong".
 
 ```bash
 make kaggle-promote STAGE=recon SCENE=mipnerf360_room   # → <user>/world2-artifacts-recon (new version)
@@ -478,7 +499,8 @@ uv run world2 edit-plan --program $OUT/s5/room-inputs/proxy-v2/artifacts/proxy/m
 Exit 1 (a part fails; the JSON says which) or 2 (bad input) means the push does not go. With the critic on, the
 dry plan must pass `--rollouts-manifest` with the `manifest.json` pulled from the rollouts kernel the push will
 mount (the `--upstream-suffix rollouts=…` below), and the record's `critic.rollouts_config_source` must read
-`manifest`; a plan made from the local config (`local`, with a warning) does not clear the push.
+`manifest`; a plan made from the local config (`local`, with a warning) does not clear the push. When the pulled
+`rollouts/generation.json` stands beside that manifest, the two must agree, or the plan exits 2.
 
 R2, the demo edit with the critic (commit `demo.json` and its `demo.ranked.json` sidecar first so
 `world2-src` carries them):
@@ -500,6 +522,10 @@ uv run world2 kaggle output --stage edit --scene mipnerf360_room --suffix=-s3dem
 Both runs must report `renderer == "gsplat"` in their metrics. The Makefile targets forward no `-o` overrides, so
 these use `world2 kaggle push` directly.
 
+After an edit rerun, read the edit's `metrics.json`. A null `critic` means it produced no critic result. The pair
+folders kept under `critic/` are a cache, and those under `critic/_superseded/` are earlier pairs set aside. A
+completed critic reports its own `n_tries` and `n_pairs_valid`, even when none of its tries was valid.
+
 ## 5. Troubleshooting
 
 | Symptom | Cause / fix |
@@ -511,7 +537,13 @@ these use `world2 kaggle push` directly.
 | `make report` prints `0 stages` | the per-stage kernel outputs are not under `out/kaggle/<stage>/<scene>` on this machine (fresh container, or pulls under suffixed folders); the eval kernel's own `artifacts/eval/<scene>/report.md` is the same page — pull it (`make kaggle-output STAGE=eval …` with the `-v…` suffix) and copy it to `docs/results/<scene>.md` |
 | a kernel pushed right after `make kaggle-src` / a promote mounts the previous dataset version | Kaggle attaches the version current at kernel start; pin it: `uv run world2 kaggle push --stage … --pin world2-src=<N>` (the number `wait_dataset_ready` prints, or `--pin world2-src=current`); or `dataset_versions: {world2-src: <N>}` in `configs/kaggle/kaggle.yaml` / `configs/kaggle/<stage>.yaml`. The entry becomes `<user>/<slug>/<N>` in `kernel-metadata.json` |
 | kernel log says `no world2 source found under /kaggle/input` | the kernel started before the new `world2-src` version was ready, or the dataset is not in `dataset_sources`; `make kaggle-src` waits for `ready` now — re-run it, then push again |
-| `git clone … could not read Username` in the log | the source dataset was not found and no `GH_TOKEN` secret exists (fixed: the kernel now exits with the message above instead) |
+| `git clone … could not read Username` in the log | on a kernel pushed with `--source dataset`: the source dataset was not found and no `GH_TOKEN` secret exists (fixed: the kernel now exits with the message above instead). On a kernel pushed with `--source git` and no `GH_TOKEN` secret: the kernel attempts an anonymous clone, a private repo refuses it, and the kernel stops at the clone with exit 2 (next rows); attach the secret or use the dataset source |
+| `[run] ERROR: more than one world2 source is mounted under /kaggle/input, and they name different commits` | two mounted datasets (or kernel outputs) each hold a `world2-src.tgz` or an extracted `world2/` folder, and their `COMMIT` files differ. The script takes the first by name and cannot see the dataset pin, so it stops before unpacking anything; the log names each folder and its commit. Leave one `world2-src` in `dataset_sources`, then push again. Two that name the same commit run as one source |
+| `[run] ERROR: the world2 source dataset at <folder> has no COMMIT file` or `… holds '…', not a commit SHA` | the attached `world2-src` version (or, since 2026-12-28, any other mounted source) has no valid `COMMIT` beside `world2-src.tgz` (or beside the extracted `world2/` folder), nor in a folder above it within the mounted dataset, so the commit of its source is unknown and the kernel stops before the install (`docs/02` §2); re-run `make kaggle-src` (every version it makes has one) or pin such a version, then push again |
+| `[run] ERROR: …/world2-src.tgz holds the source of <a>, not of the commit <b> its COMMIT file names` | the tarball names another commit than its `COMMIT` file, or none on some file (`no commit`), so it is not the source `COMMIT` names; the kernel stops before unpacking it. A version made by `make kaggle-src` names its commit on every file; re-run it, then push again |
+| `[run] WARNING: the source is commit <a>, not the commit <b> this kernel was rendered at` | the kernel mounts a pinned or older `world2-src` version; it runs, and the stage records `<a>`, the commit the dataset's `COMMIT` declares. Pin the version `make kaggle-src` printed for the rendered commit if the run must be of `<b>` |
+| ``[run] ERROR: `git …` failed with exit code …`` or `git checked out <a>, not the commit <b>` | git path only (no source dataset and a `GH_TOKEN` secret, or a kernel pushed with `--source git`): the clone, fetch, checkout or `rev-parse HEAD` failed (a refused token fails here, git never prompts; with `--source git` and no secret the clone is anonymous, and a private repo fails it), or the checkout is another commit; the kernel stops before the install, so no stage output is made of other source. git's stderr is above it as `[git] …` lines, with the token shown as `<GH_TOKEN>`; check the secret and that the rendered commit is pushed |
+| `[run] ERROR: the git source … is not an https URL` | `git_url` (`configs/kaggle/kaggle.yaml`, or a stage's `configs/kaggle/<stage>.yaml`, which overrides it) is not https while a `GH_TOKEN` secret is attached; the token goes to git over https only, so the kernel stops before git runs. Use the https URL |
 | first smoke run takes > 15 min | gsplat/sam2 JIT build; promote the wheels (`make kaggle-promote-wheels`) so later kernels install from the cache |
 | kernel log says `gsplat: CUDA extension has been set up successfully in 330 seconds` although `gsplat: ok(wheel, …)` | the cached wheel was built for another torch/CUDA tag (Kaggle's image pool mixes torch 2.11+cu128 and +cu130 since 2026-11-05); the bootstrap import-tests the wheel (`stale wheel` in the log). Since 2026-11-08 the kernel then **builds the wheel for its own tag** (`gsplat_wheel: … → ['gsplat-…whl']` in the `gpu stack` line, `wheels/<tag>/` in its output) and runs on it; promote it once with `make kaggle-promote-wheels-from STAGE=<stage> SCENE=<scene> SUFFIX=<-suffix>` (merges into `world2-wheels`, keeping the other tags). `make kaggle-smoke && make kaggle-promote-wheels` does the same only if the smoke run happens to land on that image (three in a row landed on cu128 on 2026-11-08) |
 | kernel ends with `status: partial` immediately | `TIMEOUT` too small for the stage; raise it (max 43200 s) or lower the stage's work in its config |

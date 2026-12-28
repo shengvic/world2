@@ -1,7 +1,7 @@
 # S3 — Object-edit demo (roadmap step 3)
 
 - **Status:** proposed 2026-11-13 (ADR-021); release v1.0, with S3-R9 in v1.1 and fill moved to v2.0 (ADR-022); built and reviewed 2026-11-18, on `main` since PR #3 (`int/v1.0`, merged by the owner on 2026-11-23, which accepts no spec), not accepted: the four S3 gates are in the register, logged (not binding until an ADR) and read the demo edit by name; on the room demo `-s3demo-v2` (move 26, remove 18) `S3.locality_psnr` fails (37.81 dB) and the critic on impossible edits is negative (AUROC 0.573, interval 0.454–0.684, 23 valid pairs); ADR-029, ADR-030 and ADR-031 are proposed; amendments (m)–(p) await the owner. [ADR-054](../../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16) accepts S3-R13 for v1.0. The [paired report and view 8 inspection](../results/mipnerf360_room.edit-comparison.md) are complete. The documented exception for FR-E3 covers only this demo. Thresholds tagged `[estimate]` await the owner.
-- **Last updated:** 2026-12-19 (SimRoom surface fit and added-box scale), 2026-12-17 (S3-A13 report and D6 inspection), 2026-12-16 (paired A* report, ADR-054 rulings), 2026-12-12 (Status: on `main` since PR #3); 2026-11-18 (Status: built and merged locally); 2026-11-17 (amendments (m)–(s), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged; (s) the S3 gates read the demo edit by name; first critic result and ADR-030, proposed)
+- **Last updated:** 2026-12-28 (§5.6 note: the rollouts and features the critic accepts), 2026-12-28 (§5.6 note: what ties a saved critic pair to its run, set-aside pairs, what the recompute reads; correction to (k)), 2026-12-19 (SimRoom surface fit and added-box scale), 2026-12-17 (S3-A13 report and D6 inspection), 2026-12-16 (paired A* report, ADR-054 rulings), 2026-12-12 (Status: on `main` since PR #3); 2026-11-18 (Status: built and merged locally); 2026-11-17 (amendments (m)–(s), ruling R2-fix: height-aware planning, `edit-plan`, drivable picks; (q) distinct critic pairs; (r) the S3 gates in the register, logged; (s) the S3 gates read the demo edit by name; first critic result and ADR-030, proposed)
 - **Related:** `docs/05-prd.md` (FR-E1 … FR-E8), `docs/01-architecture.md` (scene program, compositor), `docs/specs/S5-browser-viewer.md` (reads and writes the edit file), `docs/specs/S8-single-image-worlds.md` (fill of exposed areas, v2.0), `src/world2/proxy/program.py`, `src/world2/recon/gaussians.py`, `src/world2/render/compositor.py`, `src/world2/sim/world.py`, `src/world2/jepa/critic.py`
 
 ## 1. Intent
@@ -419,6 +419,25 @@ The question: does prediction energy rise when the video shows something that ca
   - **Records.** `pair.json` stores the program SHAs and clip SHAs per clip side (`possible`, `impossible`). An
     invalid try writes its record (reason, `clip_sha256: null`) without rendering; a valid pair's `reason` is
     `null`. Saved latents are never reused: a pair without a matching `pair.json` is re-encoded.
+    *Note of 2026-12-28 (build record; no threshold or gate changes):* a `pair.json` also carries
+    `pair_config_sha256` (the pair clips' rollout config, the settle time and gate, the clip length and the unedited
+    program's hash), and a rerun reuses only a record that has the try's index and this hash. A record without the
+    hash is made again. A valid pair also needs finite energies and usable latents on both sides: `z` and `action`
+    with the predictor's dimensions, equal step counts, a complete scoring window and finite float32 values.
+    A finished pair that is made again is first moved whole to `critic/_superseded/<n>/<index>`; an unfinished try is
+    removed. `energies.json` is the run's list: written empty first, with a `pending` row for a pair before it is made
+    or reused. `recompute` reads the listed pairs only. A `pending` row, a missing or differing record and a repeated
+    index or pair ID are mismatches (exit 1, no report); unusable latents, a non-finite energy, a path that names no
+    folder and a folder of set-aside pairs are refused (exit 2). A critic-enabled rerun that ends before the critic
+    starts leaves an empty list. Details: `docs/01-architecture.md` §6.6.
+    Correction to (k) below: with the critic off, a rerun of the stage removes every entry of the edit folder,
+    `critic/` and `critic/_superseded` included, and keeps the folder itself.
+    *Second note of 2026-12-28 (build record; no threshold or gate changes):* the rollouts manifest's `config` counts,
+    in the stage and in `edit-plan --rollouts-manifest`, only when it equals the settings in the
+    `rollouts/generation.json` beside it: a rerun that was refused leaves its own config beside the older rollouts. A
+    manifest with no record beside it is read as before. The critic also needs a finished `jepa_features` manifest
+    whose encoder and clip length agree with the recorded latents, and it loads the same encoder class. The stage
+    checks this before it writes anything. Details: `docs/01-architecture.md` §6.4 to §6.6.
   - **Stage.** The critic runs in the `edit` stage after `compare.mp4` and only when the edit has a site; it
     needs the upstreams `rollouts`, `jepa_features` and `jepa_train`, recorded under `inputs`.
 - *Amended 2026-11-17 (k, Task 6 fix round 1; no threshold or gate changes):*

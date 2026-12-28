@@ -379,7 +379,11 @@ ROLLOUT_PLAN_KEYS = ("cameras", "camera", "fps", "duration_s", "image_w", "image
 
 def rollouts_config_from_manifest(manifest: Path) -> dict[str, Any]:
     """The ``config`` of a rollouts ``manifest.json`` (a file, or the stage folder holding it), read as the stage
-    critic reads it. Raises ``ValueError`` naming the file when it is missing, unreadable or has no ``config``."""
+    critic reads it. Raises ``ValueError`` naming the file when it is missing, unreadable or has no ``config``,
+    and when the folder holding it has a generation record (``rollouts/generation.json``) made with other
+    settings: a rerun that was refused or interrupted leaves its own config in the manifest beside the rollouts of
+    the run before, and that config describes no rollout in the folder. A manifest with no record beside it (a
+    lone file, or a run made before records existed) is read as it is."""
     import json
 
     path = manifest / "manifest.json" if manifest.is_dir() else manifest
@@ -390,7 +394,44 @@ def rollouts_config_from_manifest(manifest: Path) -> dict[str, Any]:
     conf = rec.get("config") if isinstance(rec, dict) else None
     if not isinstance(conf, dict) or not conf:
         raise ValueError(f"rollouts manifest {path} has no config")
+    _check_generation(path, conf)
+    # A lone manifest can be used for a dry plan. With its folder, check the whole generation as the stage does.
+    folder = path.parent / "rollouts"
+    if folder.is_dir():
+        from world2.sim.generation import check_manifest_generation
+
+        try:
+            check_manifest_generation(folder, rec)
+        except RuntimeError as e:
+            raise ValueError(str(e)) from e
     return dict(conf)
+
+
+def _check_generation(path: Path, conf: dict[str, Any]) -> None:
+    import json
+
+    from world2.eval.relocalize_real import key_differences
+    from world2.sim.generation import GENERATION_FILE, RolloutSettings
+
+    record = path.parent / "rollouts" / GENERATION_FILE
+    if not record.is_file():
+        return
+    try:
+        made = json.loads(record.read_text(encoding="utf-8"))["settings"]
+        diffs = key_differences(made, RolloutSettings.from_cfg(conf).identity())
+    except (OSError, ValueError, LookupError, TypeError, ArithmeticError, AttributeError, RuntimeError) as e:
+        raise ValueError(  # the kind of error only: its text can repeat a value of the config
+            f"rollouts manifest {path}: its config cannot be compared with the generation record {record} "
+            f"({type(e).__name__})"
+        ) from None
+    if diffs:
+        more = f" and {len(diffs) - 8} more" if len(diffs) > 8 else ""
+        raise ValueError(
+            f"rollouts manifest {path}: its config is not the one the rollouts beside it were made with "
+            f"({', '.join(diffs[:8])}{more} differ from {record.name}); the manifest is that of a later run which "
+            "made no rollout there. Run the rollouts stage again with the settings of the record, or use a "
+            "rollouts run whose manifest reads done."
+        )
 
 
 def rollouts_config_sha256(rollout_cfg: dict[str, Any]) -> str:
