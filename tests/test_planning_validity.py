@@ -524,6 +524,30 @@ def test_stage_budget_spent_during_an_ablation_cuts_the_ablation(
 
 
 @pytest.mark.slow
+def test_stage_budget_cuts_a_filled_goal_panel(upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With `fill_missing_goals` the stage draws its panel before planning. The budget is asked before each goal of
+    that panel too, and the filled goal it leaves counts as unexecuted, not as skipped at sampling."""
+    import time
+
+    from world2.common.budget import TimeBudget
+    from world2.eval import planning_eval
+
+    root = Path(shutil.copytree(upstream, tmp_path / "ws"))
+    monkeypatch.setattr(f"{__name__}.PLAN_OVERRIDES", [*PLAN_OVERRIDES, "fill_missing_goals=true"])
+    monkeypatch.setattr(planning_eval, "random_free_point", lambda grid, rng: grid.cell_to_world(grid.free_cells()[0]))
+    budget = TimeBudget(deadline=time.time() + 3600.0)
+    _expire_during_episode(monkeypatch, budget, 1)
+    metrics, manifest = _run_plan_eval(root, monkeypatch, budget=budget, ablations={"gt": {"localization": "gt"}})
+    assert metrics["goal_sampling"]["filled"] == [0, 1], "both goals come from the filled panel"
+    p = metrics["planning"]
+    assert (p["n_requested_goals"], p["n_sampled_goals"], p["n_sampling_skipped_goals"]) == (2, 2, 0)
+    assert (p["n_completed_goals"], p["n_budget_unexecuted_goals"]) == (1, 1) and p["stopped_early"] is True
+    assert metrics["planning_status"] == "incomplete" and metrics["skipped_gt"] is True
+    _check_invariants(p)
+    assert metrics["complete"] is False and manifest["status"] == "partial"
+
+
+@pytest.mark.slow
 def test_replay_inputs_are_what_planning_success_was_handed(
     upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -578,7 +578,7 @@ still apply. Real scenes keep their existing resume behaviour.
   copies the headline block's status to `planning_status` (and `planning_not_measurable_reason`), and sets
   `complete: false` (manifest `partial`) when the budget left a sampled goal unexecuted in any block or skipped
   an ablation (`skipped_<name>`). The stage asks its budget before every episode of the headline and of each
-  ablation (2026-12-13; before, only before each ablation): once it says stop no goal starts, the episode under
+  ablation (since 2026-12-28; before, only before each ablation): once it says stop no goal starts, the episode under
   way runs to its end with its executed A* baseline, and the goals left count as `n_budget_unexecuted_goals`, so a
   budget spent before the first episode leaves the headline `not_measurable` and the manifest `partial`.
   A run whose goals were all skipped at sampling ran to its end and is `done`;
