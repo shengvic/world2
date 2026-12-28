@@ -677,7 +677,8 @@ def planning_success(
     unrounded), ``probe_blocked_frac`` (K), ``is_backoff`` and ``true_pose`` (x, y, yaw). Without
     ``probe`` the output is unchanged.
 
-    ``should_stop`` (S2 stage ``blocked_motion``) is called before each episode starts; when it returns
+    ``should_stop`` (the stage's time budget: ``jepa_plan_eval`` for the headline and every ablation, S2
+    ``blocked_motion`` for every arm) is called before each episode starts, never inside one; when it returns
     true the loop ends and the output gains ``stopped_early: true`` (absent otherwise, so with ``None``
     the output is unchanged).
 
