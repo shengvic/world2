@@ -4223,3 +4223,45 @@ A reader that opens one rollout by name does not check its state.
 **Rollback.** Revert the merge commits with `git revert -m 1`, latest first: #37,
 #36, #35, #33, #34, #32, #31. Folders written meanwhile keep their extra files,
 which the older code is expected to ignore (inferred, not run).
+
+> Note 2026-12-28 (accepted): the owner accepted the recommendation on each of the seven questions
+> (ADR-076): "go with your recommendations and merge #38". The text above is unchanged and its
+> title stays as written.
+
+## ADR-076 — ADR-075 accepted: what kernels, rollouts, latents and run records vouch for (accepted, 2026-12-28)
+
+**Context.** ADR-075 asked the owner for seven rulings. The code for the first five was
+already on `main` through PR #31 to #37, merged without accepting the contracts. On
+2026-12-28 the owner answered: "go with your recommendations and merge #38". ADRs are
+append-only, so ADR-075 keeps its text and gains a note.
+
+**Decision.**
+
+| # | Question of ADR-075 | Ruling | What follows |
+|---|---|---|---|
+| 1 | Part A: one commit throughout a kernel's source, and a new source folder per run | Yes | Stays as built (#31) |
+| 2 | Part B, older folders: read as unverified, never extended, latents with no record encoded again | Yes | Stays as built (#36) |
+| 3 | Part B, failed input: refused unless `accept_failed_rollouts: true` | Yes | Stays as built (#36) |
+| 4 | Part B, shard children: limited to the time the parent has left | Yes | Stays as built (#36). Read the log of the first two-GPU run for it |
+| 5 | Part C: run-record rules, `_history` and one run per folder | Yes | Stays as built (#33) |
+| 6 | Part D: the density diagnostic | Not now | Nothing is built |
+| 7 | Build on `world2-rollouts-living-room-c3b-v1` of 2026-12-12 | No | Neither continued nor run again. Kept as history |
+
+The contracts in [docs/01](../docs/01-architecture.md) §6 and §6.4 to §6.6 and in
+[docs/02](../docs/02-kaggle-orchestration.md) §2 and §4 now stand as accepted.
+
+**What is not accepted.** No spec, threshold, gate, exception or stored report changes.
+No GPU run, capture or release is authorized. Everything ADR-075 lists under "Not
+verified" is still unverified, the Kaggle and two-GPU behaviour included.
+
+**Alternatives.** ADR-075 gives them. A "no" on any of 1 to 5 would have needed a change
+to code already on `main`.
+
+**Consequences.**
+
+- The next two-GPU rollouts run is the first real check of ruling 4. A child's clock
+  starts after its imports, so read in the log whether it ran past its parent.
+- Extending a rollouts folder made before #36 needs a new folder and a new run.
+- The diagnostic of ruling 6 can be proposed again. It would need its own GPU budget.
+
+**Rollback.** As in ADR-075. A later ADR would then replace this one.

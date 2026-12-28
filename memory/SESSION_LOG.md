@@ -4044,3 +4044,20 @@ went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
 - Next: the owner rules on ADR-075. `main` needs its own check record before a
   new report. S6 stays at 9/14. A9, Q11 and the shared silhouette review stay
   open.
+
+## 2026-12-28 — ADR-075 accepted as ADR-076
+
+- The owner ruled on ADR-075: "go with your recommendations and merge #38". PR #38
+  is merged (`main` is `455edbd`). ADR-076 records the seven rulings: yes on 1 to
+  5, "not now" on the density diagnostic, and no on building on the first C3 B
+  rollouts (`coverage_min_frac` 0.005, ADR-054 D2).
+- `17b59bffa0f9`, the merge of #37, now has an all-green check record: the local
+  check (2,466 passed, 6 deselected) and CI run 52298484720. The local check ran at
+  `8b327b0`, whose files are the same. This replaces the "needs its own check
+  record" line of the entry above for that commit.
+- Documentation only. No GPU or Kaggle job ran. No threshold, gate or stored
+  report changed.
+- Next: read the log of the first two-GPU rollouts run for the shard time limit
+  (ruling 4). A new `main` commit needs its own check record before a new report.
+  S6 stays at 9/14. A9, Q11 and the shared silhouette review stay open. The
+  `MUJOCO_GL` test-order fault is not fixed.
