@@ -534,6 +534,38 @@ def test_zero_budget_skips_every_arm_and_writes_every_file(upstream: Path, tmp_p
 
 
 @pytest.mark.slow
+def test_a_null_coverage_cut_reads_as_the_default(upstream: Path, tmp_path: Path) -> None:
+    """``coverage_min_frac: null`` is the default cut here as in the rollouts stage; before,
+    the stage stopped in ``float(None)`` when it built its grid. Zero budget: the grid is built, no arm runs."""
+    metrics, d = _run(upstream, tmp_path / "ws", ["budget_s=0", "coverage_min_frac=null"])
+    assert metrics["complete"] is False and metrics["fix_b"] == {"skipped": "time_budget"}
+    _assert_every_file(d)
+
+
+@pytest.mark.slow
+def test_the_checkpoints_rollouts_must_be_finished(upstream: Path, tmp_path: Path) -> None:
+    """Tuning opens the rollouts the checkpoint names for training and validation by name, so
+    those names go through the finished-rollout check. Latents with no source record (read unverified) and the
+    validation rollout r00002 left with no finished state: the stage stops and names it. The
+    latent of r00002 is refused first (a latent with no record must be of a finished rollout); with that latent
+    away the checkpoint's own check still names the rollout."""
+    from world2.common.io import load_npz, save_npz
+    from world2.sim import generation as gen
+
+    prep = tmp_path / "prep"
+    shutil.copytree(upstream, prep)
+    for p in (prep / "artifacts" / "jepa_features" / SCENE / "latents").glob("*.npz"):
+        save_npz(p, **{k: v for k, v in load_npz(p).items() if k != "source_record"})
+    ro = prep / "artifacts" / "rollouts" / SCENE / "rollouts"
+    (ro / "r00002" / gen.STATE_FILE).unlink()
+    with pytest.raises(RuntimeError, match=r"latents in .* are not all of finished rollouts .*\(r00002\)"):
+        _run(prep, tmp_path / "ws", ["budget_s=0"])
+    (prep / "artifacts" / "jepa_features" / SCENE / "latents" / "r00002.npz").unlink()
+    with pytest.raises(RuntimeError, match=r"not all finished rollouts of this run's input \(r00002\)"):
+        _run(prep, tmp_path / "ws2", ["budget_s=0"])
+
+
+@pytest.mark.slow
 def test_stop_after_one_episode_leaves_started_arms_incomplete(
     upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -578,6 +610,42 @@ def test_posterior_only_no_margin_writes_every_file(
     ev = _assert_every_file(d)
     assert ev["ppg"] is None and ev["s_goal_arm"] is None
     assert bm.load_trace(d / "trace.npz")["arms"] == {"posterior": {"complete": False, "per_goal": []}}
+
+
+@pytest.mark.slow
+def test_rollouts_of_another_proxy_stop_the_stage(
+    upstream: Path, main_run: tuple[dict[str, Any], Path], tmp_path: Path
+) -> None:
+    """The rollouts folder names the proxy it was made from. With
+    that proxy the stage writes ``rollouts_proxy_verified: true``; with the same scene program and other splats it
+    stops before any episode, its manifest reads ``failed``, and the rollouts, features and checkpoint it read
+    are as they were."""
+    from world2 import stages
+    from world2.common.budget import TimeBudget
+    from world2.common.io import load_json, sha256_file
+    from world2.common.paths import Workspace
+    from world2.recon.gaussians import GaussianSet
+
+    assert main_run[0]["rollouts_proxy_verified"] is True and main_run[0]["rollouts_proxy_reason"] == ""
+    shutil.copytree(upstream, tmp_path / "ws")
+    ws = Workspace(tmp_path / "ws")
+    splats_pt = ws.stage_dir("proxy", SCENE, create=False) / "splats.pt"
+    splats = GaussianSet.load_pt(splats_pt)
+    splats.means = splats.means + 0.01
+    splats.save_pt(splats_pt)
+
+    def read() -> dict[str, str]:
+        kept = [ws.stage_dir(st, SCENE, create=False) for st in ("rollouts", "jepa_features", "jepa_train")]
+        return {str(p.relative_to(ws.root)): sha256_file(p) for d in kept for p in sorted(d.rglob("*")) if p.is_file()}
+
+    before = read()
+    cfg = stages.load_stage_config("blocked_motion", SCENE, TINY)
+    with pytest.raises(RuntimeError, match=r"blocked_motion: the rollouts input .* was made from another proxy"):
+        stages.run("blocked_motion", SCENE, cfg, ws, TimeBudget.unlimited())
+    d = ws.stage_dir("blocked_motion", SCENE, create=False)
+    assert load_json(d / "manifest.json")["status"] == "failed"
+    assert not (d / "trace.npz").exists() and not (d / "metrics.json").exists()
+    assert read() == before
 
 
 def _run_empty(dest: Path, extra: list[str]) -> None:

@@ -7,6 +7,7 @@ copy it. The predictor is an untrained, seeded one: the tests pin the protocol, 
 from __future__ import annotations
 
 import errno
+import json
 import os
 import shutil
 from collections.abc import Iterator
@@ -1207,6 +1208,93 @@ def _stage(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.mark.slow
+def test_critic_refuses_a_rejected_feature_encoder_before_replacing_the_edit(
+    env: Env, tmp_path: Path, proxy_artifact: Any
+) -> None:
+    """A rejected feature rerun records the requested encoder while the latents still name the original one."""
+    from world2 import stages
+    from world2.common.paths import Workspace
+    from world2.jepa.features import read_record
+
+    cfg = _critic_ws(tmp_path, env, proxy_artifact, upstreams=("jepa_train",))
+    cfg.update(critic_pairs=1, critic_max_tries=1)
+    ws = Workspace(tmp_path)
+    ro = {**ROLLOUT_CFG, "n_rollouts": 1, "renderer": "cpu", "modes": ["rgb"], "n_gpus": 1, "settle_s": 0.2}
+    stages.run("rollouts", SCENE, ro, ws, TimeBudget.unlimited())
+    features = {"encoder": "tiny", "encoder_kwargs": {"seed": 11}, "clip_len": 16, "n_gpus": 1}
+    stages.run("jepa_features", SCENE, features, ws, TimeBudget.unlimited())
+    _stage(tmp_path, cfg)
+    edit = ws.stage_dir("edit", SCENE) / "c"
+    before = _files(edit)
+    assert load_json(edit / "metrics.json")["critic"]["n_pairs_valid"] == 1
+    refused = {**features, "encoder_kwargs": {"seed": 22}}
+    with pytest.raises(RuntimeError, match=r"encoder\.kwargs\.seed"):
+        stages.run("jepa_features", SCENE, refused, ws, TimeBudget.unlimited())
+    feat = ws.stage_dir("jepa_features", SCENE)
+    rec = read_record(feat / "latents" / "r00000.npz", "test")
+    assert rec and rec["encoder"]["kwargs"]["seed"] == 11
+    assert load_json(feat / "manifest.json")["status"] == "failed"
+    with pytest.raises(ValueError, match=r"jepa_features.*failed"):
+        _stage(tmp_path, cfg)
+    assert _files(edit) == before
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("change", ["seed", "clip_len", "class", "running", "mixed"])
+def test_critic_checks_the_feature_manifest_against_every_latent(
+    env: Env, tmp_path: Path, proxy_artifact: Any, change: str
+) -> None:
+    """Even a done manifest can arrive separately from a latent. Only the second record disagrees."""
+    from world2.jepa.features import SOURCE_SCHEMA
+
+    cfg = _critic_ws(tmp_path, env, proxy_artifact)
+    cfg.update(critic_pairs=1, critic_max_tries=1)
+    feat = tmp_path / "artifacts" / "jepa_features" / SCENE
+    if change == "running":
+        manifest = load_json(feat / "manifest.json")
+        save_json(feat / "manifest.json", {**manifest, "status": "running"})
+    for i in range(2):
+        if i and change == "mixed":
+            save_npz(feat / "latents" / "r00001.npz", z=np.zeros((2, 3)))
+            continue
+        encoder = {"kind": "tiny", "class": "TinyEncoder", "kwargs": {}}
+        if i and change == "seed":
+            encoder["kwargs"] = {"seed": 123}
+        if i and change == "class":
+            encoder["class"] = "DifferentEncoder"
+        record = {
+            "schema": SOURCE_SCHEMA,
+            "encoder": encoder,
+            "clip_len": 8 if i and change == "clip_len" else 16,
+            "rollout_files": {"rollout.npz": "a" * 64, "rgb.mp4": "b" * 64},
+        }
+        save_npz(feat / "latents" / f"r{i:05d}.npz", source_record=np.array(json.dumps(record)))
+    with pytest.raises(ValueError, match="jepa_features.*" + ("running" if change == "running" else "r00001")):
+        _stage(tmp_path, cfg)
+    assert not (tmp_path / "artifacts" / "edit" / SCENE / "c").exists()
+
+
+@pytest.mark.slow
+def test_critic_checks_the_resolved_encoder_class(env: Env, tmp_path: Path, proxy_artifact: Any) -> None:
+    """The machine scoring the clips must load the same encoder class as the one that made the features."""
+    from world2.jepa.features import SOURCE_SCHEMA
+
+    cfg = _critic_ws(tmp_path, env, proxy_artifact)
+    cfg.update(critic_pairs=1, critic_max_tries=1)
+    feat = tmp_path / "artifacts" / "jepa_features" / SCENE
+    record = {
+        "schema": SOURCE_SCHEMA,
+        "encoder": {"kind": "tiny", "class": "DifferentEncoder", "kwargs": {}},
+        "clip_len": 16,
+        "rollout_files": {"rollout.npz": "a" * 64, "rgb.mp4": "b" * 64},
+    }
+    save_npz(feat / "latents" / "r00000.npz", source_record=np.array(json.dumps(record)))
+    with pytest.raises(ValueError, match=r"jepa_features.*class"):
+        _stage(tmp_path, cfg)
+    assert not (tmp_path / "artifacts" / "edit" / SCENE / "c" / "critic" / "00").exists()
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("skip", ["time_budget", "no_edit_site"])
 def test_edit_skipping_critic_clears_the_previous_run_listing(
     env: Env, tmp_path: Path, proxy_artifact: Any, skip: str
@@ -1295,6 +1383,53 @@ def test_stage_critic_ranked_file_checked_early(env: Env, tmp_path: Path, proxy_
         assert not (tmp_path / "artifacts" / "edit" / SCENE / "c").exists()
     with pytest.raises(ValueError, match="critic_ranked"):
         _stage(tmp_path, {**cfg, "critic_ranked": str(tmp_path / "absent.ranked.json")})
+
+
+@pytest.mark.slow
+def test_stage_critic_refuses_a_manifest_that_is_not_the_folders_rollouts(
+    env: Env, tmp_path: Path, proxy_artifact: Any, spy: Spy
+) -> None:
+    """A three-second rollouts run finishes and the
+    critic makes its pairs; a six-second rerun is refused (the folder holds another generation), which leaves a
+    manifest that reads ``failed`` with the six-second config beside the three-second rollouts. Before, the edit
+    read with ``accept_failed_rollouts`` reported done with the six-second config hash on the saved three-second
+    pairs. The same holds for a manifest left ``running`` by an interrupted rerun."""
+    from world2 import stages
+    from world2.common.paths import Workspace
+    from world2.eval import edit_plan as eplan
+    from world2.kaggle.artifacts import write_manifest
+
+    cfg = _critic_ws(tmp_path, env, proxy_artifact, upstreams=("jepa_features", "jepa_train"))
+    ws = Workspace(tmp_path)
+    ro = {**ROLLOUT_CFG, "n_rollouts": 2, "renderer": "cpu", "modes": ["rgb"], "n_gpus": 1, "settle_s": 0.2}
+
+    def rollouts(**over: Any) -> dict[str, Any]:
+        return stages.run("rollouts", SCENE, {**ro, **over}, ws, TimeBudget.unlimited())
+
+    assert rollouts()["complete"]
+    _stage(tmp_path, cfg)
+    d = tmp_path / "artifacts" / "edit" / SCENE / "c"
+    first, n_enc = _pair_bytes(d / "critic"), len(spy.encoded)
+    c = load_json(d / "metrics.json")["critic"]
+    assert n_enc > 0 and c["rollouts_config_sha256"] == eplan.rollouts_config_sha256(ro)
+
+    with pytest.raises(RuntimeError, match="duration_s"):
+        rollouts(duration_s=6.0)
+    ro_dir = ws.stage_dir("rollouts", SCENE, create=False)
+    assert load_json(ro_dir / "manifest.json")["status"] == "failed"
+    with pytest.raises(RuntimeError, match="failed"):
+        _stage(tmp_path, cfg)
+    with pytest.raises(ValueError, match=r"manifest.*duration_s"):
+        _stage(tmp_path, {**cfg, "accept_failed_rollouts": True})
+    write_manifest(ro_dir, "rollouts", SCENE, "running", {**ro, "duration_s": 6.0}, [])  # an interrupted rerun
+    with pytest.raises(ValueError, match=r"manifest.*duration_s"):
+        _stage(tmp_path, cfg)
+    assert len(spy.encoded) == n_enc and _pair_bytes(d / "critic") == first  # no pair was made or replaced
+
+    # the rollouts stage run again with the folder's own settings finishes, and the critic reuses its pairs
+    assert rollouts()["complete"]
+    _stage(tmp_path, cfg)
+    assert len(spy.encoded) == n_enc and _pair_bytes(d / "critic") == first
 
 
 @pytest.mark.slow

@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-12-28 (§4: reruns keep the run before them in `_history/<NNNN>`, one run writes a folder at a time, a shard child writes no record; §3: a promotion leaves `_history` out), 2026-12-28 (§2 step 2: the source goes to a new folder of the run's own and nothing that exists is removed; the `COMMIT` file is required and the tarball must name the same commit; the stage records the commit of the source it ran; mounted sources that name different commits, and a failed or other git checkout, stop the kernel; rendering at a commit pins the source only with `world2-src` pinned; §3: what `world2-src` holds, `git_url` from `kaggle.yaml` or a stage file, and the git path's token, which goes through a credential helper over https only and is masked in the log), 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
+- **Last updated:** 2026-12-28 (§4: what a rollouts run may resume from, a failed rollouts input, the shard child's time), 2026-12-28 (§4: reruns keep the run before them in `_history/<NNNN>`, one run writes a folder at a time, a shard child writes no record; §3: a promotion leaves `_history` out), 2026-12-28 (§2 step 2: the source goes to a new folder of the run's own and nothing that exists is removed; the `COMMIT` file is required and the tarball must name the same commit; the stage records the commit of the source it ran; mounted sources that name different commits, and a failed or other git checkout, stop the kernel; rendering at a commit pins the source only with `world2-src` pinned; §3: what `world2-src` holds, `git_url` from `kaggle.yaml` or a stage file, and the git path's token, which goes through a credential helper over https only and is masked in the log), 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -198,6 +198,13 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
   steps the cosine schedule is shortened to what the remaining budget holds), so a train kernel ends
   `complete` instead of `partial` when a node is slower than planned (`-v2` ran 1.69 s/step against
   v1's 1.41 and stopped at 2 781 / 3 000).
+- **Resume of `rollouts` and `jepa_features`** (2026-12-28, contract in `docs/01` §6.4 and §6.5): `rollouts` copies
+  finished rollouts from one input root, and only when that root's `rollouts/generation.json` equals this run's: same
+  proxy, renderer and rollout settings. A root with other or unrecorded rollouts stops the run before anything is
+  copied. `n_rollouts` and sharding are not part of the comparison, so a run can be extended. `jepa_features` reuses a
+  latent only when its source record equals this run's rollout files, encoder and `clip_len`. A later stage refuses a
+  rollouts input whose manifest reads `failed`; finish that run, or read what it holds with
+  `-o accept_failed_rollouts=true`, which stays in the reader's manifest.
 - **Reruns** (2026-12-28): a run into a folder that holds a record first moves the earlier
   `manifest.json`, `metrics.json` and shard summaries `shard<i>_metrics.json` into `_history/<NNNN>/`
   (`docs/01` §6), so a rerun's parent reads no summary of the run before. A kill during that move can
@@ -218,14 +225,18 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
 - **Both T4s**: `rollouts` shards work across `cuda:0` / `cuda:1` with one child process per GPU
   (`n_gpus: auto` in `configs/rollouts.yaml` → each child runs `python -m world2.kaggle.stage
   --config-file …` with `shard=i, n_shards=2`, `shard_child: true` and `CUDA_VISIBLE_DEVICES=i`, same
-  output folder, same deadline; implemented 2026-11-05). `shard_child` is set by the launcher
+  output folder; implemented 2026-11-05). `shard_child` is set by the launcher
   (`_launch_shards`) only; a config never sets it by hand. A child is part of its parent's run: it
   writes its part, no manifest or `metrics.json`, moves nothing to `_history` and takes no lock of its
   own; it inherits the parent's locked folder descriptor (`pass_fds`), so the folder stays held until
   the parent and every child have exited. A run with `n_shards` > 1 and no `shard_child` is an
   ordinary run, recorded and locked.
+  The parent writes the generation record and copies the seed before a child starts; a child only checks the
+  record. A child gets the time the parent has left, with no second margin, and none starts when the parent's
+  budget already says stop. When a child fails, the parent makes the missing rollouts itself in the time left.
   `jepa-features` shards the same way (each child encodes every
-  `n_shards`-th rollout into the shared `latents/`, the parent writes `norm.json`). No
+  `n_shards`-th rollout into the shared `latents/`, the parent writes `norm.json`). The parent checks the latents
+  before it starts the children and again after them, and encodes what they left. No
   DataParallel. The refiner may split its model across both cards with
   `device_map`.
 - **Quota is wall time**: every push passes `-t`, stages honour `--max-minutes`, outputs are fp16

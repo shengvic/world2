@@ -410,6 +410,95 @@ def test_edit_plan_bad_rollouts_manifest_exits_2(
     assert man.name in res.output and not (tmp_path / "plan.json").exists()
 
 
+def _generation_record(folder: Path, config: dict[str, Any]) -> Path:
+    """A rollouts stage folder as a run of ``config`` leaves it: only the record's ``settings`` are read here."""
+    from world2.sim.generation import GENERATION_FILE, RolloutSettings
+
+    (folder / "rollouts").mkdir(parents=True)
+    rec = {"proxy": {}, "renderer": {}, "settings": RolloutSettings.from_cfg(config).identity()}
+    (folder / "rollouts" / GENERATION_FILE).write_text(json.dumps(rec), encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize("as_folder", [True, False])
+def test_rollouts_manifest_is_held_to_the_generation_record(tmp_path: Path, as_folder: bool) -> None:
+    """A manifest beside a generation record is read only when its config is the one the rollouts were made
+    with; a refused rerun's config (the manifest of a later run, the rollouts of the run before) is refused by
+    the name of what differs. Given as the stage folder or as the file."""
+    from world2.eval import edit_plan as eplan
+
+    made = {"fps": 8, "duration_s": 3.0, "image_w": 64, "image_h": 64, "seed": 3}
+    d = _generation_record(tmp_path / "ro", made)
+    man = _rollouts_manifest(d / "manifest.json", dict(made))
+    arg = d if as_folder else man
+    assert eplan.rollouts_config_from_manifest(arg) == made
+    _rollouts_manifest(man, {**made, "duration_s": 6.0, "fps": 12})
+    with pytest.raises(ValueError, match=r"manifest\.json.*duration_s") as e:
+        eplan.rollouts_config_from_manifest(arg)
+    assert "fps" in str(e.value) and "6.0" not in str(e.value)  # names, never values
+    _rollouts_manifest(man, {**made, "n_gpus": 2, "time_budget_s": 10.0})  # keys no rollout is made from
+    assert eplan.rollouts_config_from_manifest(arg)["n_gpus"] == 2
+
+
+def test_rollouts_manifest_checks_the_digest_even_when_settings_match(tmp_path: Path) -> None:
+    """The renderer or proxy can change without changing any of the settings the critic plans with."""
+    from world2.eval.edit_plan import rollouts_config_from_manifest
+    from world2.sim.generation import generation_digest
+
+    cfg = {"fps": 8, "duration_s": 3.0}
+    folder = _generation_record(tmp_path / "ro", cfg)
+    generation = folder / "rollouts" / "generation.json"
+    key = load_json(generation)
+    manifest = _rollouts_manifest(folder / "manifest.json", cfg)
+    meta = {**load_json(manifest), "metrics": {"generation_sha256": generation_digest(key)}}
+    manifest.write_text(json.dumps(meta))
+    assert rollouts_config_from_manifest(folder) == cfg
+    generation.write_text(json.dumps({**key, "renderer": {"kind": "cpu"}}))
+    with pytest.raises(ValueError, match="generation_sha256"):
+        rollouts_config_from_manifest(folder)
+
+
+def test_rollouts_manifest_without_a_record_is_read_as_it_is(tmp_path: Path) -> None:
+    """A lone manifest file, or a folder made before records existed, has nothing to be held to."""
+    from world2.eval import edit_plan as eplan
+
+    conf = {"fps": 8, "duration_s": 6.0}
+    assert eplan.rollouts_config_from_manifest(_rollouts_manifest(tmp_path / "manifest.json", conf)) == conf
+    (tmp_path / "rollouts").mkdir()  # a legacy folder: rollouts, no record
+    assert eplan.rollouts_config_from_manifest(tmp_path) == conf
+
+
+@pytest.mark.parametrize("text", ["{not json", "[]", '{"proxy": {}}'])
+def test_rollouts_manifest_beside_an_unreadable_record_is_refused(tmp_path: Path, text: str) -> None:
+    from world2.eval import edit_plan as eplan
+    from world2.sim.generation import GENERATION_FILE
+
+    conf = {"fps": 8, "duration_s": 3.0}
+    d = _generation_record(tmp_path / "ro", conf)
+    _rollouts_manifest(d / "manifest.json", conf)
+    (d / "rollouts" / GENERATION_FILE).write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"manifest\.json.*{GENERATION_FILE}"):
+        eplan.rollouts_config_from_manifest(d)
+
+
+@pytest.mark.parametrize("bad", [{"cameras": []}, {"seed": "s3cr3t"}])
+def test_rollouts_manifest_with_settings_that_cannot_be_compared_is_refused(
+    tmp_path: Path, bad: dict[str, Any]
+) -> None:
+    """A failed rerun leaves a manifest with its own config, which may be one no
+    rollout can be made from. An empty camera list ended in ``ZeroDivisionError``, past the refusal ``world2
+    edit-plan`` turns into exit 2, and a bad value was repeated in the message. Every such config is the one
+    refusal, which names the kind of error and no value."""
+    from world2.eval import edit_plan as eplan
+
+    made = {"fps": 8, "duration_s": 3.0, "image_w": 64, "image_h": 64, "seed": 3}
+    d = _generation_record(tmp_path / "ro", made)
+    _rollouts_manifest(d / "manifest.json", {**made, **bad})
+    with pytest.raises(ValueError, match=r"manifest\.json.*cannot be compared") as e:
+        eplan.rollouts_config_from_manifest(d)
+    assert "s3cr3t" not in str(e.value)
+
+
 # ---- stage resilience ------------------------------------------------------------------------------------------
 
 

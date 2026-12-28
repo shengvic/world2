@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import cv2
 import numpy as np
@@ -66,6 +67,16 @@ def grid_frame(program: SceneProgram, resolution: float = 0.1, margin: float = 0
     cols = int(np.ceil((xmax - xmin + 2 * margin) / resolution))
     rows = int(np.ceil((ymax - ymin + 2 * margin) / resolution))
     return origin, rows, cols
+
+
+DEFAULT_COVERAGE_MIN_FRAC = 0.1
+
+
+def coverage_cut(cfg: Mapping[str, Any]) -> float:
+    """The coverage cut (``coverage_grid``'s ``min_frac``) a stage config asks for. ``coverage_min_frac`` absent or
+    null is the default, in every stage that reads it (rollouts, planning, blocked motion)."""
+    value = cfg.get("coverage_min_frac")
+    return DEFAULT_COVERAGE_MIN_FRAC if value is None else float(value)
 
 
 def coverage_grid(

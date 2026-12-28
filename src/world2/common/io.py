@@ -130,12 +130,53 @@ def _json_default(o: Any) -> Any:
     raise TypeError(f"not JSON serialisable: {type(o)!r}")
 
 
+def as_json(obj: Any) -> Any:
+    """``obj`` as ``load_json`` reads it after ``save_json`` wrote it: a tuple or an array is a list, a NumPy
+    scalar a number, a path a string. For comparing a value in hand with one a file holds."""
+    return json.loads(json.dumps(obj, default=_json_default))
+
+
 def save_npz(path: Path | str, **arrays: np.ndarray) -> None:
     def _w(p: Path) -> None:
         with open(p, "wb") as f:
             np.savez_compressed(f, **arrays)  # type: ignore[arg-type]
 
     _atomic_write(Path(path), _w)
+
+
+def save_npz_new(path: Path | str, **arrays: np.ndarray) -> bool:
+    """`save_npz` that never replaces a file: the arrays are written to a temporary file beside ``path`` and put
+    in place with a hard link, which fails when ``path`` exists. Returns False, with ``path`` untouched, when a
+    file was there (one that arrived while the arrays were made). Where the file system refuses the link, the
+    name is first taken with an empty file made exclusively (which fails when ``path`` exists) and the temporary
+    file is then renamed over that empty file, so two calls for one name never both write it. Two limits of that
+    path: a process killed between the two steps leaves the empty file, which no reader takes for a latent, and
+    a writer that does not go through this function and writes ``path`` between them is replaced."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=_resolve_parent_steps(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    os.close(fd)
+    try:
+        with open(tmp, "wb") as f:
+            np.savez_compressed(f, **arrays)  # type: ignore[arg-type]
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            return False
+        except OSError:  # no hard links here
+            try:
+                os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            except FileExistsError:
+                return False
+            try:
+                os.replace(tmp, path)
+            except BaseException:
+                os.unlink(path)  # this call's own empty file
+                raise
+        return True
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def load_npz(path: Path | str) -> dict[str, np.ndarray]:
