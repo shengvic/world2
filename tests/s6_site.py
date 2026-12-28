@@ -158,7 +158,6 @@ def seed_stages(
             ]
             diagnostics["scored_views"] = row["per_view"]
         save_json(out / "metrics.json", row)
-        extra["metrics_sha256"] = sha256_file(out / "metrics.json")
         write_manifest(
             out,
             stage,
@@ -169,6 +168,7 @@ def seed_stages(
             {k: v for k, v in row.items() if k not in {"per_view", "planning"}},
             diagnostics=diagnostics,
             extra=extra,
+            metrics_sha256=sha256_file(out / "metrics.json"),
         )
 
     def marks(x: float) -> list[dict]:

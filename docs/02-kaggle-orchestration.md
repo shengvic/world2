@@ -1,7 +1,7 @@
 # 02 — Kaggle orchestration
 
 - **Status:** accepted (design) and exercised end to end (M0–M6, 2026-11-03 → 11-09); unverified Kaggle limits are marked `[verify]`. §5–§5.x are the kernel history, one section per round, newest last; the final chains per scene are the ones the `eval -final` kernels mount (Part G)
-- **Last updated:** 2026-12-28 (§2 step 2: the source goes to a new folder of the run's own and nothing that exists is removed; the `COMMIT` file is required and the tarball must name the same commit; the stage records the commit of the source it ran; mounted sources that name different commits, and a failed or other git checkout, stop the kernel; rendering at a commit pins the source only with `world2-src` pinned; §3: what `world2-src` holds, `git_url` from `kaggle.yaml` or a stage file, and the git path's token, which goes through a credential helper over https only and is masked in the log); 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
+- **Last updated:** 2026-12-28 (§4: reruns keep the run before them in `_history/<NNNN>`, one run writes a folder at a time, a shard child writes no record; §3: a promotion leaves `_history` out), 2026-12-28 (§2 step 2: the source goes to a new folder of the run's own and nothing that exists is removed; the `COMMIT` file is required and the tarball must name the same commit; the stage records the commit of the source it ran; mounted sources that name different commits, and a failed or other git checkout, stop the kernel; rendering at a commit pins the source only with `world2-src` pinned; §3: what `world2-src` holds, `git_url` from `kaggle.yaml` or a stage file, and the git path's token, which goes through a credential helper over https only and is masked in the log), 2026-12-05 (§3: what `promote --from-dir` refuses, leaves out and searches for; §4 budget table: the measured `reloc_real` run on `living_room`); 2026-11-26 (§3: `world2-capture-<scene>`, an own capture promoted from a local folder, S4; §4 budget table: the S4 `reloc_real` stage row); 2026-11-18 (§4: `blocked_motion` budget row, S2; §4 budget table: the S3 `edit` stage row)
 - **Related:** `docs/runbooks/kaggle-run.md`, `docs/04-roadmap-and-risks.md`, `memory/DECISIONS.md` (ADR-005), `src/world2/kaggle/`
 
 ## 1. Why
@@ -198,10 +198,33 @@ authors' `tandt_db.zip` (≈ 650 MB, `https://repo-sam.inria.fr/fungraph/3d-gaus
   steps the cosine schedule is shortened to what the remaining budget holds), so a train kernel ends
   `complete` instead of `partial` when a node is slower than planned (`-v2` ran 1.69 s/step against
   v1's 1.41 and stopped at 2 781 / 3 000).
+- **Reruns** (2026-12-28): a run into a folder that holds a record first moves the earlier
+  `manifest.json`, `metrics.json` and shard summaries `shard<i>_metrics.json` into `_history/<NNNN>/`
+  (`docs/01` §6), so a rerun's parent reads no summary of the run before. A kill during that move can
+  leave the folder with no manifest and the record in `_history/.incoming`; the next run makes the entry
+  whole first. A rerun that fails or is killed later leaves its own `failed` or `running` manifest, and
+  the run before it stays whole in `_history`.
+  A `metrics.json` may stand beside that manifest (a kill after the file was saved, or a stage that
+  writes it while it runs); `read_run_record` refuses an unfinished manifest, so a reader through it
+  never pairs that file with a record. The earlier run's other files are not moved, so a rerun may
+  overwrite them. One run writes a folder at a time: the run holds an exclusive `flock` on it, and a
+  second run into the same folder stops before it moves anything. The lock lives as long as the parent
+  or any shard child, which inherits it (below). Where the filesystem takes no lock the run logs a
+  warning and goes on. A kernel starts from an empty working folder, so `_history` comes from reruns
+  into one folder, as local runs make. A promotion (`promote`, with or without `--from-dir`) leaves
+  every `_history` folder out of what it copies; with `--merge` it does not clean a downloaded dataset
+  version that already holds one. `find_input` still returns a manifest of any status when no `done`
+  one is found; `read_run_record` refuses the unfinished ones.
 - **Both T4s**: `rollouts` shards work across `cuda:0` / `cuda:1` with one child process per GPU
   (`n_gpus: auto` in `configs/rollouts.yaml` → each child runs `python -m world2.kaggle.stage
-  --config-file …` with `shard=i, n_shards=2` and `CUDA_VISIBLE_DEVICES=i`, same output folder, same
-  deadline; implemented 2026-11-05). `jepa-features` shards the same way (each child encodes every
+  --config-file …` with `shard=i, n_shards=2`, `shard_child: true` and `CUDA_VISIBLE_DEVICES=i`, same
+  output folder, same deadline; implemented 2026-11-05). `shard_child` is set by the launcher
+  (`_launch_shards`) only; a config never sets it by hand. A child is part of its parent's run: it
+  writes its part, no manifest or `metrics.json`, moves nothing to `_history` and takes no lock of its
+  own; it inherits the parent's locked folder descriptor (`pass_fds`), so the folder stays held until
+  the parent and every child have exited. A run with `n_shards` > 1 and no `shard_child` is an
+  ordinary run, recorded and locked.
+  `jepa-features` shards the same way (each child encodes every
   `n_shards`-th rollout into the shared `latents/`, the parent writes `norm.json`). No
   DataParallel. The refiner may split its model across both cards with
   `device_map`.
