@@ -4022,3 +4022,25 @@ went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
 - Next: the owner decides the merges and the ADR. The merged `main` needs its
   own check record before a new report. S6 stays at 9/14. A9 and Q11 are
   unchanged. The shared silhouette review stays open.
+
+## 2026-12-28 — Review fixes merged, ADR-075 opened as proposed
+
+- On the owner's word, PR #31, #32, #34, #33, #35, #36 and #37 are merged in
+  that order. `main` is `17b59bf`. The later pull requests took in the earlier
+  ones first, so their conflicts were resolved and tested before the merge. The
+  files on `main` are the ones CI passed at `8b327b0`, the head of #37.
+- ADR-075 (proposed) replaces the unported draft of `fix/review-1f834eb`. It
+  asks the owner for seven rulings. The merges did not accept them.
+- Two recommendations changed from the draft, because four C3 B runs
+  (`coverage_min_frac` 0.005, ADR-054 D2) finished after it. The density
+  diagnostic is now "not now", since no drive in any of them stayed on default
+  floor. The first C3 B rollouts are now "keep as history", since they belong to
+  the original proxy.
+- Found on the way, not fixed: `test_resolve_model_prefers_local_snapshot` calls
+  the real `kaggle_env()`, which leaves `MUJOCO_GL=egl` set for the rest of the
+  test process. On a Mac, `test_stage_imports_no_pycolmap` then fails if it runs
+  later. The normal alphabetical order avoids it. `48d2b74` does the same.
+- No GPU or Kaggle job ran. No threshold, gate or stored report changed.
+- Next: the owner rules on ADR-075. `main` needs its own check record before a
+  new report. S6 stays at 9/14. A9, Q11 and the shared silhouette review stay
+  open.

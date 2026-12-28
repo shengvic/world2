@@ -4060,3 +4060,166 @@ digests mandatory in standard capture, `cut-views` and the reviewed rehearsal.
 stitching issues. Pipeline discovery and local dataset promotion exclude its
 artifacts. Keep the media, measurements, private paths and hashes out of Git.
 S6-A9 and Q11 stay open. A formal run needs its own reviewed inputs.
+
+## ADR-075 — What a kernel, a rollouts folder, a latent and a run record vouch for (proposed, 2026-12-28)
+
+**Context.** A review of `main` at `1f834eb` on 2026-12-13 found that several
+stages could finish and read `done` on inputs they did not have:
+
+1. a kernel's git fallback put `GH_TOKEN` in the clone URL and printed the
+   command;
+2. a failed fetch or checkout did not stop the kernel, and the stage recorded
+   the commit it was asked for, whatever source ran;
+3. a rollouts run resumed or seeded from rollouts made with another coverage
+   cut or another proxy, and cached latents followed;
+4. `jepa_plan_eval` did not ask its time budget between goals;
+5. the drive breakdown read an earlier run's `metrics.json` beside the manifest
+   of a failed rerun.
+
+It also found that one C3 B run (`coverage_min_frac` 0.005, ADR-054 D2) cannot
+compare well-captured floor with thinly captured floor. All of this was
+reproduced on the CPU.
+
+The fixes are on `main`, merged on the owner's word of 2026-12-28 in PRs
+[#31](https://github.com/shengvic/world2/pull/31) to
+[#37](https://github.com/shengvic/world2/pull/37). The merge did not accept
+the contracts they introduce. This ADR writes those down for a ruling. The fix
+for finding 4 (#32) and the whole-file video writes (#34) need none. The proposal
+was first drafted as ADR-052 on the branch `fix/review-1f834eb`. That number
+belongs to an accepted decision, so this text replaces the draft.
+
+**Decision (proposed).** Keep parts A, B and C as built. Do not build part D
+now. The full contracts are in [docs/01](../docs/01-architecture.md) §6 and
+§6.4 to §6.6 and in [docs/02](../docs/02-kaggle-orchestration.md) §2 and §4.
+
+**Part A — Source of a kernel and the GitHub token (#31).**
+
+- Every file of `world2-src.tgz` must name the commit in `COMMIT`. `git archive`
+  writes that name. Otherwise the kernel exits 2 before unpacking. A dataset that
+  Kaggle has already unpacked is taken on its `COMMIT` file alone.
+- Two mounted sources that name different commits stop the kernel. So does any
+  source with no valid `COMMIT`.
+- Each run unpacks or clones into a new folder of its own. The git path stops
+  unless `HEAD` is the rendered commit. The stage records the commit it ran.
+- The token is read only on the git path. It reaches git through a credential
+  helper for that host, over https only, and is masked in the log.
+
+These checks catch a stale `COMMIT` or a tarball made by hand. They do not
+prove what a dataset holds.
+
+**Part B — Reuse of rollouts and latents (#36, and #35 for critic pairs).**
+
+- `rollouts/generation.json` records the proxy by content, the renderer and
+  every setting that changes a rollout. A resume, a top-up or a seed copy needs
+  the same record. The number of rollouts, the sharding and the time limit are
+  not part of it.
+- A rollout gets its name in one rename, with a hash of every file. Nothing
+  under a rollout's name is overwritten or deleted.
+- Each latent carries the hashes of the rollout files, the encoder and the clip
+  length it was made from. `jepa_features` reuses it only when all match.
+- Training, planning and blocked motion report `latents_verified`. Planning and
+  blocked motion also report `rollouts_proxy_verified`, and stop on rollouts of
+  another proxy.
+- **Older folders.** Rollouts and latents with no record are still read and
+  reported as unverified. A rollouts folder with no record is never extended
+  and never seeds a run. `jepa_features` does not reuse a latent with no record.
+- **Failed input.** A rollouts input whose manifest reads `failed` is refused.
+  `accept_failed_rollouts: true` reads its finished rollouts and is recorded.
+  Blocked motion in `eval` mode never takes it. Seeding goes by the generation
+  record, so a failed run of the same generation can still seed.
+- **Shard children.** On two GPUs a child gets the working time its parent has
+  left. Before, it could start a rollout after the parent had stopped. Its clock
+  starts after its imports, so it can still run past the parent by that start-up
+  time.
+- The edit critic reuses a saved pair only when its settings, model hashes and
+  files match. It sets a replaced pair aside instead of deleting it. The splat
+  content and the renderer are not compared.
+
+**Part C — Run records (#33).**
+
+- A finished manifest carries the hash of its `metrics.json`. `read_run_record`
+  refuses a pair that does not match and a run that is not `done` or `partial`.
+- A record from before the hash is tied by the scalars its manifest copied. That
+  does not prove its nested records belong to the same run, and the drive
+  breakdown says so in its output.
+- A rerun first moves the earlier record to `_history/<NNNN>/`. Nothing there is
+  overwritten. A promotion leaves it out.
+- One run writes a stage folder at a time, held by a lock. Where the filesystem
+  takes no lock, the run warns and goes on.
+- Not every reader uses this yet. `docs/01` §6 lists the ones that do not, the
+  results page and the acceptance evidence map among them.
+
+**Part D — A density diagnostic for `living_room` (not built).** The draft
+proposed 50 drives on well-captured floor against 50 on thin floor, matched on
+route length, outside every gate, at 1.5 to 3.0 GPU-hours `[estimate]`. It
+advised reading the C3 B drive breakdown first. Four later runs have one. Default
+floor is the floor that the default cut of 0.1 would also have admitted:
+
+| Run | Planner reached | Drives wholly on default floor | Mean share of positions on default floor |
+|---|---:|---:|---:|
+| [f1214](../docs/results/living_room.campaign.json) | 14/20 | 0 | 0 |
+| [r1217](../docs/results/living_room.r1217.json) | 20/20 | 0 | 10.6 % |
+| [r1218](../docs/results/living_room.r1218.json) | 17/20 | 0 | 1.6 % |
+| [t1218](../docs/results/living_room.t1218.json) | 20/20 | 0 | 0.06 % |
+
+The rows are the primary planner on four different proxies, so they do not rank
+one another. No drive stayed on default floor, so none of them can compare the
+two kinds of floor. The last proxy also leaves no failures to explain. The
+draft's own CPU pilot found that dense and thin routes differ in clearance,
+which would blur the answer. The independent survey of object 20 (ADR-054 D1) is
+the better source on whether the thin floor is really there.
+
+**What the owner rules.**
+
+| # | Question | Recommended |
+|---|---|---|
+| 1 | Part A: stop a kernel whose source does not name one commit throughout, and use a new source folder per run? | Yes |
+| 2 | Part B, older folders: read them as unverified, never extend them, and encode latents with no record again? | Yes |
+| 3 | Part B, failed input: refuse it unless `accept_failed_rollouts: true`? | Yes |
+| 4 | Part B, shard children: limit a child to the time its parent has left? | Yes, and read the first two-GPU log for it |
+| 5 | Part C: the run-record rules, `_history` and one run per folder? | Yes |
+| 6 | Part D: build the density diagnostic? | Not now |
+| 7 | The first C3 B rollouts, `world2-rollouts-living-room-c3b-v1` of 2026-12-12: build on them? | No |
+
+On 7, the draft advised running those rollouts again from the fixed source. They
+belong to the original proxy (v3), and f1214, r1217, r1218 and t1218 have since
+run the C3 B chain on newer ones. Neither continuing nor repeating them now
+answers an open question. The output was not downloaded. That it ran source
+`1f834eb` is inferred from its dataset pin. Keep it as history.
+
+A "no" on 1 to 5 needs a follow-up change, because the code is already on
+`main`.
+
+**Alternatives.**
+
+- **Fix only the token.** Findings 2, 3 and 5 would still let a run read `done`
+  on inputs it did not have.
+- **Delete or remake whatever does not match.** A refusal names the files and
+  changes nothing, so a wrong refusal costs time and no data.
+- **Compare the whole stage config.** The number of rollouts, the sharding and
+  the time limit would then block every resume.
+- **Defend against a second writer.** This cannot be done on a filesystem
+  without locks. The checks stop stale reuse from one run to the next.
+
+**Consequences.**
+
+- Every rollouts folder and latent stored before #36 has no record. Extending
+  one means a new folder and a new run.
+- Every critic pair stored before #35 is made again on its next run.
+- The kernel template acts when a kernel is rendered and pushed again. The stage
+  changes need a new `world2-src` version and its pin. A kernel already on
+  Kaggle keeps its old behaviour.
+- Checking a rollout hashes its files: 0.021 s for one of 64 frames at 256×192
+  on an M1 Pro, about 21 s per 1,000 `[estimate]`.
+- No gate, threshold, stored artifact or report changes. This ADR accepts no
+  spec.
+
+**Not verified.** No GPU or two-GPU run has used this code. On Kaggle: folder
+locks, renames, hard links and `/kaggle/tmp` `[verify]`, a git of 2.32 or newer
+`[verify]`, and GitHub accepting the user name `x-access-token` with a personal
+access token `[verify]`. Library versions and encoder weights are in no record.
+A reader that opens one rollout by name does not check its state.
+
+**Rollback.** Revert the merge commits with `git revert -m 1`, latest first: #37,
+#36, #35, #33, #34, #32, #31. Folders written meanwhile keep their extra files,
+which the older code is expected to ignore (inferred, not run).
