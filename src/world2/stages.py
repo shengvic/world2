@@ -2979,11 +2979,19 @@ def stage_edit(ctx: StageContext) -> dict[str, Any]:
     placement = placement_report(after, [*ids["moved"], *ids["created"]])
     # 4. edit files ------------------------------------------------------------------------------
     d = ctx.out / edits.name
+    if d.is_symlink():
+        raise ValueError(f"edit: refusing to replace a linked edit folder {d}")
     if d.exists():  # stale outputs of an earlier run of this name never count as present ...
+        critic = d / "critic"
+        keep_critic = critic_on and (critic.is_symlink() or critic.exists())
+        if keep_critic:
+            from world2.eval.edit_critic import reset_run
+
+            reset_run(critic)  # also when this edit ends before run_pairs
         for p in d.iterdir():
-            if critic_on and p.name == "critic":
-                continue  # ... except the critic pairs, which resume pair by pair (fix A)
-            if p.is_dir() and not p.is_symlink():
+            if not p.is_symlink() and p.is_dir():
+                if keep_critic and p.samefile(critic):
+                    continue  # the pairs resume one by one; the folder may be listed with another spelling
                 shutil.rmtree(p)
             else:
                 p.unlink()
@@ -3187,14 +3195,15 @@ def _finalise_edit(
 def _critic_inputs(ctx: StageContext, program: Any) -> dict[str, Any]:
     """The critic's upstreams and its object list, checked before the edit writes anything (S3 §5.6).
 
-    Raises ``ValueError`` on a missing ``rollouts``, ``jepa_features`` or ``jepa_train``, and on a
-    ``critic_ranked`` sidecar that is missing, has the wrong schema or was made on another program, and on a
-    ``critic_objects_ids`` entry that is not an object of ``program``. The object source is ``config``
-    (``critic_objects_ids``: the list as given, not filtered), else ``ranked_file`` (the sidecar), else ``scan``
-    (this stage's ``scan.json``), else ``fallback``."""
+    Raises ``ValueError`` on a missing ``rollouts``, ``jepa_features`` or ``jepa_train``, on a rollouts manifest
+    that cannot be read or has no config, on a ``critic_ranked`` sidecar that is missing, has the wrong schema or
+    was made on another program, and on a ``critic_objects_ids`` entry that is not an object of ``program``. The
+    object source is ``config`` (``critic_objects_ids``: the list as given, not filtered), else ``ranked_file``
+    (the sidecar), else ``scan`` (this stage's ``scan.json``), else ``fallback``."""
     from world2.common.paths import repo_root
     from world2.eval.edit_critic import config_object_ids
     from world2.eval.edit_pick import load_ranked
+    from world2.eval.edit_plan import rollouts_config_from_manifest
 
     ups: dict[str, Path] = {}
     for name in ("rollouts", "jepa_features", "jepa_train"):
@@ -3204,6 +3213,7 @@ def _critic_inputs(ctx: StageContext, program: Any) -> dict[str, Any]:
         ups[name] = p
     pre: dict[str, Any] = {
         "ups": ups,
+        "rollouts_config": rollouts_config_from_manifest(ups["rollouts"]),
         "scan": None,
         "objects_source": "fallback",
         "scan_sha256": None,
@@ -3234,14 +3244,14 @@ def _edit_critic(
 ) -> dict[str, Any]:
     """The critic pairs of S3 §5.6 on the unedited program: rollouts config, encoder and predictor from upstream."""
     from world2.eval.edit_critic import run_pairs
-    from world2.eval.edit_plan import rollouts_config_from_manifest, rollouts_config_sha256
+    from world2.eval.edit_plan import rollouts_config_sha256
     from world2.jepa.encoder import get_encoder
     from world2.jepa.train import load_predictor
 
     ups: dict[str, Path] = pre["ups"]
     for name in ups:
         inputs[name] = _input_record(ctx, name)
-    ro_cfg = rollouts_config_from_manifest(ups["rollouts"])
+    ro_cfg = pre["rollouts_config"]
     feat_cfg = dict((read_manifest(ups["jepa_features"]) or {}).get("config") or {})
     kind, kw = str(feat_cfg.get("encoder", "auto")), dict(feat_cfg.get("encoder_kwargs") or {})
     clip_len = int(feat_cfg.get("clip_len", 16))

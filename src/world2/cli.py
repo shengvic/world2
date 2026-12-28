@@ -1270,32 +1270,55 @@ def edit_plan(
         raise typer.Exit(1)
 
 
+def _made_inside(out: Path, folder: Path) -> bool:
+    """Whether ``out`` (resolved, not there yet) would be made in ``folder``, asked of the filesystem. The nearest
+    folder of ``out`` that is there, and each folder above it, is compared with ``folder`` as the reader opens it
+    (``samefile``): a name compared as written misses another spelling of the folder, and a path resolved without
+    checks can name another folder than the one that is read. Any error but "not there" is raised."""
+    for p in (out, *out.parents):
+        try:
+            near = p.resolve(strict=True)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        return any(q.samefile(folder) for q in (near, *near.parents))
+    return False
+
+
 @app.command("edit-critic-recompute")
 def edit_critic_recompute(
     critic_dir: Annotated[Path, typer.Option("--dir", help="critic/ folder of a pulled edit run")],
     predictor: Annotated[Path, typer.Option("--predictor", help="predictor.pt the pairs were scored with")],
     out: Annotated[Path, typer.Option("--out", help="new folder for recomputed.json (not inside --dir)")],
 ) -> None:
-    """Re-score the saved pair latents on CPU and compare with the remote energies (S3-A11)."""
+    """Re-score the run's listed pairs on CPU and compare with the remote energies and records (S3-A11)."""
     from world2.common.io import save_json
     from world2.eval.edit_critic import recompute
 
-    d, o = critic_dir.resolve(), out.resolve()
-    if o.exists() or o == d or d in o.parents:
+    try:
+        o = out.resolve()
+        inside = o.exists() or _made_inside(o, critic_dir)
+    except (OSError, RuntimeError) as e:  # RuntimeError: a link that leads to itself, on Python 3.11
+        typer.echo(f"world2 edit-critic-recompute: {e}")
+        raise typer.Exit(2) from None
+    if inside:
         typer.echo(f"world2 edit-critic-recompute: --out {out} exists or is inside --dir")
         raise typer.Exit(2)
-    try:
-        summary, bad = recompute(d, predictor)
+    try:  # the path as given: resolved, a missing name is dropped with the ``..`` after it and names another folder
+        summary, bad = recompute(critic_dir, predictor)
     except (OSError, KeyError, ValueError) as e:
         typer.echo(f"world2 edit-critic-recompute: {e}")
         raise typer.Exit(2) from None
     if bad:
-        typer.echo(f"{len(bad)} energy mismatch(es):")
+        typer.echo(f"{len(bad)} mismatch(es) with the run's records:")
         for line in bad:
             typer.echo(f"  {line}")
         raise typer.Exit(1)
-    o.mkdir(parents=True)
-    save_json(o / "recomputed.json", summary)
+    try:
+        o.mkdir(parents=True)
+        save_json(o / "recomputed.json", summary)
+    except OSError as e:
+        typer.echo(f"world2 edit-critic-recompute: --out {out} cannot be written ({e})")
+        raise typer.Exit(2) from None
     typer.echo(f"wrote {o / 'recomputed.json'}: auroc {summary['auroc']['overall']}")
 
 

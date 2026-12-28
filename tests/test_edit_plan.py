@@ -424,7 +424,8 @@ def test_metrics_written_before_critic(
     ws = Workspace(tmp_path)
     proxy_artifact(tmp_path, program, splats, SCENE)
     for name in ("rollouts", "jepa_features", "jepa_train"):
-        write_manifest(ws.stage_dir(name, SCENE), name, SCENE, "done", {}, [])
+        # the rollouts config is read before any edit output, so the stand-in manifest carries one
+        write_manifest(ws.stage_dir(name, SCENE), name, SCENE, "done", {"fps": 8} if name == "rollouts" else {}, [])
     edits = tmp_path / "c.json"
     _edits(program, [{"op": "move", "id": 7, "by": {"dpos": [0.6, -0.6]}}], name="c").save(edits)
 
