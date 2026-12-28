@@ -3981,3 +3981,44 @@ went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
   are reported on [PR #30](https://github.com/shengvic/world2/pull/30). The
   commit that pull request adds to `main` needs its own record before a new
   report. S6 stays at 9/14.
+
+## 2026-12-28 — Review fixes brought to main in small pull requests
+
+- On the owner's word, [PR #30](https://github.com/shengvic/world2/pull/30) is
+  merged as `48d2b74`. Seven side worktrees that held nothing `main` lacks were
+  removed and their branches kept. `fix/review-1f834eb`, which existed only on
+  one Mac, is on `origin` as a backup. Its worktree stays.
+- That branch was made from `1f834eb`, before the later phone and S6 work. Its
+  fixes were ported to `main` one subject at a time, with their tests and docs:
+  - [PR #31](https://github.com/shengvic/world2/pull/31): kernels keep the git
+    token out of the clone URL and record the commit they ran.
+  - [PR #32](https://github.com/shengvic/world2/pull/32): the plan evaluation
+    asks the time budget before every episode.
+  - [PR #33](https://github.com/shengvic/world2/pull/33): stages keep the run
+    before a rerun, and readers check that a run is finished.
+  - [PR #34](https://github.com/shengvic/world2/pull/34): `write_mp4` puts a
+    whole video or a whole frame folder in place.
+  - [PR #35](https://github.com/shengvic/world2/pull/35): the edit critic reuses
+    only its own pairs.
+  - [PR #36](https://github.com/shengvic/world2/pull/36): rollouts and latents
+    record what they were made from, and readers check it.
+- Merge order: #31, #32 and #34 in any order, #33 and #35 before #36, and the
+  pull request of this entry after #33. The expected conflicts are the header
+  dates of three documents and one passage of `docs/01` §6.4 (#34 with #36, keep
+  both).
+- After #36, `rollouts` does not resume a folder made before it, and
+  `jepa_features` does not reuse older latents in its own output folder. Start a
+  new folder. Later stages still read older rollouts and latents, and report
+  them as unverified.
+- `docs/03` §4.8 and the phone runbook §10 now say what the C3 B drive breakdown
+  can show on the original `living_room` proxy (v3). The numbers were measured
+  again on the CPU with current code. They do not describe the later proxies.
+- No GPU or Kaggle job ran. No threshold, gate or stored report changed.
+- Not ported: the branch's proposed ADR. Its number, ADR-052, belongs to an
+  accepted decision on `main`, so it needs a new one, and its rulings are the
+  owner's. They cover the source check on `world2-src`, the policy for older
+  rollouts and latents, failed rollouts, shard budgets, the run-record rules, an
+  optional density diagnostic and the first C3 B rollouts.
+- Next: the owner decides the merges and the ADR. The merged `main` needs its
+  own check record before a new report. S6 stays at 9/14. A9 and Q11 are
+  unchanged. The shared silhouette review stays open.
