@@ -5,9 +5,9 @@
 **All three checks passed.** Training resumed to step 7,000. The largest gap in mean PSNR
 between runs from the same checkpoint was **0.03992 dB** against a 0.10 dB limit.
 The fresh workload used **1.40491 of 4 GPU-hours**.
-The [Garden report](mipnerf360_garden.md) has 22 binding passes, zero failures, one pending
-review and one exception. The shared SimRoom silhouette review is pending. The existing
-depth exception is ADR-024.
+The [Garden report](mipnerf360_garden.md) has 23 binding passes, zero failures and one
+exception. The owner approved the shared SimRoom silhouette review on 2026-12-29. The
+existing depth exception is ADR-024.
 
 ## Restart
 
@@ -70,8 +70,8 @@ proxy, which predates the directional colour correction in ADR-050. No training 
 Re-scoring the previous inputs first isolated the three changes made by these jobs.
 The [original CI run](https://github.com/shengvic/world2/actions/runs/49969083114) accounts
 for the fourth new pass since 14 December. It covers the clean base commit `da9bd44`.
-The current report uses [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068) at `fbfe7aaf4e78`.
-The gate outcomes are unchanged. SimRoom recovery now reads 8/8 from the proxy used for silhouette comparison.
+The current report uses [CI run 52474304076](https://github.com/shengvic/world2/actions/runs/52474304076) at `d71781d61a6c`.
+Only the shared silhouette gate changed outcome, from pending to pass. SimRoom recovery now reads 8/8 from the proxy used for silhouette comparison.
 The GPU jobs used a worktree snapshot with local changes. The original reconstruction metrics,
 legacy M4 split and PLY attestation remain tied to the earlier artifacts. No new PLY was
 reviewed or approved. The pending phone PLY review is unchanged.

@@ -10,15 +10,16 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 
 ## Current phase
 
-**Last updated** — 2026-12-28 (review fixes merged, ADR-075 accepted by ADR-076)
+**Last updated** — 2026-12-29 (SimRoom silhouette approved, benchmark reports made again)
 
-- **Integration.** Local `make check-record` (1,915 passed, 6 deselected) and [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068)
-  cover `fbfe7aaf4e78`, including Python 3.11, 3.13 and the viewer. Room has 24 binding
-  passes, Garden 22 and SimRoom three. All three await the shared owner silhouette decision.
+- **Integration.** The local check (2,466 passed, 6 deselected) and [CI run 52474304076](https://github.com/shengvic/world2/actions/runs/52474304076)
+  cover `d71781d61a6c`, including Python 3.11, 3.13 and the viewer. The three benchmark reports use that
+  commit. Room has 25 binding passes and two exceptions, Garden 23 and one, SimRoom four and one.
+  None has a binding gate at `pending` or `fail`.
   The later report commit records the tested revision. Always refresh M0 for a new HEAD.
   The export-only rehearsal merged as `e10492e07677` ([PR #29](https://github.com/shengvic/world2/pull/29), 2026-12-27).
   Local `make check` (2,111 passed, 6 deselected), [CI run 52136736592](https://github.com/shengvic/world2/actions/runs/52136736592)
-  and the check record cover that commit. The stored reports still refer to `fbfe7aaf4e78`.
+  and the check record cover that commit.
   The review fixes of PR #31 to #37 merged as `17b59bffa0f9` (2026-12-28). The local check (2,466 passed,
   6 deselected), [CI run 52298484720](https://github.com/shengvic/world2/actions/runs/52298484720) and the check record
   cover that commit. A later commit needs its own record before a new report.
@@ -52,8 +53,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **Garden.** The [private T4 checks](docs/results/mipnerf360_garden.verification.md) passed
   on the normal Garden settings. The independent interruption gap was 0.05946 dB and
   the largest ADR-023 gap was 0.03992 dB. The 1,000 × 64 workload on the original proxy v2
-  used 1.40491 GPU-hours. The updated Garden report has 22 binding passes, zero failures,
-  one pending shared silhouette review and one depth exception. Keep the GPU job source
+  used 1.40491 GPU-hours. The updated Garden report has 23 binding passes, zero failures,
+  none pending and one depth exception. Keep the GPU job source
   snapshot separate from the commit of the acceptance report. The original
   recon v1 approval stands. The restart job retained metrics and logs only.
   The later phone reconstructions still await their own PLY decisions.

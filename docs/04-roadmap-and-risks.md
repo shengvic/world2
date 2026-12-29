@@ -31,14 +31,15 @@ Logged rows need a disposition but do not decide a scene verdict. A separate P0 
 can still block release. ADR-054 rules on S4, FR-E3 and FR-C5. The other actions and stop rules below are proposed.
 All remain subject to existing permissions.
 
-Room and Garden now have matching CI evidence on `fbfe7aaf4e78` in [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068).
-All three benchmark reports share one open binding check, the direct SimRoom owner review.
+Room and Garden now have matching CI evidence on `d71781d61a6c` in [CI run 52474304076](https://github.com/shengvic/world2/actions/runs/52474304076).
+The owner approved the direct SimRoom review on 2026-12-29. None of the three benchmark
+reports has a binding gate at `pending` or `fail`.
 The archived phone comparison retains its original evidence.
 
 The [Garden T4 verification](results/mipnerf360_garden.verification.md) closed the two
 restart checks and throughput. The independent and shared PSNR gaps were 0.05946 and
-0.03992 dB. The full workload used 1.40491 GPU-hours. The only pending binding row in
-the [Garden report](results/mipnerf360_garden.acceptance.json) is the shared silhouette review.
+0.03992 dB. The full workload used 1.40491 GPU-hours. The
+[Garden report](results/mipnerf360_garden.acceptance.json) has no pending binding row since 2026-12-29.
 
 The [t1218 run](results/living_room.t1218.md) reached all 20 goals with
 route guidance on both the r1218 panel and a fresh map. Direct commands

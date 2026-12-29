@@ -24,12 +24,12 @@ The [Sprint 3 CPU rehearsal](s6-sprint3.md) recovered eight shared centres for
 96 synthetic views and verified an independent length. [Nine criteria](../specs/S6-360-footage.md#7-acceptance-criteria)
 are checked. A9–A12 and A14 require field evidence.
 
-## Benchmark verification on 2026-12-20
+## Benchmark verification on 2026-12-29
 
 The [Room](mipnerf360_room.md), [Garden](mipnerf360_garden.md) and [SimRoom](simroom.md)
-reports use the same clean commit `fbfe7aaf4e78`. Local checks and [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068)
-passed. The three reports have zero binding failures and share one pending decision on
-the 64 SimRoom frames. The first phone report and subsequent runs retain their recorded
+reports use the same clean commit `d71781d61a6c`. Local checks and [CI run 52474304076](https://github.com/shengvic/world2/actions/runs/52474304076)
+passed. The owner approved the comparison on the 64 SimRoom frames, and none of the three
+reports has a binding gate pending or failing. The first phone report and subsequent runs retain their recorded
 evidence. The later phone reconstructions still await PLY approval.
 
 ## Garden on 19 December 2026
@@ -38,8 +38,8 @@ The [restart and throughput checks](mipnerf360_garden.verification.md) passed on
 Kaggle T4 workers. All five runs finished at step 7,000. The largest difference between
 eight-view mean scores from the same checkpoint was 0.03992 dB. The largest individual
 view difference was 0.30342 dB. Each GPU rendered 500 of the 1,000 new rollouts for
-1.40491 GPU-hours in total. The [Garden report](mipnerf360_garden.md) awaits the
-shared SimRoom silhouette decision.
+1.40491 GPU-hours in total. The [Garden report](mipnerf360_garden.md) has no
+binding gate pending or failing.
 
 ## SimRoom on 19 December 2026
 

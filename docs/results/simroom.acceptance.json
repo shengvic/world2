@@ -2,8 +2,8 @@
   "counts": {
     "exception": 1,
     "fail": 0,
-    "pass": 3,
-    "pending": 1
+    "pass": 4,
+    "pending": 0
   },
   "gates": [
     {
@@ -66,19 +66,24 @@
       "default": {
         "comparator": "==",
         "evidence": {
+          "attested_base": "repo",
+          "attested_sha256": "4d79216fb690ffbfb3ff0f36dfdcae884c2ed92f8800b96e4d931d422232521f",
+          "attested_source": "silhouette_review",
+          "base": "repo",
           "key": "M3.silhouette_alignment",
-          "sha256": null,
-          "source": "attestations"
+          "sha256": "346ec283cdd7cc7795b1211a7909cde0dcaa1066110566bb992d696a98411da6",
+          "source": "attestations",
+          "when": "2026-12-29",
+          "who": "World2 owner"
         },
-        "passes": null,
-        "reason": "no attestation for M3.silhouette_alignment on simroom",
+        "passes": true,
         "threshold": true,
-        "value": null
+        "value": true
       },
       "exception": null,
       "id": "M3.silhouette_alignment",
       "split": null,
-      "status": "pending"
+      "status": "pass"
     },
     {
       "binding": true,
@@ -116,9 +121,9 @@
     }
   ],
   "generated": {
-    "commit": "fbfe7aaf4e789b462019c202fa71c21b7e979807",
+    "commit": "d71781d61a6c6c2477838b84cb5b99aa6c41331d",
     "dirty": false,
-    "when": "2026-12-20T16:04:00+00:00"
+    "when": "2026-12-29T08:11:18+00:00"
   },
   "not_in_scope": [
     {
@@ -260,5 +265,5 @@
   ],
   "scene": "simroom",
   "schema": "world2.acceptance/1",
-  "status": "pending"
+  "status": "pass"
 }

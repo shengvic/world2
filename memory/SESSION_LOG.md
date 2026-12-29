@@ -4076,4 +4076,21 @@ went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
 - Documents that called the review open now give the approval and its date. Reports
   of finished runs (r1217, r1218, t1218, the localization, repair and S6 sprint pages,
   the stored `living_room` report) keep their text and verdicts.
+- The approval commit `d71781d61a6c` has an all-green check record: the local check
+  (2,466 passed, 6 deselected), `make e2e-cpu` and
+  [CI run 52474304076](https://github.com/shengvic/world2/actions/runs/52474304076)
+  on Python 3.11, 3.13 and the viewer.
+- The local suite ran in parts to save time. The first file list held only the files
+  directly in `tests/`, so both halves passed with 103 tests missing (`tests/viewer/`,
+  `tests/gpu/`). The missing files then ran on the same commit. The sum was checked
+  against `pytest --collect-only` (2,466 of 2,472). Do that check whenever the suite is split.
+- The Room, Garden and SimRoom reports were made again on that commit and read `pass`.
+  Binding gates: Room 25 pass and 2 exceptions, Garden 23 and 1, SimRoom 4 and 1, none
+  pending or failing. Logged findings remain: on Room `M2.settle_displacement` and
+  `S3.locality_psnr` fail and `M4.blocked_motion` is pending. On Garden
+  `M4.blocked_auroc` is pending.
+- S1-A11 is met. The owner has not accepted S1 or any other step.
 - No GPU or Kaggle job ran. No threshold or gate changed.
+- Next: PRD §8 item 2 stays open because the archived phone report still reads `fail`.
+  Item 1 needs a flat phone run on frozen code. S6 stays at 9/14 and waits on A9 and Q11.
+  The new phone PLY reviews are pending.
