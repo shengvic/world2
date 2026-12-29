@@ -6,8 +6,8 @@ narrower than its collision box can stop the robot in an apparently clear space.
 ground truth makes the error measurable before testing a real capture.
 
 The [19 December comparison](simroom.silhouette-surfaces.json) found **zero missing or
-extra masks** across 64 saved frames. All eight objects were recovered. The shared silhouette
-decision and the separate new phone PLY review remain pending.
+extra masks** across 64 saved frames. All eight objects were recovered. The owner approved this
+comparison on 2026-12-29. The separate new phone PLY review remains pending.
 
 The [capture-mask and corner-pixel diagnosis](simroom.diagnosis.md) compares the boxes with
 the physical reference and traces the one extra appearance on the original poses to step 112.
@@ -64,8 +64,9 @@ which counts once for each object. For every difference the same object appears
 one pixel above, below, left or right in the other pass. This observation describes
 the 64 × 48 renders only. It sets no tolerance for approval.
 
-**For owner review under ADR-051**, the SHA-256 of [the direct file](simroom.silhouette-surfaces.json) is
-`4d79216fb690ffbfb3ff0f36dfdcae884c2ed92f8800b96e4d931d422232521f`.
+**Approved by the owner on 2026-12-29 (ADR-051).** The approval covers [the direct file](simroom.silhouette-surfaces.json)
+with SHA-256 `4d79216fb690ffbfb3ff0f36dfdcae884c2ed92f8800b96e4d931d422232521f`
+and is recorded in `configs/attestations.yaml`. If the file changes, the gate returns to pending.
 There is no numerical approval threshold. The [prior examples](simroom.silhouette.svg) and
 [original controls](simroom.silhouette-controls.json) remain available.
 

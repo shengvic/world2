@@ -1,7 +1,7 @@
 # Validation-first audit
 
 - **Status:** clean planning, independent critic, controlled resume, opt-in dense depth and throughput pass; scene reliability next
-- **Last updated:** 2026-11-17
+- **Last updated:** 2026-12-29 (review state of `M3.silhouette_alignment`), 2026-11-17
 - **Related:** docs/03-eval-plan.md, docs/specs/S1-audited-baseline.md, configs/gates.yaml, docs/superpowers/plans/2026-11-09-validation-first.md
 
 ## Environment and baseline
@@ -55,8 +55,8 @@ program against the ground truth, no cameras) and then runs the report with
 `configs/evidence/simroom.e2e.yaml` (only `M2.simroom_recovery` is in scope); `make` fails unless it
 passes. `configs/evidence/simroom.yaml` is the full SimRoom map. Since the dense-profile run v1 was pulled
 (2026-11-16, below), `M3.depth_alignment` reads `exception` there and in the room and garden reports
-(which take it from the reference scene); `M3.silhouette_alignment` stays `pending` until the owner
-gives an attestation or an ADR. A run in which any view has no finite median leaves
+(which take it from the reference scene). `M3.silhouette_alignment` passes on the owner's attestation of
+2026-12-29 and returns to `pending` if the attested file changes. A run in which any view has no finite median leaves
 `worst_view_median_m` undefined, and the gate then reads `pending`, not `fail`.
 
 ## Dense depth profile (M3.depth_alignment, ADR-024)

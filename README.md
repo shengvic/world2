@@ -79,8 +79,8 @@ On 2026-12-14 the owner approved all three original PLY checks. The phone column
 run. The [current review](docs/runbooks/living-room-verification.md) separates that record from its
 re-score and explains the colour fix, the C3 B decision and the single-room study. The
 [19 December SimRoom check](docs/results/simroom.md) recovered 8/8 objects and measured median
-silhouette IoU 0.992 with no missing or extra masks in 64 fresh frames. It still awaits owner
-review. The [Garden T4 checks](docs/results/mipnerf360_garden.verification.md) passed.
+silhouette IoU 0.992 with no missing or extra masks in 64 fresh frames. The owner approved it
+on 2026-12-29. The [Garden T4 checks](docs/results/mipnerf360_garden.verification.md) passed.
 All runs finished at step 7,000, the largest shared-checkpoint PSNR gap was 0.03992 dB,
 and 64,000 frames used 1.40491 GPU-hours. The [Chrome viewer measurement](docs/results/viewer.md) meets S5-A10 on the owner's M1 Pro Mac.
 
@@ -128,7 +128,7 @@ On a fresh reconstruction, all four planner variants reached **20/20** under C3 
 (0.005, ADR-054 D2) with zero blocked frames. A direct steering control also reached
 20/20 in fewer commands. One headline finish was just inside 0.50 m. Restart gaps
 were zero, fitted and exported mask IoU were **0.58958**, and CLIP named **9/72**.
-The new PLY and shared silhouette reviews remain pending. S4 stays open.
+The new PLY review remains pending. S4 stays open.
 
 The milestone run of 2026-11-09 is kept below as history. See `memory/SESSION_LOG.md` for the day-by-day log and
 `docs/04-roadmap-and-risks.md` for what comes next.

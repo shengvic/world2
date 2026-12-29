@@ -33,3 +33,10 @@
   source: recon_ply
   sha256: "3013da7ebe96a8b934f2218b8f392ddef293711ae5c5888f9311db88639658e3"
   note: "Owner approved the Codex-operated check of recon v1 in local SuperSplat 3.10.2. Editor showed 600,000 splats."
+- gate: M3.silhouette_alignment
+  scene: simroom
+  who: World2 owner
+  when: "2026-12-29"
+  source: silhouette_review
+  sha256: "4d79216fb690ffbfb3ff0f36dfdcae884c2ed92f8800b96e4d931d422232521f"
+  note: "Owner approved the 19 December direct comparison (ADR-051), in the message that asked to open its figure, docs/results/simroom.direct.svg. Synthetic comparison only: no real capture or PLY is approved."

@@ -4061,3 +4061,19 @@ went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
   (ruling 4). A new `main` commit needs its own check record before a new report.
   S6 stays at 9/14. A9, Q11 and the shared silhouette review stay open. The
   `MUJOCO_GL` test-order fault is not fixed.
+
+## 2026-12-29 — Owner approves the SimRoom silhouette comparison
+
+- The owner wrote "open docs/results/simroom.direct.svg for me. approve silhouette".
+  `configs/attestations.yaml` now holds the ADR-051 attestation for
+  `M3.silhouette_alignment` on SimRoom. It names
+  `docs/results/simroom.silhouette-surfaces.json` with SHA-256
+  `4d79216fb690ffbfb3ff0f36dfdcae884c2ed92f8800b96e4d931d422232521f`. The file hash
+  was checked again before the entry was written, and the figure names the same hash.
+- The approval covers this synthetic comparison: 64 frames, 209 object masks, median
+  IoU 0.992. It sets no numerical cutoff, adds no exception and approves no real
+  capture or PLY. If the file changes, the gate returns to pending.
+- Documents that called the review open now give the approval and its date. Reports
+  of finished runs (r1217, r1218, t1218, the localization, repair and S6 sprint pages,
+  the stored `living_room` report) keep their text and verdicts.
+- No GPU or Kaggle job ran. No threshold or gate changed.

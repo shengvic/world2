@@ -63,8 +63,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   samples correctly assigned. The [diagnostics](docs/results/simroom.surfaces-comparison.json)
   also retain one extra pixel on the original poses. Only SimRoom uses signed face normals.
   Cached rollouts and downstream features track the actual input tensors. Preserve the prior
-  acceptance archive. ADR-051 requires owner review of the new direct file. The new PLY
-  review also stays pending.
+  acceptance archive. The owner approved the new direct file on 2026-12-29 (ADR-051,
+  `configs/attestations.yaml`). The approval covers those exact bytes and no real capture.
+  The new PLY review stays pending.
 
 - **Capture priority (ADR-052).** Start with managed 360°, then guided phone capture.
   The owner accepted ADR-053 on 2026-12-16 ([ADR-054](memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)).
@@ -83,7 +84,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   COLMAP registered 551/610 frames. Median IoU was 0.58958 at fit and export.
   CLIP named 9/72 objects. All 33 outputs verified. Binding counts were 21 passes, no
   failures, two pending reviews and one exception. Keep the new PLY review pending.
-  The shared silhouette review stays open. Preserve the archived reports. The separate
+  The shared silhouette review closed on 2026-12-29. Preserve the archived reports. The separate
   photo retry check reached both limits on 40/40 paired and 27/29 remaining t1218 views.
   Metric functions restore predictor mode on exit. Verify both sides of a paired
   comparison use the same mode and attention settings. The standard unguided stage
@@ -104,7 +105,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   Restart gaps were zero, both IoUs were 0.57560 and CLIP named 14/80. All 33 outputs
   verified. The comparison has 21 binding passes, zero failures, two pending reviews
   and one exception. Keep the r1218 PLY review pending. The shared silhouette review
-  stays open. Preserve all previous reports, evidence maps and attestations.
+  closed on 2026-12-29. Preserve all previous reports, evidence maps and attestations.
 - **2026-12-18 floor check (ADR-057).** The [r1217 component replay](docs/results/living_room.floor.md)
   enabled `proxy.verify_floor_candidate` for `living_room` only. The private Kaggle CPU proxy
   scored 0.55996 at fit and export. CLIP named 13/82. Two IDs shared all crops. Both corrected
