@@ -1,7 +1,7 @@
 # 04 — Roadmap, milestones and risks
 
 - **Status:** M0–M6 is the accepted historical plan. The owner set the capture priority on 2026-12-16. The release mapping below comes from [ADR-052](../memory/DECISIONS.md#adr-052--360-first-for-installation-phones-for-scale-2026-12-16). [ADR-053](../memory/DECISIONS.md#adr-053--installation-and-pilot-exits-2026-12-16) sets the exit rules below, and the owner accepted both on 2026-12-16 ([ADR-054](../memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)). No release has passed.
-- **Last updated:** 2026-12-20 (main CI and field prerequisites, S6 synthetic registration and scale), 2026-12-19 (Garden verification and new SimRoom review evidence), 2026-12-18 (S4 rerun), 2026-12-17 (CI installs from `uv.lock`, phone repairs and paired edit report), 2026-12-16 (closure plan, ADR-054 rulings)
+- **Last updated:** 2026-12-29 (SimRoom silhouette approved by the owner), 2026-12-20 (main CI and field prerequisites, S6 synthetic registration and scale), 2026-12-19 (Garden verification and new SimRoom review evidence), 2026-12-18 (S4 rerun), 2026-12-17 (CI installs from `uv.lock`, phone repairs and paired edit report), 2026-12-16 (closure plan, ADR-054 rulings)
 
 - **Related:** `docs/02-kaggle-orchestration.md`, `docs/03-eval-plan.md`, `docs/05-prd.md`, `docs/specs/`, `memory/DECISIONS.md`, `memory/SESSION_LOG.md`
 
@@ -31,22 +31,23 @@ Logged rows need a disposition but do not decide a scene verdict. A separate P0 
 can still block release. ADR-054 rules on S4, FR-E3 and FR-C5. The other actions and stop rules below are proposed.
 All remain subject to existing permissions.
 
-Room and Garden now have matching CI evidence on `fbfe7aaf4e78` in [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068).
-All three benchmark reports share one open binding check, the direct SimRoom owner review.
+Room and Garden now have matching CI evidence on `d71781d61a6c` in [CI run 52474304076](https://github.com/shengvic/world2/actions/runs/52474304076).
+The owner approved the direct SimRoom review on 2026-12-29. None of the three benchmark
+reports has a binding gate at `pending` or `fail`.
 The archived phone comparison retains its original evidence.
 
 The [Garden T4 verification](results/mipnerf360_garden.verification.md) closed the two
 restart checks and throughput. The independent and shared PSNR gaps were 0.05946 and
-0.03992 dB. The full workload used 1.40491 GPU-hours. The only pending binding row in
-the [Garden report](results/mipnerf360_garden.acceptance.json) is the shared silhouette review.
+0.03992 dB. The full workload used 1.40491 GPU-hours. The
+[Garden report](results/mipnerf360_garden.acceptance.json) has no pending binding row since 2026-12-29.
 
 The [t1218 run](results/living_room.t1218.md) reached all 20 goals with
 route guidance on both the r1218 panel and a fresh map. Direct commands
 did as well with fewer steps. One fresh finish had less than a micrometre
 to spare. The evidence covers C3 B (0.005, ADR-054 D2) in simulation.
 The default cut supplied no routes. The new PLY review remains pending
-by owner choice. The shared silhouette review also remains open. Preserve
-both reviews and the existing depth exception when comparing runs.
+by owner choice. The shared silhouette review closed on 2026-12-29. Preserve
+the open review and the existing depth exception when comparing runs.
 Its source was a working snapshot before the S6 merges. For [exit item 1](05-prd.md#v10-exit--one-measured-zone),
 freeze the release source before the flat control and carry it unchanged from
 capture through report. Keep the historical comparisons as diagnostics.
@@ -54,7 +55,7 @@ capture through report. Keep the historical comparisons as diagnostics.
 The [r1218 comparison](results/living_room.r1218.md) passed restart quality,
 mask agreement, naming and planning. All 20 drives completed and 17 reached
 the goal under C3 B (0.005, ADR-054 D2). The new PLY review remains pending
-by owner choice. The shared silhouette review also remains open. Keep the
+by owner choice. The shared silhouette review closed on 2026-12-29. Keep the
 earlier results below tied to their own reconstructions.
 
 | Scene | Open item | Binding or logged | Next action | Responsible role | Proposed stop rule |
@@ -63,7 +64,7 @@ earlier results below tied to their own reconstructions.
 | [f1214](results/living_room.campaign.json) | `M1.resume_psnr` failed at 0.33380 dB, limit 0.10 | Binding | The [T4 trace](results/living_room.repair.md#the-first-divergent-operation) first differed in the SSIM product convolution backward pass at step 2,001. Repaired gaps were zero. | Reconstruction engineer | Require every ADR-023 gap within limit on the same chain. |
 | f1214 | `M2.mask_iou` failed at 0.49436, minimum 0.50 | Binding | [Fit vs export](results/living_room.repair.md#fitted-versus-exported-boxes) fell from 0.49436 to 0.47215. Both reached 0.55904 on the old splat and 0.53420 on the new one. | Proxy engineer | Keep f1214 unchanged. Verify the median and object support on any new chain. |
 | f1214 | `M1.ply_opens` pending by owner choice | Binding | Request a decision on the exact rebuilt file if reconsidered. | Project owner | Pending without its own matching attestation. The original approval covers different bytes. |
-| All scenes | `M3.silhouette_alignment` pending | Binding | Review the [new direct comparison and hash](results/simroom.md#direct-silhouette-review) with its [64 saved frames](results/simroom.silhouette-surfaces.json). | Owner and reviewer | Pending until the matching ADR-051 attestation. Depth cannot substitute. |
+| Stored phone and f1214 | `M3.silhouette_alignment` pending as stored | Binding | None. The owner approved the [direct comparison](results/simroom.md#direct-silhouette-review) on 2026-12-29, after both reports. | Evaluation lead | A new report reads the attestation. It returns to pending if the attested file changes. |
 | Stored phone and f1214 | `M0.check_green` pending in the historical evidence | Binding | Match local `make check-record` and CI to a clean release commit. | Maintainer | Stop on a stale SHA or missing check. [SimRoom](results/simroom.acceptance.json) excludes M0. |
 | Room | `S3.locality_psnr` failed at 37.81 dB against 40 dB `[estimate]` | Logged | Retain the [view 8 finding](results/mipnerf360_room.edit-comparison.md#worst-view-fr-e3). | Edit engineer | ADR-054 D6 covers this demo only. Better separation and visibility remain open. |
 | Room | `M4.blocked_motion` pending, S2 exit `open` | Logged | Keep the default. Report the shortfall with the ADR-054 exception. | Planning lead and owner | No further S2 run for v1.0. FR-C5 has an accepted exception. The ceiling counts session wall hours (2.2444 of 4.0). |

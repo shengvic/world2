@@ -6,7 +6,7 @@
   room page comes from the clean eval kernel `shengruan/world2-eval-mipnerf360-room-clean` v3 (run 2026-11-17 local
   time, 2026-11-16 UTC) plus the `edit` stage added from `shengruan/world2-edit-mipnerf360-room-s3demo-v2` v1, the
   rest of the garden page from the eval `-final` kernel of 2026-11-09 (window split, history)
-- **Last updated:** 2026-12-20
+- **Last updated:** 2026-12-29
 - **Related:** `docs/03-eval-plan.md` (gates and tables), `docs/runbooks/kaggle-run.md`, `memory/SESSION_LOG.md`
 
 Filled from pulled Kaggle outputs (`out/kaggle/`, not in git). The per-scene pages are regenerated from the `eval`
@@ -24,12 +24,12 @@ The [Sprint 3 CPU rehearsal](s6-sprint3.md) recovered eight shared centres for
 96 synthetic views and verified an independent length. [Nine criteria](../specs/S6-360-footage.md#7-acceptance-criteria)
 are checked. A9–A12 and A14 require field evidence.
 
-## Benchmark verification on 2026-12-20
+## Benchmark verification on 2026-12-29
 
 The [Room](mipnerf360_room.md), [Garden](mipnerf360_garden.md) and [SimRoom](simroom.md)
-reports use the same clean commit `fbfe7aaf4e78`. Local checks and [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068)
-passed. The three reports have zero binding failures and share one pending decision on
-the 64 SimRoom frames. The first phone report and subsequent runs retain their recorded
+reports use the same clean commit `d71781d61a6c`. Local checks and [CI run 52474304076](https://github.com/shengvic/world2/actions/runs/52474304076)
+passed. The owner approved the comparison on the 64 SimRoom frames, and none of the three
+reports has a binding gate pending or failing. The first phone report and subsequent runs retain their recorded
 evidence. The later phone reconstructions still await PLY approval.
 
 ## Garden on 19 December 2026
@@ -38,15 +38,15 @@ The [restart and throughput checks](mipnerf360_garden.verification.md) passed on
 Kaggle T4 workers. All five runs finished at step 7,000. The largest difference between
 eight-view mean scores from the same checkpoint was 0.03992 dB. The largest individual
 view difference was 0.30342 dB. Each GPU rendered 500 of the 1,000 new rollouts for
-1.40491 GPU-hours in total. The [Garden report](mipnerf360_garden.md) awaits the
-shared SimRoom silhouette decision.
+1.40491 GPU-hours in total. The [Garden report](mipnerf360_garden.md) has no
+binding gate pending or failing.
 
 ## SimRoom on 19 December 2026
 
 The [cabinet and desk comparison](simroom.md) shows how fitting physical faces and restoring
 ownership changed the masks. The [new direct check](simroom.silhouette-surfaces.json) found
-median IoU 0.992 over 209 unions in 64 frames with zero misses or extras. The shared owner
-review and the new phone PLY review remain pending.
+median IoU 0.992 over 209 unions in 64 frames with zero misses or extras. The owner approved
+it on 2026-12-29. The new phone PLY review remains pending.
 
 ## Phone results on 18 December 2026
 
@@ -54,8 +54,8 @@ The [planner fix and full T4 rerun](living_room.t1218.md) reached **20/20**
 on both the original r1218 routes and a new reconstruction using C3 B
 (0.005, ADR-054 D2). No guided drive had a blocked frame. The
 [measurements](living_room.t1218.json) separate the paired comparison, fresh
-run, replay controls and later T4 checks. The new PLY and the shared
-silhouette review remain pending.
+run, replay controls and later T4 checks. The new PLY review remains
+pending.
 
 The [navigation diagnosis and real-photo check](living_room.localization.md)
 replayed all 80 archived drives. With map depth, all 40 original photos and

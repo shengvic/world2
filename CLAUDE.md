@@ -10,15 +10,16 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 
 ## Current phase
 
-**Last updated** — 2026-12-28 (review fixes merged, ADR-075 accepted by ADR-076)
+**Last updated** — 2026-12-29 (SimRoom silhouette approved, benchmark reports made again)
 
-- **Integration.** Local `make check-record` (1,915 passed, 6 deselected) and [CI run 50638252068](https://github.com/shengvic/world2/actions/runs/50638252068)
-  cover `fbfe7aaf4e78`, including Python 3.11, 3.13 and the viewer. Room has 24 binding
-  passes, Garden 22 and SimRoom three. All three await the shared owner silhouette decision.
+- **Integration.** The local check (2,466 passed, 6 deselected) and [CI run 52474304076](https://github.com/shengvic/world2/actions/runs/52474304076)
+  cover `d71781d61a6c`, including Python 3.11, 3.13 and the viewer. The three benchmark reports use that
+  commit. Room has 25 binding passes and two exceptions, Garden 23 and one, SimRoom four and one.
+  None has a binding gate at `pending` or `fail`.
   The later report commit records the tested revision. Always refresh M0 for a new HEAD.
   The export-only rehearsal merged as `e10492e07677` ([PR #29](https://github.com/shengvic/world2/pull/29), 2026-12-27).
   Local `make check` (2,111 passed, 6 deselected), [CI run 52136736592](https://github.com/shengvic/world2/actions/runs/52136736592)
-  and the check record cover that commit. The stored reports still refer to `fbfe7aaf4e78`.
+  and the check record cover that commit.
   The review fixes of PR #31 to #37 merged as `17b59bffa0f9` (2026-12-28). The local check (2,466 passed,
   6 deselected), [CI run 52298484720](https://github.com/shengvic/world2/actions/runs/52298484720) and the check record
   cover that commit. A later commit needs its own record before a new report.
@@ -52,8 +53,8 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
 - **Garden.** The [private T4 checks](docs/results/mipnerf360_garden.verification.md) passed
   on the normal Garden settings. The independent interruption gap was 0.05946 dB and
   the largest ADR-023 gap was 0.03992 dB. The 1,000 × 64 workload on the original proxy v2
-  used 1.40491 GPU-hours. The updated Garden report has 22 binding passes, zero failures,
-  one pending shared silhouette review and one depth exception. Keep the GPU job source
+  used 1.40491 GPU-hours. The updated Garden report has 23 binding passes, zero failures,
+  none pending and one depth exception. Keep the GPU job source
   snapshot separate from the commit of the acceptance report. The original
   recon v1 approval stands. The restart job retained metrics and logs only.
   The later phone reconstructions still await their own PLY decisions.
@@ -63,8 +64,9 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   samples correctly assigned. The [diagnostics](docs/results/simroom.surfaces-comparison.json)
   also retain one extra pixel on the original poses. Only SimRoom uses signed face normals.
   Cached rollouts and downstream features track the actual input tensors. Preserve the prior
-  acceptance archive. ADR-051 requires owner review of the new direct file. The new PLY
-  review also stays pending.
+  acceptance archive. The owner approved the new direct file on 2026-12-29 (ADR-051,
+  `configs/attestations.yaml`). The approval covers those exact bytes and no real capture.
+  The new PLY review stays pending.
 
 - **Capture priority (ADR-052).** Start with managed 360°, then guided phone capture.
   The owner accepted ADR-053 on 2026-12-16 ([ADR-054](memory/DECISIONS.md#adr-054--adr-053-accepted-installation-and-pilot-exits-accepted-2026-12-16)).
@@ -83,7 +85,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   COLMAP registered 551/610 frames. Median IoU was 0.58958 at fit and export.
   CLIP named 9/72 objects. All 33 outputs verified. Binding counts were 21 passes, no
   failures, two pending reviews and one exception. Keep the new PLY review pending.
-  The shared silhouette review stays open. Preserve the archived reports. The separate
+  The shared silhouette review closed on 2026-12-29. Preserve the archived reports. The separate
   photo retry check reached both limits on 40/40 paired and 27/29 remaining t1218 views.
   Metric functions restore predictor mode on exit. Verify both sides of a paired
   comparison use the same mode and attention settings. The standard unguided stage
@@ -104,7 +106,7 @@ quantitative (mask IoU), and a JEPA layer gives fast latent planning. Compute ta
   Restart gaps were zero, both IoUs were 0.57560 and CLIP named 14/80. All 33 outputs
   verified. The comparison has 21 binding passes, zero failures, two pending reviews
   and one exception. Keep the r1218 PLY review pending. The shared silhouette review
-  stays open. Preserve all previous reports, evidence maps and attestations.
+  closed on 2026-12-29. Preserve all previous reports, evidence maps and attestations.
 - **2026-12-18 floor check (ADR-057).** The [r1217 component replay](docs/results/living_room.floor.md)
   enabled `proxy.verify_floor_candidate` for `living_room` only. The private Kaggle CPU proxy
   scored 0.55996 at fit and export. CLIP named 13/82. Two IDs shared all crops. Both corrected

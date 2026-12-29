@@ -1,7 +1,7 @@
 # World2 phone campaign and one-room field test design
 
 - **Status** — The original f1214 comparison failed two binding checks. The r1218 and t1218 comparisons have separate evidence. The archived run stays in place.
-- **Last updated** — 2026-12-19, local date in Ho Chi Minh City. Run timestamps below use UTC.
+- **Last updated** — 2026-12-29 (silhouette approval only), 2026-12-19, local date in Ho Chi Minh City. Run timestamps below use UTC.
 - **Related** — [Research question](../07-spatial-intelligence-research.md), [reconstruction review](../06-reconstruction-review.md), [PRD §8](../05-prd.md#8-definition-of-done), [gates](../../configs/gates.yaml), [ADR-043, 048, 050 and 051](../../memory/DECISIONS.md).
 
 World2 should turn images of one place into a persistent scene that can be viewed, edited, simulated
@@ -14,7 +14,7 @@ reached 20/20 on the original r1218 episodes and again on a fresh map.
 [Check the routes](#check-route-guidance) before comparing results. Keep
 the fresh C3 B comparison under `out/s4-turn-20261218`, with separate
 evidence and no PLY attestation. All older reports stay in place. The new
-PLY review and the shared silhouette review remain pending.
+PLY review remains pending. The shared silhouette was approved on 2026-12-29.
 
 **Follow-up on 18 December.** The [full T4 rerun](../results/living_room.r1218.md)
 completed 20/20 drives and reached 17 goals on C3 B (0.005, ADR-054 D2).
@@ -262,7 +262,7 @@ tied to their original evidence. No phone run or PLY review was repeated here.
 | Item | Evidence | Decision |
 |---|---|---|
 | Three recon v1 PLY files | Codex opened each in local SuperSplat 3.10.2. The editor displayed 600,000 Gaussians in room, 800,000 in garden and 600,000 in living_room. | The World2 owner approved those exact files. The [attestations](../../configs/attestations.yaml) bind the operator, owner and file hashes. The new phone file stays pending at the owner's request. |
-| M3 silhouettes | [19 December direct comparison](../results/simroom.silhouette-surfaces.json) of saved labels and a proxy ID pass. | Binding, pending owner review. No numerical cutoff or exception was added. |
+| M3 silhouettes | [19 December direct comparison](../results/simroom.silhouette-surfaces.json) of saved labels and a proxy ID pass. | Binding. The World2 owner approved this exact file on 2026-12-29. No numerical cutoff or exception was added. |
 | S5-A10 | [Headed Google Chrome 158](../results/viewer.md), M1 Pro MacBookPro18,3, local 600k room bundle, 1280 × 720, 10 s. | The Q8 reference achieved 59.88 fps median, 29.94 fps at the first percentile, 2.852 s to first frame and 47,085,019 bytes. The three S5-A10 targets are met. Overall S5 sign-off is separate. |
 | M5.lpips | [Room refiner record](../results/mipnerf360_room.json) and [source map](../../configs/evidence/mipnerf360_room.yaml). | Labelled `rollout`. LPIPS stayed 0.3644 versus 0.7918 for the proxy. The checkpoint was partial at step 2,781. |
 
@@ -955,7 +955,7 @@ is the shared SimRoom depth measurement under ADR-024.
 | M1.resume_psnr | All three shared-prefix gaps exceed 0.1 dB. Locate the first divergent training operation before repeating a full run. |
 | M2.mask_iou | 0.49436 against 0.50. Recheck the exported boxes as well as the fitted ones, especially support adjustments to 39 and 76. |
 | M1.ply_opens | Codex opened the fresh reconstruction in local SuperSplat 3.10.2 and saw 600,000 splats. The owner explicitly left this file pending on 2026-12-15. Its SHA-256 is `de211d07a8270e044fe4d8acfd539b7776c5b30379108481b23fd7874ffe7ae8`. |
-| M3.silhouette_alignment | The direct comparison in §1 documents misses. It remains binding and awaits a human decision. |
+| M3.silhouette_alignment | Resolved after this comparison. The owner approved the 19 December direct comparison on 2026-12-29 (§1). The stored record keeps pending. |
 | M0.check_green | A clean commit with its own check record and CI is still needed. |
 
 **Release interpretation.** The frozen code and unmodified scene file ran from capture to report.

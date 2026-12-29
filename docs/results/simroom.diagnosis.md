@@ -1,7 +1,7 @@
 # SimRoom capture masks and the corner pixel
 
-- **Status** — Diagnostic only. Owner review remains pending.
-- **Last updated** — 2026-12-19
+- **Status** — Diagnostic only. The owner approved the direct comparison on 2026-12-29. The new PLY review remains pending.
+- **Last updated** — 2026-12-29 (review state only)
 - **Related** — [Measurements](simroom.diagnosis.json) · [Direct review and paired replays](simroom.md)
 
 **The capture score fell because the old boxes covered more of the blurred mask edges.**
@@ -11,7 +11,7 @@ recovers all eight objects. The projected-mask gate applies to real scenes.
 
 **The corner pixel comes from trained Gaussian footprints crossing the image edge.**
 It occurs when replaying the original poses. The [new 64 saved frames](simroom.silhouette-surfaces.json)
-have zero missing or extra object appearances. The silhouette decision and the new PLY review remain pending.
+have zero missing or extra object appearances. The owner approved them on 2026-12-29. The new PLY review remains pending.
 
 ![Chair masks against the same capture and the cabinet weight trace at the bottom-left pixel](simroom.diagnosis.svg)
 

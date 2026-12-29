@@ -2,8 +2,8 @@
   "counts": {
     "exception": 2,
     "fail": 0,
-    "pass": 24,
-    "pending": 1
+    "pass": 25,
+    "pending": 0
   },
   "gates": [
     {
@@ -50,7 +50,7 @@
         "comparator": "==",
         "evidence": {
           "key": "all_green",
-          "sha256": "fef1277ea02d237670f9041c370fdb1a18314274295803ce4f6f0d267fabc5b8",
+          "sha256": "96619613eeb9583d82cb06adda24ee50999f7ec61d45f3ff01d2d94ae6be33a5",
           "source": "check_record"
         },
         "passes": true,
@@ -112,7 +112,7 @@
           "attested_source": "recon_ply",
           "base": "repo",
           "key": "M1.ply_opens",
-          "sha256": "8fd006d1cf9e4f891b451ad6f42d1d0fea66aef58bee884ef805c288ae9f453b",
+          "sha256": "346ec283cdd7cc7795b1211a7909cde0dcaa1066110566bb992d696a98411da6",
           "source": "attestations",
           "when": "2026-12-14",
           "who": "World2 owner"
@@ -440,20 +440,25 @@
       "default": {
         "comparator": "==",
         "evidence": {
+          "attested_base": "repo",
+          "attested_sha256": "4d79216fb690ffbfb3ff0f36dfdcae884c2ed92f8800b96e4d931d422232521f",
+          "attested_source": "silhouette_review",
+          "base": "repo",
           "key": "M3.silhouette_alignment",
-          "sha256": null,
-          "source": "attestations"
+          "sha256": "346ec283cdd7cc7795b1211a7909cde0dcaa1066110566bb992d696a98411da6",
+          "source": "attestations",
+          "when": "2026-12-29",
+          "who": "World2 owner"
         },
-        "passes": null,
-        "reason": "no attestation for M3.silhouette_alignment on simroom",
+        "passes": true,
         "threshold": true,
-        "value": null
+        "value": true
       },
       "exception": null,
       "id": "M3.silhouette_alignment",
       "reference": "simroom",
       "split": null,
-      "status": "pending"
+      "status": "pass"
     },
     {
       "binding": true,
@@ -795,9 +800,9 @@
     }
   ],
   "generated": {
-    "commit": "fbfe7aaf4e789b462019c202fa71c21b7e979807",
+    "commit": "d71781d61a6c6c2477838b84cb5b99aa6c41331d",
     "dirty": false,
-    "when": "2026-12-20T16:04:01+00:00"
+    "when": "2026-12-29T08:11:19+00:00"
   },
   "not_in_scope": [
     {
@@ -823,5 +828,5 @@
   ],
   "scene": "mipnerf360_room",
   "schema": "world2.acceptance/1",
-  "status": "pending"
+  "status": "pass"
 }
