@@ -196,13 +196,15 @@ def test_a_stored_report_that_predates_the_gate_has_no_row_and_renders_without_i
 
 
 def test_the_stored_reports_made_since_carry_the_row() -> None:
-    """Room, garden and simroom were made again on 2026-12-12 and read as ADR-048 inferred."""
+    """Room, garden and simroom were made again since 2026-12-12 and read as ADR-048 inferred."""
     room_report = _committed_report("mipnerf360_room")
     room = {g["id"]: g for g in room_report["gates"]}[GATE]
     garden = {g["id"]: g for g in _committed_report("mipnerf360_garden")["gates"]}[GATE]
     assert (room["status"], room["binding"], round(room["default"]["value"], 4)) == ("fail", False, 0.3844)
     assert (garden["status"], garden["binding"]) == ("pass", False) and garden["default"]["value"] < 1e-3
-    assert room_report["status"] == "pending"  # a logged fail does not move the scene's status
+    # A logged fail does not move the scene's status, which may read pass or pending as the binding rows do.
+    assert "fail" not in {g["status"] for g in room_report["gates"] if g["binding"]}
+    assert room_report["status"] in ("pass", "pending")
     assert GATE in docs_sync.gate_block(room_report)
     simroom = _committed_report("simroom")
     assert GATE in {g["id"] for g in simroom["not_in_scope"]} and GATE not in {g["id"] for g in simroom["gates"]}

@@ -4094,3 +4094,17 @@ went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
 - Next: PRD §8 item 2 stays open because the archived phone report still reads `fail`.
   Item 1 needs a flat phone run on frozen code. S6 stays at 9/14 and waits on A9 and Q11.
   The new phone PLY reviews are pending.
+
+## 2026-12-29 — PR #40 merged before CI finished, one test fixed
+
+- The owner asked to merge PR #40 without waiting for CI. It is merged (`main` is
+  `9c75a346a406`). CI on the report commit `4705230b4d18` then failed on Python 3.11 and
+  3.13 with one test, `test_the_stored_reports_made_since_carry_the_row`. It expected
+  the stored Room report to read `pending`, and the refreshed report reads `pass`.
+- The reports are right and unchanged. The check record of `d71781d61a6c` still holds,
+  since that commit carried the older reports. The test now checks its rule directly:
+  a logged fail does not move the scene's status, and no binding row fails.
+- Why it was missed: after the refresh only `test_docs_sync.py` and
+  `test_acceptance_report.py` ran locally. Run the full suite, or at least every test
+  that reads `docs/results/`, after a report refresh.
+- No GPU or Kaggle job ran. No threshold, gate or stored report changed.
