@@ -1175,6 +1175,28 @@ def test_planning_records_a_clip_length_other_than_the_latents(
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("split", ["rollout", "window"])
+def test_planning_repeats_the_held_out_pool_of_the_checkpoint(
+    tmp_path: Path, thin_room: Any, proxy_artifact: Any, split: str
+) -> None:
+    """Plan evaluation reads ``val_pool`` from the checkpoint, so its by-rollout scores hold out the rollouts
+    training held out. The by-window scores have no pool."""
+    a = _ws(tmp_path, "a", thin_room, proxy_artifact)
+    _rollouts(a, 0.1, **{**LONG, "n_rollouts": 6})
+    _features(a)
+    pool = ["train.val_pool=2"] if split == "rollout" else []
+    cfg = stages.load_stage_config("jepa_train", "simroom", [*TRAIN, f"train.split={split}", *pool])
+    trained = stages.run("jepa_train", "simroom", cfg, a, TimeBudget.unlimited())
+    if pool:
+        assert set(trained["split_provenance"]["val_rollouts"]) < {"r00000", "r00001"}
+    plan = stages.load_stage_config("jepa_plan_eval", "simroom", ["n_goals=2", "max_steps=6", "image=[64,48]"])
+    out = stages.run("jepa_plan_eval", "simroom", plan, a, TimeBudget.unlimited())
+    assert out["held_out"]["rollout"]["n_val_rollouts"] == 1
+    assert out["validation_independent"] is (split == "rollout")
+    assert out["held_out"]["window"]["n_val_windows"] >= 1
+
+
+@pytest.mark.slow
 def test_refiner_lists_finished_rollouts_only(
     tmp_path: Path, thin_room: Any, proxy_artifact: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

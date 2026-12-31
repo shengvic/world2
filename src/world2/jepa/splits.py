@@ -11,15 +11,28 @@ SPLITS = ("rollout", "window")
 
 
 def split_indices(
-    index: Sequence[tuple[int, int]], n_clips: int, val_frac: float, seed: int, split: str = "rollout"
+    index: Sequence[tuple[int, int]],
+    n_clips: int,
+    val_frac: float,
+    seed: int,
+    split: str = "rollout",
+    val_pool: int | None = None,
 ) -> tuple[list[int], list[int]]:
-    """Return train/validation window indices; never downgrade trajectory isolation."""
+    """Return train/validation window indices; never downgrade trajectory isolation.
+
+    ``val_pool`` draws the held-out rollouts from the first ``val_pool`` clips only, exactly as a split of those
+    clips alone would. Later clips are only trained on, so runs before and after adding clips share one held-out
+    set."""
     if split not in SPLITS:
         raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
     if not 0 < val_frac < 1:
         raise ValueError("val_frac must be strictly between 0 and 1")
     if len(index) < 2:
         raise ValueError("a training/validation split needs at least two windows")
+    if val_pool is not None and split != "rollout":
+        raise ValueError("val_pool applies only to the rollout split")
+    if val_pool is not None and not 2 <= val_pool <= n_clips:
+        raise ValueError(f"val_pool must be between 2 and the number of rollouts ({n_clips}), got {val_pool}")
     rng = np.random.default_rng(seed)
     if split == "window":
         perm = rng.permutation(len(index))
@@ -27,8 +40,9 @@ def split_indices(
         return perm[n_val:].tolist(), perm[:n_val].tolist()
     if n_clips < 2:
         raise ValueError("rollout validation needs at least two rollouts; window overlap is not a clean holdout")
-    perm = rng.permutation(n_clips)
-    n_val = min(n_clips - 1, max(1, int(round(n_clips * val_frac))))
+    pool = n_clips if val_pool is None else val_pool
+    perm = rng.permutation(pool)
+    n_val = min(pool - 1, max(1, int(round(pool * val_frac))))
     val_clips = set(perm[:n_val].tolist())
     train = [i for i, (ci, _start) in enumerate(index) if ci not in val_clips]
     val = [i for i, (ci, _start) in enumerate(index) if ci in val_clips]
