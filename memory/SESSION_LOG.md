@@ -4108,3 +4108,20 @@ went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
   `test_acceptance_report.py` ran locally. Run the full suite, or at least every test
   that reads `docs/results/`, after a report refresh.
 - No GPU or Kaggle job ran. No threshold, gate or stored report changed.
+
+## 2026-12-31 — Opt-in learning-rate decay for the predictor
+
+- `jepa_train` accepts `train.lr_schedule: cosine`, which lowers the learning rate from
+  `train.lr` to 0 over `train.steps`. The default stays `constant` and no scene enables
+  the setting. The rate depends only on the step number, so a resumed run stays on its
+  curve. A cosine checkpoint resumes only with the same schedule, `lr` and `steps`.
+- Training with the default was compared with `ed7e87cdca0b` on synthetic latents,
+  including one resume. The weights and held-out scores were bit-identical.
+- `test_resolve_model_prefers_local_snapshot` leaves `MUJOCO_GL=egl` set. On a Mac,
+  `test_stage_imports_no_pycolmap` fails if it runs later in the same process. The
+  normal order is not affected. Keep the file order when splitting the suite. The leak
+  is also on `main` and is not fixed here.
+- The owner authorized the change and a private comparison of it on stored data. No
+  threshold, gate, exception or stored report changed.
+- Next: report the comparison to the owner. Enabling the setting for a scene is a
+  separate decision.

@@ -4,10 +4,11 @@ blocked head's AUROC / precision / recall on held-out windows."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import torch
@@ -29,6 +30,7 @@ class TrainConfig(BaseModel):
     steps: int = 2000
     batch_size: int = 32
     lr: float = 3e-4
+    lr_schedule: Literal["constant", "cosine"] = "constant"  # cosine lowers the rate from lr to 0 over ``steps``
     weight_decay: float = 0.05
     context: int = 4
     horizon: int = 4
@@ -43,6 +45,22 @@ class TrainConfig(BaseModel):
     log_every: int = 100
     seed: int = 0
     device: str = "cpu"
+
+
+def cosine_rate(cfg: TrainConfig, step: int) -> float:
+    """The cosine schedule's rate for the update after ``step`` finished ones. It depends on nothing else, so a
+    resumed run stays on its curve."""
+    return cfg.lr * 0.5 * (1.0 + math.cos(math.pi * step / cfg.steps))
+
+
+def validate_schedule(checkpoint: dict[str, Any], cfg: TrainConfig) -> None:
+    """A cosine run is one curve over ``steps`` from ``lr``. Changing any of the three halfway would join two curves.
+    A constant run may still be extended."""
+    previous = checkpoint.get("train_cfg", {})
+    before = previous.get("lr_schedule", "constant")  # checkpoints from before the setting were constant
+    same_curve = all(previous.get(k) == getattr(cfg, k) for k in ("steps", "lr"))
+    if before != cfg.lr_schedule or (before == "cosine" and not same_curve):
+        raise ValueError("checkpoint learning-rate schedule differs; train in a fresh output directory")
 
 
 def split_dataset(
@@ -281,6 +299,7 @@ def train_predictor(
     norm = fit_normalization(ds.clips, ds.index, train_ds.indices, ds.window)
     if checkpoint is not None:
         validate_resume(checkpoint, provenance, norm)
+        validate_schedule(checkpoint, cfg)
         norm = checkpoint["norm"]
     ds.set_normalization(norm)
     loader = DataLoader(train_ds, batch_size=cfg.batch_size, shuffle=True, drop_last=len(train_ds) > cfg.batch_size)
@@ -322,6 +341,9 @@ def train_predictor(
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            if cfg.lr_schedule == "cosine":
+                for group in opt.param_groups:
+                    group["lr"] = cosine_rate(cfg, step)
             opt.step()
             step += 1
             if step % cfg.log_every == 0:
