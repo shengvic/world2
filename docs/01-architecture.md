@@ -1234,6 +1234,10 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   block-causal transformer over (latent tokens, action embedding) per step; predicts the next
   latent tokens. Loss: teacher-forced one-step L1 plus multi-step rollout L1 (horizon 4–8) with the
   predictor fed its own outputs. Trained fp32 on T4; inputs normalised by `norm.json`.
+  **Learning rate**: constant at `train.lr` unless a run sets `train.lr_schedule: cosine`, which lowers it from
+  `lr` to 0 over `train.steps`. No scene enables it. The rate depends only on the step number, so a resumed run
+  stays on its curve. A cosine checkpoint resumes only with the same schedule, `lr` and `steps`; a constant one can
+  still be extended with more steps.
   **Pose head** (ADR-008): an MLP on the step embedding (mean over the step's tokens) regresses the
   robot pose of step s+1 relative to the sequence's first step, `(dx, dy, sin Δyaw, cos Δyaw)` in that
   step's robot frame; labelled from the rollouts' `robot_base`, trained jointly (`pose_weight`, L1,

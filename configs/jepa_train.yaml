@@ -1,7 +1,7 @@
 train:
   steps: 16000
   batch_size: 32
-  lr: 0.0003
+  lr: 0.0003           # constant; lr_schedule: cosine (opt-in) lowers it to 0 over the steps
   context: 4
   horizon: 6           # 6 so the planner's horizon-6 rollouts (and the pose head at that range) are in-distribution
   rollout_weight: 0.5

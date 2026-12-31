@@ -1,11 +1,15 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 import torch
+from torch.optim.optimizer import register_optimizer_step_pre_hook
 from torch.utils.data import DataLoader
 
+from world2.common.budget import TimeBudget
 from world2.common.io import save_npz
 from world2.jepa.critic import auroc, corrupt_latents, energy
 from world2.jepa.data import LatentWindowDataset
@@ -156,6 +160,94 @@ def test_predictor_resume(tmp_path) -> None:  # type: ignore[no-untyped-def]
     model = ActionConditionedPredictor(PredictorConfig(d_model=16, n_layers=1, n_heads=2, latent_dim=8))
     out = model(torch.zeros(1, 4, 16, 8), torch.zeros(1, 4, 2))
     assert out.shape == (1, 4, 16, 8)
+
+
+@contextmanager
+def _update_rates() -> Iterator[list[float]]:
+    """The learning rate of every optimizer update made inside the block, read from the optimizer itself."""
+    seen: list[float] = []
+    handle = register_optimizer_step_pre_hook(lambda opt, *_: seen.append(float(opt.param_groups[0]["lr"])))
+    try:
+        yield seen
+    finally:
+        handle.remove()
+
+
+class _StopAfter(TimeBudget):
+    """A budget that runs out after a number of updates (the training loop asks once per update)."""
+
+    def __init__(self, updates: int) -> None:
+        super().__init__()
+        self.left = updates
+
+    def should_stop(self) -> bool:
+        self.left -= 1
+        return self.left <= 0
+
+
+def _cosine_reference(lr: float, steps: int) -> list[float]:
+    """PyTorch's own cosine annealing from ``lr`` to zero, one value per update."""
+    opt = torch.optim.SGD([torch.zeros(1, requires_grad=True)], lr=lr)
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=steps)
+    rates = []
+    for _ in range(steps):
+        rates.append(float(opt.param_groups[0]["lr"]))
+        opt.step()
+        schedule.step()
+    return rates
+
+
+_SMALL = PredictorConfig(d_model=16, n_layers=1, n_heads=2)
+
+
+def _schedule_cfg(**kw: Any) -> TrainConfig:
+    return TrainConfig(batch_size=4, context=2, horizon=2, log_every=100, **{"steps": 10, "lr": 1e-3, **kw})
+
+
+def test_learning_rate_is_constant_by_default(tmp_path: Path) -> None:
+    _fake_latents(tmp_path / "latents")
+    with _update_rates() as seen:
+        train_predictor(_schedule_cfg(), _SMALL, tmp_path / "latents", tmp_path / "p")
+    assert seen == [1e-3] * 10
+
+
+def test_cosine_schedule_lowers_the_learning_rate_to_the_last_step(tmp_path: Path) -> None:
+    _fake_latents(tmp_path / "latents")
+    with _update_rates() as seen:
+        m = train_predictor(_schedule_cfg(lr_schedule="cosine"), _SMALL, tmp_path / "latents", tmp_path / "p")
+    assert m["steps"] == 10
+    assert seen == pytest.approx(_cosine_reference(1e-3, 10), rel=1e-9)
+
+
+def test_cosine_schedule_continues_on_the_same_curve_after_an_interruption(tmp_path: Path) -> None:
+    _fake_latents(tmp_path / "latents")
+    cfg = _schedule_cfg(lr_schedule="cosine")
+    with _update_rates() as seen:
+        first = train_predictor(cfg, _SMALL, tmp_path / "latents", tmp_path / "p", _StopAfter(4))
+        assert first["steps"] == len(seen) == 4
+        train_predictor(cfg, _SMALL, tmp_path / "latents", tmp_path / "p")
+    assert seen == pytest.approx(_cosine_reference(1e-3, 10), rel=1e-9)
+
+
+@pytest.mark.parametrize("change", [{"steps": 20}, {"lr": 2e-3}, {"lr_schedule": "constant"}])
+def test_cosine_checkpoint_rejects_another_learning_rate_curve(tmp_path: Path, change: dict[str, Any]) -> None:
+    _fake_latents(tmp_path / "latents")
+    cfg = _schedule_cfg(lr_schedule="cosine")
+    train_predictor(cfg, _SMALL, tmp_path / "latents", tmp_path / "p", _StopAfter(4))
+    with pytest.raises(ValueError, match="learning-rate schedule"):
+        train_predictor(cfg.model_copy(update=change), _SMALL, tmp_path / "latents", tmp_path / "p")
+
+
+def test_constant_checkpoint_rejects_a_later_cosine_schedule(tmp_path: Path) -> None:
+    _fake_latents(tmp_path / "latents")
+    train_predictor(_schedule_cfg(), _SMALL, tmp_path / "latents", tmp_path / "p", _StopAfter(4))
+    with pytest.raises(ValueError, match="learning-rate schedule"):
+        train_predictor(_schedule_cfg(lr_schedule="cosine"), _SMALL, tmp_path / "latents", tmp_path / "p")
+
+
+def test_unknown_learning_rate_schedule_is_rejected() -> None:
+    with pytest.raises(ValueError, match="lr_schedule"):
+        TrainConfig(lr_schedule="cosin")  # type: ignore[arg-type]
 
 
 def test_cem_uses_past_actions_and_goal_clip_moves() -> None:
