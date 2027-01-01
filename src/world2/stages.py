@@ -2073,6 +2073,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
             val_frac=float(tcfg.get("val_frac", 0.1)),
             seed=int(tcfg.get("seed", 0)),
             split=by,
+            val_pool=tcfg.get("val_pool") if by == "rollout" else None,
             trained_split=trained_split,
             norm=ck.get("norm"),
             provenance=ck.get("split_provenance"),
@@ -2107,6 +2108,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         seed=int(tcfg.get("seed", 0)),
         gate_m=gate_m,
         split=trained_split,
+        val_pool=tcfg.get("val_pool"),
         norm=ck.get("norm"),
     )
     out["pose_err_m"] = out["pose"].get("pos_m_at_horizon")
@@ -2137,6 +2139,7 @@ def stage_jepa_plan_eval(ctx: StageContext) -> dict[str, Any]:
         seed=int(tcfg.get("seed", 0)),
         gate_auroc=gate_auroc,
         split=trained_split,
+        val_pool=tcfg.get("val_pool"),
         norm=ck.get("norm"),
     )
     out["blocked_auroc"] = out["blocked"].get("auroc")

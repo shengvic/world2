@@ -45,9 +45,10 @@ def pose_metrics(
     gate_m: float = 0.3,
     split: str = "window",
     norm: dict[str, Any] | None = None,
+    val_pool: int | None = None,
 ) -> dict[str, Any]:
     """Pose-head error (metres / degrees at the horizon, rollout mode) on the held-out windows of the
-    training split (same ``val_frac`` / ``seed`` / ``split`` as ``train_predictor``; ``split`` defaults
+    training split (same ``val_frac`` / ``seed`` / ``split`` / ``val_pool`` as ``train_predictor``; ``split`` defaults
     to the pre-2026-11-08 window split for checkpoints whose ``train_cfg`` has none). ``gate_ok`` is whether the
     position error at the horizon is below ``gate_m`` (docs/03 M4: the metric planning objective is
     only meaningful when the head is accurate to a fraction of the goal radius)."""
@@ -58,7 +59,7 @@ def pose_metrics(
         ds.set_normalization(norm)
     if not ds.has_pose:
         return {"available": False, "gate_ok": False, "reason": "no robot poses next to the latents"}
-    _train, val = split_dataset(ds, val_frac, seed, split)
+    _train, val = split_dataset(ds, val_frac, seed, split, val_pool)
     curve = pose_curve(model, DataLoader(val, batch_size=32), context, horizon, device)
     err = float(curve["pos_m_at_horizon"])
     return {
@@ -83,6 +84,7 @@ def heldout_metrics(
     trained_split: str | None = None,
     norm: dict[str, Any] | None = None,
     provenance: dict[str, Any] | None = None,
+    val_pool: int | None = None,
 ) -> dict[str, Any]:
     """Every held-out metric of the predictor — horizon curve vs copy-last, pose head, blocked head —
     under one split protocol (``split`` = ``window`` | ``rollout``, ADR-014), so a plan-eval kernel can
@@ -94,7 +96,7 @@ def heldout_metrics(
     ds = LatentWindowDataset(latent_dir, context, horizon, rollout_dir=rollout_dir)
     if norm is not None:
         ds.set_normalization(norm)
-    _train, val = split_dataset(ds, val_frac, seed, split)
+    _train, val = split_dataset(ds, val_frac, seed, split, val_pool)
     loader = DataLoader(val, batch_size=32)
     val_clips = sorted({ds.index[i][0] for i in val.indices})
     trained = trained_split or "window"
@@ -148,6 +150,7 @@ def blocked_metrics(
     gate_auroc: float = 0.8,
     split: str = "window",
     norm: dict[str, Any] | None = None,
+    val_pool: int | None = None,
 ) -> dict[str, Any]:
     """Blocked-step head (ADR-013) on the held-out windows of the training split: AUROC, precision
     and recall at 0.5 in rollout mode (plus teacher-forced). ``gate_ok`` is AUROC ≥ ``gate_auroc``
@@ -159,7 +162,7 @@ def blocked_metrics(
         ds.set_normalization(norm)
     if not ds.has_blocked:
         return {"available": False, "gate_ok": False, "reason": "no blocked labels next to the latents"}
-    _train, val = split_dataset(ds, val_frac, seed, split)
+    _train, val = split_dataset(ds, val_frac, seed, split, val_pool)
     curve = blocked_curve(model, DataLoader(val, batch_size=32), context, horizon, device)
     if not curve.get("available"):
         return {**curve, "gate_ok": False, "reason": "no held-out windows"}

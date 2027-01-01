@@ -4125,3 +4125,21 @@ went from 34 to 77 and 67 to 66 respectively. Both runs exceeded the
   threshold, gate, exception or stored report changed.
 - Next: report the comparison to the owner. Enabling the setting for a scene is a
   separate decision.
+
+## 2026-12-31 — Opt-in held-out pool for the predictor
+
+- `jepa_train` accepts `train.val_pool: N`. The held-out rollouts are then drawn from the
+  first N rollouts only, with the same draw as a run that has just those N. Every later
+  rollout is trained on. A run with more rollouts can so be scored on the held-out
+  rollouts of a smaller one. `jepa_plan_eval` reads the setting from the checkpoint and
+  repeats the same split. The setting needs `split: rollout` and 2 <= N <= all rollouts.
+- The default is unset and no scene enables it. Training with the default was compared
+  with `73e92f0` on synthetic latents for both splits. The weights, held-out scores and
+  provenance were identical.
+- With `OMP_NUM_THREADS=2`, five exact-value tests in `test_s2_helpers.py` fail in the
+  seventh digit, on `main` as well. They pass with the default thread count. Leave the
+  variable unset when splitting the suite.
+- The owner authorized the change and a private comparison of it on stored data. No
+  threshold, gate, exception or stored report changed.
+- Next: report the comparison to the owner. Enabling the setting for a scene is a
+  separate decision.

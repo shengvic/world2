@@ -1246,6 +1246,10 @@ colours per object id → `argmax`). The CPU backend implements the same signatu
   Held-out windows come from **held-out rollouts** (`TrainConfig.split: rollout`, ADR-014; `window` was the
   protocol before 2026-11-08 and is what the plan-eval metrics assume for checkpoints without the key). The
   critic scores each clip's training window (`critic_window: train`), not the whole 29-step clip.
+  A run may set `train.val_pool: N` to draw the held-out rollouts from the first N clips only, exactly as a split of
+  those N clips would. Later clips are only trained on, so runs before and after adding clips are scored on the same
+  held-out rollouts. No scene enables it. The checkpoint records the setting and plan evaluation repeats it; a
+  checkpoint without it resumes and evaluates as before.
   **Blocked-step head** (ADR-013): a second MLP on the same step embedding gives one logit per step,
   "the action of step s is blocked" (the robot stands still under it), trained with BCE
   (`blocked_weight`, teacher-forced and in rollout mode) on the rollouts' `blocked` flags; the pose

@@ -8,6 +8,7 @@ train:
   pose_weight: 1.0     # auxiliary pose head: L1 on (dx, dy, sin, cos) relative to the window's first step
   blocked_weight: 1.0  # blocked-step head (ADR-013): BCE on "this step's action is blocked" (teacher-forced + rollout)
   split: rollout       # held-out windows come from held-out rollouts (ADR-014); window = the overlapping-window split before 2026-11-08
+  # val_pool: N        # opt-in: draw the held-out rollouts from the first N clips, so adding clips keeps the held-out set
   checkpoint_every: 1000
 predictor:
   d_model: 256

@@ -245,6 +245,52 @@ def test_constant_checkpoint_rejects_a_later_cosine_schedule(tmp_path: Path) -> 
         train_predictor(_schedule_cfg(lr_schedule="cosine"), _SMALL, tmp_path / "latents", tmp_path / "p")
 
 
+def _pool_cfg(**kw: Any) -> TrainConfig:
+    return TrainConfig(**{"steps": 4, "batch_size": 4, "context": 2, "horizon": 2, "val_frac": 0.3, "seed": 1, **kw})
+
+
+def test_added_clips_are_trained_on_and_the_held_out_ones_stay(tmp_path: Path) -> None:
+    _fake_latents(tmp_path / "small", n_clips=6, t=8)
+    _fake_latents(tmp_path / "grown", n_clips=10, t=8)
+    before = train_predictor(_pool_cfg(), _SMALL, tmp_path / "small", tmp_path / "p0")["split_provenance"]
+    after = train_predictor(_pool_cfg(val_pool=6), _SMALL, tmp_path / "grown", tmp_path / "p1")["split_provenance"]
+    assert after["val_rollouts"] == before["val_rollouts"] and len(before["val_rollouts"]) == 2
+    assert len(after["train_rollouts"]) == 8 and after["overlap_rollouts"] == []
+    assert after["val_pool"] == 6
+
+
+def test_checkpoints_from_before_the_held_out_pool_still_resume(tmp_path: Path) -> None:
+    """The setting enters the provenance only when a run uses it, so older checkpoints keep matching."""
+    _fake_latents(tmp_path / "latents", n_clips=6, t=8)
+    m = train_predictor(_pool_cfg(), _SMALL, tmp_path / "latents", tmp_path / "p", _StopAfter(2))
+    assert "val_pool" not in m["split_provenance"]
+    assert train_predictor(_pool_cfg(), _SMALL, tmp_path / "latents", tmp_path / "p")["steps"] == 4
+
+
+def test_resume_rejects_another_held_out_pool(tmp_path: Path) -> None:
+    _fake_latents(tmp_path / "latents", n_clips=6, t=8)
+    train_predictor(_pool_cfg(val_pool=5), _SMALL, tmp_path / "latents", tmp_path / "p", _StopAfter(2))
+    for other in (None, 6):
+        with pytest.raises(ValueError, match="fresh output"):
+            train_predictor(_pool_cfg(val_pool=other), _SMALL, tmp_path / "latents", tmp_path / "p")
+
+
+def test_evaluation_scores_the_held_out_pool(tmp_path: Path) -> None:
+    """Pose, blocked and horizon scores repeat the training split, pool included."""
+    from world2.eval.jepa_metrics import blocked_metrics, heldout_metrics, pose_metrics
+
+    lat = tmp_path / "latents"
+    _fake_latents(lat, n_clips=12, t=16, blocked=True)
+    m = train_predictor(_pool_cfg(val_pool=6, batch_size=32), _SMALL, lat, tmp_path / "p")  # the reader's batch
+    model, ck = load_predictor(tmp_path / "p" / "predictor.pt")
+    same: dict[str, Any] = {"val_frac": 0.3, "seed": 1, "split": "rollout", "val_pool": 6, "norm": ck["norm"]}
+    held = heldout_metrics(model, lat, 2, 2, **same, trained_split="rollout", provenance=ck["split_provenance"])
+    assert held["n_val_rollouts"] == 2 and held["independence_verified"] and not held["seen_in_training"]
+    assert held["horizon"]["predictor"] == pytest.approx(m["horizon"]["predictor"], rel=1e-5)
+    assert pose_metrics(model, lat, 2, 2, **same)["pos_m"] == pytest.approx(m["pose"]["pos_m"], rel=1e-5)
+    assert blocked_metrics(model, lat, 2, 2, **same)["n"] == m["blocked"]["n"]
+
+
 def test_unknown_learning_rate_schedule_is_rejected() -> None:
     with pytest.raises(ValueError, match="lr_schedule"):
         TrainConfig(lr_schedule="cosin")  # type: ignore[arg-type]

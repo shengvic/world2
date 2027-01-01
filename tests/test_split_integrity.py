@@ -41,6 +41,43 @@ def test_window_split_keeps_a_training_sample() -> None:
         split_indices([(0, 0)], 1, 0.1, 0, "window")
 
 
+def test_held_out_pool_keeps_the_same_validation_rollouts_when_clips_are_added() -> None:
+    from world2.jepa.splits import split_indices
+
+    small = [(clip, start) for clip in range(10) for start in range(4)]
+    grown = [(clip, start) for clip in range(25) for start in range(4)]
+    for seed in range(5):
+        _, held = split_indices(small, 10, 0.2, seed)
+        train, val = split_indices(grown, 25, 0.2, seed, val_pool=10)
+        assert {grown[i] for i in val} == {small[i] for i in held}
+        assert sorted(train + val) == list(range(len(grown)))
+        assert set(range(10, 25)) <= {grown[i][0] for i in train}  # every added clip is trained on
+
+
+def test_held_out_pool_of_every_rollout_is_the_plain_split() -> None:
+    from world2.jepa.splits import split_indices
+
+    index = [(clip, start) for clip in range(10) for start in range(4)]
+    assert split_indices(index, 10, 0.2, 3, val_pool=10) == split_indices(index, 10, 0.2, 3)
+
+
+@pytest.mark.parametrize("pool", [-1, 0, 1, 11])
+def test_held_out_pool_must_fit_the_rollouts(pool: int) -> None:
+    from world2.jepa.splits import split_indices
+
+    index = [(clip, start) for clip in range(10) for start in range(4)]
+    with pytest.raises(ValueError, match="val_pool"):
+        split_indices(index, 10, 0.2, 0, val_pool=pool)
+
+
+def test_held_out_pool_is_rejected_for_the_window_split() -> None:
+    from world2.jepa.splits import split_indices
+
+    index = [(clip, start) for clip in range(10) for start in range(4)]
+    with pytest.raises(ValueError, match="val_pool"):
+        split_indices(index, 10, 0.2, 0, "window", val_pool=10)
+
+
 def test_resume_rejects_changed_or_unrecorded_provenance() -> None:
     from world2.jepa.splits import validate_resume
 

@@ -41,6 +41,7 @@ class TrainConfig(BaseModel):
     split: str = (
         "rollout"  # held-out split by whole rollouts (rollout) or by overlapping windows (window, pre-2026-11-08)
     )
+    val_pool: int | None = None  # draw the held-out rollouts from the first N clips; later ones are only trained on
     checkpoint_every: int = 500
     log_every: int = 100
     seed: int = 0
@@ -64,10 +65,10 @@ def validate_schedule(checkpoint: dict[str, Any], cfg: TrainConfig) -> None:
 
 
 def split_dataset(
-    ds: LatentWindowDataset, val_frac: float, seed: int, split: str = "rollout"
+    ds: LatentWindowDataset, val_frac: float, seed: int, split: str = "rollout", val_pool: int | None = None
 ) -> tuple[Subset[Any], Subset[Any]]:
     """Partition windows, requiring disjoint trajectories for a rollout split."""
-    train, val = split_indices(ds.index, len(ds.clips), val_frac, seed, split)
+    train, val = split_indices(ds.index, len(ds.clips), val_frac, seed, split, val_pool)
     return Subset(ds, train), Subset(ds, val)
 
 
@@ -286,14 +287,17 @@ def train_predictor(
         )
     elif blocked_weight > 0:
         log.info("blocked labels: %.1f%% of the latent steps are blocked", 100 * ds.blocked_rate())
-    train_ds, val_ds = split_dataset(ds, cfg.val_frac, cfg.seed, cfg.split)
+    train_ds, val_ds = split_dataset(ds, cfg.val_frac, cfg.seed, cfg.split, cfg.val_pool)
+    keys = ["split", "seed", "val_frac", "context", "horizon"]
+    if cfg.val_pool is not None:  # recorded only when set: checkpoints from before the setting still resume
+        keys.append("val_pool")
     provenance = split_provenance(
         ds.clips,
         ds.names,
         ds.index,
         train_ds.indices,
         val_ds.indices,
-        {k: getattr(cfg, k) for k in ("split", "seed", "val_frac", "context", "horizon")},
+        {k: getattr(cfg, k) for k in keys},
     )
     checkpoint = load_torch(out_dir / "predictor.pt") if (out_dir / "predictor.pt").exists() else None
     norm = fit_normalization(ds.clips, ds.index, train_ds.indices, ds.window)
